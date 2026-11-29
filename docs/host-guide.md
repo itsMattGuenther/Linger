@@ -811,6 +811,155 @@ once the names point at the new machine, and stay signed in.
 With `LINGER_STORAGE=s3` the files stay in the bucket and the new machine
 reads them there; only the folder moves.
 
+## A second server on the same machine
+
+One machine can run more than one Linger server, each with its own names,
+accounts and data: one for your friends and one for a bigger group, say. Only
+one program can answer on ports 80 and 443, so the first server's Caddy
+serves both. `setup.sh` can't make the second one, because it starts a Caddy
+of its own: set it up by hand. The examples call it `two.example.com`, in a
+folder and on a network called `linger-two`, with `203.0.113.10` as the
+machine's public address.
+
+1. **Two more names.** Point `two.example.com` and `cdn.two.example.com` at
+   the machine, as in [step 2](#2-point-two-names-at-the-server). If your
+   names are on Cloudflare, leave its proxy off ("DNS only"): it refuses
+   uploads over 100 MB.
+
+2. **A network that only the second server and Caddy share:**
+
+   ```bash
+   docker network create linger-two
+   ```
+
+   Don't put it on the first server's network. A server believes what any
+   private address says about who's connecting (`LINGER_TRUSTED_PROXIES`),
+   so a container next to it could step around its limits on signing in.
+
+3. **Its own folder** next to `linger`, holding a copy of `update.sh`, an
+   empty `data` folder and this `compose.yaml`:
+
+   ```yaml
+   services:
+     linger:
+       image: ghcr.io/itsmattguenther/linger:latest
+       container_name: linger-two
+       restart: unless-stopped
+       volumes:
+         - ./data:/data
+       env_file: .env
+       environment:
+         LINGER_DATA_DIR: /data
+       ports:
+         - "3481:3481/udp"
+       cpus: 0.5
+       mem_limit: 512m
+       networks:
+         - front
+
+   networks:
+     front:
+       external: true
+       name: linger-two
+   ```
+
+   The service keeps the name `linger`, so `update.sh` works in this folder.
+   Caddy reaches it by `container_name`. `cpus` and `mem_limit` keep a busy
+   day on one server from starving the other; leave them out if you'd rather.
+
+   And its `.env`, with the voice port the first server doesn't use (it has
+   3479):
+
+   ```bash
+   LINGER_DOMAIN=two.example.com
+   LINGER_VOICE_BIND=0.0.0.0:3481
+   LINGER_VOICE_ADDRESS=203.0.113.10:3481
+   LINGER_POOL_BYTES=5GB
+   # Copied from linger/.env, to share the first server's relay.
+   LINGER_TURN_SECRET=...
+   ```
+
+   Both servers' `LINGER_POOL_BYTES` together, and a few GB for Docker's
+   copies of the server, have to fit on the disk.
+
+4. **Open the new voice port**, UDP `3481`, in your provider's firewall (and
+   `sudo ufw allow 3481/udp` if the server's own firewall is on). Nothing
+   else is new: the second server shares ports 80 and 443 through Caddy, and
+   the relay's ports.
+
+5. **One relay serves both.** The relay forwards only to this machine's
+   address ([The voice relay](#the-voice-relay)), and both servers' voice
+   goes there, so the shared `LINGER_TURN_SECRET` is all the second server
+   needs.
+
+6. **Caddy**, in the `linger` folder. Edit the `Caddyfile` in place (with
+   `nano`, say): it's mounted into Caddy's container on its own, and a tool
+   that swaps in a new file, such as `sed -i`, leaves Caddy reading the old
+   one.
+   - Both servers' services are called `linger`, so once Caddy reaches both
+     networks the bare name could mean either. In the first server's two
+     blocks, write its container's name instead: `reverse_proxy
+     linger-linger-1:8420` in place of `reverse_proxy linger:8420`.
+     `docker ps` shows the name; it's the folder's name, then `-linger-1`.
+   - Add the second server's two blocks at the end, copying the first
+     server's with the new names. The `cdn.` block keeps its `header` lines:
+
+     ```text
+     two.example.com {
+     	reverse_proxy linger-two:8420
+     }
+
+     cdn.two.example.com {
+     	header {
+     		X-Content-Type-Options nosniff
+     		Content-Security-Policy "default-src 'none'; sandbox"
+     		Cross-Origin-Resource-Policy cross-origin
+     	}
+     	reverse_proxy linger-two:8420
+     }
+     ```
+
+   - Next to `compose.yaml`, a `compose.override.yaml` keeps Caddy on the
+     second server's network after every update (Docker Compose reads both
+     files, and `update.sh` changes neither):
+
+     ```yaml
+     services:
+       caddy:
+         networks:
+           - default
+           - two
+
+     networks:
+       two:
+         external: true
+         name: linger-two
+     ```
+
+7. **Start the second server**, then let Caddy in. In `linger-two`:
+
+   ```bash
+   docker compose up -d
+   docker compose logs linger
+   ```
+
+   The log has its one-time setup link: make its host account with it, as in
+   [step 4](#4-make-your-host-account). Then in `linger`, connect Caddy
+   without restarting it, check the file and load it:
+
+   ```bash
+   docker network connect linger-two linger-caddy-1
+   docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+   ```
+
+   From your own computer, `curl -f https://two.example.com/api/v1/health`
+   answers with a short JSON line once Caddy has its certificates.
+
+**Updating:** run `./update.sh` in each server's folder. Each one backs up
+its own database first. Caddy and the relay belong to the `linger` folder,
+so its `update.sh` updates them.
+
 ## Exports (and what they do to your disk)
 
 Any member can ask the server for a zip of everything on it — every message and
@@ -874,7 +1023,9 @@ commands that put the old one back. When there's nothing new, it says so and
 changes nothing.
 
 Nothing updates itself. You decide when. If you type `sudo` before `docker`
-commands, run `sudo ./update.sh`.
+commands, run `sudo ./update.sh`. It updates the server in the folder it's
+in, so with [a second server on the machine](#a-second-server-on-the-same-machine)
+run it in each server's folder.
 
 **No `update.sh` in your folder?** Servers set up before 0.4.5 get it once:
 
