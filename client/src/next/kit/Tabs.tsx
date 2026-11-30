@@ -82,25 +82,23 @@ export interface TabStripProps {
 export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, panelIdPrefix }: TabStripProps) {
   const row = useRef<HTMLDivElement | null>(null);
   const strip = useRef<HTMLDivElement | null>(null);
-  // The press that may become a drag, and where every tab was when it began.
-  const pressed = useRef<{ id: string; x: number; from: number; rects: DOMRect[]; pointer: number; moved: boolean } | null>(null);
+  // The press that may become a drag: where the pointer and every tab were
+  // when it began, and how far the row was scrolled then. The row can scroll
+  // under a press or a drag (the wheel, #979), so a drag counts the scroll
+  // since as distance travelled: the tab stays under the pointer, and lands
+  // where it's let go.
+  const pressed = useRef<Held | null>(null);
   const [drag, setDrag] = useState<{ id: string; dx: number; from: number; to: number; step: number } | null>(null);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>, id: string, index: number) => {
     if (!onMove || event.button !== 0 || (event.target instanceof Element && event.target.closest(".k-tab-close"))) return;
     const rects = [...(strip.current?.querySelectorAll<HTMLElement>(".k-tab") ?? [])].map((node) => node.getBoundingClientRect());
-    pressed.current = { id, x: event.clientX, from: index, rects, pointer: event.pointerId, moved: false };
+    const scroll = strip.current?.scrollLeft ?? 0;
+    pressed.current = { id, x: event.clientX, last: event.clientX, scroll, from: index, rects, pointer: event.pointerId, moved: false };
   };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const held = pressed.current;
-    if (!held || event.pointerId !== held.pointer) return;
-    const dx = event.clientX - held.x;
-    if (!held.moved) {
-      if (Math.abs(dx) < DRAG_START_PX) return;
-      held.moved = true;
-      // Only now: capturing on the press would take the click from the tab's button.
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
+  /** Where a drag has got to: the tab follows the pointer, and the others slide aside. */
+  const dragTo = (held: Held) => {
+    const dx = held.last - held.x + (strip.current?.scrollLeft ?? held.scroll) - held.scroll;
     const own = held.rects[held.from];
     if (!own) return;
     const center = own.left + own.width / 2 + dx;
@@ -108,6 +106,25 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     const next = held.rects[held.from + 1] ?? held.rects[held.from - 1];
     const gap = next ? Math.abs(next.left - own.left) - (next.left > own.left ? own.width : next.width) : 0;
     setDrag({ id: held.id, dx, from: held.from, to, step: own.width + gap });
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const held = pressed.current;
+    if (!held || event.pointerId !== held.pointer) return;
+    // No button down: the press was let go where the tabs never heard it (off
+    // the tab, or outside the window), so it's over, and so is any drag.
+    if ((event.buttons & 1) === 0) {
+      onPointerCancel();
+      return;
+    }
+    held.last = event.clientX;
+    if (!held.moved) {
+      // Only the pointer's own travel starts a drag, not the row scrolling under it.
+      if (Math.abs(event.clientX - held.x) < DRAG_START_PX) return;
+      held.moved = true;
+      // Only now: capturing on the press would take the click from the tab's button.
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    dragTo(held);
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const held = pressed.current;
@@ -122,22 +139,6 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     pressed.current = null;
     setDrag(null);
   };
-  // A press let go off its tab before it became a drag never reaches the
-  // tab's own handlers: without this it would be held forever, and the wheel
-  // (which stands aside while a tab is held) and the next pass over the row
-  // would both take it for a press still going on.
-  useEffect(() => {
-    const forget = (event: globalThis.PointerEvent) => {
-      const held = pressed.current;
-      if (held && !held.moved && event.pointerId === held.pointer) pressed.current = null;
-    };
-    window.addEventListener("pointerup", forget);
-    window.addEventListener("pointercancel", forget);
-    return () => {
-      window.removeEventListener("pointerup", forget);
-      window.removeEventListener("pointercancel", forget);
-    };
-  }, []);
   /** How far a tab slides while another is dragged past it. */
   const shiftOf = (index: number): number => {
     if (!drag) return 0;
@@ -218,10 +219,9 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
   // without this a tab past either edge can't be reached with a mouse (#979):
   // up goes toward the first tab, down toward the last. A sideways swipe or
   // wheel already scrolls the row and is left alone, as is Ctrl with the wheel
-  // (zoom). While a tab is held down the wheel moves nothing, the row or what's
-  // under it: a drag measures every tab's place at the press, even before it
-  // moves far enough to be a drag. At an end, the wheel goes on to whatever
-  // is under the row. Added by hand rather than as `onWheel`: React may listen to the
+  // (zoom). A tab being dragged rides along with the pointer while the row
+  // scrolls under it (`dragTo`). At an end, the wheel goes on to whatever is
+  // under the row. Added by hand rather than as `onWheel`: React may listen to the
   // wheel passively, and then the page under the row would scroll as well.
   // On the row rather than the strip, so it works over the arrows too.
   useEffect(() => {
@@ -230,10 +230,6 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     if (!node || !over) return;
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey) return;
-      if (pressed.current) {
-        event.preventDefault();
-        return;
-      }
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       const room = node.scrollWidth - node.clientWidth;
       if (room < 1) return;
@@ -249,11 +245,11 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
 
   // An edge's arrow brings in the nearest tab that reaches under it, whole
   // and clear of the arrow and its fade, so each press shows one more (#979).
-  // The tab is lined up by the side it came in from, so a tab too wide for
-  // the room between the arrows still moves the row on, and the next press
-  // brings in the next tab. At once rather than smoothly, as the wheel does:
-  // a second press partway through a glide would measure the row mid-way and
-  // bring in the same tab again.
+  // A tab too wide for the room between the arrows shows its start first, so
+  // its name can be read, and its end at the next press, so every press moves
+  // the row on. At once rather than smoothly, as the wheel does: a second
+  // press partway through a glide would measure the row mid-way and bring in
+  // the same tab again.
   const step = (side: "start" | "end") => {
     const node = strip.current;
     if (!node) return;
@@ -268,7 +264,9 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     });
     const next = side === "start" ? boxes.filter((box) => box.from < left + edge - 1).pop() : boxes.find((box) => box.from + box.size > left + width - edge + 1);
     if (!next) return;
-    node.scrollLeft = side === "start" ? Math.max(0, next.from - padStart) : next.from + next.size - width + padEnd;
+    const start = Math.max(0, next.from - padStart);
+    const end = next.from + next.size - width + padEnd;
+    node.scrollLeft = side === "start" ? start : start > left + 1 ? Math.min(start, end) : end;
   };
 
   const focusTab = (id: string) => {
@@ -295,6 +293,13 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     focusTab(target.id);
   };
 
+  // The row scrolling under a drag (the wheel) carries the dragged tab along.
+  const onStripScroll = () => {
+    measure();
+    const held = pressed.current;
+    if (held?.moved) dragTo(held);
+  };
+
   const before = overflow === "start" || overflow === "both";
   const after = overflow === "end" || overflow === "both";
   const litBefore = litPast === "start" || litPast === "both";
@@ -311,7 +316,7 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
         data-overflow={overflow === "none" ? undefined : overflow}
         data-dragging={drag ? "yes" : undefined}
         onKeyDown={onKeyDown}
-        onScroll={measure}
+        onScroll={onStripScroll}
       >
         {tabs.map((tab, index) => {
           const active = tab.id === activeId;
@@ -388,6 +393,21 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
       ) : null}
     </div>
   );
+}
+
+/** A press on a tab that may become a drag (`TabStrip`). */
+interface Held {
+  id: string;
+  /** The pointer's x at the press, and now. */
+  x: number;
+  last: number;
+  /** How far the row was scrolled at the press. */
+  scroll: number;
+  from: number;
+  /** Where every tab was at the press. */
+  rects: DOMRect[];
+  pointer: number;
+  moved: boolean;
 }
 
 /** Which edges of the row something is past. */

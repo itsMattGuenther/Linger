@@ -807,6 +807,12 @@ test("an arrow moves the row on at every press, even when a tab is wider than th
     return [first, node.clientWidth - Number.parseFloat(style.scrollPaddingLeft) - Number.parseFloat(style.scrollPaddingRight)];
   });
   expect(tab).toBeGreaterThan(room);
+  // The first press shows the next tab's start, its name, clear of the left arrow.
+  await right.click();
+  await expect(left).toBeVisible();
+  const edge = await left.locator("xpath=..").boundingBox();
+  const second = await strip.locator(".k-tab").nth(1).boundingBox();
+  expect(second && edge && second.x >= edge.x + edge.width - HALF_PIXEL).toBe(true);
   for (const [arrow, onward] of [
     [right, (now: number, was: number) => now > was],
     [left, (now: number, was: number) => now < was],
@@ -840,34 +846,59 @@ test("two quick presses of an arrow bring in two tabs (#979)", async ({ page }) 
   await expect.poll(async () => (await lefts())[second] ?? -1).toBeGreaterThanOrEqual(edge.x + edge.width - HALF_PIXEL);
 });
 
-test("the wheel leaves the row alone while a tab is held down, and works again after a press let go off it (#979)", async ({ page }) => {
+test("a tab being dragged stays under the pointer while the wheel scrolls the row, and lands there (#979)", async ({ page }) => {
   const strip = page.getByRole("tablist", { name: "Conversations" });
-  const scrolled = () => strip.evaluate((node) => node.scrollLeft);
   const names = () => strip.getByRole("tab").evaluateAll((all) => all.map((tab) => tab.getAttribute("aria-label")));
+  await page.getByTestId("tabbed-window").evaluate((node) => (node.style.width = "640px"));
+  await strip.getByRole("tab", { name: "#fotos" }).click();
+  const from = (await names()).indexOf("#geral");
+  const held = await strip.getByRole("tab", { name: "#geral" }).boundingBox();
+  if (!held) throw new Error("the tab has no box");
+  const [x, y] = [held.x + held.width / 2 + 8, held.y + held.height / 2];
+  await page.mouse.move(x - 8, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 2 });
+  const dragged = strip.locator("xpath=..").locator("[data-dragged='yes']");
+  await expect(dragged).toHaveCount(1);
+  // The wheel scrolls the row toward its start, with the pointer still.
+  await page.mouse.wheel(0, -300);
+  await expect
+    .poll(async () => {
+      const box = await dragged.boundingBox();
+      return !!box && box.x <= x && x <= box.x + box.width;
+    })
+    .toBe(true);
+  await page.mouse.up();
+  await expect(strip.getByRole("tab", { name: "#geral" })).toHaveAttribute("aria-selected", "true");
+  // It landed where it was let go: nearer the start than it began.
+  expect((await names()).indexOf("#geral")).toBeLessThan(from);
+});
+
+test("a press let go off its tab is over: passing back over the row with no button down drags nothing (#979)", async ({ page }) => {
+  const strip = page.getByRole("tablist", { name: "Conversations" });
+  const names = () => strip.getByRole("tab").evaluateAll((all) => all.map((tab) => tab.getAttribute("aria-label")));
+  const scrolled = () => strip.evaluate((node) => node.scrollLeft);
   await page.getByTestId("tabbed-window").evaluate((node) => (node.style.width = "640px"));
   await strip.getByRole("tab", { name: "#fotos" }).click();
   const order = await names();
   const held = await strip.getByRole("tab", { name: "#geral" }).boundingBox();
   if (!held) throw new Error("the tab has no box");
   const [x, y] = [held.x + held.width / 2, held.y + held.height / 2];
+  // Pressed, then let go well below the row, never having moved along it.
   await page.mouse.move(x, y);
   await page.mouse.down();
-  const before = await scrolled();
-  await page.mouse.wheel(0, -300);
-  // Two frames, for a wheel that was going to move the row to have done it.
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  expect(await scrolled()).toBe(before);
-  // Nothing under the row moved either.
-  expect(await strip.getByRole("tab", { name: "#geral" }).boundingBox()).toEqual(held);
-  // Let go below the row, never having moved along it: no drag, and the press is over.
   await page.mouse.move(x, y + 200);
   await page.mouse.up();
-  const box = await strip.boundingBox();
-  if (!box) throw new Error("the tab row has no box");
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // Back along the row with the button up: hovering, not dragging.
+  await page.mouse.move(x, y);
+  await page.mouse.move(x - 120, y, { steps: 12 });
+  await expect(strip.locator("xpath=..").locator("[data-dragged='yes']")).toHaveCount(0);
+  await page.mouse.move(x, y, { steps: 12 });
+  expect(await names()).toEqual(order);
+  // And the wheel still scrolls it.
+  const before = await scrolled();
   await page.mouse.wheel(0, -300);
   await expect.poll(scrolled).toBeLessThan(before);
-  expect(await names()).toEqual(order);
 });
 
 test("arrows come and go when the tabs grow or shrink with the strip the same size (#979)", async ({ page }) => {
