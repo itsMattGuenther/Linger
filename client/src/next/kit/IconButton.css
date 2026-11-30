@@ -57,6 +57,25 @@
   color: var(--text-on-danger);
 }
 
+/* Something new for you behind it, like a DM past the tab row's edge (#979):
+   lit in the lamp, as the tab itself is. */
+.k-icon-button[data-tone="lit"] {
+  background: var(--lit-wash);
+  border-color: var(--lit-edge);
+  color: var(--text-primary);
+}
+
+.k-icon-button[data-tone="lit"]:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--lit-wash-hover);
+}
+
+@media (forced-colors: active) {
+  .k-icon-button[data-tone="lit"] {
+    outline: var(--focus-width) dashed Highlight;
+    outline-offset: calc(var(--focus-width) * -1);
+  }
+}
+
 .k-icon-button[aria-pressed="true"] {
   background: var(--accent-wash-stronger);
   border-color: var(--accent-edge);

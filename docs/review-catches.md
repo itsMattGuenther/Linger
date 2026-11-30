@@ -453,6 +453,26 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#980 (11 catches): the tab row's wheel and arrows, tried only on the
+  plain case.** Four in the first round: the right arrow stuck on a tab
+  wider than the room between the arrows; the wheel scrolled the row under
+  a tab held but not yet dragged, whose places were measured at the press;
+  two quick arrow presses brought in one tab, the second measuring the row
+  mid-glide; and the arrows didn't come when the tabs grew with the strip
+  the same size. Seven more in the next two rounds, six of them in code
+  added to make the wheel and a drag work together (a press that never
+  ended blocking the wheel, a drag landing where it wasn't let go, a dragged
+  tab pushing the row into empty space, other scrolls moving it), and one
+  where lining up a too-wide tab by its end hid its name. Caught by the
+  fresh review. *Missed because* the tests used one window width, tabs of
+  one size, one press at a time and no drag, and a wheel meeting a drag is
+  two things at once. *Changed:* an arrow shows a too-wide tab's start,
+  then its end, and moves the row at once, and each tab's size is watched,
+  each with a test in `kit.spec.ts`. The drag code went back to main's (Matt's
+  call): a wheel ends any press or drag. Main's own drag bugs the rounds
+  turned up (a press let go off its tab is never forgotten; other scrolls
+  during a drag) are listed in the pull request, not fixed.
+
 - **#919 (3 catches): the chat panel's first fix for a start still opening
   made things worse.** Folding the docked chat cancelled through a recorder
   already let go of, an earlier start's late answer cleared a newer one,

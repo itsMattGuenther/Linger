@@ -46,6 +46,8 @@ export const ICON_NAMES = [
   "more",
   "up",
   "down",
+  "left",
+  "right",
   "check",
   "gear",
   "tag",
@@ -316,6 +318,17 @@ export const ICON_PATHS: Record<IconName, ReactElement> = {
   down: (
     <>
       <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  // More tabs past the row's edge (#979): up and down, turned on their sides.
+  left: (
+    <>
+      <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  right: (
+    <>
+      <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
     </>
   ),
   check: (
