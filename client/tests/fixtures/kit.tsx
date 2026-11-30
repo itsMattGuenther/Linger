@@ -350,7 +350,7 @@ function Tabs() {
   const [tabs, setTabs] = useState<TabItem[]>([
     { id: "general", title: "general", lead: ROOM, label: "#general", voice: "mine", speaking: true, closable: true },
     { id: "listening", title: "listening-room", lead: ROOM, label: "#listening-room", closable: true },
-    { id: "jules", title: "Jules", lead: { kind: "person", person: { color: "fern", state: "here" } }, label: "DM with Jules", fresh: true, closable: true },
+    { id: "jules", title: "Jules", lead: { kind: "person", person: { color: "fern", state: "here" } }, label: "DM with Jules", fresh: true, lit: true, closable: true },
     { id: "weekend", title: "weekend-plans", lead: ROOM, label: "#weekend-plans", fresh: true, closable: true },
     { id: "raid", title: "raid-night", lead: ROOM, label: "#raid-night", voice: "others", closable: true },
     { id: "long", title: "a-room-with-a-name-that-goes-on-and-on", lead: ROOM, label: "#a-room-with-a-name-that-goes-on-and-on", closable: true },
@@ -470,7 +470,7 @@ function Gallery() {
       </Section>
 
       <Section id="icon-buttons" title="Icon buttons">
-        {(["plain", "filled", "accent", "danger"] as const).map((tone) => (
+        {(["plain", "filled", "accent", "danger", "lit"] as const).map((tone) => (
           <div className="g-row" key={tone}>
             <Label>{tone}</Label>
             <IconButton icon="close" label="Close" size="sm" tone={tone} />

@@ -290,7 +290,7 @@ Each component takes typed props for its states, sizes itself, and exposes a
 
 ### Icon
 
-One glyph (49 of them, typed as `IconName`) in a fixed square box of 12, 16 or
+One glyph (68 of them, typed as `IconName`) in a fixed square box of 12, 16 or
 20px, centered, in `currentColor`. Icons are decoration (`aria-hidden`); the
 control around them carries the name. **Don't** size an icon by hand; pick a
 box.
@@ -337,6 +337,8 @@ A square with one icon, exactly centered by the grid.
   - `filled`: row actions.
   - `accent`: send.
   - `danger`: window close.
+  - `lit`: something new for you is behind it, like a tab row's arrow with
+    a DM past it (#979). Lit in the lamp, as the tab or row it stands for is.
 - **`label` is required.** It is the accessible name and the tooltip. The
   tooltip is drawn in a portal, so a window's edge can't clip it, and it can
   show a keyboard shortcut. It is one line while it fits, and a longer one
@@ -603,7 +605,15 @@ A browser-like row of 32px tabs on the title bar's bottom edge.
   the keyboard way, Ctrl+Shift+PageUp and PageDown (`core/keys.ts`).
 - **Overflow:** more tabs than fit scroll sideways, the showing tab stays in
   view, and the edge with more beyond it fades. When the strip gets narrower,
-  the showing tab is scrolled back into it (#512).
+  the showing tab is scrolled back into it (#512). A mouse wheel over the row
+  scrolls it sideways: up toward the first tab, down toward the last (#979).
+- **Edge arrows (#979):** an edge with tabs past it has a small arrow
+  (`left`, `right`, 24) level with the tabs, where the row is cleared for it
+  before it fades. A press brings in the nearest tab that reaches under the
+  arrow, whole and clear of it, so each press shows one more; with every tab
+  fitting there are no arrows. An arrow with a lit tab past it (less than
+  half of it showing) is lit too (`tone="lit"`), and its name says "a DM for
+  you". They're out of the tab order, since the arrow keys reach every tab.
 - **In a title bar:** the row's empty space, and the strip above the tabs,
   move the window; a press on a tab never does.
 

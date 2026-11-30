@@ -9,6 +9,12 @@ import "./Tabs.css";
 /** A press has to travel this far along the row before it's a drag and not a click. */
 const DRAG_START_PX = 4;
 
+/**
+ * How far one line of a wheel goes along the row, for a wheel that counts in
+ * lines rather than pixels (`WheelEvent.deltaMode` 1). A page is the row's width.
+ */
+const WHEEL_LINE_PX = 40;
+
 /** A palette key becomes a color only through the generated palette. */
 function stripeStyle(key: string | undefined): CSSProperties | undefined {
   if (!key || !/^[a-z]{2,16}$/.test(key)) return undefined;
@@ -66,12 +72,15 @@ export interface TabStripProps {
  * show them), Home and End jump to the ends, Delete closes the focused tab.
  * Only the showing tab is in the tab order; the rest are reached by arrows.
  * When there are more tabs than fit, the row scrolls sideways and keeps the
- * showing tab in view. With `onMove`, a tab can be dragged along the row:
+ * showing tab in view: a mouse's wheel scrolls it, and an arrow at each edge
+ * with tabs past it brings the next one in, lit when a lit tab is past it
+ * (#979). With `onMove`, a tab can be dragged along the row:
  * the others slide aside to show where it will land, and a press that moves
  * less than a few pixels is still a click. In a `TitleBar`, the row's empty
  * space moves the window and the tabs never do.
  */
 export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, panelIdPrefix }: TabStripProps) {
+  const row = useRef<HTMLDivElement | null>(null);
   const strip = useRef<HTMLDivElement | null>(null);
   // The press that may become a drag, and where every tab was when it began.
   const pressed = useRef<{ id: string; x: number; from: number; rects: DOMRect[]; pointer: number; moved: boolean } | null>(null);
@@ -121,16 +130,34 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     if (drag.to < drag.from && index >= drag.to && index < drag.from) return drag.step;
     return 0;
   };
-  const [overflow, setOverflow] = useState<"none" | "start" | "end" | "both">("none");
+  const [overflow, setOverflow] = useState<Edges>("none");
+  const [litPast, setLitPast] = useState<Edges>("none");
 
-  // Which edges have tabs hidden past them, so the strip can fade those.
+  // Which edges have tabs hidden past them, so the strip can fade those and
+  // put an arrow there, and which have a lit tab past them, so that arrow is
+  // lit too (#979). A lit tab counts as past an edge once less than half of
+  // it shows clear of the arrow.
   const measure = useCallback(() => {
     const node = strip.current;
     if (!node) return;
     const before = node.scrollLeft > 1;
     const after = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
-    setOverflow(before && after ? "both" : before ? "start" : after ? "end" : "none");
+    setOverflow(edgesOf(before, after));
+    const [padStart, padEnd] = scrollPadding(node);
+    const view = node.getBoundingClientRect();
+    let litBefore = false;
+    let litAfter = false;
+    for (const tab of node.querySelectorAll<HTMLElement>('.k-tab[data-lit="yes"]')) {
+      const box = tab.getBoundingClientRect();
+      const middle = box.left + box.width / 2;
+      if (before && middle < view.left + padStart) litBefore = true;
+      if (after && middle > view.right - padEnd) litAfter = true;
+    }
+    setLitPast(edgesOf(litBefore, litAfter));
   }, []);
+
+  // A tab lit or put out, opened or closed, can change which arrow is lit.
+  useLayoutEffect(measure, [measure, tabs, activeId]);
 
   // The strip narrowing (the window, or the list beside it) can leave the
   // tab you're on scrolled out past an edge (#512): each change of size
@@ -146,7 +173,7 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
       if (tab) {
         const box = tab.getBoundingClientRect();
         const from = box.left - node.getBoundingClientRect().left + node.scrollLeft;
-        node.scrollLeft = scrollToShow(node.scrollLeft, node.clientWidth, from, box.width);
+        node.scrollLeft = scrollToShow(node.scrollLeft, node.clientWidth, from, box.width, ...scrollPadding(node));
       }
       measure();
     });
@@ -158,6 +185,54 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     const tab = strip.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeId)}"]`);
     tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeId]);
+
+  // A mouse's wheel turns up and down, and the row only scrolls sideways, so
+  // without this a tab past either edge can't be reached with a mouse (#979):
+  // up goes toward the first tab, down toward the last. A sideways swipe or
+  // wheel already scrolls the row and is left alone, as is Ctrl with the wheel
+  // (zoom), and a wheel while a tab is dragged, whose places were measured
+  // when the drag began. At an end, the wheel goes on to whatever is under
+  // the row. Added by hand rather than as `onWheel`: React may listen to the
+  // wheel passively, and then the page under the row would scroll as well.
+  // On the row rather than the strip, so it works over the arrows too.
+  useEffect(() => {
+    const node = strip.current;
+    const over = row.current;
+    if (!node || !over) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || pressed.current?.moved) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const room = node.scrollWidth - node.clientWidth;
+      if (room < 1) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientWidth : 1;
+      const to = Math.min(room, Math.max(0, node.scrollLeft + event.deltaY * unit));
+      if (Math.abs(to - node.scrollLeft) < 1) return;
+      event.preventDefault();
+      node.scrollLeft = to;
+    };
+    over.addEventListener("wheel", onWheel, { passive: false });
+    return () => over.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // An edge's arrow brings in the nearest tab that reaches under it, whole
+  // and clear of the arrow and its fade, so each press shows one more (#979).
+  const step = (side: "start" | "end") => {
+    const node = strip.current;
+    if (!node) return;
+    const [padStart, padEnd] = scrollPadding(node);
+    const edge = row.current?.querySelector<HTMLElement>(`.k-tabs-edge[data-side="${side}"]`)?.getBoundingClientRect().width ?? 0;
+    const view = node.getBoundingClientRect();
+    const left = node.scrollLeft;
+    const width = node.clientWidth;
+    const boxes = [...node.querySelectorAll<HTMLElement>(".k-tab")].map((tab) => {
+      const box = tab.getBoundingClientRect();
+      return { from: box.left - view.left + left, size: box.width };
+    });
+    const next = side === "start" ? boxes.filter((box) => box.from < left + edge - 1).pop() : boxes.find((box) => box.from + box.size > left + width - edge + 1);
+    if (!next) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node.scrollTo({ left: scrollToShow(left, width, next.from, next.size, padStart, padEnd), behavior: still ? "auto" : "smooth" });
+  };
 
   const focusTab = (id: string) => {
     strip.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"] [role="tab"]`)?.focus();
@@ -183,90 +258,125 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     focusTab(target.id);
   };
 
+  const before = overflow === "start" || overflow === "both";
+  const after = overflow === "end" || overflow === "both";
+  const litBefore = litPast === "start" || litPast === "both";
+  const litAfter = litPast === "end" || litPast === "both";
+
   return (
-    <div
-      ref={strip}
-      className="k-tabs"
-      data-kit="TabStrip"
-      role="tablist"
-      aria-label={label}
-      aria-orientation="horizontal"
-      data-overflow={overflow === "none" ? undefined : overflow}
-      data-dragging={drag ? "yes" : undefined}
-      onKeyDown={onKeyDown}
-      onScroll={measure}
-    >
-      {tabs.map((tab, index) => {
-        const active = tab.id === activeId;
-        const shift = shiftOf(index);
-        return (
-          <div
-            key={tab.id}
-            className="k-tab"
-            data-tab-id={tab.id}
-            data-active={active ? "yes" : undefined}
-            data-fresh={tab.fresh && !active ? "yes" : undefined}
-            data-lit={tab.lit && !active ? "yes" : undefined}
-            data-preview={tab.preview ? "yes" : undefined}
-            data-stripe={tab.stripe ? "yes" : undefined}
-            data-dragged={drag?.id === tab.id ? "yes" : undefined}
-            style={{ ...stripeStyle(tab.stripe), ...(shift === 0 ? {} : { transform: `translateX(${shift}px)` }) }}
-            role="presentation"
-            // A press on a tab is the tab's, to show it or drag it along the
-            // row, never the window's (TitleBar.tsx).
-            data-tauri-drag-region="false"
-            onPointerDown={(event) => onPointerDown(event, tab.id, index)}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerCancel}
-          >
-            <button
-              type="button"
-              role="tab"
-              className="k-tab-main"
-              data-kit="Tab"
-              data-kit-control=""
-              aria-selected={active}
-              aria-label={tab.label}
-              aria-controls={panelIdPrefix ? `${panelIdPrefix}${tab.id}` : undefined}
-              tabIndex={active ? 0 : -1}
-              onClick={() => onSelect(tab.id)}
+    <div ref={row} className="k-tabs-row" data-kit="TabStrip">
+      <div
+        ref={strip}
+        className="k-tabs"
+        role="tablist"
+        aria-label={label}
+        aria-orientation="horizontal"
+        data-overflow={overflow === "none" ? undefined : overflow}
+        data-dragging={drag ? "yes" : undefined}
+        onKeyDown={onKeyDown}
+        onScroll={measure}
+      >
+        {tabs.map((tab, index) => {
+          const active = tab.id === activeId;
+          const shift = shiftOf(index);
+          return (
+            <div
+              key={tab.id}
+              className="k-tab"
+              data-tab-id={tab.id}
+              data-active={active ? "yes" : undefined}
+              data-fresh={tab.fresh && !active ? "yes" : undefined}
+              data-lit={tab.lit && !active ? "yes" : undefined}
+              data-preview={tab.preview ? "yes" : undefined}
+              data-stripe={tab.stripe ? "yes" : undefined}
+              data-dragged={drag?.id === tab.id ? "yes" : undefined}
+              style={{ ...stripeStyle(tab.stripe), ...(shift === 0 ? {} : { transform: `translateX(${shift}px)` }) }}
+              role="presentation"
+              // A press on a tab is the tab's, to show it or drag it along the
+              // row, never the window's (TitleBar.tsx).
+              data-tauri-drag-region="false"
+              onPointerDown={(event) => onPointerDown(event, tab.id, index)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerCancel}
             >
-              {tab.lead?.kind === "person" ? <Marker {...tab.lead.person} size="sm" /> : null}
-              {tab.lead?.kind === "icon" ? (
-                <span className="k-tab-icon" aria-hidden="true">
-                  <Icon name={tab.lead.icon} size="sm" />
-                </span>
-              ) : null}
-              <span className="k-tab-title">
-                {tab.lead?.kind === "room" ? (
-                  <span className="k-tab-hash" aria-hidden="true">
-                    #
+              <button
+                type="button"
+                role="tab"
+                className="k-tab-main"
+                data-kit="Tab"
+                data-kit-control=""
+                aria-selected={active}
+                aria-label={tab.label}
+                aria-controls={panelIdPrefix ? `${panelIdPrefix}${tab.id}` : undefined}
+                tabIndex={active ? 0 : -1}
+                onClick={() => onSelect(tab.id)}
+              >
+                {tab.lead?.kind === "person" ? <Marker {...tab.lead.person} size="sm" /> : null}
+                {tab.lead?.kind === "icon" ? (
+                  <span className="k-tab-icon" aria-hidden="true">
+                    <Icon name={tab.lead.icon} size="sm" />
                   </span>
                 ) : null}
-                {tab.title}
-              </span>
-              {tab.voice ? <VoiceGlyph speaking={tab.speaking ?? false} mine={tab.voice === "mine"} /> : null}
-            </button>
-            {onClose && tab.closable !== false ? (
-              <span className="k-tab-close">
-                <IconButton icon="close" label={`Close ${tab.label}`} size="sm" skipTab onClick={() => onClose(tab.id)} />
-              </span>
-            ) : null}
-          </div>
-        );
-      })}
+                <span className="k-tab-title">
+                  {tab.lead?.kind === "room" ? (
+                    <span className="k-tab-hash" aria-hidden="true">
+                      #
+                    </span>
+                  ) : null}
+                  {tab.title}
+                </span>
+                {tab.voice ? <VoiceGlyph speaking={tab.speaking ?? false} mine={tab.voice === "mine"} /> : null}
+              </button>
+              {onClose && tab.closable !== false ? (
+                <span className="k-tab-close">
+                  <IconButton icon="close" label={`Close ${tab.label}`} size="sm" skipTab onClick={() => onClose(tab.id)} />
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      {/* Keyboard users reach every tab with the arrow keys, so these are
+          for the pointer only, like a tab's close. */}
+      {before ? (
+        <span className="k-tabs-edge" data-side="start">
+          <IconButton icon="left" label={litBefore ? "More tabs to the left, a DM for you" : "More tabs to the left"} size="sm" tone={litBefore ? "lit" : "plain"} skipTab onClick={() => step("start")} />
+        </span>
+      ) : null}
+      {after ? (
+        <span className="k-tabs-edge" data-side="end">
+          <IconButton icon="right" label={litAfter ? "More tabs to the right, a DM for you" : "More tabs to the right"} size="sm" tone={litAfter ? "lit" : "plain"} skipTab onClick={() => step("end")} />
+        </span>
+      ) : null}
     </div>
   );
 }
 
+/** Which edges of the row something is past. */
+type Edges = "none" | "start" | "end" | "both";
+
+function edgesOf(before: boolean, after: boolean): Edges {
+  return before && after ? "both" : before ? "start" : after ? "end" : "none";
+}
+
+/**
+ * The strip's scroll padding at its start and end, from Tabs.css: room for
+ * an edge's arrow and its fade, which a tab brought into view stays clear of.
+ */
+function scrollPadding(node: HTMLElement): [number, number] {
+  const style = getComputedStyle(node);
+  return [Number.parseFloat(style.scrollPaddingLeft) || 0, Number.parseFloat(style.scrollPaddingRight) || 0];
+}
+
 /**
  * Where a strip scrolled to `left`, `width` wide, scrolls so a tab from
- * `from` to `from + size` is in it: as little as it takes, and not at all
- * when it's already in. A tab wider than the strip shows its start.
+ * `from` to `from + size` is in it, clear of `padStart` and `padEnd` at its
+ * edges: as little as it takes, and not at all when it's already in. A tab
+ * wider than the room left shows its start.
  */
-function scrollToShow(left: number, width: number, from: number, size: number): number {
-  if (from < left || size >= width) return from;
-  if (from + size > left + width) return from + size - width;
+function scrollToShow(left: number, width: number, from: number, size: number, padStart = 0, padEnd = 0): number {
+  if (from < left + padStart || size >= width - padStart - padEnd) return Math.max(0, from - padStart);
+  if (from + size > left + width - padEnd) return from + size - width + padEnd;
   return left;
 }

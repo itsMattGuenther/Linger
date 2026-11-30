@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./Icon";
 import { useTooltip } from "./Tooltip";
 import "./IconButton.css";
 
-export type IconButtonTone = "plain" | "filled" | "accent" | "danger";
+export type IconButtonTone = "plain" | "filled" | "accent" | "danger" | "lit";
 
 export interface IconButtonProps {
   icon: IconName;

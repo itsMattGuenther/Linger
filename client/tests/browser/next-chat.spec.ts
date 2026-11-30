@@ -158,7 +158,7 @@ test.describe("what it shows", () => {
     expect(await weight("DM with Jules")).toBeGreaterThanOrEqual(600);
     expect(await weight("#weekend-plans")).toBeGreaterThanOrEqual(600);
     expect(await weight("#listening-room")).toBeLessThan(600);
-    const numeric = await page.locator(".k-tabs *").evaluateAll((elements) =>
+    const numeric = await page.locator(".k-tabs-row *").evaluateAll((elements) =>
       elements.filter((element) => element.children.length === 0 && /^\s*\d+\s*$/.test(element.textContent ?? "")).length,
     );
     expect(numeric).toBe(0);

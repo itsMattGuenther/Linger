@@ -1,4 +1,16 @@
-/* A row of tabs sitting on the title bar's bottom edge. */
+/* The strip of tabs and the arrows over its edges (#979). `--tabs-edge` is
+   an arrow and the room either side of it. */
+.k-tabs-row {
+  --tabs-edge: calc(var(--control-sm) + var(--space-1) * 2);
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: var(--titlebar);
+}
+
+/* A row of tabs sitting on the title bar's bottom edge. A tab brought into
+   view stays clear of an edge's arrow and its fade. */
 .k-tabs {
   display: flex;
   align-items: flex-end;
@@ -10,6 +22,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  scroll-padding-inline: calc(var(--tabs-edge) + var(--space-4));
 }
 
 .k-tabs::-webkit-scrollbar {
@@ -137,23 +150,45 @@
   visibility: visible;
 }
 
-/* More tabs than fit: fade the edge that has more beyond it. */
+/* More tabs than fit: the edge that has more beyond it is cleared for its
+   arrow, then fades into the tabs. */
 .k-tabs[data-overflow="end"] {
-  mask-image: linear-gradient(90deg, var(--mask-solid) calc(100% - var(--space-8)), transparent);
+  mask-image: linear-gradient(90deg, var(--mask-solid) calc(100% - var(--tabs-edge) - var(--space-4)), transparent calc(100% - var(--tabs-edge)));
 }
 
 .k-tabs[data-overflow="start"] {
-  mask-image: linear-gradient(90deg, transparent, var(--mask-solid) var(--space-8));
+  mask-image: linear-gradient(90deg, transparent var(--tabs-edge), var(--mask-solid) calc(var(--tabs-edge) + var(--space-4)));
 }
 
 .k-tabs[data-overflow="both"] {
   mask-image: linear-gradient(
     90deg,
-    transparent,
-    var(--mask-solid) var(--space-8),
-    var(--mask-solid) calc(100% - var(--space-8)),
-    transparent
+    transparent var(--tabs-edge),
+    var(--mask-solid) calc(var(--tabs-edge) + var(--space-4)),
+    var(--mask-solid) calc(100% - var(--tabs-edge) - var(--space-4)),
+    transparent calc(100% - var(--tabs-edge))
   );
+}
+
+/* An edge with tabs past it (#979): a small arrow, level with the tabs, that
+   brings the next one in. A press beside it moves the window, as the row's
+   empty space does, rather than showing a tab you can't see. */
+.k-tabs-edge {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tabs-edge);
+  height: var(--tab);
+}
+
+.k-tabs-edge[data-side="start"] {
+  left: 0;
+}
+
+.k-tabs-edge[data-side="end"] {
+  right: 0;
 }
 
 /* Dragging a tab: it follows the pointer above the others, which slide aside
