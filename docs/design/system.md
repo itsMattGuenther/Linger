@@ -607,7 +607,7 @@ A browser-like row of 32px tabs on the title bar's bottom edge.
   view, and the edge with more beyond it fades. When the strip gets narrower,
   the showing tab is scrolled back into it (#512). A mouse wheel over the row
   scrolls it sideways: up toward the first tab, down toward the last (#979).
-  It works during a drag too, and the dragged tab stays under the pointer.
+  Turned while a tab is held or dragged, it ends that: the tab goes back.
 - **Edge arrows (#979):** an edge with tabs past it has a small arrow
   (`left`, `right`, 24) level with the tabs, where the row is cleared for it
   before it fades. A press brings in the nearest tab that reaches under the
