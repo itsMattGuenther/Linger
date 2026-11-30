@@ -205,9 +205,10 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
   // (zoom). A wheel that scrolls the row ends any press or drag on a tab, and
   // the dragged tab goes back to its place: both measured every tab's place
   // at the press, which the scroll would leave behind. At an end, the wheel
-  // goes on to whatever is under the row. Added by hand rather than as `onWheel`: React may listen to the
-  // wheel passively, and then the page under the row would scroll as well.
-  // On the row rather than the strip, so it works over the arrows too.
+  // goes on to whatever is under the row. Added by hand rather than as
+  // `onWheel`: React may listen to the wheel passively, and then the page
+  // under the row would scroll as well. On the row rather than the strip, so
+  // it works over the arrows too.
   useEffect(() => {
     const node = strip.current;
     const over = row.current;
