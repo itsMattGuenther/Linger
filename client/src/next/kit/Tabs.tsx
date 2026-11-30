@@ -122,6 +122,22 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     pressed.current = null;
     setDrag(null);
   };
+  // A press let go off its tab before it became a drag never reaches the
+  // tab's own handlers: without this it would be held forever, and the wheel
+  // (which stands aside while a tab is held) and the next pass over the row
+  // would both take it for a press still going on.
+  useEffect(() => {
+    const forget = (event: globalThis.PointerEvent) => {
+      const held = pressed.current;
+      if (held && !held.moved && event.pointerId === held.pointer) pressed.current = null;
+    };
+    window.addEventListener("pointerup", forget);
+    window.addEventListener("pointercancel", forget);
+    return () => {
+      window.removeEventListener("pointerup", forget);
+      window.removeEventListener("pointercancel", forget);
+    };
+  }, []);
   /** How far a tab slides while another is dragged past it. */
   const shiftOf = (index: number): number => {
     if (!drag) return 0;
@@ -159,6 +175,18 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
   // A tab lit or put out, opened or closed, can change which arrow is lit.
   useLayoutEffect(measure, [measure, tabs, activeId]);
 
+  // Tabs can grow or shrink with the strip the same size: the fonts arriving,
+  // or a new text size. That can start or end the overflow, and with it the
+  // arrows, so each tab's size is watched too.
+  const ids = tabs.map((tab) => tab.id).join("\n");
+  useLayoutEffect(() => {
+    const node = strip.current;
+    if (!node) return;
+    const observer = new ResizeObserver(measure);
+    for (const tab of node.querySelectorAll(".k-tab")) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [measure, ids]);
+
   // The strip narrowing (the window, or the list beside it) can leave the
   // tab you're on scrolled out past an edge (#512): each change of size
   // brings it back into the strip, moving only the strip, never the page.
@@ -190,9 +218,10 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
   // without this a tab past either edge can't be reached with a mouse (#979):
   // up goes toward the first tab, down toward the last. A sideways swipe or
   // wheel already scrolls the row and is left alone, as is Ctrl with the wheel
-  // (zoom), and a wheel while a tab is dragged, whose places were measured
-  // when the drag began. At an end, the wheel goes on to whatever is under
-  // the row. Added by hand rather than as `onWheel`: React may listen to the
+  // (zoom). While a tab is held down the wheel moves nothing, the row or what's
+  // under it: a drag measures every tab's place at the press, even before it
+  // moves far enough to be a drag. At an end, the wheel goes on to whatever
+  // is under the row. Added by hand rather than as `onWheel`: React may listen to the
   // wheel passively, and then the page under the row would scroll as well.
   // On the row rather than the strip, so it works over the arrows too.
   useEffect(() => {
@@ -200,7 +229,11 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     const over = row.current;
     if (!node || !over) return;
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || pressed.current?.moved) return;
+      if (event.ctrlKey) return;
+      if (pressed.current) {
+        event.preventDefault();
+        return;
+      }
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       const room = node.scrollWidth - node.clientWidth;
       if (room < 1) return;
@@ -216,6 +249,11 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
 
   // An edge's arrow brings in the nearest tab that reaches under it, whole
   // and clear of the arrow and its fade, so each press shows one more (#979).
+  // The tab is lined up by the side it came in from, so a tab too wide for
+  // the room between the arrows still moves the row on, and the next press
+  // brings in the next tab. At once rather than smoothly, as the wheel does:
+  // a second press partway through a glide would measure the row mid-way and
+  // bring in the same tab again.
   const step = (side: "start" | "end") => {
     const node = strip.current;
     if (!node) return;
@@ -230,8 +268,7 @@ export function TabStrip({ label, tabs, activeId, onSelect, onClose, onMove, pan
     });
     const next = side === "start" ? boxes.filter((box) => box.from < left + edge - 1).pop() : boxes.find((box) => box.from + box.size > left + width - edge + 1);
     if (!next) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    node.scrollTo({ left: scrollToShow(left, width, next.from, next.size, padStart, padEnd), behavior: still ? "auto" : "smooth" });
+    node.scrollLeft = side === "start" ? Math.max(0, next.from - padStart) : next.from + next.size - width + padEnd;
   };
 
   const focusTab = (id: string) => {

@@ -791,6 +791,101 @@ test("an edge's arrow is lit while a DM for you is past it, as the tab is (#979)
   await expect(left).toHaveAttribute("data-tone", "plain");
 });
 
+test("an arrow moves the row on at every press, even when a tab is wider than the room between the arrows (#979)", async ({ page }) => {
+  const strip = page.getByRole("tablist", { name: "Conversations" });
+  const row = strip.locator("xpath=..");
+  const frame = page.getByTestId("tabbed-window");
+  const left = row.getByRole("button", { name: /^More tabs to the left/ });
+  const right = row.getByRole("button", { name: /^More tabs to the right/ });
+  const scrolled = () => strip.evaluate((node) => node.scrollLeft);
+  await frame.evaluate((node) => (node.style.width = "300px"));
+  await strip.getByRole("tab", { name: "#general" }).click();
+  await expect(right).toBeVisible();
+  const [tab, room] = await strip.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const first = node.querySelector(".k-tab")?.getBoundingClientRect().width ?? 0;
+    return [first, node.clientWidth - Number.parseFloat(style.scrollPaddingLeft) - Number.parseFloat(style.scrollPaddingRight)];
+  });
+  expect(tab).toBeGreaterThan(room);
+  for (const [arrow, onward] of [
+    [right, (now: number, was: number) => now > was],
+    [left, (now: number, was: number) => now < was],
+  ] as const) {
+    let was = await scrolled();
+    for (let presses = 0; presses < 20 && (await arrow.count()) > 0; presses++) {
+      await arrow.click();
+      await expect.poll(async () => onward(await scrolled(), was)).toBe(true);
+      was = await scrolled();
+    }
+    // It got to the end of the row, and its arrow went.
+    await expect(arrow).toHaveCount(0);
+  }
+});
+
+test("two quick presses of an arrow bring in two tabs (#979)", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const strip = page.getByRole("tablist", { name: "Conversations" });
+  const left = strip.locator("xpath=..").getByRole("button", { name: /^More tabs to the left/ });
+  await page.getByTestId("tabbed-window").evaluate((node) => (node.style.width = "640px"));
+  await strip.getByRole("tab", { name: "#fotos" }).click();
+  const space = left.locator("xpath=..");
+  const edge = await space.boundingBox();
+  if (!edge) throw new Error("the arrow has no box");
+  const lefts = () => strip.locator(".k-tab").evaluateAll((all) => all.map((tab) => tab.getBoundingClientRect().left));
+  // The nearest tab under the arrow, and the one before it: two presses' worth.
+  const under = (await lefts()).map((at, index) => (at < edge.x + edge.width - 1 ? index : -1));
+  const second = Math.max(...under) - 1;
+  expect(second).toBeGreaterThanOrEqual(0);
+  await left.dblclick();
+  await expect.poll(async () => (await lefts())[second] ?? -1).toBeGreaterThanOrEqual(edge.x + edge.width - HALF_PIXEL);
+});
+
+test("the wheel leaves the row alone while a tab is held down, and works again after a press let go off it (#979)", async ({ page }) => {
+  const strip = page.getByRole("tablist", { name: "Conversations" });
+  const scrolled = () => strip.evaluate((node) => node.scrollLeft);
+  const names = () => strip.getByRole("tab").evaluateAll((all) => all.map((tab) => tab.getAttribute("aria-label")));
+  await page.getByTestId("tabbed-window").evaluate((node) => (node.style.width = "640px"));
+  await strip.getByRole("tab", { name: "#fotos" }).click();
+  const order = await names();
+  const held = await strip.getByRole("tab", { name: "#geral" }).boundingBox();
+  if (!held) throw new Error("the tab has no box");
+  const [x, y] = [held.x + held.width / 2, held.y + held.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const before = await scrolled();
+  await page.mouse.wheel(0, -300);
+  // Two frames, for a wheel that was going to move the row to have done it.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await scrolled()).toBe(before);
+  // Nothing under the row moved either.
+  expect(await strip.getByRole("tab", { name: "#geral" }).boundingBox()).toEqual(held);
+  // Let go below the row, never having moved along it: no drag, and the press is over.
+  await page.mouse.move(x, y + 200);
+  await page.mouse.up();
+  const box = await strip.boundingBox();
+  if (!box) throw new Error("the tab row has no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect.poll(scrolled).toBeLessThan(before);
+  expect(await names()).toEqual(order);
+});
+
+test("arrows come and go when the tabs grow or shrink with the strip the same size (#979)", async ({ page }) => {
+  const strip = page.getByRole("tablist", { name: "Conversations" });
+  const arrows = strip.locator("xpath=..").getByRole("button", { name: /^More tabs/ });
+  const frame = page.getByTestId("tabbed-window");
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await frame.evaluate((node) => (node.style.width = "1300px"));
+  await expect(arrows).toHaveCount(0);
+  const width = await strip.evaluate((node) => node.clientWidth);
+  // Wider tabs, as a bigger text size makes them: the strip stays as it was.
+  await frame.evaluate((node) => node.style.setProperty("--tab-min", "220px"));
+  await expect(arrows).not.toHaveCount(0);
+  expect(await strip.evaluate((node) => node.clientWidth)).toBe(width);
+  await frame.evaluate((node) => node.style.removeProperty("--tab-min"));
+  await expect(arrows).toHaveCount(0);
+});
+
 test("a list of places moves with the arrow keys, Home and End, with only the showing one in the tab order", async ({ page }) => {
   const nav = page.getByRole("tablist", { name: "Settings sections" });
   const showing = () => nav.getByRole("tab", { selected: true });
