@@ -607,11 +607,13 @@ A browser-like row of 32px tabs on the title bar's bottom edge.
   view, and the edge with more beyond it fades. When the strip gets narrower,
   the showing tab is scrolled back into it (#512). A mouse wheel over the row
   scrolls it sideways: up toward the first tab, down toward the last (#979).
+  It works during a drag too, and the dragged tab stays under the pointer.
 - **Edge arrows (#979):** an edge with tabs past it has a small arrow
   (`left`, `right`, 24) level with the tabs, where the row is cleared for it
   before it fades. A press brings in the nearest tab that reaches under the
-  arrow, whole and clear of it, so each press shows one more; with every tab
-  fitting there are no arrows. An arrow with a lit tab past it (less than
+  arrow, whole and clear of it, so each press shows one more; a tab too wide
+  for the room between the arrows shows its start, then its end. With every
+  tab fitting there are no arrows. An arrow with a lit tab past it (less than
   half of it showing) is lit too (`tone="lit"`), and its name says "a DM for
   you". They're out of the tab order, since the arrow keys reach every tab.
 - **In a title bar:** the row's empty space, and the strip above the tabs,
