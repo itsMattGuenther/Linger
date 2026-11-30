@@ -682,14 +682,17 @@ test("a mouse wheel over a tab row too long to fit scrolls it sideways, so the f
   await expect.poll(inside).toBe(false);
   const box = await strip.boundingBox();
   if (!box) throw new Error("the tab row has no box");
-  const pageScrolled = await page.evaluate(() => window.scrollY);
+  // Whether the row kept the wheel to itself, as the page under it sees it.
+  // Not the page's scroll position: its own scroll is animated, so read
+  // straight away it hasn't moved yet even when it's about to.
+  await page.evaluate(() => window.addEventListener("wheel", (event) => (document.body.dataset.wheelKept = String(event.defaultPrevented)), { passive: true }));
   // A plain wheel, up and down only, the way a mouse without a sideways wheel
   // sends it. No click on the tab: Playwright's would scroll it into view.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -2000);
   await expect.poll(inside).toBe(true);
   // The wheel moved the row, never the page under it.
-  expect(await page.evaluate(() => window.scrollY)).toBe(pageScrolled);
+  expect(await page.evaluate(() => document.body.dataset.wheelKept)).toBe("true");
   const reached = await first.boundingBox();
   if (!reached) throw new Error("the first tab has no box");
   await page.mouse.click(reached.x + reached.width / 2, reached.y + reached.height / 2);
