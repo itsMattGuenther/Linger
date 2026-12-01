@@ -44,8 +44,6 @@ test("reads which pull request, folder and repository a command is about", () =>
     ["merge", "gh pr merge 912 --squash && gh issue comment 5 -R o/site --body x", { selector: "912", repo: null }],
     ["merge", "cd /w && gh pr merge 5 --squash && git pull", { selector: "5", dirs: ["/w"] }],
     ["merge", "(cd /w && gh pr merge 5)", { selector: "5", dirs: ["/w"] }],
-    // A push after the merge changes nothing it merged.
-    ["merge", "gh pr merge 5 --squash && git push origin main", { selector: "5" }],
     // A redirection is the shell's, not one of gh's words.
     ["merge", "gh pr merge 5 --squash --admin 2>&1 | tail -3", { selector: "5" }],
     ["merge", "gh pr merge 5 2>/dev/null", { selector: "5" }],
@@ -55,6 +53,18 @@ test("reads which pull request, folder and repository a command is about", () =>
     ["merge", "/usr/bin/gh pr merge 5", { selector: "5" }],
     // A here-document before it is data; the command after it is read.
     ["merge", "cat > m.txt <<'EOF'\ngh pr merge 1\nEOF\ngh pr merge 5 --body-file m.txt", { selector: "5" }],
+    // A here-string or a shift isn't a here-document, so what follows is still read.
+    ["merge", "jq . <<< \"$json\"\ngh pr merge 5 --squash", { selector: "5" }],
+    ["merge", "x=$((1<<2)); y=$(( 3 << 1 ))\ngh pr merge 5", { selector: "5" }],
+    // A body whose end word isn't quoted runs its substitutions.
+    ["merge", "cat > n.md <<EOF\nMerged: $(gh pr merge 5 --squash)\nEOF", { selector: "5" }],
+    // After a keyword, or in a shell's -c text, it's read too.
+    ["merge", "if gh pr merge 5 --squash; then echo ok; fi", { selector: "5" }],
+    ["merge", "while ! gh pr merge 5; do sleep 9; done", { selector: "5" }],
+    ["merge", "bash -c 'cd /w && gh pr merge 5'", { selector: "5", dirs: ["/w"] }],
+    ["merge", "gh pr merge 5 --squash --help=false", { selector: "5" }],
+    // git's own words aren't a push: only its subcommand is.
+    ["merge", "git stash push -m wip && git log --grep push && gh pr merge 5", { selector: "5" }],
   ];
   for (const [action, command, want] of table) {
     const read = readCommand(command, action);
@@ -94,6 +104,18 @@ test("a merge of what wasn't reviewed, or a command naming what can't be read, i
   for (const [action, command, why] of [
     ["merge", "git push && gh pr merge 5", /push first/],
     ["merge", "git push origin HEAD; gh pr merge 5 --squash", /push first/],
+    ["merge", "git -C ../w push && gh pr merge 5", /push first/],
+    // At the same time, or after: the handbook says never in the same command.
+    ["merge", "gh pr merge 5 --squash & git push origin HEAD", /push first/],
+    ["merge", "gh pr merge 5 --squash && git push origin main", /push first/],
+    ["merge", "gh pr merge 5 --squash && gh pr merge 6 --squash", /more than once/],
+    // Unnamed, a `git switch` before it could change which one gh merges.
+    ["merge", "gh pr merge --squash", /name the pull request/],
+    ["merge", "git switch feat/b && gh pr merge --squash", /name the pull request/],
+    // Handed to a program the gate doesn't read.
+    ["merge", "timeout 600 gh pr merge 5 --squash", /another program/],
+    ["merge", "echo 5 | xargs gh pr merge", /another program/],
+    ["ready", "nohup gh pr ready 5", /another program/],
     ["merge", "gh pr merge 5 --auto --squash", /--auto/],
     ["merge", "gh pr merge 5 --auto=true", /--auto/],
     ["merge", "gh pr merge $PR", /which pull request/],
@@ -120,6 +142,10 @@ test("commands split where the shell's operators are, and quotes keep words whol
   assert.deepEqual(texts('a "q\\"q"'), [["a", 'q"q']]);
   assert.deepEqual(texts("a 2>&1 b"), [["a", "2>&1", "b"]]);
   assert.deepEqual(texts("a # b && c\nd"), [["a"], ["d"]]);
+  assert.deepEqual(texts("a <<< b\nc"), [["a", "<<<", "b"], ["c"]]);
+  assert.deepEqual(texts("x=$((1<<2))\nc"), [["x=$((1<<2))"], ["c"]]);
+  assert.deepEqual(texts("cat <<'E'\n$(rm x)\nE\nc"), [["cat"], ["c"]], "a quoted end word: nothing in the body runs");
+  assert.deepEqual(texts("cat <<E\n$(rm x) `ls`\nE\nc"), [["cat"], ["rm", "x"], ["ls"], ["c"]]);
   const [[plain, dollar, single, tick]] = commandsIn("a \"$x\" '$y' `z`");
   assert.deepEqual([plain.plain, dollar.plain, single.plain, tick.plain], [true, false, true, false]);
 });
@@ -202,11 +228,16 @@ test("Claude Code runs the gate before marking ready and merging, never before a
     // have NETWORK_MS, then the review its own limit; the hook outlasts all.
     assert.ok(mine[0].timeout * 1000 > REVIEW_MS + 4 * NETWORK_MS + 60 * 1000, "the hook outlasts the review and every wait before it");
   }
-  // #981: a draft is cheap. No hook, and the gate won't act as one.
+  // #981: a draft is cheap. No hook, and a session still holding the old
+  // one is let through, not stopped.
   assert.ok(!hooks.some((hook) => /create/.test(`${hook.if} ${hook.command}`)), "no hook before gh pr create");
-  const create = spawnSync(process.execPath, [GATE, "--hook", "create"], { input: "{}", encoding: "utf8" });
-  assert.equal(create.status, 2);
-  assert.match(create.stderr, /--hook takes ready, merge/);
+  const input = JSON.stringify({ tool_input: { command: "gh pr create --draft -t t" }, cwd: ROOT });
+  const create = spawnSync(process.execPath, [GATE, "--hook", "create"], { input, encoding: "utf8" });
+  assert.equal(create.status, 0, create.stderr);
+  assert.equal(create.stderr, "");
+  const odd = spawnSync(process.execPath, [GATE, "--hook", "close"], { input, encoding: "utf8" });
+  assert.equal(odd.status, 2);
+  assert.match(odd.stderr, /--hook takes ready, merge/);
 });
 
 // A repository with its origin on "GitHub" (a bare repository standing in

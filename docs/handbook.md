@@ -143,11 +143,13 @@ files are shared by everyone working on it.
   so a finding you judge wrong doesn't hold you up: say why in the pull
   request, and say in its Tests section what the review found and what you
   did. Docs-only changes aren't reviewed.
-  Push before a merge, never in the same command, and don't use `--auto`:
-  either would merge a commit the review never saw, so the gate stops both.
-  It reads commands roughly and isn't a sandbox; when it can't tell which
-  pull request a command means (a variable where the number goes), it asks
-  for the plain form. With another tool, run `node scripts/review-gate.mjs`
+  Merge with the number right after `gh pr merge`, push before a merge,
+  never in the same command, and don't use `--auto`: otherwise it could
+  merge a commit the review never saw, so the gate stops it. It reads
+  commands roughly and isn't a sandbox; when it can't tell which pull
+  request a command means (a variable where the number goes, or the command
+  handed to `timeout` or `xargs`), it asks for the plain form. With another
+  tool, run `node scripts/review-gate.mjs`
   before marking it ready (it needs the `claude` command, or
   `LINGER_REVIEWER` set to it, which Windows needs when Claude Code came
   from npm), or your tool's own review in a fresh session.

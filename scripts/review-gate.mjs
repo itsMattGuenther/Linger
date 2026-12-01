@@ -62,8 +62,9 @@ export const REVIEWER_TOOLS = [
 // edit .claude/settings.json. #917's gate read every command as bash does
 // (#925), in about 1,100 lines; it couldn't stop a determined agent, and it
 // tripped up ordinary commands, so it went. What it still refuses is what
-// would merge a commit the review never saw: a push before the merge in the
-// same command, and `--auto`.
+// could merge a commit the review never saw (a push in the same command,
+// `--auto`, a merge that doesn't name its pull request, two in one command),
+// and the command handed to a program it doesn't read (`timeout`, `xargs`).
 
 /**
  * A command's simple commands: split at each `;`, `&&`, `||`, `|`, `&`,
@@ -71,8 +72,9 @@ export const REVIEWER_TOOLS = [
  * escapes taken off. A word is `{ text, plain }`: `plain` is false when a `$`
  * or a backtick outside single quotes leaves part of it to the shell. A
  * here-document's body is data, and skipped: it's how a file gets written,
- * and a pull request's text names these commands. Rough on purpose: no
- * substitutions or keywords are followed.
+ * and a pull request's text names these commands. Only the substitutions in
+ * a body whose end word isn't quoted run, so only they are read, as commands
+ * of their own. Rough on purpose: no other substitution is followed.
  */
 export function commandsIn(source) {
   const commands = [];
@@ -112,27 +114,45 @@ export function commandsIn(source) {
       while (at + 1 < source.length && source[at + 1] !== "\n") at += 1;
     } else if (char === " " || char === "\t") {
       endWord();
-    } else if (source.startsWith("<<", at) && source[at + 2] !== "<") {
+    } else if (source.startsWith("<<<", at)) {
+      // A here-string: the next word is its text, on this line.
+      start().text += "<<<";
+      at += 2;
+    } else if (source.startsWith("<<", at)) {
       // A here-document opens: its body starts on the next line, up to the
       // line that is its end word alone (tabs before it allowed with `<<-`).
-      const head = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|()<>]+))?/.exec(source.slice(at));
+      const head = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?[^\s;&|()<>]+))?/.exec(source.slice(at));
       const end = head[2] ?? head[3] ?? head[4]?.replace(/["'\\]/g, "");
-      if (end !== undefined) heredocs.push({ end, tabs: head[1] === "-" });
+      if (end !== undefined) heredocs.push({ end, tabs: head[1] === "-", runs: head[4] !== undefined && !/["'\\]/.test(head[4]) });
       endWord();
       at += head[0].length - 1;
     } else if (char === "\n") {
       endCommand();
-      for (const { end, tabs } of heredocs.splice(0)) {
+      for (const { end, tabs, runs } of heredocs.splice(0)) {
+        const body = [];
         while (at < source.length) {
           const next = source.indexOf("\n", at + 1);
           const line = source.slice(at + 1, next === -1 ? source.length : next);
           at = next === -1 ? source.length : next;
           if ((tabs ? line.replace(/^\t+/, "") : line) === end) break;
+          body.push(line);
         }
+        if (runs) for (const [, inner, ticked] of body.join("\n").matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) commands.push(...commandsIn(inner ?? ticked));
       }
     } else if (char === "&" && (/[<>]$/.test(word?.text ?? "") || source[at + 1] === ">")) {
       // `2>&1` and `&>file` send output somewhere; they don't end the command.
       start().text += char;
+    } else if (source.startsWith("((", at)) {
+      // Arithmetic, `$((…))` or `((…))`: a `<<` in it is a shift, not a here-document.
+      let depth = 0;
+      let close = at;
+      for (; close < source.length; close += 1) {
+        if (source[close] === "(") depth += 1;
+        else if (source[close] === ")" && (depth -= 1) === 0) break;
+      }
+      start().text += source.slice(at, close + 1);
+      word.plain = false;
+      at = close;
     } else if (";&|()".includes(char)) {
       endCommand();
     } else {
@@ -150,7 +170,22 @@ const VALUED = {
   merge: ["-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"],
 };
 /** Words before a command that run nothing of their own. */
-const LEADING = new Set(["!", "{", "then", "do", "else", "time", "command"]);
+const LEADING = new Set(["!", "{", "if", "elif", "then", "else", "while", "until", "do", "time", "command"]);
+/** Shells whose `-c` text is read as commands of its own. */
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+/** A program's plain name, whatever folder it's run from. */
+const nameOf = (word) => word.text.split(/[/\\]/).pop();
+const isGh = (word) => /^gh(?:\.exe)?$/.test(nameOf(word));
+
+/** git's subcommand: its first word that isn't an option, past `-C <dir>` and `-c <setting>`. */
+function gitCommand(args) {
+  for (let at = 0; at < args.length; at += 1) {
+    const { text } = args[at];
+    if (text === "-C" || text === "-c") at += 1;
+    else if (!text.startsWith("-")) return text;
+  }
+  return null;
+}
 /** A setting before a command: `GH_REPO=o/r gh pr merge 5`. */
 const SETTING = /^[A-Za-z_]\w*=/;
 /** A redirection, its target joined on (`2>/dev/null`) or the next word (`> log`). */
@@ -162,18 +197,21 @@ const stop = (why) => ({ fail: why });
 
 /**
  * What a command asks of `gh pr <action>`: the folders it changes to first,
- * which pull request (`selector`, null for the branch's own) and another
- * repository if it names one. Null when it doesn't run that command, or runs
- * it in a way that changes nothing (`--help`, `ready --undo`); `{ fail }`
- * with why when the gate can't tell which pull request it is, or the command
- * would merge a commit the review never saw.
+ * which pull request (`selector`; for ready, null means the branch's own) and
+ * another repository if it names one. Null when it doesn't run that command,
+ * or runs it in a way that changes nothing (`--help`, `ready --undo`);
+ * `{ fail }` with why when the gate can't tell which pull request it is, or
+ * the command could merge a commit the review never saw.
  */
 export function readCommand(command, action) {
   if (!ACTIONS.includes(action)) throw new Error(`unknown action ${action}`);
+  const queue = commandsIn(command);
   const dirs = [];
   let found = null;
   let pushes = false;
-  for (const words of commandsIn(command)) {
+  let wrapped = false;
+  while (queue.length) {
+    const words = queue.shift();
     const settings = new Map();
     let at = 0;
     for (; at < words.length; at += 1) {
@@ -182,13 +220,22 @@ export function readCommand(command, action) {
       else if (!LEADING.has(text)) break;
     }
     const [program, ...args] = words.slice(at);
-    if (!program || found) continue;
-    if (program.text === "cd") dirs.push(args[0] ?? { text: "~", plain: true });
-    else if (program.text === "git" && args.some((word) => word.text === "push")) pushes = true;
-    else if (/(?:^|[/\\])gh(?:\.exe)?$/.test(program.text) && args[0]?.text === "pr" && args[1]?.text === action) {
+    if (!program) continue;
+    // `bash -c "…"`: its text runs next, so it's read next.
+    const script = SHELLS.has(nameOf(program)) ? args.findIndex((word) => /^-[a-z]*c[a-z]*$/.test(word.text)) : -1;
+    if (script !== -1 && args[script + 1]) queue.unshift(...commandsIn(args[script + 1].text));
+    if (nameOf(program) === "git" && gitCommand(args) === "push") pushes = true;
+    if (isGh(program) && args[0]?.text === "pr" && args[1]?.text === action) {
+      if (found) return stop(`it runs \`gh pr ${action}\` more than once; run each on its own`);
       found = { settings, args: args.slice(2) };
+    } else if (args.some((word, index) => isGh(word) && args[index + 1]?.text === "pr" && args[index + 2]?.text === action)) {
+      // Handed to another program (`timeout`, `xargs`, `sudo`), which the gate doesn't read.
+      wrapped = true;
+    } else if (!found && program.text === "cd") {
+      dirs.push(args[0] ?? { text: "~", plain: true });
     }
   }
+  if (wrapped) return stop(`another program runs \`gh pr ${action}\`, and the gate can't read how; run it as a command of its own`);
   if (!found) return null;
 
   const positional = [];
@@ -215,7 +262,7 @@ export function readCommand(command, action) {
       if (text.startsWith("-R")) repo = { text: text.slice(2), plain };
     } else if (flag === "--auto") auto = on(inline);
     else if (flag === "--undo") undo = on(inline);
-    else if (flag === "-h" || flag === "--help") help = true;
+    else if (flag === "-h" || flag === "--help") help = on(inline);
     else if (!text.startsWith("-")) positional.push(args[at]);
   }
   if (help || (action === "ready" && undo)) return null;
@@ -226,8 +273,13 @@ export function readCommand(command, action) {
   if (positional.some(unread)) return stop(`which pull request \`gh pr ${action}\` is for can't be read`);
   if (positional.length > 1) return stop(`it names more than one pull request after \`gh pr ${action}\``);
   const selector = positional[0] ?? null;
-  if (action === "merge" && auto) return stop("`--auto` merges commits pushed after the review");
-  if (action === "merge" && pushes) return stop("a push before the merge would change the pull request after the review; push first, on its own");
+  if (action === "merge") {
+    if (auto) return stop("`--auto` merges commits pushed after the review");
+    if (pushes) return stop("a push in the same command can change the pull request after the review; push first, on its own");
+    // Named, so nothing earlier in the command (a `git switch`) changes which
+    // pull request gh picks from the branch.
+    if (selector === null) return stop("name the pull request: `gh pr merge <number>`");
+  }
   const read = { action, dirs: dirs.map((word) => word.text), selector: selector?.text ?? null, repo: repo?.text ?? null };
   // A pull request's address names its repository too.
   const named = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/\d+/i.exec(read.selector ?? "");
@@ -622,6 +674,9 @@ export function hook(action, input) {
 function main(argv) {
   if (argv[0] === "--hook") {
     const action = argv[1];
+    // A session started before #981 still runs the hook for `gh pr create`.
+    // Opening a pull request isn't reviewed now, so it lets it through.
+    if (action === "create") return;
     if (!ACTIONS.includes(action)) {
       process.stderr.write(`review-gate: --hook takes ${ACTIONS.join(", ")}\n`);
       process.exitCode = 2;
