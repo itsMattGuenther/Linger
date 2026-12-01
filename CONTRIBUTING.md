@@ -10,6 +10,8 @@ applies to you too.
 
 1. Read [`AGENTS.md`](AGENTS.md). The Hard Rules there are non-negotiable, and
    the docs (`SPEC.md`, `ARCHITECTURE.md`, `PROTOCOL.md`) win over code.
+   The rest, [`docs/handbook.md`](docs/handbook.md), is for when your change
+   is ready to commit and propose.
 2. Pick an open [issue](https://github.com/itsMattGuenther/Linger/issues),
    and check its linked pull requests so you don't redo a fix somebody has
    proposed. Don't invent work: if you see something worth doing that has no
@@ -22,7 +24,8 @@ applies to you too.
    Branch as `feat/<issue>-short-slug` (or `fix/…`, `docs/…`).
 4. Point your agent at it: *"Read AGENTS.md, then do issue #N."* One issue per
    fresh session.
-5. Run `scripts/check.sh` until it is green, push, and open a PR against `main`.
+5. Run `scripts/check.sh` until it is green, read the handbook's *Pull
+   requests and issues*, push, and open a PR against `main`.
    Fill in the checklist — it is short and every line on it has bitten someone.
 
 Found a bug rather than a task? The issue forms ask for what a report needs.
@@ -57,7 +60,10 @@ already decided.
 
 The repo is arranged so a session reads little and misses nothing:
 
-- `AGENTS.md` is the only always-read file.
+- `AGENTS.md` is the only always-read file: the hard rules, what to read
+  first, how to write the code, and when to stop and ask.
+- `docs/handbook.md` holds checks, commits, pull requests, review and
+  merging. A session opens it when the change gets there, not before (#981).
 - Finished milestones live in `docs/tasks/`, decisions in `docs/decisions.md`.
   Read those only when your change touches their area.
 - Read the spec sections your change touches (`SPEC §4.4`, `PROTOCOL §6`),
@@ -73,7 +79,7 @@ The repo is arranged so a session reads little and misses nothing:
   rules lint.
 - Docs move in the same commit as the behavior they describe. The rules for the
   README and for the overview docs, the parts of `ARCHITECTURE.md` that map
-  the whole project, are in `AGENTS.md`.
+  the whole project, are in `docs/handbook.md`.
 - Greptile, an automated reviewer, comments on every PR within a few minutes,
   except one from a `docs/…` branch, which it skips. So a `docs/…` branch
   carries docs only: a script, a test or a code comment goes on a `fix/…` or
@@ -86,18 +92,18 @@ The repo is arranged so a session reads little and misses nothing:
   prints the questions those catches taught, for the parts of the project
   your branch changed. Answer them, and say what you checked in the pull
   request, in a line or two.
-- A fresh review runs before a pull request opens and before it merges
-  (#917). In Claude Code it starts by itself: a hook in
+- A fresh review runs before a pull request is marked ready and before it
+  merges (#917). Opening a draft isn't reviewed, so it costs nothing (#981).
+  In Claude Code the review starts by itself: a hook in
   `.claude/settings.json` runs `/code-review` in a separate session on your
-  commits, with those questions, and stops `gh pr create` once if it finds
+  commits, with those questions, and stops `gh pr ready` once if it finds
   something, handing you the findings. Fix what's real; the same commit
   passes the second time. It takes a few minutes of your own Claude usage.
-  Run the command plainly, as `AGENTS.md` says (no background, a body in
-  `--body-file`); the gate stops what it can't read.
-  With another tool, run `node scripts/review-gate.mjs` before opening, or
-  your tool's own review in a fresh session. `AGENTS.md` has the details.
-- Changes to `SPEC.md`, `ARCHITECTURE.md`, `PROTOCOL.md`, or `AGENTS.md` need
-  Matt's review — CODEOWNERS enforces this. Those files are the source of
+  With another tool, run `node scripts/review-gate.mjs` before marking it
+  ready, or your tool's own review in a fresh session. `docs/handbook.md` has
+  the details.
+- Changes to `SPEC.md`, `ARCHITECTURE.md`, `PROTOCOL.md`, `AGENTS.md` or
+  `docs/handbook.md` need Matt's review, and CODEOWNERS enforces it. Those files are the source of
   truth, so they change deliberately or not at all.
 - Your name goes in the release notes. Every contribution that ships is thanked
   there, by your GitHub handle, in the release it ships in, however small, and

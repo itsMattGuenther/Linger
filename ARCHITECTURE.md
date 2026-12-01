@@ -1,7 +1,7 @@
 # Linger — Architecture
 
 Companion to `SPEC.md`. Wire protocol is in `PROTOCOL.md`. Agent working rules are in
-`AGENTS.md`.
+`AGENTS.md`, and how changes are checked, proposed and merged in `docs/handbook.md`.
 
 ---
 
@@ -282,16 +282,17 @@ linger/
 ├─ packaging/arch/            # the Arch and Omarchy package and its repository
 ├─ assets/                    # logos and fonts' licenses
 ├─ agents/                    # skills for contributors' own agents (#147)
-├─ docs/                      # guides, decisions, design, release notes;
+├─ docs/                      # guides, decisions, design, release notes, the
+│                             #   handbook (checks, commits, pull requests);
 │                             #   docs/tasks/ archives closed milestones
 ├─ scripts/                   # check.sh (what CI runs) and the checks it calls
 ├─ .github/                   # CI workflows, issue forms, the PR template
 ├─ .claude/                   # settings.json: Claude Code's hook that runs a fresh
-│                             #   review before a PR opens or merges (#917)
+│                             #   review before a PR is marked ready or merges (#917)
 └─ .cargo/                    # config.toml: where cargo test writes the TS bindings
 ```
 
-`AGENTS.md`, "The overview docs", says when this map, §1 and the schema below
+`docs/handbook.md`, "The overview docs", says when this map, §1 and the schema below
 have to change, and `scripts/overview-docs.test.mjs` fails CI when a crate, a
 top-level directory, a table or a column is missing from them.
 

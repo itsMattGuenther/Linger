@@ -2,7 +2,9 @@
 
 The working agreement lives in `AGENTS.md` — read it first and follow it. Its
 Hard Rules are non-negotiable, and the docs (`SPEC.md`, `ARCHITECTURE.md`,
-`PROTOCOL.md`) win over code. The work queue is GitHub's issues.
+`PROTOCOL.md`) win over code. The work queue is GitHub's issues. Read
+`docs/handbook.md` when the change is ready to commit, propose or merge, not
+before.
 
 One rule bears restating where every session will see it: **no AI attribution,
 ever, no exceptions.** The author of a commit is the person running the session,

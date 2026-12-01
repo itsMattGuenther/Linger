@@ -243,10 +243,10 @@ push-relay/            the push relay at push.linger.im, a Cloudflare Worker tha
 packaging/arch/        the Arch/Omarchy package and its repository
 assets/                logos and fonts' licenses
 agents/                skills for your own coding agent (linger-report, linger-contribute)
-docs/                  guides, decisions, design, release notes
+docs/                  guides, the handbook, decisions, design, release notes
 scripts/               check.sh (the local gate) and what it calls
 .github/               CI workflows, issue forms, the PR template
-.claude/               Claude Code's hook that runs a fresh review before a PR opens or merges
+.claude/               Claude Code's hook that runs a fresh review before a PR is marked ready or merges
 .cargo/                where cargo test writes the TypeScript wire types
 ```
 

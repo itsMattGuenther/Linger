@@ -1,6 +1,6 @@
 // Every file the living docs name exists (#770). A file renamed or deleted
 // leaves every doc that names it pointing at nothing, and a contributor
-// following them loses an afternoon (AGENTS.md, "The README"). #767 nearly
+// following them loses an afternoon (docs/handbook.md, "The README"). #767 nearly
 // merged a rule naming a test that only another pull request added.
 //
 // A name is a repository path in inline code, a fenced block or a link:
@@ -231,7 +231,7 @@ test("every top-level directory is one a name can start with", () => {
 test("the living docs are all read", () => {
   // A reader that finds nothing passes everything; these are known to be there.
   const docs = livingDocs();
-  for (const doc of ["README.md", "AGENTS.md", "docs/testing-strategy.md", "docs/design/system.md", "agents/skills/linger-contribute/SKILL.md"])
+  for (const doc of ["README.md", "AGENTS.md", "docs/handbook.md", "docs/testing-strategy.md", "docs/design/system.md", "agents/skills/linger-contribute/SKILL.md"])
     assert.ok(docs.includes(doc), `${doc} not read`);
   assert.ok(!docs.some((doc) => doc.startsWith("docs/tasks/")), "the task archives are records of the past");
   assert.ok(namedPaths(readFileSync(join(ROOT, "AGENTS.md"), "utf8"), "AGENTS.md").length > 10, "AGENTS.md names files");

@@ -9,7 +9,8 @@ project needs:
   for an existing issue, and drafts a GitHub issue with nothing private in it.
   It shows you every word and files nothing unless you say yes.
 - **`linger-contribute`**: with a clone of this repository, your agent makes a
-  fix and opens a pull request the way [`AGENTS.md`](../AGENTS.md) requires.
+  fix and opens a pull request the way [`AGENTS.md`](../AGENTS.md) and
+  [the handbook](../docs/handbook.md) require.
 
 These are documents for tools you run yourself, on your own computer, under
 your own GitHub account. Linger itself never runs them, and nothing here

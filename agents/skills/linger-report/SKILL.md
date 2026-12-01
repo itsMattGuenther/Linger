@@ -15,8 +15,9 @@ description: >
 
 Your job is an accurate report, not a fast one. A report that says what
 happened, on what, with nothing private in it, gets fixed. A guess dressed up
-as a finding wastes the maintainers' time. Often the right outcome is filing
-nothing: the bug is known, or already fixed.
+as a finding wastes the maintainers' time. Whether anything is filed is the
+user's call, not yours: say what you found and what you'd recommend (the bug
+may be known, or already fixed), draft what they'd file, and let them decide.
 
 **Nothing is sent without the user.** You only act because they asked, you show
 them every word before it goes anywhere, and you file only when they say yes.
@@ -61,8 +62,10 @@ shows recent package changes; on Debian/Ubuntu, `/var/log/apt/history.log`.
 | Voice fails for one person on a strict network (an office, public wifi) | The server's relay (TURN) setup | Ask whether the host followed [the voice relay](https://github.com/itsMattGuenther/Linger/blob/main/docs/host-guide.md#the-voice-relay). |
 | A layout, text, button or behavior looks wrong | Linger | Screenshot it. |
 
-If it clearly isn't Linger's, say so plainly, suggest where it does belong
-(the distro, the GPU driver, the window manager, the server's host), and stop.
+If it clearly isn't Linger's, say so plainly and suggest where it does belong
+(the distro, the GPU driver, the window manager, the server's host). Then ask
+whether they still want a Linger report drafted; if they do, say in it why you
+think it may not be Linger's.
 
 ## 3. Collect what a report needs
 
@@ -190,8 +193,8 @@ an empty issue. The `--json` form above shows both.
 
 - **A matching open issue:** add to it only if you have something it lacks: a
   new way to reproduce it, a different OS or GPU, an exact error, a version
-  where it started. "Me too" is noise; if that's all there is, tell the user
-  and file nothing.
+  where it started. "Me too" adds little; if that's all there is, say so,
+  recommend leaving it, and ask whether they want to comment anyway.
 - **A matching closed issue:** first check whether its fix has been
   **released**. Find the latest release with
   `gh release view --repo itsMattGuenther/Linger --json tagName,publishedAt`
@@ -201,8 +204,9 @@ an empty issue. The `--json` form above shows both.
   `gh api repos/itsMattGuenther/Linger/compare/<tag>...<merge commit sha> --jq .status`,
   where `behind` or `identical` means the release contains the fix, and
   `ahead` or `diverged` means it doesn't yet:
-  - Fix **not in** the latest release: it's on its way. File nothing; tell the
-    user it's fixed and arrives with the next update.
+  - Fix **not in** the latest release: it's on its way. Tell the user it's
+    fixed and arrives with the next update, recommend filing nothing, and ask
+    whether they want to anyway.
   - Fix released, and the problem still happens on that release or later: that
     is a **regression**. Say so in the report and link the closed issue; it is
     worth more than a new duplicate.
@@ -249,10 +253,10 @@ they ask for. Then:
 signature line naming a tool or a model. The report is the user's. This is one
 of Linger's hard rules.
 
-## 7. When you file nothing
+## 7. When nothing is filed
 
-Most careful investigations end here, and that's a good result. Tell the user
-in plain words:
+When the user decides against filing, or you both agree there's nothing to
+file, tell them in plain words:
 
 - what you found, and which issue it is (with its link), or why it isn't
   Linger's and where it belongs instead;
@@ -272,8 +276,8 @@ against what Linger has chosen **not** to be: [the "never" list in the
 README](https://github.com/itsMattGuenther/Linger#what-it-does) and
 [SPEC §2](https://github.com/itsMattGuenther/Linger/blob/main/SPEC.md#2-design-thesis).
 No unread counts, no telemetry, no roles, threads or federation,
-nothing for sale. If the idea is one of those, say so kindly and
-don't file it.
+nothing for sale. If the idea is one of those, say so kindly,
+and that it would be closed; filing it anyway is their call.
 
 If the user wants to fix the problem themselves, the `linger-contribute` skill
 covers making the change and opening a pull request.

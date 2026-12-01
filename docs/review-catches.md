@@ -6,7 +6,7 @@ next one. So each catch gets a second question, **why didn't we find it?**,
 and an answer that could change the project: a test or check that would have
 caught it, code shaped so the mistake is hard to make, or a rule in the docs.
 The answer is suggested in the pull request, and Matt picks which ones are
-built (`AGENTS.md`, "Pull requests and issues").
+built (`docs/handbook.md`, "Pull requests and issues").
 
 This is the record: what was caught, why we missed it, and what changed.
 Greptile reviews every pull request (since 2026-10-29); a catch from a person
@@ -24,7 +24,7 @@ issue or rule. One catch is one entry; an entry that holds several says how
 many after the pull request, as in `#796 (5 catches):`. Keep it short.
 Don't build a check, question or rule for it in the same pull request:
 suggest it under *Found along the way*, and Matt picks the ones worth
-building (`AGENTS.md`, #933). A gap that isn't here yet needs a question in
+building (`docs/handbook.md`, #933). A gap that isn't here yet needs a question in
 [pr-questions.md](pr-questions.md); its test checks. `node scripts/review-catches.mjs` counts the catches per pull
 request, week by week, so we can see whether they fall.
 

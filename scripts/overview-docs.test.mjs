@@ -1,5 +1,5 @@
-// The overview docs keep up with the project's shape (AGENTS.md, "The
-// overview docs"). No feature's pull request reads them, so they went stale
+// The overview docs keep up with the project's shape (docs/handbook.md,
+// "The overview docs"). No feature's pull request reads them, so they went stale
 // unnoticed: by 2026-11-01 ARCHITECTURE.md §3 and the README's layout had two
 // crates where there were three, and §5's schema was missing three tables and
 // two columns, though a rule already said to update the README's layout.

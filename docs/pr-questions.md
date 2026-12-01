@@ -18,15 +18,15 @@ pull request's Tests section, in a line or two.
 
 The author answering their own questions misses what the author missed, so
 they're also handed to a reviewer that reads the change cold: the fresh
-review `scripts/review-gate.mjs` runs before a pull request opens or merges
-(#917, `AGENTS.md`).
+review `scripts/review-gate.mjs` runs before a pull request is marked ready
+or merges (#917, #981, `docs/handbook.md`).
 
 ## Automate first
 
 A question costs every pull request a read. A check in CI costs nobody
 anything. So when a check for a kind of catch is picked (suggested under
 *Found along the way*, never built in the pull request the catch was on,
-`AGENTS.md`), ask first whether a test or a lint can find that kind of
+`docs/handbook.md`), ask first whether a test or a lint can find that kind of
 mistake. Write a question only when no check can. When a
 check comes to cover a question, move its kind to the checks at the end and
 take the question off; its history stays in the record. This list should get
