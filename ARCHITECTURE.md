@@ -288,7 +288,7 @@ linger/
 ├─ scripts/                   # check.sh (what CI runs) and the checks it calls
 ├─ .github/                   # CI workflows, issue forms, the PR template
 ├─ .claude/                   # settings.json: Claude Code's hook that runs a fresh
-│                             #   review before a PR opens or merges (#917)
+│                             #   review before a PR is marked ready or merges (#917)
 └─ .cargo/                    # config.toml: where cargo test writes the TS bindings
 ```
 

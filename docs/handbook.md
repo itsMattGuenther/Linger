@@ -128,32 +128,29 @@ files are shared by everyone working on it.
   answer the questions it prints for your change: the kinds of mistake
   reviews have caught, for the parts of the project your branch changed. Say
   what you checked in the pull request's Tests section, in a line or two.
-- **A fresh review runs by itself before a pull request opens, is marked
-  ready, or merges** (#917): whoever writes a change also writes its tests
-  and answers those questions, so all three share the same blind spots. In
-  Claude Code, a hook in `.claude/settings.json` runs
-  `scripts/review-gate.mjs` before `gh pr create`, `gh pr ready` and
-  `gh pr merge`: `/code-review` (high) in a separate Claude process,
-  on the commits being proposed or merged, given the questions for them. It
-  takes a few minutes, and each commit is reviewed once. With findings, the
-  command stops: fix what's real and run it again. A new commit is reviewed
-  for what it adds, so fix with a new commit (a rebase, an amend or taking
-  in main makes it review the whole change). The same commit passes the
-  second time, so a finding you judge wrong doesn't hold you up: say why in
-  the pull request, and say in its Tests section what the review found and
-  what you did. Docs-only changes aren't reviewed.
-  Run the command on its own, with only `cd <folder> &&` in front (and,
-  before `gh pr create`, `git push … &&`), and the number right after
-  `gh pr merge`.
+- **A fresh review runs by itself before a pull request is marked ready,
+  and before it merges** (#917): whoever writes a change also writes its
+  tests and answers those questions, so all three share the same blind
+  spots. Opening a draft isn't reviewed (#981): a draft is cheap, and the
+  review waits until the change is done. In Claude Code, a hook in
+  `.claude/settings.json` runs `scripts/review-gate.mjs` before `gh pr ready`
+  and `gh pr merge`: `/code-review` (high) in a separate Claude process, on
+  the pull request's commits, given the questions for them. It takes a few
+  minutes, and each commit is reviewed once. With findings, the command
+  stops: fix what's real and run it again. A new commit is reviewed for what
+  it adds, so fix with a new commit (a rebase, an amend or taking in main
+  makes it review the whole change). The same commit passes the second time,
+  so a finding you judge wrong doesn't hold you up: say why in the pull
+  request, and say in its Tests section what the review found and what you
+  did. Docs-only changes aren't reviewed.
   Push before a merge, never in the same command, and don't use `--auto`:
-  either would merge a commit the review never saw. Don't put a merge in
-  the background, pipe it only into what reads (`| tail`, `| tee log`), and
-  put a body in `--body-file` or a plain `"$(cat file)"`. The gate stops
-  what it can't read rather than guess. With
-  another tool, run `node scripts/review-gate.mjs` before opening (it needs
-  the `claude` command, or `LINGER_REVIEWER` set to it, which Windows needs
-  when Claude Code came from npm), or your tool's own review in a fresh
-  session.
+  either would merge a commit the review never saw, so the gate stops both.
+  It reads commands roughly and isn't a sandbox; when it can't tell which
+  pull request a command means (a variable where the number goes), it asks
+  for the plain form. With another tool, run `node scripts/review-gate.mjs`
+  before marking it ready (it needs the `claude` command, or
+  `LINGER_REVIEWER` set to it, which Windows needs when Claude Code came
+  from npm), or your tool's own review in a fresh session.
 - **Three review rounds, then stop.** The reviewer always finds something
   (#933). If the same kind of finding comes back a third time, the design is
   wrong: stop patching, rethink it, and tell the person you work for. After

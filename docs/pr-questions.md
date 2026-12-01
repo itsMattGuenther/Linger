@@ -18,8 +18,8 @@ pull request's Tests section, in a line or two.
 
 The author answering their own questions misses what the author missed, so
 they're also handed to a reviewer that reads the change cold: the fresh
-review `scripts/review-gate.mjs` runs before a pull request opens or merges
-(#917, `AGENTS.md`).
+review `scripts/review-gate.mjs` runs before a pull request is marked ready
+or merges (#917, #981, `docs/handbook.md`).
 
 ## Automate first
 

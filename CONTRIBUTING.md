@@ -92,16 +92,16 @@ The repo is arranged so a session reads little and misses nothing:
   prints the questions those catches taught, for the parts of the project
   your branch changed. Answer them, and say what you checked in the pull
   request, in a line or two.
-- A fresh review runs before a pull request opens and before it merges
-  (#917). In Claude Code it starts by itself: a hook in
+- A fresh review runs before a pull request is marked ready and before it
+  merges (#917). Opening a draft isn't reviewed, so it costs nothing (#981).
+  In Claude Code the review starts by itself: a hook in
   `.claude/settings.json` runs `/code-review` in a separate session on your
-  commits, with those questions, and stops `gh pr create` once if it finds
+  commits, with those questions, and stops `gh pr ready` once if it finds
   something, handing you the findings. Fix what's real; the same commit
   passes the second time. It takes a few minutes of your own Claude usage.
-  Run the command plainly, as `AGENTS.md` says (no background, a body in
-  `--body-file`); the gate stops what it can't read.
-  With another tool, run `node scripts/review-gate.mjs` before opening, or
-  your tool's own review in a fresh session. `docs/handbook.md` has the details.
+  With another tool, run `node scripts/review-gate.mjs` before marking it
+  ready, or your tool's own review in a fresh session. `docs/handbook.md` has
+  the details.
 - Changes to `SPEC.md`, `ARCHITECTURE.md`, `PROTOCOL.md`, `AGENTS.md` or
   `docs/handbook.md` need Matt's review, and CODEOWNERS enforces it. Those files are the source of
   truth, so they change deliberately or not at all.
