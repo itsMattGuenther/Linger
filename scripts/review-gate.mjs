@@ -64,17 +64,24 @@ export const REVIEWER_TOOLS = [
 // tripped up ordinary commands, so it went. What it still refuses is what
 // could merge a commit the review never saw (a push in the same command,
 // `--auto`, a merge that doesn't name its pull request, two in one command),
-// and the command handed to a program it doesn't read (`timeout`, `xargs`).
+// and the command handed to something it doesn't follow (another program, a
+// shell's `-c` text, a substitution). It never follows text into another
+// shell: teaching it more bash is how the old reader grew (#981's review
+// rounds), so a form it doesn't know either reads as no merge or is stopped.
+// Known and accepted: a `cd` in a subshell, `(cd x); gh pr merge 5`, is taken
+// as the merge's folder; `git --git-dir d push` isn't seen as a push.
 
 /**
  * A command's simple commands: split at each `;`, `&&`, `||`, `|`, `&`,
  * bracket or line break outside quotes, each a list of words with quotes and
  * escapes taken off. A word is `{ text, plain }`: `plain` is false when a `$`
  * or a backtick outside single quotes leaves part of it to the shell. A
- * here-document's body is data, and skipped: it's how a file gets written,
- * and a pull request's text names these commands. Only the substitutions in
- * a body whose end word isn't quoted run, so only they are read, as commands
- * of their own. Rough on purpose: no other substitution is followed.
+ * here-document's body is data, and skipped once its end line is found: it's
+ * how a file gets written, and a pull request's text names these commands.
+ * With no end line it wasn't one (a shift, `1<<2`), and what follows is read.
+ * A body whose end word isn't quoted, with a substitution in it, comes back
+ * as one word that isn't plain, since bash runs what's in it. Rough on
+ * purpose: no text is followed into another shell.
  */
 export function commandsIn(source) {
   const commands = [];
@@ -130,29 +137,24 @@ export function commandsIn(source) {
       endCommand();
       for (const { end, tabs, runs } of heredocs.splice(0)) {
         const body = [];
-        while (at < source.length) {
-          const next = source.indexOf("\n", at + 1);
-          const line = source.slice(at + 1, next === -1 ? source.length : next);
-          at = next === -1 ? source.length : next;
-          if ((tabs ? line.replace(/^\t+/, "") : line) === end) break;
-          body.push(line);
+        let to = at;
+        let closed = false;
+        while (to < source.length && !closed) {
+          const next = source.indexOf("\n", to + 1);
+          const line = source.slice(to + 1, next === -1 ? source.length : next);
+          to = next === -1 ? source.length : next;
+          closed = (tabs ? line.replace(/^\t+/, "") : line) === end;
+          if (!closed) body.push(line);
         }
-        if (runs) for (const [, inner, ticked] of body.join("\n").matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) commands.push(...commandsIn(inner ?? ticked));
+        if (!closed) break;
+        at = to;
+        // Escaped, `\$(` and `` \` `` are text in the body; the rest runs.
+        const live = body.join("\n").replace(/\\[\\$`]/g, "");
+        if (runs && /\$\(|`/.test(live)) commands.push([{ text: live, plain: false }]);
       }
     } else if (char === "&" && (/[<>]$/.test(word?.text ?? "") || source[at + 1] === ">")) {
       // `2>&1` and `&>file` send output somewhere; they don't end the command.
       start().text += char;
-    } else if (source.startsWith("((", at)) {
-      // Arithmetic, `$((…))` or `((…))`: a `<<` in it is a shift, not a here-document.
-      let depth = 0;
-      let close = at;
-      for (; close < source.length; close += 1) {
-        if (source[close] === "(") depth += 1;
-        else if (source[close] === ")" && (depth -= 1) === 0) break;
-      }
-      start().text += source.slice(at, close + 1);
-      word.plain = false;
-      at = close;
     } else if (";&|()".includes(char)) {
       endCommand();
     } else {
@@ -171,11 +173,11 @@ const VALUED = {
 };
 /** Words before a command that run nothing of their own. */
 const LEADING = new Set(["!", "{", "if", "elif", "then", "else", "while", "until", "do", "time", "command"]);
-/** Shells whose `-c` text is read as commands of its own. */
-const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
-/** A program's plain name, whatever folder it's run from. */
-const nameOf = (word) => word.text.split(/[/\\]/).pop();
-const isGh = (word) => /^gh(?:\.exe)?$/.test(nameOf(word));
+/** Shells, whose `-c` text runs as commands the gate doesn't follow. */
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell"]);
+/** A program's plain name, whatever folder it's run from, without `.exe`. */
+const nameOf = (word) => word.text.split(/[/\\]/).pop().replace(/\.exe$/i, "");
+const isGh = (word) => nameOf(word) === "gh";
 
 /** git's subcommand: its first word that isn't an option, past `-C <dir>` and `-c <setting>`. */
 function gitCommand(args) {
@@ -196,6 +198,23 @@ const on = (value) => value === null || !/^(?:false|f|0)$/i.test(value);
 const stop = (why) => ({ fail: why });
 
 /**
+ * Whether a command, its program the word at `program`, hands
+ * `gh pr <action>` to something the gate doesn't
+ * read: another program (`timeout`, `xargs`), a substitution or a
+ * here-document's body (one word the shell still expands), or a shell's
+ * `-c` text. The gate never follows the text in, so it asks for the plain
+ * form instead.
+ */
+function hides(words, program, action) {
+  const named = new RegExp(`\\bgh(?:\\.exe)?\\s+pr\\s+${action}\\b`);
+  const shell = words.findIndex((word) => SHELLS.has(nameOf(word)));
+  return words.some((word, index) =>
+    (index !== program && isGh(word) && words[index + 1]?.text === "pr" && words[index + 2]?.text === action)
+    || (!word.plain && named.test(word.text))
+    || (shell !== -1 && index > shell && /^-(?:[a-z]*c[a-z]*|command)$/i.test(words[index - 1].text) && named.test(word.text)));
+}
+
+/**
  * What a command asks of `gh pr <action>`: the folders it changes to first,
  * which pull request (`selector`; for ready, null means the branch's own) and
  * another repository if it names one. Null when it doesn't run that command,
@@ -205,13 +224,11 @@ const stop = (why) => ({ fail: why });
  */
 export function readCommand(command, action) {
   if (!ACTIONS.includes(action)) throw new Error(`unknown action ${action}`);
-  const queue = commandsIn(command);
   const dirs = [];
   let found = null;
   let pushes = false;
-  let wrapped = false;
-  while (queue.length) {
-    const words = queue.shift();
+  let hidden = false;
+  for (const words of commandsIn(command)) {
     const settings = new Map();
     let at = 0;
     for (; at < words.length; at += 1) {
@@ -220,22 +237,17 @@ export function readCommand(command, action) {
       else if (!LEADING.has(text)) break;
     }
     const [program, ...args] = words.slice(at);
+    hidden ||= hides(words, at, action);
     if (!program) continue;
-    // `bash -c "…"`: its text runs next, so it's read next.
-    const script = SHELLS.has(nameOf(program)) ? args.findIndex((word) => /^-[a-z]*c[a-z]*$/.test(word.text)) : -1;
-    if (script !== -1 && args[script + 1]) queue.unshift(...commandsIn(args[script + 1].text));
     if (nameOf(program) === "git" && gitCommand(args) === "push") pushes = true;
     if (isGh(program) && args[0]?.text === "pr" && args[1]?.text === action) {
       if (found) return stop(`it runs \`gh pr ${action}\` more than once; run each on its own`);
       found = { settings, args: args.slice(2) };
-    } else if (args.some((word, index) => isGh(word) && args[index + 1]?.text === "pr" && args[index + 2]?.text === action)) {
-      // Handed to another program (`timeout`, `xargs`, `sudo`), which the gate doesn't read.
-      wrapped = true;
     } else if (!found && program.text === "cd") {
       dirs.push(args[0] ?? { text: "~", plain: true });
     }
   }
-  if (wrapped) return stop(`another program runs \`gh pr ${action}\`, and the gate can't read how; run it as a command of its own`);
+  if (hidden) return stop(`\`gh pr ${action}\` is run by something the gate doesn't read (another program, a substitution or a shell's -c text); run it as a command of its own`);
   if (!found) return null;
 
   const positional = [];

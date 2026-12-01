@@ -56,13 +56,14 @@ test("reads which pull request, folder and repository a command is about", () =>
     // A here-string or a shift isn't a here-document, so what follows is still read.
     ["merge", "jq . <<< \"$json\"\ngh pr merge 5 --squash", { selector: "5" }],
     ["merge", "x=$((1<<2)); y=$(( 3 << 1 ))\ngh pr merge 5", { selector: "5" }],
-    // A body whose end word isn't quoted runs its substitutions.
-    ["merge", "cat > n.md <<EOF\nMerged: $(gh pr merge 5 --squash)\nEOF", { selector: "5" }],
-    // After a keyword, or in a shell's -c text, it's read too.
+    // Brackets that close with one `)` are subshells, not arithmetic.
+    ["merge", "((cd /w && gh pr merge 5 --squash) || echo failed)", { selector: "5", dirs: ["/w"] }],
+    // After a keyword it's read too.
     ["merge", "if gh pr merge 5 --squash; then echo ok; fi", { selector: "5" }],
     ["merge", "while ! gh pr merge 5; do sleep 9; done", { selector: "5" }],
-    ["merge", "bash -c 'cd /w && gh pr merge 5'", { selector: "5", dirs: ["/w"] }],
     ["merge", "gh pr merge 5 --squash --help=false", { selector: "5" }],
+    // A substitution it reads plainly, since the brackets split it.
+    ["merge", "out=$(gh pr merge 5 --squash)", { selector: "5" }],
     // git's own words aren't a push: only its subcommand is.
     ["merge", "git stash push -m wip && git log --grep push && gh pr merge 5", { selector: "5" }],
   ];
@@ -97,6 +98,9 @@ test("a command that isn't one leaves the gate out", () => {
     ["merge", "cat <<EOF\ngh pr merge 5\nEOF"],
     ["merge", "cat <<-EOF\n\tgh pr merge 5\n\tEOF"],
     ["merge", 'cat <<"END" > x\n$(gh pr merge 5)\nEND'],
+    // An unquoted body runs only its substitutions, and an escaped one is text.
+    ["merge", "cat > n.md <<EOF\nRun \\$(gh pr merge 6) later, then gh pr merge 6\nEOF"],
+    ["merge", "cat > n.md <<EOF\nWritten $(date)\nEOF\necho done"],
   ]) assert.equal(readCommand(command, action), null, command);
 });
 
@@ -112,10 +116,18 @@ test("a merge of what wasn't reviewed, or a command naming what can't be read, i
     // Unnamed, a `git switch` before it could change which one gh merges.
     ["merge", "gh pr merge --squash", /name the pull request/],
     ["merge", "git switch feat/b && gh pr merge --squash", /name the pull request/],
-    // Handed to a program the gate doesn't read.
-    ["merge", "timeout 600 gh pr merge 5 --squash", /another program/],
-    ["merge", "echo 5 | xargs gh pr merge", /another program/],
-    ["ready", "nohup gh pr ready 5", /another program/],
+    ["merge", "git.exe push && gh pr merge 5", /push first/],
+    // Handed to something the gate doesn't follow: another program, a shell's
+    // -c text, a quoted substitution, a here-document's substitution.
+    ["merge", "timeout 600 gh pr merge 5 --squash", /doesn't read/],
+    ["merge", "echo 5 | xargs gh pr merge", /doesn't read/],
+    ["ready", "nohup gh pr ready 5", /doesn't read/],
+    ["merge", "bash -c 'cd /w && gh pr merge 5'", /doesn't read/],
+    ["merge", "timeout 600 bash -c 'gh pr merge 5 --squash'", /doesn't read/],
+    ["merge", "echo 5 | xargs -I{} sh -c 'gh pr merge {}'", /doesn't read/],
+    ["merge", "pwsh -Command \"gh pr merge 5\"", /doesn't read/],
+    ["merge", 'out="$(gh pr merge 5 --squash 2>&1)"; echo "$out"', /doesn't read/],
+    ["merge", "cat > n.md <<EOF\nMerged: $(gh pr merge 5 --squash)\nEOF", /doesn't read/],
     ["merge", "gh pr merge 5 --auto --squash", /--auto/],
     ["merge", "gh pr merge 5 --auto=true", /--auto/],
     ["merge", "gh pr merge $PR", /which pull request/],
@@ -143,9 +155,10 @@ test("commands split where the shell's operators are, and quotes keep words whol
   assert.deepEqual(texts("a 2>&1 b"), [["a", "2>&1", "b"]]);
   assert.deepEqual(texts("a # b && c\nd"), [["a"], ["d"]]);
   assert.deepEqual(texts("a <<< b\nc"), [["a", "<<<", "b"], ["c"]]);
-  assert.deepEqual(texts("x=$((1<<2))\nc"), [["x=$((1<<2))"], ["c"]]);
+  assert.deepEqual(texts("x=$((1<<2))\nc").at(-1), ["c"], "a shift with no end line isn't a here-document");
   assert.deepEqual(texts("cat <<'E'\n$(rm x)\nE\nc"), [["cat"], ["c"]], "a quoted end word: nothing in the body runs");
-  assert.deepEqual(texts("cat <<E\n$(rm x) `ls`\nE\nc"), [["cat"], ["rm", "x"], ["ls"], ["c"]]);
+  const [, body] = commandsIn("cat <<E\n$(rm x) \\`ls\\`\nE\nc");
+  assert.deepEqual(body, [{ text: "$(rm x) ls", plain: false }], "an unquoted body with a substitution is one word the shell expands");
   const [[plain, dollar, single, tick]] = commandsIn("a \"$x\" '$y' `z`");
   assert.deepEqual([plain.plain, dollar.plain, single.plain, tick.plain], [true, false, true, false]);
 });
