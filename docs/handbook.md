@@ -148,8 +148,8 @@ files are shared by everyone working on it.
   could merge a commit the review never saw, so the gate stops it. It reads
   commands roughly and isn't a sandbox. It never follows text into another
   shell, so when the command is handed to something it doesn't read
-  (`timeout`, `xargs`, a shell's `-c`, a substitution) or the number is a
-  variable, it asks for the plain form. With another tool, run
+  (`timeout`, `xargs`, a shell's `-c`, a quoted substitution or a
+  here-document's) or the number is a variable, it asks for the plain form. With another tool, run
   `node scripts/review-gate.mjs` before marking it ready (it needs the
   `claude` command, or `LINGER_REVIEWER` set to it, which Windows needs when
   Claude Code came from npm), or your tool's own review in a fresh session.
