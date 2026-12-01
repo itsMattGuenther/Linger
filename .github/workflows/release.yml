@@ -73,7 +73,7 @@ jobs:
         # isn't the mate of the committed public key builds a green release that
         # no installed copy will accept.
         run: scripts/signing-preflight.sh
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
@@ -427,7 +427,7 @@ jobs:
         working-directory: client
         run: pnpm install --frozen-lockfile
       # Java 21: the Gradle in gen/android can't run on 25.
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
