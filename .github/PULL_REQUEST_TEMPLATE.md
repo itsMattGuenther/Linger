@@ -1,7 +1,7 @@
 ## What
 
 <!-- Task id + a short plain-language description. Write it for a smart friend
-     who did not read the code (AGENTS.md §"How to explain your work"). -->
+     who did not read the code (docs/handbook.md, "How to explain your work"). -->
 
 <!-- For each GitHub issue this PR proposes to resolve, add an actual
      Fixes #<number> or Closes #<number> line outside this comment. Link the

@@ -13,9 +13,11 @@ description: >
 
 The project's working agreement is `AGENTS.md` in the repository root. **Read it
 first, all of it, and follow it over anything here.** Its hard rules are not
-preferences; breaking one is a defect even when every test passes. This skill is
-the short version of how to get from a problem to a pull request without
-breaking any of them.
+preferences; breaking one is a defect even when every test passes. How a change
+is checked, committed, proposed and merged is in `docs/handbook.md`: read it
+when the change works and you're about to commit, not before. This skill is the
+short version of how to get from a problem to a pull request without breaking
+any of them.
 
 ## Before writing code
 
@@ -56,7 +58,7 @@ breaking any of them.
   ARCHITECTURE, PROTOCOL, the user guide, and the README when running,
   installing or what the product does changes. A new crate, top-level
   directory or migration, a change to where something runs, or a milestone's
-  status also changes the overview docs (`AGENTS.md`, "The overview docs");
+  status also changes the overview docs (`docs/handbook.md`, "The overview docs");
   `scripts/overview-docs.test.mjs` catches the crates, directories and schema.
 
 ## Checking it
@@ -123,7 +125,7 @@ commits that carry them (`scripts/lint-rules.sh`).
   holds it up; if the same kind of finding keeps coming back, rethink the
   design rather than patch it again. With another tool, run `node scripts/review-gate.mjs`
   first, or your tool's own review in a fresh session.
-- Explain the change the way `AGENTS.md` asks: short, plain sentences for a
+- Explain the change the way `docs/handbook.md` asks ("How to explain your work"): short, plain sentences for a
   smart friend who didn't read the code. Say what was wrong, what changed, how
   it was tested, and what still needs a real computer to confirm. No em
   dashes, there or anywhere else you write.

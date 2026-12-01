@@ -1,13 +1,13 @@
 # TASKS.md
 
 **The work queue is GitHub's issues.** Pick an open issue, check its linked
-pull requests and who is assigned, and claim it (`AGENTS.md`, "Pull requests
-and issues"). An issue labelled `tracking` groups others: pick one of its
+pull requests and who is assigned, and claim it (`docs/handbook.md`, "Pull
+requests and issues"). An issue labelled `tracking` groups others: pick one of its
 sub-issues.
 
 This file keeps only what isn't an issue: the lines the next release's notes
 owe, and work that is written down but not planned. Milestone status is
-`ARCHITECTURE.md` §10 and *Build order* in `AGENTS.md`. Finished work, with
+`ARCHITECTURE.md` §10 and *Build order* in `docs/handbook.md`. Finished work, with
 every landing note, is archived in `docs/tasks/` (the list is at the end):
 read an archive when your change touches its area, not by default.
 

@@ -6,6 +6,9 @@ it and follow it; its Hard Rules are non-negotiable, and the docs (`SPEC.md`,
 
 @AGENTS.md
 
+The rest, `docs/handbook.md`, is not imported on purpose: open it when the
+change is ready to commit, propose or merge, as `AGENTS.md` says (#981).
+
 One rule bears restating where every Claude session will see it: **no AI
 attribution, ever, no exceptions.** The author of a commit is the person running
 the session, under their own git identity. No `Co-Authored-By` trailers, no

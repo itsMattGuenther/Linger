@@ -33,7 +33,7 @@ else
 
   workdir="$(mktemp -d)"
   # Kill by exact pid, never by pattern: pkill -f matches this script's own
-  # command line (AGENTS.md).
+  # command line (docs/handbook.md, "Build and check").
   cleanup() {
     kill "$minio_pid" 2>/dev/null || true
     wait "$minio_pid" 2>/dev/null || true
