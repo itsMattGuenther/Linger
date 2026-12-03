@@ -317,19 +317,19 @@ test.describe("what a message says", () => {
     expect(await gaps(words)).toEqual([3, 1, 2, 1, 1]);
     expect(await gaps(words.locator(".nx-text-quote"))).toEqual([1]);
 
-    // None typed, none drawn: a list straight under its line sits close,
-    // and in a quote a line straight under a list is a small step away.
-    const close = await post(page, "the list:\n- a\n- b\n\n> - c\n> d");
-    const closeWords = row(page, close).locator(".nx-text");
-    const [under] = await gaps(closeWords);
-    expect(under).toBeLessThan(0.5);
-    const [step] = await gaps(closeWords.locator(".nx-text-quote"));
-    expect(step).toBeGreaterThan(0);
-    expect(step).toBeLessThan(0.5);
-
-    // Past ten, a run draws as ten: the message of the day doesn't fold.
-    const long = await post(page, `top${"\n".repeat(13)}bottom`);
-    expect(await gaps(row(page, long).locator(".nx-text"))).toEqual([10]);
+    // None typed, none drawn: a list, code or a quote typed straight under a
+    // line, and a line straight under each, sit a small step apart (more than
+    // nothing, under half a line), at the top and inside a quote.
+    const close = "line\n- a\nline\n```\ncode\n```\nline\n> q";
+    const steps = async (words: Locator) => {
+      const found = await gaps(words);
+      expect(found.length).toBe(5);
+      expect(found.every((gap) => gap > 0 && gap < 0.5), JSON.stringify(found)).toBe(true);
+    };
+    const top = await post(page, close);
+    await steps(row(page, top).locator(".nx-text"));
+    const quoted = await post(page, close.split("\n").map((line) => `> ${line}`).join("\n"));
+    await steps(row(page, quoted).locator(".nx-text > .nx-text-quote"));
   });
 
   test("words are drawn in sans, code alone in mono, and names in the face their owner chose (CONV-5)", async ({ page }) => {

@@ -559,8 +559,8 @@ and other replies remain unchanged. Consecutive messages
 do not reserve a hidden action row. A compact action button beside the text opens
 the message menu by pointer or keyboard, without moving the conversation on hover.
 A message is drawn with the lines its writer typed: an empty line is an empty
-line, and a run of them is that many, up to ten, around lists, quotes and code
-too; only the ones at the very start and end are trimmed (#985).
+line, and a run of them is that many, around lists, quotes and code too; only
+the ones at the very start and end are trimmed (#985).
 A message's words drawn taller than twenty lines fold: the first twenty, fading
 out, with **Show all** under them, and **Show less** once unfolded (#304). Nothing
 is taken away, and a message is still at most 8,000 characters.

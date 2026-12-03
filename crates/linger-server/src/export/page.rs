@@ -95,7 +95,7 @@ time,.meta{flex:none;font:12.5px/20px var(--font-mono);color:var(--text-muted);w
 .words{min-width:0;margin-left:16px;overflow-wrap:anywhere;unicode-bidi:isolate}
 .words *{margin:0}
 .words>*+*,.words blockquote>*+*{margin-top:4px}
-.words [data-gap]{margin-top:calc(20px*min(var(--gap),10))}
+.words [data-gap]{margin-top:calc(20px*var(--gap))}
 .words p,.words li{white-space:pre-wrap}
 .words blockquote{padding-left:10px;border-left:2px solid var(--hairline-strong);color:var(--text-secondary)}
 .words pre{padding:8px 10px;overflow-x:auto;border:1px solid var(--hairline);border-radius:6px;background:var(--surface-sunken);font:12.5px/16px var(--font-mono)}
@@ -856,6 +856,42 @@ mod tests {
         assert_eq!(long_date(0), "Thursday, 1 January 1970");
         assert_eq!(long_date(1_709_164_800_000), "Thursday, 29 February 2024");
         assert_eq!(iso(1_709_164_800_000 + 3_723_000), "2024-02-29T01:02:03Z");
+    }
+
+    /// Where the rule for `selector` is in the page's style, and its
+    /// declarations, or `None` when no rule's selector list holds it.
+    fn rule(selector: &str) -> Option<(usize, &'static str)> {
+        let mut at = 0;
+        for rule in STYLE.split('}') {
+            let start = at;
+            at += rule.len() + 1;
+            let Some((selectors, body)) = rule.split_once('{') else {
+                continue;
+            };
+            if selectors.split(',').any(|one| one.trim() == selector) {
+                return Some((start, body));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn blocks_in_a_message_are_spaced_as_the_app_spaces_them() {
+        // No block keeps the browser's own margins, a quote's included.
+        let (reset, body) = rule(".words *").expect("a margin reset");
+        assert_eq!(body, "margin:0");
+        // Blocks typed one under the other are a small step apart, in a
+        // quote too, after the reset so the step wins.
+        for selector in [".words>*+*", ".words blockquote>*+*"] {
+            let (at, body) = rule(selector).unwrap_or_else(|| panic!("no {selector}"));
+            assert_eq!(body, "margin-top:4px", "{selector}");
+            assert!(at > reset, "{selector} comes after the reset");
+        }
+        // Empty lines typed between them are that many 20px lines (#985).
+        let (at, body) = rule(".words [data-gap]").expect("a rule for empty lines");
+        assert_eq!(body, "margin-top:calc(20px*var(--gap))");
+        assert!(at > reset);
+        assert!(STYLE.contains("body{font:14.5px/20px "), "a line is 20px");
     }
 
     #[test]
