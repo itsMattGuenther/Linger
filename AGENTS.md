@@ -83,8 +83,9 @@ pass.
    and `linger-core::FONTS`. Client-side validation alone is a defect.
 9. **Never claim end-to-end encryption** in code comments, UI copy, or README.
 10. **No scope creep.** If a change requires a feature from the V2 or V3 lists, or from
-    the anti-goals list, stop and ask. Do not build roles, threads, federation, or a
-    permission matrix.
+    the anti-goals list, stop and ask. Do not build roles, threads (side conversations
+    branching off chat messages; a board's posts are not those, SPEC §4.21), federation,
+    or a permission matrix.
 11. **The design system is `docs/design/system.md` (SPEC §5).** No chat bubbles. No
     avatars. Screens are built from the kit (`client/src/next/kit/`), and a color,
     size or radius is a token, never a literal; the kit's tests enforce it. New

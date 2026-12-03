@@ -38,6 +38,8 @@ room, and a status are.
 |---|---|---|
 | An instance | **a server** | stoop, guild, workspace, community |
 | A text channel | **a room** | channel |
+| A room for keeping things, made of posts | **a board** | forum, channel |
+| One subject on a board, with its replies | **a post** | thread, topic (a topic is what a room is about) |
 | Being present in a room | **in the room** | sitting in, joined, connected |
 | The person running it | **the host** | admin, owner |
 | Somebody the host gave their powers in the app | **a co-host** | admin, moderator, mod |
@@ -91,7 +93,9 @@ Every feature decision resolves against these, in order.
 - A role/permission matrix
 - Video calls: cameras, of anybody, in voice or anywhere else. Screen sharing came off
   this list on 2026-10-25 (Matt, #360, §4.20); cameras did not
-- Threads
+- Threads: side conversations branching off chat messages. A board's posts are not
+  these (§4.21, Matt, 2026-12-03): a post is started on a board of its own, nothing in a
+  room changes, and nothing branches off a reply
 - Any algorithmic ordering
 - Analytics or telemetry of any kind, opt-in or otherwise
 - Ephemeral-by-default messaging (fights principle 3)
@@ -128,7 +132,8 @@ and folds back to just the list (`docs/design/buddy-list.md` is the design, #337
 **The list window** is the app, and it holds two kinds of thing: places and people
 (#351). From the top: you (your name, where you are, your status, and Away); then
 **Rooms**, each with the dots of who is in it and bold when something new arrives,
-with your group DMs after them, since a group DM is a small private room; and
+boards among them with a mark of their own (§4.21), and your group DMs after them,
+since a group DM is a small private room; and
 **People**, everyone on the server with their marker, where they are, and their
 status. A one-to-one DM has no row of its own: it lives on its person. Their row is
 lit while they've written something you haven't read, and in each group the people
@@ -761,7 +766,8 @@ colors, replies with their quote, reactions, polls, pictures in place, and video
 sound that play. The pages have no scripts, use the system's fonts, and load nothing
 from anywhere else, so they open offline on any computer for as long as browsers read
 HTML. The same rules as ever decide what goes in: what you can see, and your own DMs,
-never anybody else's.
+never anybody else's. A board is in it as a room is, with a page for the board and one
+for each post (§4.21).
 
 This is a trust feature and an anti-lock-in guarantee. It costs a weekend and it is the
 most credible thing in the product.
@@ -817,7 +823,9 @@ the text somebody wrote around it, which is theirs.
 - Filterable by room and by person, combinable.
 - A hit is a line: who, which room, when, and a few words either side of the match with
   the matched words marked. When the match was a filename, the hit says which file.
-- Clicking a hit opens that room and goes to that message.
+- Clicking a hit opens that room and goes to that message. A hit on a board says which
+  post it's in, and opens that post at that message (§4.21); a post's title is found
+  as its words are.
 - Rate limit: 30 searches per person per minute.
 
 ### 4.13 DMs and group DMs
@@ -1655,6 +1663,92 @@ app connects again by itself.
 **Voice follows the room, and so does this.** Only the people in that room's voice can
 watch, so a share in a DM's call is as private as the DM (§4.13).
 
+### 4.21 Boards
+
+**A room for keeping things** (Matt, 2026-12-03, #987, `docs/decisions.md`). Guide
+videos, raid comps and recipes get lost in a room's scroll. A room is for talking; a
+board is for keeping. A board is a kind of room, and it holds **posts**: each one
+subject, like "WoW dungeon guides", with **replies** under it, one level only. Chat rooms
+don't change: nothing branches off a message said in a room (§2).
+
+- **In the list** a board sits among the rooms, in the order the host gives them, led by
+  a mark of its own where a room has its `#`: the kit's open book (`book`), in the same
+  faint ink. Like a room it shows the dots of who is in it and turns bold when something
+  is new on it. In words (People, a notification, a search hit) a board is its name,
+  with no `#`: "in WoW guides".
+- **Making one** is the host's or a co-host's, as making a room is (§4.16): a name, and
+  a topic if they like, which says what it's for. They rename, move and archive it as
+  they do a room. An archived board can still be read and takes nothing new.
+- **A board's posts are listed newest activity first.** A post goes to the top when it's
+  started and whenever somebody replies to it. Editing, reactions and pins don't move it,
+  and if its newest reply is deleted it goes back to where the reply before put it.
+  **Pinned posts sit above the rest**, in the same order. That is the whole rule, one
+  anybody can predict: nothing is ranked by reactions, replies or who's reading (§2). A
+  row shows the post's title, who started it, and who replied last and when ("Sam,
+  Tuesday"). Never how many replies it has, or how many are new.
+- **Inside a post** the title and the opening message come first, then the replies,
+  oldest first, drawn as a room's messages are (§4.7): names, sessions, aging, files,
+  link cards and reactions. Replies are flat: one can't quote another, and nothing
+  branches off one. The box at the bottom adds a reply to this post.
+- **Starting a post**: New post, at the top of the board, asks for a title (up to 120
+  characters) and the opening message, with files if you like, and posts them as one.
+  **Anybody on the server starts a post or replies**, as anybody pins. Sending again
+  after a failure never posts it twice (§4.7). A board has no `/poll` and no message of
+  the day: a pinned post is its note for everybody.
+- **Editing and deleting go as for any message** (§4.7, §4.16). Only whoever wrote
+  something edits it, and whoever started a post edits its title. Deleting is the
+  author's, the host's or a co-host's, and a co-host can't delete the host's. Deleting a
+  post deletes its opening: the title, the words and the files. Other people's replies
+  stay, under "Deleted post", and it takes no new ones; a deleted post with no replies
+  left leaves the list.
+- **Pins are posts.** Anybody pins or unpins a post from its menu: it goes to the top of
+  the board and into Media's pins (§4.4), and the files on its opening are kept as a
+  pinned message's are (§4.10). A reply isn't pinned on its own, and the files in replies
+  go by the server's usual rules.
+- **New is weight, never a count** (§4.2). A board keeps one place for you, as a room
+  does, not one per post, and being in the board, its list or any of its posts, moves it
+  on, as being in a room does. Its row is bold when somebody has posted or replied since
+  you were last in it. Come in, and every post with something new since then is bold
+  until you open that post or leave the board. Next time, only what came after this
+  visit is new, wherever in the board you spent it, so a board never turns into a list
+  of posts you owe a read. Opening a bold post lands on "you left off here", before the
+  first thing in it from after your last visit; any other post opens at its top. Somebody
+  you blocked never makes a post or a board bold for you, and a row doesn't name them as
+  its last reply (§4.15). No number anywhere: no reply count on a post, nothing like "3
+  new" on a board.
+- **A quiet board reads as kept, not abandoned.** A post never closes, locks or archives
+  itself for its age: a guide from last year is as good as new, and its row looks like
+  any other. The list doesn't fade with age, though the messages inside a post do, as
+  everywhere (§4.7). A board nobody has posted on yet says so in one line, beside New
+  post.
+- **People are in a board** as in a room (§4.1, §4.3): looking at it, its list or a
+  post, is being in it, and People says "in WoW guides". Somebody writing a reply shows
+  as typing in that post. **Boards have no voice**: no Join, no voice strip, no voice
+  line.
+- **It calls nobody a room wouldn't** (§4.2, §4.15). A new post or reply makes the board
+  bold, and makes no sound but a room message's, which is off unless chosen. A mention
+  notifies as anywhere, "always notify me when [person] posts" covers boards, and a
+  phone can choose a board as it chooses a room (When it wakes up, Every message). A
+  notification names the post, "Sam in “WoW dungeon guides”", and opens it at that
+  message. A reply to your post doesn't notify you unless it names you, as a reply in a
+  room doesn't.
+- **Media, search and the export** take a board in as they take a room. Pictures,
+  videos, files and links in posts and replies are in Media (§4.4), each leading back
+  to its post at that message. Search (§4.12) finds a post's title as well as what
+  people wrote, and a hit says which post it's in. The export (§4.11) has a page for
+  each board, its posts listed pinned first and then by newest activity, and one for
+  each post with its replies, in the same three forms as a room.
+- **Copy link** is on every post and every reply, and builds on a message's link
+  (#993), which settles its shape. Pasted in a room or DM on the same server it draws as
+  a small card: the board, the post, and the reply when it's one. Clicking it opens the
+  board at that post, scrolled to the reply. Outside Linger the same link opens the
+  server's "Open in Linger" page, like an invite, with nothing of the post on it, and
+  only people on that server can see what's behind it.
+- **The phone has boards too** (#992): a board's posts, then a post, by the same rules.
+- **An app from before boards doesn't show them** (PROTOCOL §9). It can't draw a kind of
+  room it doesn't know, so the server leaves boards out for it, and it works as it did:
+  somebody in a board shows to it as around.
+
 ---
 
 ## 5. Design system
@@ -1865,6 +1959,7 @@ says what replaced it: a status somebody typed.
 - Screen sharing at 30 or 60 frames a second, watched from every app, with the
   computer's sound from Windows (§4.20, #360, #736); streaming a game on the graphics
   card's encoder comes after it
+- Boards: a kind of room for keeping things, with posts and flat replies (§4.21, #987)
 
 **Ambient voice used to be on this list and is gone** (Matt, 2026-10-11 —
 `docs/decisions.md`). It was "a room you leave running, not a call you join",

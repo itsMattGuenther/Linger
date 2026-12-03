@@ -2581,3 +2581,59 @@ Hosting servers for other people is separate and later (#81).
 - **On the same droplet as Matt's own server** (Matt, 2026-11-29: keep the
   bill the same, look again if it grows), in its own container with its own
   CPU and memory caps, a smaller upload pool, and its own voice port.
+
+## Decided: boards, a room for keeping things (#987)
+
+**Matt, 2026-12-03**: "I really like the concept for boards. I like that a lot.
+I want to build that out. It's perfect for what I was thinking of."
+
+Things worth keeping get lost in a room's scroll: guide videos, raid comps,
+recipes. A board is a new kind of room for them. A room is for talking, a
+board is for keeping. SPEC §4.21 has the rules, PROTOCOL §3.2 and §4 the wire,
+and #988 to #992 build it, one at a time.
+
+- **A board holds posts, and a post gathers flat replies.** Each post is one
+  subject ("WoW dungeon guides"). Nobody replies to a reply.
+- **Newest activity first, pinned posts on top.** One plain rule, the way
+  search is newest first: nothing is ranked.
+- **New is bold, never a count.** No reply counts, no unread numbers (AGENTS
+  rule 3).
+- **A board is a room everywhere it can be.** People are in it, it has a
+  topic, and what's posted on it reaches Media, search and the export. It has
+  no voice, no `/poll` and no message of the day.
+- **Anybody on the server starts a post or replies**, as anybody pins; the
+  host and co-hosts make boards, as they make rooms (SPEC §4.16).
+- **Every post and reply has Copy link**, built on the message links of #993,
+  which settles their shape.
+- **Chat rooms don't change.**
+
+**Why boards aren't the threads SPEC §2 rules out.** That line is about side
+conversations branching off a message in a chat. There, a reply grows a
+conversation of its own beside the room, the room's talk splits into places
+somebody has to open to follow, and each place wants its own "new" marker,
+which is the to-do list principle 2 removes. Boards do none of that to a
+room: nothing branches off anything said in one, and a room reads exactly as
+it did. A post is a place of its own, started on purpose on a board, for
+something meant to be kept (principle 3), and its replies are flat, so a post
+doesn't branch either. So SPEC §2's line now says "side conversations
+branching off chat messages", AGENTS rule 10 says the same, and the line stays
+never-build. The README's never-list and the `linger-report` skill were
+narrowed with it.
+
+**Settled in the docs pull request (#988)**, beyond what #987 said:
+
+- **A board keeps one place for each person**, as a room does, not one per
+  post, and being anywhere in the board moves it on. What's bold is what's new
+  since they were last in the board, so a board never becomes a pile of posts
+  somebody owes a read.
+- **Deleting a post goes as deleting a message does.** Its opening goes, title
+  and files with it; other people's replies stay, under "Deleted post", since
+  only their authors, the host or a co-host delete those. It takes no new
+  replies.
+- **Pins are posts, and replies don't quote each other**, so a post stays
+  flat and the top of a board is its pinned posts.
+- **Older apps don't see boards** (PROTOCOL §9, checked against 0.5.5's code).
+  An app from before boards can't read a room of a kind it doesn't know, and
+  one board in its `ready` would leave it looking connected to an empty
+  server. So the server leaves boards out for any app that doesn't say it
+  knows them, and the oldest app a server works with stays where it is.
