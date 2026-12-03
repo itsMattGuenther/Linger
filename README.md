@@ -15,7 +15,7 @@
 <a href="https://ko-fi.com/mattguenther"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/support-Ko--fi-2e3b54?labelColor=131a28&logo=kofi&logoColor=FF5E5B"></a>
 </p>
 
-<p><strong><a href="https://linger.im">Website</a></strong> · <a href="https://github.com/itsMattGuenther/Linger/releases/latest">Download</a> · <a href="docs/user-guide.md">User guide</a> · <a href="docs/host-guide.md">Host guide</a></p>
+<p><strong><a href="https://linger.im">Website</a></strong> · <a href="https://linger.im/#try">Try it</a> · <a href="https://github.com/itsMattGuenther/Linger/releases/latest">Download</a> · <a href="docs/user-guide.md">User guide</a> · <a href="docs/host-guide.md">Host guide</a></p>
 </div>
 
 # Linger
@@ -37,6 +37,9 @@ people who already know each other, not a stadium of fifty thousand strangers.
 **Status: 0.5.5, testing with friends.** It works day to day; voice across
 different networks and some desktop setups still need checks on real
 computers. [SPEC.md](SPEC.md) is the full product description.
+
+**Try it before anybody hosts:** Linger's own server is open to anyone 13 or
+older. The invite is on [linger.im](https://linger.im/#try).
 
 ## 🏠 The case for running your own
 
