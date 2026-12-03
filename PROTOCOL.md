@@ -341,13 +341,16 @@ POST /rooms              (host or co-host) { slug, name, topic? }         → Ro
 PATCH /rooms/:id         (host or co-host) { name?, topic?, position?, motd?, reactions_off? }   → Room
 POST /rooms/:id/archive  (host or co-host)                                → Room
 
+GET  /boards             → Room[]                       # boards (§3.2)
+POST /boards             (host or co-host) { slug, name, topic? }         → Room
+
 GET  /dms                → Room[]                       # the DMs you are in
 POST /dms                { user_ids }                   → Room
 POST /dms/:id/leave                                     → 204   # a group DM you're in (§3.1)
 ```
 
 ```ts
-type RoomKind = "room" | "dm"
+type RoomKind = "room" | "dm" | "board"   // board: SPEC §4.21, §3.2
 
 type Room = {
   id: string; slug: string; name: string; topic: string | null;
@@ -361,8 +364,9 @@ type Room = {
 }
 ```
 
-**`GET /rooms` never returns a DM and `GET /dms` never returns a room.** They are two
-lists because they are two things: rooms are the server's, in an order the host sets,
+**`GET /rooms` never returns a DM and `GET /dms` never returns a room**, and neither
+returns a board, which has a list of its own (§3.2). They are two lists because they are
+two things: rooms are the server's, in an order the host sets,
 and everybody sees the same ones; a DM is yours, and the set of them is different for
 every person on the server. Keeping them apart means a surface that draws rooms cannot
 accidentally draw somebody's DM by forgetting a filter — it never had it to begin with.
@@ -512,6 +516,51 @@ same `room_id`. **A non-member gets `NOT_FOUND` from every one of them** — not
 `FORBIDDEN`, which would confirm the DM exists. There is nothing a non-member can ask
 that distinguishes "a DM you are not in" from "no such room".
 
+### 3.2 Boards (SPEC §4.21, #987)
+
+```
+GET  /boards             → Room[]
+POST /boards             (host or co-host) { slug, name, topic? }   → Room
+```
+
+A board is a `Room` with `kind: "board"`, a room whose messages are posts and replies
+(§4, "Posts and replies") rather than one stream. Like a room it is the server's:
+everybody can read it and write on it, `member_ids` is `null`, and it sits in the order
+the host sets. Its `slug` and `name` keep a room's rules, and share their slugs: one
+slug is one room or one board. `position` is shared too, so an app draws boards among
+the rooms by it. A board's `last_message_id` is the newest post or reply on it.
+
+**Boards have a list of their own**: `GET /boards`, and `ready.boards` (§8). A board is
+never in `GET /rooms`, `ready.rooms` or `GET /dms`. An app from before boards can't read
+a `Room` whose `kind` it doesn't know, and one in `ready.rooms` would cost it the whole
+`ready` (§9). A list it doesn't know is a field it ignores.
+
+What a host does to a room works on a board: `PATCH /rooms/:id { name?, topic?,
+position?, reactions_off? }` and `POST /rooms/:id/archive`. An archived board can be read
+and takes no new post or reply (`VALIDATION_FAILED`). What a board doesn't have:
+
+| Asked of a board | Answer |
+|---|---|
+| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead." |
+| `POST /rooms/:id/polls` | `422 VALIDATION_FAILED` "Polls are for rooms." |
+| `voice.join` | ignored, as any client frame that breaks a rule (§8); a board never has a `voice.state` |
+| `DELETE /rooms/:id/voice/:user_id` | `404 NOT_FOUND` |
+| `POST /rooms/:id/messages` with neither `title` nor `post_id` | `422 VALIDATION_FAILED` (§4, "Posts and replies") |
+| `GET /rooms/:id/messages` with neither `post` nor `around` | `422 VALIDATION_FAILED` "Name a post." |
+
+**Being in a board** is `room.focus` with its id, whether its list or one of its posts is
+on screen (SPEC §4.21), and `room.enter`, `room.leave` and `room.occupancy` say so as for
+a room. Typing on a board names the post (§8).
+
+**Only an app that says it knows boards gets them.** It says so in `identify`
+(`boards: true`, §8), in `GET /search` and `GET /media` (`boards=true`, §6), and when a
+phone registers (`boards: true`, §5, "Phone notifications"). For anything that didn't
+say so, the server leaves every board out: none in `ready`, no frame that names one, no
+search hit or Media item from one, and no phone notification from one. §9 says why, and
+what an older app shows. A server from before boards answers `GET /boards` with `404`,
+leaves `ready.boards` out and ignores the three fields, so an app finds no boards there
+and offers none, New board included.
+
 ---
 
 ## 4. Messages
@@ -614,6 +663,8 @@ type Message = {
   poll_closed?: PollClosed;                    // on the line a closing poll leaves (#474), below
   left?: true;                                 // the line saying its author left a group DM (§3.1, #565)
   screen_share?: true;                         // the line saying its author shared their screen (§8, #746)
+  title?: string;                              // on a board, the message that opens a post: its title (below, #987)
+  post_id?: string;                            // on a board, a reply: the message that opens its post (below, #987)
 }
 ```
 
@@ -707,6 +758,132 @@ The files a deleted message carried are not kept (#502): the delete removes them
 tombstone's `attachments` is always empty, and their URLs answer `404` from the moment
 the delete does.
 
+**Posts and replies** (SPEC §4.21, #987). On a board, every message is one of two
+things. A message with `title` **opens a post**, and its id is the post's id. A message
+with `post_id` is **a reply** in that post. Nothing else is written on a board: none of
+the lines the server writes in a room (a message of the day, a voice join, a poll
+closing) happens on one.
+
+They are messages, not a type of their own, for the reason a DM is a room (`RoomKind`,
+§3.1): a post and a reply carry files, link cards and reactions, are edited, deleted,
+pinned and reported, and reach Media, search and the export the way any message does,
+so every surface that handles a message handles them, and two fields are the whole
+difference. A second type would be a second path through every one of those surfaces.
+
+```
+GET   /rooms/:id/posts?before=<cursor>&limit=<1..100>                     → Post[]
+GET   /rooms/:id/posts/:post_id                                           → Post
+GET   /rooms/:id/messages?post=<post_id>&before|after|around=<id>&limit=… → Message[]
+POST  /rooms/:id/messages   { title, body, attachment_ids?, nonce? }      → Message   # starts a post
+POST  /rooms/:id/messages   { post_id, body, reply_to?, attachment_ids?, nonce? }   → Message   # a reply
+PATCH /messages/:id         { body?, title? }                             → Message
+DELETE /rooms/:id/posts/:post_id         (host or co-host)                → 204       # the post and every reply
+PUT   /rooms/:id/posts/:post_id/read     { last_read_id }                 → 204       # your place in it (below)
+```
+
+- **Starting a post** is a `POST` with `title`, by anybody on the server. The title is
+  trimmed and loses the direction controls that turn text around (§2), then is 1 to
+  `linger-core::limits::MAX_POST_TITLE_CHARS` (120) characters and has something
+  visible in it, by the rule a body is held to (above). Otherwise it's
+  `VALIDATION_FAILED`: "Give the post a title." or "A post's title is at most 120
+  characters." The body keeps every rule a message's does, files and `nonce` included,
+  so starting a post again after its answer was lost never starts two. A post doesn't
+  start with a quote: `reply_to` with `title` is `VALIDATION_FAILED`.
+- **Replying** is a `POST` with `post_id`, the id of a message that opens a post on this
+  board, by anybody on the server. An id that opens no post here is `NOT_FOUND`, and a
+  post whose opening was deleted takes no reply (`VALIDATION_FAILED` "That post was
+  deleted.").
+- **A reply can quote** (Matt, 2026-12-03): `reply_to` names an earlier message in the
+  same post, its opening or a reply, exactly as `reply_to` names a message in a room, and
+  the app draws the quote the same way. One in another post or room is
+  `VALIDATION_FAILED` "A reply quotes something in its own post." A quote only draws the
+  quote: replies stay one list in the order they were posted, nothing nests under
+  anything, and a quote never moves a post or starts one.
+- **Exactly one of the two, and only on a board.** Both, or neither, on a board is
+  `VALIDATION_FAILED`, and so is either one in a room or a DM.
+- **Reading a post** is `GET /rooms/:id/messages` with `post`: its opening and its
+  replies, paged as a room's messages are, newest first. The opening is the post's oldest
+  message, so reading back to it is reading to the start. `around` may leave `post` out on
+  a board: the answer is the window around that message in its own post, which is how a
+  link to a reply opens (#993) before the app knows which post it's in. `post` anywhere
+  but a board is `VALIDATION_FAILED`.
+- **Editing** is the author's alone, as for any message. `title` is taken only on the
+  message that opens a post, by the rules above; `body` and `title` may each be left out,
+  but not both. Changing the title sets `edited_at`, as any edit does.
+- **Deleting** goes as for any message: the author, the host or a co-host, never a
+  co-host deleting the host's. Deleting the message that opens a post empties its `title`
+  with its body and takes its files; the post's replies stay, and it takes no new one.
+- **Deleting a whole post** (Matt, 2026-12-03) is `DELETE /rooms/:id/posts/:post_id`, the
+  host's or a co-host's (`FORBIDDEN` for anybody else, the person who started it included,
+  who deletes their opening instead). A co-host can't when any message in the post is the
+  host's (`FORBIDDEN` "Only the host can delete a post with the host's messages in it.");
+  an id that opens no post listed here is `NOT_FOUND`. One transaction deletes the opening
+  and every reply, each as `DELETE /messages/:id` deletes a message (a tombstone, its
+  body and title emptied, its files swept at once rather than at the sweeper's next pass,
+  §6), takes everybody's place in the post (below), and writes no line. The post is then
+  in no list, and a link to anything in it reads as deleted. Open apps hear it as one
+  `post.delete` (§8), not a `message.delete` for each message or a `post.update`.
+- **Pinning** on a board is for the message that opens a post, and pins the post. Any
+  member pins and unpins, as anywhere. Pinning a reply is `VALIDATION_FAILED` "Pin the
+  post instead."
+- **Reactions** work as on any message, and a board's `reactions_off` as a room's.
+
+**A board's posts.** `GET /rooms/:id/posts` lists them. On a room it's
+`VALIDATION_FAILED` "Only a board has posts.", and on a DM it's what anything else on a
+DM is.
+
+```ts
+type Post = {
+  id: string;                 // the message that opens it
+  room_id: string;            // its board
+  title: string;              // "" once its opening is deleted
+  author_id: string;          // who started it
+  created_at: number;
+  pinned_at: number | null;
+  deleted_at: number | null;  // its opening was deleted; its replies stay
+  newest_id: string;          // its newest message still there: a reply, or `id` while it has none
+  newest_author_id: string;
+  newest_at: number;
+  cursor: string;             // opaque; hand back as `before`
+  read_id?: string | null;    // the asker's place in it (below); only in answers to GET, never in post.update
+}
+```
+
+**The order is one rule** (SPEC §4.21): newest activity first, by `newest_id`, with every
+pinned post ahead of the rest. A page asked without `before` starts with all the pinned
+posts, then up to `limit` more; later pages hold no pinned post. **Activity** is a post
+started or a reply posted, and `newest_id` is the newest of those still there. An edit, a
+reaction or a pin never moves a post, and a deleted reply stops counting, so deleting the
+newest moves its post back to where the reply before put it. Nothing else goes into the
+order, and there is no parameter to ask for another: no replies counted, no reactions
+weighed, nobody's reading watched (SPEC §2, "no algorithmic ordering").
+
+**Paging** is keyset, like `/media` (§6): pass the last post's `cursor` back as `before`,
+and never parse, build or compare one. The order moves while somebody pages, so a post can
+come again on a later page or be missed; `post.update` (§8) says where each post is now,
+and a client keeps one row per post, the newest it has heard of. A post whose opening is
+deleted and that has no reply left is in no list. `GET /rooms/:id/posts/:post_id` answers
+one post as it is now, for an app opening it from a link, a search hit or a notification
+without its row, and is `NOT_FOUND` for an id that opens no post listed here.
+
+**`Post` has no count, and must never get one** (AGENTS rule 3): no replies counted, no
+people. `newest_id` is a position, as a room's `last_message_id` is, which an app compares
+with `read_id`, the asker's place in the post (below), to make a row bold.
+
+**Block** (§5, "Report and block") stays the client's on a board. A post's place in the
+list is the same for everybody, so a reply from somebody you blocked still moves it; your
+app draws their post or reply as a single grey line, doesn't make anything bold for it,
+and doesn't name them as a row's last reply.
+
+**Links to posts and replies** (SPEC §4.21, #991). A post's link is the link to the message
+that opens it, and a reply's is its own, in the shape #993 settles for any message, with
+its https page and its `linger://` form; nothing here fixes that shape. Any member can
+follow one, as any member can read a board, and the message it leads to carries `title`
+or `post_id`, which is how the app knows to open the board at that post. Whatever #993
+looks a linked message up with takes `boards=true`, as search and Media do: without it, a
+message on a board is answered as one the asker can't see, so an app from after #993 but
+before boards draws the link as it draws any it can't open.
+
 **Read markers**
 
 ```
@@ -741,6 +918,36 @@ place to a message of its own. **Where somebody has read to is theirs alone.** N
 or endpoint tells anybody else, and this is not read receipts and must not become them.
 A server from before it never sends the frame, and a client catches up on its next fresh
 `ready` as before.
+
+**On a board, each post keeps each person's place in it** (SPEC §4.21, Matt, 2026-12-03).
+`PUT /rooms/:id/posts/:post_id/read { last_read_id }` moves the caller's place in that post
+to a message in it, and answers `204`. It only moves forward, as a room's marker does: an
+earlier message changes nothing and sends nothing. A message from another post is
+`VALIDATION_FAILED`, and a post not listed here `NOT_FOUND`. The app sends it as it reads,
+at most once per 5 seconds per post, and at once as the phone app leaves the screen.
+
+`Post.read_id` is the asker's place, in every answer to `GET /rooms/:id/posts` and
+`GET /rooms/:id/posts/:post_id`: the newest message in the post they've read. In a post
+they've never opened it's the newest message in it from before their account was made,
+or `null` when there's none, so somebody new to a server isn't handed every post ever
+written as new. It's theirs alone, so `post.update`, which goes to everybody, leaves it
+out, and an app keeps the one it holds. A post is new to somebody while its `newest_id` is
+past their `read_id`, and "you left off here" in a post goes after `read_id`. A place that
+moves is told to its owner's open sessions as `read.update` with the post's `post_id`
+(§8), and to nobody else, as a room's is. Starting a post or replying moves the author's
+place in that post to it and sends no `read.update`, as posting in a room doesn't. Places
+are stored for each person and each post they've opened, and go when the post is deleted
+whole. Never a count: a place is a message id.
+
+**The board keeps a place of its own as well, for its row in the list.** It is the room
+marker every room has: `PUT /rooms/:id/read` naming a message on the board, carried by
+`GET /read` and `read.update` as a room's. The row is bold while the board's
+`last_message_id` is past it. The app moves it to the board's newest message while the
+board's list of posts is on screen, where the posts still new are bold, and only then:
+opening one post from a link, a search hit or a notification leaves it, so the row stays
+bold for news on another post. Posting on a board moves the author's place in that post,
+never the board's. An app from before boards finds the board's entry in `GET /read` and
+never looks it up (§9).
 
 ---
 
@@ -1173,10 +1380,10 @@ and Google accounts, which the relay holds (`push.linger.im`, #887) and hosts ne
 do.
 
 ```
-POST   /push/devices         { refresh_token, sealed_token, public_key, auth_secret, settings }
-                                                  → PushDevice
+POST   /push/devices         { refresh_token, sealed_token, public_key, auth_secret, settings,
+                               boards? }          → PushDevice
 GET    /push/devices/:id                          → PushDevice
-PATCH  /push/devices/:id     { sealed_token?, settings? }  → PushDevice
+PATCH  /push/devices/:id     { sealed_token?, settings?, boards? }  → PushDevice
 DELETE /push/devices/:id                          → 204
 ```
 
@@ -1340,12 +1547,29 @@ type PushPayload = {
   user_id: string;     // who wrote, or knocked
   room_id?: string;    // where to open; left out for a knock
   message_id?: string;
+  post_id?: string;    // on a board: the post to open it in (#987); left out elsewhere
 }
 ```
 
 `body` is what a desktop banner says (`client/src/lib/notify-rules.ts`). Files sent with no
 words are "Sent a photo", "Sent videos", "Sent files" and the like, never how many. A
 knock's is "Just saying hi.".
+
+**Boards** (SPEC §4.21, #987). A board counts as a room in every rule above: a mention,
+a follow (for that board, or every room) and a board chosen in `rooms` notify about its
+posts and replies as about a room's messages, and only a new post or reply does. A reply
+to somebody's post is not a reason of its own: it notifies them only as anything else
+would. `title` names the post, "Sam in “WoW dungeon guides”", `room_id` is the board, and
+`post_id` is the post, so a tap opens the post at that message. A board chosen as
+`every` goes quiet after one as a room does, until its owner's place in the post they were
+told about reaches that message (§4, "Read markers"), or 15 minutes pass.
+
+**A phone gets nothing from a board unless its app said `boards: true`.** A `POST` sets it
+from what it says, left out being no, and a `PATCH` changes it only when it names it. An app from before
+boards never says it, and couldn't open a board if it were told about one (§9). For the
+same reason, **using Linger** (above) counts for a board only sessions that said
+`boards: true`: somebody with an older app open is told nothing about a board there, so
+their phone still hears about it.
 
 **Older apps and servers.** A server from before has no `push` in `GET /server`, and a
 phone app says it needs an update before it can notify. An app from before never
@@ -1576,7 +1800,7 @@ image's: either way, draw `url`. A copy is not counted in the pool, is not in an
 
 ```
 GET /media?kind=image|video|audio|file|link|pin
-          &author=<user_id>&since=<ms>&until=<ms>&leaving=true
+          &author=<user_id>&since=<ms>&until=<ms>&leaving=true&boards=true
           &before=<cursor>&limit=<1..100>               → MediaItem[]
 PUT    /media/:attachment_id/star                        → 204
 DELETE /media/:attachment_id/star                        → 204
@@ -1588,6 +1812,11 @@ before it starts is `VALIDATION_FAILED` rather than an empty answer.
 
 **Order.** Starred first, then newest first. Only an upload can be starred, so
 everything starred comes ahead of every link and pin.
+
+**`boards=true`** says the app knows boards (§3.2, #987), and only then are files and links
+posted on a board, and pinned posts, in the list. Without it they are left out, which is
+what an app from before boards asks: it would show each as from "an archived room" (§9).
+A server from before boards ignores the parameter, and has none to leave out.
 
 **`leaving=true`** is "Leaving soon" (#583): only the uploads that would go next, in the
 same order and with the same paging. Never a starred file or one on a pinned message,
@@ -1620,6 +1849,7 @@ type MediaItem = {
   link: LinkPreview | null;         // set iff kind is link
   excerpt: string | null;           // the message's text, shortened
   starred_at: number | null;
+  post_id?: string;                 // on a board: the post it's in, so it opens there (#987)
 }
 ```
 
@@ -1671,7 +1901,7 @@ bytes (ARCHITECTURE §7).
 **Search**
 
 ```
-GET /search?q=<words>&room_id=<room_id>&author_id=<user_id>
+GET /search?q=<words>&room_id=<room_id>&author_id=<user_id>&boards=true
            &before=<cursor>&limit=<1..50>              → SearchHit[]
 ```
 
@@ -1707,6 +1937,8 @@ type SearchHit = {
   cursor: string;                    // opaque; hand back as `before`
   snippet: SearchSnippetPart[];      // in order; draw `matched` runs emphasised
   matched_filenames: string[];       // set when the match was a file's name
+  post_id?: string;                  // on a board: the post it's in (#987)
+  post_title?: string;               // that post's title, "" once it's deleted
 }
 ```
 
@@ -1724,6 +1956,15 @@ its filename.
 **A deleted message is not searchable** — neither its words nor the names of the
 files it was carrying, and it never comes back as a hit. That is the same rule
 the export follows (§7).
+
+**Boards** (SPEC §4.21, #987). With `boards=true`, which says the app knows boards
+(§3.2), posts and replies are searched like any message, and `room_id` may name a board.
+A post's title is searched with its opening message's words, as if it were their first
+line, so it can be what a snippet shows, and a deleted post's title goes with it. Each hit
+on a board says which post it's in (`post_id`, `post_title`), and the app opens that post
+at that message. Without `boards=true` nothing on a board is a hit, which is what an app
+from before boards asks: it would call each one "in an archived room" (§9). A server from
+before boards ignores the parameter.
 
 ---
 
@@ -1802,6 +2043,15 @@ their archive and job at once. A server from before archives expired leaves
 `expires_at` out, and a client must not invent one. A job cut off by a server
 restart is `failed` from the next start, and the member can ask again.
 
+**Boards in an archive** (SPEC §4.21, #987). Every board is in every member's archive, as
+every room is, archived ones included. A board's page lists its posts in the order
+`GET /rooms/:id/posts` gives them (pinned first, then newest activity), each with its
+title, who started it and who replied last, and each post has a page of its own with its
+opening and its replies. The markdown follows the pages. In the data, a board's
+conversation says it is one (`kind: "board"`), and each of its messages carries the
+`title` that opens a post or the `post_id` of the post it replies in, as on the wire. A
+deleted post's title is gone, as its words are.
+
 `POST /export` is refused with `QUOTA_EXCEEDED` (HTTP 507) when the server's
 disk can't hold the archive, with a `message` that says so in words; nothing is
 started, the member's current archive is kept, and the refusal doesn't count as
@@ -1854,9 +2104,10 @@ such cap.
 
 ```
 S→C  { "op": "hello",  "d": { "heartbeat_interval_ms": 30000 } }
-C→S  { "op": "identify", "d": { "token": "<access_jwt>", "client": "linger-desktop/0.1.0" } }
+C→S  { "op": "identify", "d": { "token": "<access_jwt>", "client": "linger-desktop/0.1.0",
+                                "boards"?: true } }
 S→C  { "op": "ready",  "d": { "session_id", "user", "users": User[],
-                              "rooms": Room[], "dms": Room[],
+                              "rooms": Room[], "dms": Room[], "boards"?: Room[],
                               "presence": PresenceEntry[],
                               "voice"?: VoiceRoomState[],
                               "emoji"?: CustomEmoji[],
@@ -1864,6 +2115,12 @@ S→C  { "op": "ready",  "d": { "session_id", "user", "users": User[],
                               "deleted_users"?: UserId[] },
                               "s": 0 }
 ```
+
+`identify.boards` is `true` from an app that knows boards (§3.2, #987), and the session
+keeps it through every resume. Only such a session gets `ready.boards`, every board on
+the server, `[]` when there are none, and only it is sent frames that name a board (Fan-out
+rules, below). A server from before boards ignores the field and leaves `ready.boards`
+out, which an app reads as a server with no boards to offer.
 
 `ready.deleted_users` is every account deleted on this server (§5, #650). None of them
 is in `users`; a client draws what they left as "Deleted account" rather than the
@@ -1935,7 +2192,7 @@ alone (#496).
 |---|---|---|
 | `presence.update` | `{ state, away_message? }` | Where you are, and nothing about what you are doing (SPEC §4.3). `away_message` is held to `PATCH /me`'s rule, 240 characters; told at most `RATE_PRESENCE` times (below) |
 | `room.focus` | `{ room_id \| null }` | fires on focus; `null` = left the room. Told at most `RATE_ROOM_FOCUS` times (below) |
-| `typing.start` | `{ room_id }` | server rate-limits to 1 per 4s per room; ignored in an archived room, which takes no messages |
+| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored (#987) |
 | `voice.join` | `{ room_id, controls?: { muted, deafened }, forwarding: true }` | join or update your own controls; moving leaves the old room. `forwarding` says this client takes voice through the server (#197); a join without it is refused (#306). At most `RATE_VOICE_SEAT` with `voice.leave` (below) |
 | `voice.leave` | `{}` | no room id: you are in at most one |
 | `voice.answer` | `{ sdp }` | the answer to the server's latest `voice.offer` |
@@ -2038,10 +2295,12 @@ that tells everybody nothing new is told to nobody.
 | `user.remove` | `{ user_id, deleted? }` — this person is off the server. The mirror of `user.update`, and it names an id rather than carrying a `User` because there is no state left to describe: `User` has no `deactivated_at` field and is not going to grow one to carry a tombstone. `deleted: true` when the account was deleted rather than removed (§5, #650), so the client labels what they left "Deleted account"; left out for a removal and by servers from before |
 | `room.create` / `room.update` | `Room` — a DM's `room.create` reaches its members and nobody else, which is how the other members find out it exists |
 | `dm.remove` | `{ room_id }` — **sent to the sessions of the person who left that group DM and nobody else's** (§3.1, #565): it's gone from their list. Nothing about the DM reaches them after it |
-| `typing` | `{ room_id, user_id }` |
+| `typing` | `{ room_id, user_id, post_id? }`: `post_id` on a board, the post they're writing in (#987) |
+| `post.update` | `Post` (§4, "Posts and replies"): a post on a board as it now is, **sent only to sessions that said `boards: true`** (#987). It follows each message frame that changed it: a post started, a reply posted or deleted, the title edited, the post pinned or unpinned, its opening deleted. A client moves the post's row to where it now goes, keeping the `read_id` it holds (the frame never carries one), and takes the row out when its `deleted_at` is set and its `newest_id` is its own `id`, as no reply is left |
+| `post.delete` | `{ id, room_id }`: the host or a co-host deleted that post and every reply in it at once (§4, "Deleting a whole post", #987), **sent only to sessions that said `boards: true`**. A client takes the post out of the board's list, shows every message of it that it holds as deleted, and an open post says it was deleted. No `message.delete` comes for its messages |
 | `knock` | `{ from_user_id }` — **sent to that one person's sessions and nobody else's** (SPEC §4.9) |
 | `block.update` | `{ user_id, blocked }` — **sent to the blocker's own sessions and nobody else's** (§5, "Report and block") |
-| `read.update` | `{ room_id, last_read_id }` — **sent to the reader's own sessions and nobody else's** (§4, #647): your place in that room moved forward, on this device or another. A client moves its copy forward only. A position, never a count |
+| `read.update` | `{ room_id, last_read_id, post_id? }`: **sent to the reader's own sessions and nobody else's** (§4, #647): your place in that room moved forward, on this device or another. With `post_id`, it's your place in that post on a board (§4, #987). A client moves its copy forward only. A position, never a count |
 | `reports.changed` | `{}` — **sent to the host's and the co-hosts' sessions and nobody else's**: the open reports changed, so ask `GET /reports` again |
 | `emoji.update` | `{ emoji: CustomEmoji[] }` — the server's emoji changed (one added, renamed or removed, §5): the whole set every time, to everybody |
 | `voice.state` | `{ room_id, peers: [{ session_id, user_id, controls?, forwarded? }] }` — who is in voice in that room, whole every time |
@@ -2447,8 +2706,14 @@ told the thing.
 - **A frame that names a room the receiver cannot see is not sent.** That covers
   `message.create`, `message.update`, `message.delete`, `reaction.update`,
   `room.occupancy`, `room.enter`, `room.leave`, `room.create`, `room.update`,
-  `typing` and `voice.state`. The server resolves the audience when it publishes; there is no filtering
+  `typing`, `voice.state`, `post.update` and `post.delete`. The server resolves the audience when it publishes; there is no filtering
   left for anybody downstream to forget.
+- **A board is seen by every session that said `boards: true`** in `identify` (§3.2,
+  #987), and by no other. A board's members are everybody, as a room's are, but a session
+  from an app that doesn't know boards can't see one, so every frame above that names a
+  board, and `read.update` for one, never reaches it. `presence.update` isn't filtered:
+  somebody in a board is `in_room` with its id to everybody, and an app that doesn't hold
+  that room shows them as around (§9).
 - **A new frame type is members-only until somebody says otherwise.** The mapping from
   frame to room is exhaustive in `linger-server`, so a frame added later does not
   compile until its author has said whether it names a room. Defaulting the other way is
@@ -2582,3 +2847,49 @@ in the voice bar and Watch staying lit are an app's own, drawn from `voice.state
 they work on any server that passes screens on. The line in the conversation is the
 server's: a server from before it writes none, and an app from before it shows the line
 as an ordinary message from whoever shared, "shared their screen".
+
+**Boards (#987)** work both ways because the server leaves them out for any app that
+doesn't say it knows them (§3.2). What an older app does with one was checked against
+0.5.5's code on 2026-12-03, not guessed, and the parts it turns on are the same back to
+0.4.1, the oldest app a server works with:
+
+- **An app from before boards can't read a board.** Every frame reaches the app through
+  its gateway client in Rust (`client/src-tauri/src/gateway.rs`, `apply`), which reads it
+  as linger-core's `ServerFrame` and passes on nothing it can't read whole. `RoomKind` has
+  been `room | dm` since 0.4.1, with nothing to fall back on, so a `Room` with
+  `kind: "board"` can't be read: "unknown variant `board`, expected `room` or `dm`" (run
+  against 0.5.5's linger-core). A `room.create` or `room.update` for a board would be
+  dropped with its `s` still counted, which is harmless. A board in `ready.rooms` would
+  not be: the whole `ready` is dropped, so no session starts, every frame after it is
+  dropped as coming before `ready`, and the first `heartbeat_ack` shows the server as
+  connected. The app would sit on a server with no rooms and nobody on it, and so would
+  everybody on an older app, not only whoever would open the board. (The parsing was run;
+  what follows it was read in the code.)
+- **A field it doesn't know is ignored**, since no wire type refuses unknown fields, so
+  `ready.boards` reaches it as nothing (run as well).
+- **Anything else about a board would mislead it** (read in the code). A mention in a
+  reply would bring a banner titled "Sam in #a room" (`client/src/lib/notify.ts`), and a
+  search hit or a Media tile from a board says "in an archived room" (`inWhere`,
+  `client/src/next/core/search.ts`). Opening any of them opens a tab with nothing in it,
+  since the app holds no such room. So no frame, hit, tile or phone notification about a
+  board goes to it.
+- **Presence and read markers need nothing.** Somebody `in_room` with a room an app
+  doesn't hold is shown as around (`noteFor`, `client/src/next/core/list.ts`), so
+  `presence.update` isn't filtered. A board's entry in `GET /read` is kept and never
+  looked up.
+
+Showing boards read-only in an older app was the other way, and isn't open: the app can't
+hold a room of a kind it doesn't know, and sending a board as a room would draw its posts
+and replies as one stream with the titles gone, under a message box whose every send the
+server would refuse.
+
+| App | Server | What happens |
+|---|---|---|
+| new | new | Boards, as SPEC §4.21 says |
+| new | old | No `ready.boards`, so no boards and no New board; everything else as before |
+| old | new | No boards anywhere, and everything else as before. Somebody in a board shows as around, and a link to a post shows as #993 says an older app shows a message's link |
+| old | old | As before |
+
+`OLDEST_CLIENT` doesn't move, so nobody is turned away for boards. Nothing tells somebody
+on an older app that boards exist, since it can't be told about one; the release's notes
+say boards need the app and the server updated.
