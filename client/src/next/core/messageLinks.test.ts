@@ -1,6 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AuthedApi } from "../../lib/api";
-import { followSaying, type LinkServer, linkedHere } from "./messageLinks";
+import { followLink, followSaying, type LinkServer, linkedHere } from "./messageLinks";
+
+// What the server answers, and the browser: stand-ins (#993 review).
+const answer = vi.hoisted(() => ({ now: "old" as unknown }));
+const opened = vi.hoisted(() => [] as string[]);
+vi.mock("../../lib/gateway", () => ({
+  lookUpLinked: async () => answer.now,
+  serverState: () => ({ dms: [] }),
+}));
+vi.mock("../../lib/external", () => ({
+  openExternal: (url: string) => {
+    opened.push(url);
+  },
+}));
 
 const ID = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
 
@@ -22,6 +35,31 @@ describe("following a message's link (#993)", () => {
   it("is any link on a server that says it doesn't answer them, and is asked on one that hasn't said yet", () => {
     expect(linkedHere(`https://linger.example/message/${ID}`, at("https://linger.example", false))).toBeNull();
     expect(linkedHere(`https://linger.example/message/${ID}`, at("https://linger.example", undefined))).toBe(ID);
+  });
+});
+
+describe("a click on a server that hasn't said whether it answers message links (#993 review)", () => {
+  it("opens the link in the browser when the server is from before them (405), and says nothing", async () => {
+    opened.length = 0;
+    answer.now = "old";
+    const href = `https://linger.example/message/${ID}`;
+    const went: string[] = [];
+    await followLink(href, at("https://linger.example", undefined), (roomId) => {
+      went.push(roomId);
+    });
+    expect(opened).toEqual([href]);
+    expect(went).toEqual([]);
+  });
+
+  it("opens the message when the server answers", async () => {
+    opened.length = 0;
+    answer.now = { kind: "message", message: { id: ID, room_id: "r-general" } };
+    const went: string[] = [];
+    await followLink(`https://linger.example/message/${ID}`, at("https://linger.example", undefined), (roomId) => {
+      went.push(roomId);
+    });
+    expect(went).toEqual(["r-general"]);
+    expect(opened).toEqual([]);
   });
 });
 

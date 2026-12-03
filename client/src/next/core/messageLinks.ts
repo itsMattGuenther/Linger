@@ -21,7 +21,7 @@ import { originOf, readMessageLink } from "../../lib/messageLink";
 export const CANT_SEE = "That message isn't there, or isn't one you can see.";
 
 /** Where a linked message is, or what to say instead. */
-export type Found = { kind: "found"; roomId: RoomId; dm: boolean } | { kind: "problem"; words: string };
+export type Found = { kind: "found"; roomId: RoomId; dm: boolean } | { kind: "problem"; words: string } | { kind: "old" };
 
 /**
  * Ask the server where a linked message is, now: a click doesn't wait out a
@@ -29,6 +29,7 @@ export type Found = { kind: "found"; roomId: RoomId; dm: boolean } | { kind: "pr
  */
 export async function findLinked(api: AuthedApi, id: MessageId, name: string): Promise<Found> {
   const found = await lookUpLinked(api, id, true);
+  if (found === "old") return { kind: "old" };
   if (found === null) return { kind: "problem", words: `Couldn't open that message on ${name}. Try again.` };
   if (found.kind === "unseen") return { kind: "problem", words: CANT_SEE };
   const roomId = found.message.room_id;
@@ -43,7 +44,9 @@ export interface LinkServer {
   /**
    * Whether it answers a message's link (`message_links`); left out until it
    * has said. One that says it doesn't has its links drawn and opened as
-   * any other, and one that hasn't said yet is asked when a link is clicked.
+   * any other. One that hasn't said yet is asked when a link is clicked, and
+   * a server from before them answers that it can't (`"old"`), so the link
+   * opens in the browser after all.
    */
   messageLinks: boolean | undefined;
 }
@@ -76,6 +79,10 @@ export function followLink(href: string, at: LinkServer | null, open: OpenAt): v
     return;
   }
   return findLinked(at.api, id, at.name).then(async (found) => {
+    if (found.kind === "old") {
+      openExternal(href);
+      return;
+    }
     if (found.kind === "problem") throw new Error(found.words);
     await open(found.roomId, id, found.dm ? "dm" : "room");
   });

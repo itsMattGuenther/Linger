@@ -775,15 +775,19 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   `lib/gateway.ts`), kept per window in `GatewayState.linked` like loaded
   history (never in a snapshot) and kept fresh by the message frames. Each
   ask is numbered in `GatewayState.linkedAsking`, and whatever could make
-  its answer out of date takes the number away: an edit or delete of the
-  message, leaving or joining a DM, the connection going down or coming
-  back, a fresh `ready`. An answer whose number is gone is thrown away and
-  asked again, and whoever waited on it gets the new one. Joining a DM and
+  its answer out of date takes the number away: a delete of the message,
+  leaving or joining a DM, the connection going down or coming back, a
+  fresh `ready`. An answer whose number is gone is thrown away and asked
+  again (a failure waits its turn), and whoever waited on it gets the new
+  one. An edit's frame is the message as it is now, so it answers the ask
+  itself. Joining a DM and
   a fresh `ready` also forget what's held and bump `linkedEpoch`, which
   makes the cards ask again. A busy or unreachable server is asked again by
   itself after its `retry_after_ms`, or a wait that doubles from 2 seconds
   to a minute if that's longer, six times at most; then nothing waits, and
-  the next card drawn asks afresh. A click asks at once. Every place a link
+  the next card drawn asks afresh. A click asks at once. A server from
+  before message links answers `405`, and a click on it opens the link in
+  the browser. Every place a link
   can be clicked (a message, the message of the day, Media) follows it the
   same way, `followLink`, and says why a message's link couldn't be opened
   where it was clicked, `followSaying` (both in `core/messageLinks.ts`).

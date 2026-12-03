@@ -509,7 +509,7 @@ impl IntoResponse for Page {
             title = escape(&self.title),
             heading = self.heading,
             body = self.body,
-            footer = self.footer,
+            footer = escape(self.footer),
         );
         let mut response = (self.status, html).into_response();
         let headers = response.headers_mut();

@@ -85,9 +85,13 @@ export class ApiError extends Error {
 /** The request never got an answer we could read: no network, wrong address, a
  *  proxy returning HTML. Distinct from `ApiError`, which is the server talking. */
 export class TransportError extends Error {
-  constructor(message: string) {
+  /** The HTTP status, when there was an answer at all: a server from before a route answers `405` with no body (#993). */
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
     super(message);
     this.name = "TransportError";
+    this.status = status;
   }
 }
 
@@ -198,6 +202,7 @@ async function send(
   if (body) throw new ApiError(response.status, body);
   throw new TransportError(
     `${baseUrl} answered with ${response.status}, but not in Linger's format. Is that address a Linger server?`,
+    response.status,
   );
 }
 

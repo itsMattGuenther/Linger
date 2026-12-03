@@ -18,7 +18,14 @@ export function MediaWindow() {
 
 function Media({ following }: { following: Following }) {
   const { apis, intend } = following;
-  // The open's own failure goes back to whoever asked: Media says it (#993).
-  const onOpen = useCallback<OpenFound>((server, roomId, messageId, conversation) => intend({ kind: "open", server, roomId, conversation, messageId }), [intend]);
+  // The open's own failure goes back to whoever asked, in words Media can
+  // say (#993): what the bus says is for logs.
+  const onOpen = useCallback<OpenFound>(
+    (server, roomId, messageId, conversation) =>
+      intend({ kind: "open", server, roomId, conversation, messageId }).catch(() => {
+        throw new Error("Couldn't open that message.");
+      }),
+    [intend],
+  );
   return <MediaPanel apis={apis} onOpen={onOpen} />;
 }

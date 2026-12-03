@@ -19,7 +19,7 @@ import type { ReadyData } from "../generated/ReadyData";
 import type { Room } from "../generated/Room";
 import type { ServerFrame } from "../generated/ServerFrame";
 import type { User } from "../generated/User";
-import { ApiError, AuthedApi } from "./api";
+import { ApiError, AuthedApi, TransportError } from "./api";
 
 /** Every command the store sent down to the core, in order. */
 const invoked: { cmd: string; args: Record<string, unknown> }[] = [];
@@ -2258,35 +2258,67 @@ describe("a message somebody linked to (#993)", () => {
     await vi.waitFor(() => expect(waiting()).toBe(1));
     letGo();
     const got = await asking;
-    expect(got?.kind === "message" ? [got.message.body, got.message.deleted_at !== null] : null).toEqual(["", true]);
+    expect(got !== null && got !== "old" && got.kind === "message" ? [got.message.body, got.message.deleted_at !== null] : null).toEqual(["", true]);
     expect(serverState(HOME).linked[id(5)]).toEqual(got);
     expect(serverState(HOME).linkedAsking).toEqual({});
     expect(asked).toEqual([id(5), id(5)]);
   });
 
-  it("so does an edit, and leaving the DM it's in, while the answer is on its way", async () => {
+  /** A message's words, when that's what came back. */
+  const bodyOf = (got: Awaited<ReturnType<typeof lookUpLinked>>) => (got !== null && got !== "old" && got.kind === "message" ? got.message.body : null);
+
+  it("an edit landing while the answer is on its way answers it at once; leaving the DM asks again (#993 review)", async () => {
     let left = false;
-    let edited = false;
     const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
-    const { api, letGo, waiting } = await heldBack((asking) => {
+    const { api, asked, letGo, waiting } = await heldBack((asking) => {
       if (asking === id(7)) return left ? notFound() : inDm;
-      return edited ? { ...message(5), body: "changed my mind", edited_at: 9 } : message(5);
+      return message(5);
     });
     const editing = lookUpLinked(api, id(5));
     const leaving = lookUpLinked(api, id(7));
     arrive(HOME, { s: 2, op: "message.update", d: { ...message(5), body: "changed my mind", edited_at: 9 } } as ServerFrame);
+    // The frame is the message as it is now: the card has it before any answer.
+    expect(bodyOf(serverState(HOME).linked[id(5)] ?? null)).toBe("changed my mind");
+    expect(serverState(HOME).linkedAsking[id(5)]).toBeUndefined();
     arrive(HOME, { s: 3, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
     letGo();
     letGo();
-    edited = true;
     left = true;
-    await vi.waitFor(() => expect(waiting()).toBe(2));
+    await vi.waitFor(() => expect(waiting()).toBe(1));
     letGo();
-    letGo();
-    const now = await editing;
-    expect(now?.kind === "message" ? now.message.body : null).toBe("changed my mind");
+    expect(bodyOf(await editing)).toBe("changed my mind");
     expect(await leaving).toEqual({ kind: "unseen" });
     expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "unseen" });
+    // Only the DM's message was asked about again.
+    expect(asked).toEqual([id(5), id(7), id(7)]);
+  });
+
+  it("a failure that's thrown away waits its turn, rather than asking again at once (#993 review)", async () => {
+    vi.useFakeTimers();
+    const fails: ((error: Error) => void)[] = [];
+    const { api, asked } = await connected(() => new Promise<Message>((_, reject) => fails.push(reject)));
+    const asking = lookUpLinked(api, id(5));
+    statusOf(HOME, down);
+    statusOf(HOME, up);
+    fails[0]?.(busy(5_000));
+    expect(await asking).toBeNull();
+    expect(asked).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(asked).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a server from before message links answers 405: nothing is kept and nothing is tried again (#993 review)", async () => {
+    vi.useFakeTimers();
+    const { api, asked } = await connected(async () => {
+      throw new TransportError(`${HOME} answered with 405, but not in Linger's format. Is that address a Linger server?`, 405);
+    });
+    expect(await lookUpLinked(api, id(5), true)).toBe("old");
+    expect(serverState(HOME).linked[id(5)]).toBeUndefined();
+    expect(serverState(HOME).linkedAsking).toEqual({});
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(asked).toHaveLength(1);
   });
 
   it("being added back to a DM before the answer comes doesn't leave its link as one you can't see (#993 review)", async () => {
