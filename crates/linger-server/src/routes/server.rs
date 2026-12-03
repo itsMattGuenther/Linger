@@ -66,6 +66,9 @@ async fn build_info(state: &AppState, viewer: UserId) -> Result<ServerInfo, ApiE
             .push_relay
             .as_ref()
             .map(|relay| relay.as_str().trim_end_matches('/').to_string()),
+        // A message's link (#993): its page and `GET /messages/:id`. Said so
+        // the app offers Copy link only where the link will open.
+        message_links: Some(true),
         health,
     })
 }

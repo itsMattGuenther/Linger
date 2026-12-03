@@ -29,8 +29,10 @@ export function PersonFields({ status }: { status: UserStatus | null | undefined
 
 /**
  * What a field says, with its web addresses drawn as links (#270): each opens
- * in the browser, never in this window, the way a link in a message does
- * (`lib/external.ts`). Nothing else in it is a link (`lib/statusLinks.ts`).
+ * in the browser, never in this window (`lib/external.ts`). Nothing else in
+ * it is a link (`lib/statusLinks.ts`). A message's link here opens its page
+ * in the browser too (#993): it's for moving around a server from its
+ * conversations, and a status has no place to say it can't be opened.
  */
 function FieldValue({ value }: { value: string }) {
   return (

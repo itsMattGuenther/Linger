@@ -14,6 +14,9 @@
 //! download site. What it says about an invite is what the unauthenticated
 //! preview (`GET /auth/invite/:code`) already tells anybody holding the code,
 //! and nothing more.
+//!
+//! A message's link (`/message/ID`, #993) opens a page that says less still:
+//! the same few words for every link, looking nothing up.
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -50,6 +53,7 @@ pub fn router() -> Router<AppState> {
         .route("/setup/{token}", get(setup_by_path))
         .route("/sign-in", get(sign_in_by_query))
         .route("/sign-in/{code}", get(sign_in_by_path))
+        .route("/message/{id}", get(message_page))
 }
 
 #[derive(serde::Deserialize)]
@@ -187,6 +191,7 @@ async fn invite_page(
                 lede.push_str(&runs_out_in(at - now));
             }
             Page {
+                footer: WAY_IN,
                 status: StatusCode::OK,
                 title: format!("You're invited to {server_name}"),
                 heading: format!(
@@ -251,6 +256,7 @@ async fn sign_in_page(
                 runs_out_in(open.expires_at - now)
             );
             Page {
+                footer: WAY_IN,
                 status: StatusCode::OK,
                 title: format!("Get back into {server_name}"),
                 heading: format!("Get back into <bdi>{}</bdi>", escape(&server_name)),
@@ -301,6 +307,7 @@ fn setup_page(state: &AppState, headers: &HeaderMap, token: &str) -> Response {
         let link = format!("{origin}/setup?token={token}");
         let open = app_link("setup", &origin, "token", token);
         Page {
+            footer: WAY_IN,
             status: StatusCode::OK,
             title: "Set up your Linger server".into(),
             heading: "Set up your Linger server".into(),
@@ -440,14 +447,40 @@ fn steps(link: &str, open: &str, last_heading: &str, last: &str) -> String {
     )
 }
 
+/// A message's link (`/message/ID`, #993), clicked somewhere other than
+/// Linger: in a browser, or in an app from before message links. The same
+/// page for every link, whatever the id: it looks nothing up and names no
+/// message, server or person. A message's link is for moving around a server
+/// from inside Linger, and this only says so, so the click doesn't end on an
+/// error.
+async fn message_page() -> Response {
+    Page {
+        footer: STAYS_IN,
+        status: StatusCode::OK,
+        title: "A message on Linger".into(),
+        heading: "A message on Linger".into(),
+        body: "<p class=\"lede\">This is a link to a message on a Linger server, \
+               and it opens from inside Linger.</p>"
+            .into(),
+    }
+    .into_response()
+}
+
 fn dead_end(heading: &str, said: &str) -> Page {
     Page {
+        footer: WAY_IN,
         status: StatusCode::NOT_FOUND,
         title: heading.into(),
         heading: escape(heading),
         body: format!("<p class=\"lede\">{}</p>", escape(said)),
     }
 }
+
+/// The line under an invite's, a setup link's and a sign-in link's page.
+const WAY_IN: &str = "Linger has no public sign-up: a link like this is the only way in.";
+/// The line under a message's link's page (#993).
+const STAYS_IN: &str =
+    "Nothing said on a Linger server is shown on the web: it stays with the people on it.";
 
 struct Page {
     status: StatusCode,
@@ -457,6 +490,8 @@ struct Page {
     heading: String,
     /// Already HTML.
     body: String,
+    /// Plain text, written as it is: one of the lines above.
+    footer: &'static str,
 }
 
 impl IntoResponse for Page {
@@ -469,11 +504,12 @@ impl IntoResponse for Page {
              <meta name=\"color-scheme\" content=\"dark\">\
              <title>{title} \u{b7} Linger</title><style>{STYLE}</style></head>\
              <body><main><div class=\"logo\">{LOGO}</div><h1>{heading}</h1>{body}</main>\
-             <footer>Linger has no public sign-up: a link like this is the only way in.</footer>\
+             <footer>{footer}</footer>\
              <script>{SCRIPT}</script></body></html>",
             title = escape(&self.title),
             heading = self.heading,
             body = self.body,
+            footer = escape(self.footer),
         );
         let mut response = (self.status, html).into_response();
         let headers = response.headers_mut();

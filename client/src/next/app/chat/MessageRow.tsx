@@ -9,13 +9,15 @@ import { messageFontVar } from "../../../lib/fonts";
 import { linkTargets, mentionHandles } from "../../../lib/markdown";
 import { hasRoom, shownGroups } from "../../../lib/reactions";
 import { ageOpacity, clockTime, fullTime, isoTime } from "../../../lib/time";
+import type { LinkedCardWords } from "../../core/chat/linkedCard";
 import { cardOnly, excerpt } from "../../core/chat/words";
 import { Button, Icon, IconButton, Menu, type MenuAnchor, type MenuItem, Name } from "../../kit";
 import { Attachments } from "./Attachments";
 import { EditBox } from "./EditBox";
-import { LinkCard } from "./LinkCard";
+import { LinkCard, MessageLinkCard } from "./LinkCard";
 import { PollCard, type PollActions } from "./PollCard";
 import { startHold } from "../../core/hold";
+import { followSaying } from "../../core/messageLinks";
 import { onPhone } from "../../core/phone";
 import { FloatingForm, ReportForm } from "./ReportBlock";
 import { type CustomEmojiByName, type MentionLookup, MessageText } from "./MessageText";
@@ -33,7 +35,14 @@ export interface MessageActions {
   /** Delete. A refusal rejects with a sentence, shown on the message. */
   remove: (message: Message) => Promise<void>;
   jumpTo: (id: MessageId) => void;
-  openLink: (href: string) => void;
+  /**
+   * Open a link: in the browser, or a message's link in the app (#993). A
+   * message's link that can't be opened rejects with a sentence, shown on
+   * the message.
+   */
+  openLink: (href: string) => void | Promise<void>;
+  /** Copy the message's link (#993). Left out where the server has none to give. */
+  copyLink?: (message: Message) => Promise<void>;
   openImage: (file: Attachment) => void;
   /** Hand a file to the browser to download; rejects when the browser couldn't be opened. */
   download: (file: Attachment) => Promise<void>;
@@ -59,6 +68,13 @@ export interface MessageActions {
    */
   react?: ReactionKit;
 }
+
+/**
+ * A message's link on this server as its card (#993): its words, `null` for
+ * one drawn as a plain link to the server (a message this person can't
+ * see), or `undefined` for a link that isn't a message's link here at all.
+ */
+export type MessageCards = (url: string) => LinkedCardWords | null | undefined;
 
 const NO_PEOPLE: ReadonlyMap<string, User> = new Map();
 const NO_GROUPS: readonly ReactionGroup[] = [];
@@ -90,6 +106,7 @@ export const MessageRow = memo(function MessageRow({
   editing,
   flashing,
   previews,
+  cards,
   mentions,
   emoji,
   mediaUrl,
@@ -111,6 +128,8 @@ export const MessageRow = memo(function MessageRow({
   editing: boolean;
   flashing: boolean;
   previews: Readonly<Record<string, LinkPreview>>;
+  /** Messages' links on this server, as cards (#993). Left out where there are none. */
+  cards?: MessageCards;
   mentions: MentionLookup;
   /** The server's own emoji (#359). */
   emoji?: CustomEmojiByName;
@@ -124,7 +143,11 @@ export const MessageRow = memo(function MessageRow({
   const [menu, setMenu] = useState<{ anchor: MenuAnchor; confirming: boolean } | null>(null);
   // Reporting it to the host (T-1605): the form floats where the menu was.
   const [reporting, setReporting] = useState<MenuAnchor | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  // What went wrong, and whether a clicked link said it (#993): a click
+  // clears only a line a click left.
+  const [problem, setProblem] = useState<{ words: string; link: boolean } | null>(null);
+  // Clicks on its links, and anything else said there (`followSaying`).
+  const turns = useRef(0);
   const trigger = useRef<HTMLElement | null>(null);
   // Picking a reaction (#485): where the picker floats from.
   const [picking, setPicking] = useState<MenuAnchor | null>(null);
@@ -140,7 +163,10 @@ export const MessageRow = memo(function MessageRow({
   const poll = deleted ? null : (message.poll ?? null);
   const namesMe = me !== null && !deleted && !motd && poll === null && mentionHandles(message.body).includes(me.username);
   const links = deleted || editing || poll !== null ? [] : linkTargets(message.body);
-  const justCard = cardOnly(message.body, links, (url) => previews[url] !== undefined);
+  // A message's link on this server has its card from the start (#993),
+  // so a row with only that in it is only the card, as for any link.
+  const cardOf = (url: string) => cards?.(url);
+  const justCard = cardOnly(message.body, links, (url) => cardOf(url) !== undefined || previews[url] !== undefined);
   // Pinned and edited, said after the words; or, for a message with none
   // (only pictures, a file, a voice message or a link's card), beside the
   // bottom of what it shows.
@@ -157,13 +183,22 @@ export const MessageRow = memo(function MessageRow({
         {message.edited_at === null ? null : <span className="nx-msg-edited">edited</span>}
       </>
     );
+  // A message's link that can't be opened says why here (#993).
+  const opener = actions.openLink;
+  const sayLink = useCallback((words: string | null) => setProblem((now) => (words !== null ? { words, link: true } : now?.link === true ? null : now)), []);
+  const openLink = useCallback((href: string) => followSaying(opener, href, turns, sayLink), [opener, sayLink]);
   // What it shows besides its words: files, then the links' cards.
   const shown = (
     <>
       <Attachments files={message.attachments} mediaUrl={mediaUrl} onOpenImage={actions.openImage} onDownload={actions.download} />
-      {links.map((url) => (
-        <LinkCard key={url} url={url} preview={previews[url]} onOpen={actions.openLink} />
-      ))}
+      {links.map((url) => {
+        const card = cardOf(url);
+        return card ? (
+          <MessageLinkCard key={url} url={url} words={card} onOpen={openLink} />
+        ) : (
+          <LinkCard key={url} url={url} preview={card === null ? undefined : previews[url]} onOpen={openLink} />
+        );
+      })}
     </>
   );
   // Rows exist only while on screen (the list is virtualized), so this asks
@@ -177,8 +212,9 @@ export const MessageRow = memo(function MessageRow({
   const who = author?.display_name ?? nameless(message.author_id, gone);
 
   const run = (work: Promise<void>): void => {
+    turns.current += 1;
     setProblem(null);
-    void work.catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Couldn't reach the server."));
+    void work.catch((error: unknown) => setProblem({ words: error instanceof Error ? error.message : "Couldn't reach the server.", link: false }));
   };
 
   const closeMenu = (refocus: boolean) => {
@@ -257,6 +293,20 @@ export const MessageRow = memo(function MessageRow({
                 onSelect: () => {
                   closeMenu(false);
                   void navigator.clipboard?.writeText(message.body).catch(() => undefined);
+                },
+              },
+            ]
+          : []),
+        // A message's link (#993), for sending somebody straight to it.
+        ...(actions.copyLink && !pending
+          ? [
+              {
+                id: "copy-link",
+                label: "Copy link",
+                icon: "link" as const,
+                onSelect: () => {
+                  closeMenu(true);
+                  if (actions.copyLink) run(actions.copyLink(message));
                 },
               },
             ]
@@ -410,7 +460,7 @@ export const MessageRow = memo(function MessageRow({
           <EditBox message={message} emoji={emoji} onSave={(body) => actions.save(message, body)} onDone={() => actions.edit(null)} />
         ) : justCard ? null : (
           <Fold id={message.id}>
-            <MessageText source={message.body} mentions={mentions} emoji={emoji} onOpenLink={actions.openLink} trailing={wordless ? undefined : marks} writtenAt={message.created_at} />
+            <MessageText source={message.body} mentions={mentions} emoji={emoji} onOpenLink={openLink} trailing={wordless ? undefined : marks} writtenAt={message.created_at} />
           </Fold>
         )}
         {deleted || editing || poll !== null ? null : wordless && marks !== undefined ? (
@@ -434,7 +484,7 @@ export const MessageRow = memo(function MessageRow({
         ) : null}
         {problem ? (
           <p className="nx-msg-problem" role="alert">
-            {problem}
+            {problem.words}
           </p>
         ) : null}
       </div>

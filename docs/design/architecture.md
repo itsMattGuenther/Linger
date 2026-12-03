@@ -769,6 +769,43 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   (`core/offeredLink.ts`) and puts it in a paste box: the sign-in when
   nothing is signed in, otherwise the sign-in for another server. It waits
   while the sign-ins are restored. Nothing is contacted until Continue.
+- **A message's link in a message** (#993) is for moving around the server
+  it's shown on: one to any other server is an ordinary link. It's drawn
+  from the server's answer to `GET /messages/:id` (`lookUpLinked` in
+  `lib/gateway.ts`), kept per window in `GatewayState.linked` like loaded
+  history (never in a snapshot) and kept fresh by the message frames. A
+  card asks once, and each ask is numbered in `GatewayState.linkedAsking`.
+  Whatever could make its answer out of date takes the number away: an
+  edit or a delete of the message, leaving or joining a DM, the connection
+  going down or coming back, a fresh `ready`. An answer whose number is
+  gone is dropped. An edit's frame is the message as it is now, so it is
+  kept in the answer's place; when nothing is (a delete, leaving a DM, the
+  connection) and no newer ask is out, the drop bumps `linkedEpoch`, so the
+  cards ask once more (round 5 of the review). Only a frame or the
+  connection takes a number away, so that can't go round by itself.
+  Joining a DM and a fresh `ready` also forget what's held and bump
+  `linkedEpoch`.
+  **There are no background retries, on purpose** (Matt, 2026-12-03, round
+  4 of the review): a card the server didn't answer for (busy, not reached)
+  stays "A message" until it's drawn again, the connection comes back, or
+  `linkedEpoch` goes up. The connection, the session and `linkedEpoch` are
+  the key for `wantCards` in `useConversationPane`, so a change in any of
+  them makes every row with a link call it again. **A click is separate** (`openLinked`): a message a card holds
+  opens without asking; otherwise it asks once, plainly, and uses the
+  answer whatever happened meanwhile, keeping nothing. A `404` says the
+  message can't be seen, anything else that isn't an answer says to try
+  again (unless a card found the message meanwhile), and a server from
+  before message links answers `405`, so the link opens in the browser;
+  every click asks again until the server has said whether it answers
+  message links. Every place a link can be clicked (a message, the message
+  of the day, Media) follows it the same way, `followLink`, and says why a
+  message's link couldn't be opened where it was clicked, `followSaying`
+  (both in `core/messageLinks.ts`). Each place numbers its clicks, and
+  anything else it says counts too, so only the newest click's answer is
+  said. The message of the day's strip is drawn afresh for each room and
+  each message of the day; folding it clears its line, and a click on the
+  folded line that fails unfolds it. Opening sends the owner the same
+  `open` intent a search hit does.
 
 ## A page nobody can see
 

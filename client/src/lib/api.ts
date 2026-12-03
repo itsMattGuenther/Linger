@@ -85,9 +85,13 @@ export class ApiError extends Error {
 /** The request never got an answer we could read: no network, wrong address, a
  *  proxy returning HTML. Distinct from `ApiError`, which is the server talking. */
 export class TransportError extends Error {
-  constructor(message: string) {
+  /** The HTTP status, when there was an answer at all: a server from before a route answers `405` with no body (#993). */
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
     super(message);
     this.name = "TransportError";
+    this.status = status;
   }
 }
 
@@ -198,6 +202,7 @@ async function send(
   if (body) throw new ApiError(response.status, body);
   throw new TransportError(
     `${baseUrl} answered with ${response.status}, but not in Linger's format. Is that address a Linger server?`,
+    response.status,
   );
 }
 
@@ -758,6 +763,15 @@ export class AuthedApi {
     return this.#withAuth((accessToken) =>
       requestVoid(this.baseUrl, "DELETE", `/rooms/${encodeURIComponent(roomId)}/voice/${encodeURIComponent(userId)}`, { accessToken }),
     );
+  }
+
+  /**
+   * One message, for its link (PROTOCOL §4, #993): the message as it is now,
+   * or the server's 404 for one this person can't see, which reads exactly
+   * like one that was never there.
+   */
+  message(id: string): Promise<Message> {
+    return this.get<Message>(`/messages/${encodeURIComponent(id)}`);
   }
 
   /** Pin a message, or take its pin off (PROTOCOL §4): the message as it is now. */

@@ -65,3 +65,23 @@
 .nx-linkcard-title {
   unicode-bidi: isolate;
 }
+
+/* A message's link (#993): who wrote it and where, which is somebody's name
+   and a room's, so in the interface's face rather than the domain's mono.
+   The same height as the domain line, so the card is the same size. */
+.nx-linkcard-where {
+  min-width: 0;
+  height: var(--line-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font: var(--text-label) / var(--line-meta) var(--font-ui);
+  unicode-bidi: isolate;
+}
+
+/* Not the message's words (loading, deleted, from somebody you blocked). */
+.nx-linkcard[data-quiet="yes"] .nx-linkcard-title {
+  color: var(--text-secondary);
+  font-weight: 400;
+}

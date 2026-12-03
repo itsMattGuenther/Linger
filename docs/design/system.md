@@ -643,7 +643,7 @@ The top of every Linger window, drawn by Linger (decided 2026-09-25), 40px.
 ### Menu
 
 A short list of actions that floats by the button that opened it: a
-message's Reply, Edit and Delete.
+message's Reply, Copy link, Edit and Delete.
 
 - **Placement:** drawn in a portal, below the trigger with its right edge on
   the trigger's, or above when there is no room below; always inside the
@@ -1073,7 +1073,22 @@ height before they load (at most 320 by 400), so a row is measured once. One
 so tall it would be under 120 wide at 400 tall (`MIN_INLINE_WIDTH`, #512) is
 drawn 120 wide and filled from its top, so a phone's scrolling screenshot is
 not a sliver; the viewer shows all of it. A message that is nothing but one
-link shows only its link card. Files that aren't pictures, video or sound are
+link shows only its link card. A message's link on the same server (#993,
+SPEC §4.7) has a card of the same size: the `message` icon, the message's
+first line, and under it who wrote it and where ("Sam in #general") in the
+UI face at `--text-label`, not the domain's mono, since it's names. Until the
+server answers it says "A message" over the address, and so does one the
+server couldn't answer for, until the connection comes back or it's drawn
+again: nothing asks again in the background. A deleted message, or
+one from somebody you blocked, says so in `--text-secondary` at weight 400.
+One you can't see is an ordinary link card with the server's address, and
+clicking it says why in the message's problem line. A message's link to
+another server is an ordinary link card. In Media a message's link tile to
+the same server has the `message` icon, "Open the message it links to", in
+place of the browser's `popout`, and what went wrong goes in Media's status
+line.
+Files that aren't
+pictures, video or sound are
 a card with a Download button (FILE-6). Handed to the browser, the card says
 so under its row; a download that fails says so in `--text-danger` and the
 button becomes Try again. Under either note is the file's address, in a small
@@ -1184,7 +1199,11 @@ replaces an unread count.
   in `--text-secondary` that ends in "…" and stays where it is, with a down
   arrow to open it; the fold is kept on the device by when the message was set,
   so it outlasts a restart and a new one opens again. On the phone it sits
-  under the title bar the same way.
+  under the title bar the same way. A message's link in it that can't be
+  opened (#993) says why under the words, as a message's problem line does:
+  `--text-danger`, meta size. Folded, it has no such line: folding clears it,
+  and a link clicked on the folded line that can't be opened unfolds it to say
+  why.
 - **Voice strip**, 40px in every state, so voice changing never moves the
   conversation: who's in voice as chips (lit while talking; in a room you're in with
   more people than chips, you and whoever just talked, by the voice bar's seat rule;

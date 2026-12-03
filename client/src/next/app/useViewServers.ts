@@ -41,6 +41,7 @@ export function useViewServers(apis: ReadonlyMap<string, AuthedApi>): MediaServe
           expiryDays: info?.fileExpiryDays,
           whenFull: info?.whenFull,
           storage: info?.storage,
+          messageLinks: info?.messageLinks,
         },
       ];
     });

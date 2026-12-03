@@ -30,6 +30,14 @@ empties the list (`docs/releasing.md`).
   `entrance_sounds` table: personal entrance sounds are cut, and no Linger
   app ever set one. `update.sh` backs up the database first, as
   always. An older app sees no difference.
+- **Copy link on any message, and the link opens it** (#993, SPEC §4.7).
+  Every message's menu has Copy link, on a computer and a phone. Pasted on
+  the same server it's a small card with the message's first line, who wrote
+  it and where, and clicking it opens the room or DM at the message. Only
+  people who can read the message see any of it. It's for moving around a
+  server from inside it: anywhere else it's an ordinary link. Hosts: the
+  server needs this release for Copy link to show; an older app shows the
+  link as a plain link to the server.
 - **Empty lines in a message stay** (#985). An empty line typed on purpose
   shows as an empty line once the message is sent, and three in a row as
   three, on computers, phones and the export's pages.

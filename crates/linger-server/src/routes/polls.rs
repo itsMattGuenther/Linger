@@ -178,8 +178,7 @@ async fn create(
 
 /// A poll somebody can see, open, and not taken back.
 async fn open_poll(state: &AppState, id: MessageId, user: AuthedUser) -> Result<Message, ApiError> {
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
-    repo::rooms::visible_to(&state.db.read, message.room_id, user.id).await?;
+    let message = repo::messages::seen_by(&state.db.read, &state.config, id, user.id).await?;
     if message.deleted_at.is_some() {
         return Err(ApiError::not_found("That message is gone."));
     }

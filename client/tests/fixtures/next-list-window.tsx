@@ -126,6 +126,7 @@ import { invoke } from "@tauri-apps/api/core";
 import "../../src/next/styles/app.css";
 import { hearSounds } from "./next/audio";
 import { Counted } from "./next/commits";
+import type { MediaItem } from "../../src/generated/MediaItem";
 import type { Message } from "../../src/generated/Message";
 import type { Report } from "../../src/generated/Report";
 import type { User } from "../../src/generated/User";
@@ -791,6 +792,80 @@ if (query.has("file")) {
     ];
   }
 }
+// `?msglinks`: The Good Company answers messages' links (#993). Callie's
+// plan, said long ago with an id the way the server writes one, and two
+// links Sam pastes at the end of the evening: to her plan, and to a message
+// that isn't one he can see. Jules sends the plan's link in your DM too, and
+// then one to a message on Ashen Lanterns, which is just a link here.
+const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+const UNSEEN = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
+if (query.has("msglinks")) {
+  const held = history["r-general"] ?? [];
+  const first = held[0]?.created_at ?? Date.now();
+  const last = held.at(-1)?.created_at ?? Date.now();
+  const line = (id: string, author: string, body: string, created_at: number, room_id = "r-general"): Message => ({
+    id,
+    room_id,
+    author_id: author,
+    body,
+    reply_to: null,
+    attachments: [],
+    reactions: [],
+    pinned_at: null,
+    edited_at: null,
+    deleted_at: null,
+    created_at,
+  });
+  history["r-general"] = [
+    line(LINKED, people.callie.id, "the plan for saturday is on the board", first - 60_000),
+    ...held,
+    line("m000996", people.sam.id, `${SERVER}/message/${LINKED}`, last + 60_000),
+    line("m000997", people.sam.id, `${SERVER}/message/${UNSEEN}`, last + 120_000),
+  ];
+  const dm = history["d-jules"] ?? [];
+  const lastInDm = dm.at(-1)?.created_at ?? Date.now();
+  history["d-jules"] = [
+    ...dm,
+    line("m000998", people.jules.id, `${SERVER}/message/${LINKED}`, lastInDm + 60_000, "d-jules"),
+    line("m000999", people.jules.id, `${GUILD}/message/${LINKED}`, lastInDm + 120_000, "d-jules"),
+  ];
+  // Sam's two links are in Media too, as links the server never fetched:
+  // only its address on their cards.
+  const linkItem = (message_id: string, to: string, created_at: number): MediaItem => ({
+    kind: "link",
+    cursor: message_id,
+    author_id: people.sam.id,
+    created_at,
+    message_id,
+    room_id: "r-general",
+    attachment: null,
+    link: { url: `${SERVER}/message/${to}`, domain: new URL(SERVER).host, title: null, icon: null },
+    excerpt: `${SERVER}/message/${to}`,
+    starred_at: null,
+  });
+  collections[SERVER] = [...(collections[SERVER] ?? []), linkItem("m000996", LINKED, last + 60_000), linkItem("m000997", UNSEEN, last + 120_000)];
+  // With `?motd` too, the message of the day points at the message he can't
+  // see, and #weekend-plans has one of its own.
+  const good = states[SERVER];
+  if (query.has("motd") && good) {
+    states[SERVER] = {
+      ...good,
+      rooms: good.rooms.map((room) =>
+        room.id === "r-general" && room.motd
+          ? { ...room, motd: { ...room.motd, text: `Raid night Friday at 8, as planned: ${SERVER}/message/${UNSEEN}` } }
+          : room.id === "r-plans"
+            ? { ...room, motd: { text: "Walk at ten if it's dry.", set_by: people.callie.id, set_at: last } }
+            : room,
+      ),
+    };
+  }
+}
+/**
+ * `?linkfail`: The Good Company can't answer about a linked message the first
+ * time it's asked, as a busy server can't, and asks for a moment's wait.
+ * `?slowlink`: every answer about one takes a second and a half.
+ */
+const linkFailed = new Set<string>();
 /** The Good Company's open reports, for its host: `?reports` has one of Jules's messages reported by Eli. */
 let reports: Report[] = (() => {
   if (!query.has("reports")) return [];
@@ -1001,7 +1076,23 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     window.setTimeout(() => window.core?.frame(SERVER, { op: "dm.remove", d: { room_id: id } } as Omit<ServerFrame, "s">), 10);
     return new Response(null, { status: 204 });
   }
-  if (path === "/links/preview") return json([]);
+  if (path === "/links/preview") {
+    note(`preview ${JSON.stringify(body.urls)}`);
+    return json([]);
+  }
+  // One message, for its link (#993): only The Good Company's, with `?msglinks`.
+  const oneMessage = server === SERVER && query.has("msglinks") ? /^\/messages\/([0-9a-f]{32})$/.exec(path) : null;
+  if (oneMessage && method === "GET") {
+    if (query.has("linkfail") && !linkFailed.has(oneMessage[1] ?? "")) {
+      linkFailed.add(oneMessage[1] ?? "");
+      return refuse(503, "INTERNAL", "The server is busy.", 2_000);
+    }
+    if (query.has("slowlink")) await new Promise((settle) => window.setTimeout(settle, 1_500));
+    const found = Object.values(history)
+      .flat()
+      .find((message) => message.id === oneMessage[1]);
+    return found ? json(found) : refuse(404, "NOT_FOUND", "No such message on this server.");
+  }
   // Media and Search beside the list (#337), from the same finds as their own windows' page.
   if (path === "/search" && method === "GET") {
     const params = url.searchParams;
@@ -1159,6 +1250,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
       file_expiry_days: 90,
       // `?screens`: the server passes shared screens on (#360, #746).
       ...(query.has("screens") ? { screens: true } : {}),
+      // `?msglinks`: every server says it answers messages' links (#993);
+      // The Good Company is the one asked.
+      ...(query.has("msglinks") ? { message_links: true } : {}),
       // `?push`: The Good Company notifies phones, through a relay (#830).
       ...(query.has("push") && server === SERVER ? { push: true, push_relay: PUSH_RELAY } : {}),
       // `?hostissues`: the server you host has a nearly full disk and no

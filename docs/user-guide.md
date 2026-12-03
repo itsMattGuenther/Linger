@@ -530,6 +530,14 @@ Hover over a message or use Tab to reveal its **⋯** button. Click it or press
 Enter to open the message actions; Escape closes the menu and returns focus.
 
 - **Reply**: quotes what you're answering. The **×** beside the quote cancels it.
+- **Copy link**: copies a link straight to that message, to paste in a room
+  or DM on the same server, say to show a friend something from months ago.
+  There it's a small card with the message's first line, who wrote it and
+  where; click it and Linger opens that room or DM at the message and marks
+  it for a moment. Only people who can read the message see any of it:
+  somebody outside a DM gets just a link with the server's address on it. The
+  link is for use inside Linger: anywhere else it's an ordinary link, to a
+  page that says so.
 - **Edit**: your own messages only. **Shortcut: press Up arrow in an empty box**
   to edit the last thing you said.
 - **Pin** (or **Unpin**): anyone can pin a message, and it gets a small pin

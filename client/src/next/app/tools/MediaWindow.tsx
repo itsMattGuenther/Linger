@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { openInWords } from "../../core/messageLinks";
 import type { Following } from "../../core/mirror";
 import { type OpenFound, MediaPanel } from "./panels";
 import { ToolWindow } from "./ToolWindow";
@@ -18,8 +19,10 @@ export function MediaWindow() {
 
 function Media({ following }: { following: Following }) {
   const { apis, intend } = following;
+  // The open's own failure goes back to whoever asked, in words Media can
+  // say (#993).
   const onOpen = useCallback<OpenFound>(
-    (server, roomId, messageId, conversation) => void intend({ kind: "open", server, roomId, conversation, messageId }).catch(() => undefined),
+    (server, roomId, messageId, conversation) => openInWords(intend({ kind: "open", server, roomId, conversation, messageId })),
     [intend],
   );
   return <MediaPanel apis={apis} onOpen={onOpen} />;

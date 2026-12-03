@@ -1,17 +1,17 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { Attachment } from "../../../generated/Attachment";
 import type { MessageId } from "../../../generated/MessageId";
 import type { RoomId } from "../../../generated/RoomId";
 import { ApiError, type AuthedApi, TransportError } from "../../../lib/api";
-import { openExternal } from "../../../lib/external";
 import { downloadFile } from "../../core/download";
+import { followLink, type LinkServer, linkedHere } from "../../core/messageLinks";
 import { absoluteUrl } from "../../../lib/url";
 import { type MediaAsk, MediaView } from "../media/MediaView";
 import { type SearchAsk, SearchView } from "../search/SearchView";
 import { useViewServers } from "../useViewServers";
 
 /** Show a conversation at a message, wherever the host shows them; it says which kind, for a DM the owner may not have heard of yet. */
-export type OpenFound = (server: string, roomId: RoomId, messageId: MessageId, conversation: "room" | "dm") => void;
+export type OpenFound = (server: string, roomId: RoomId, messageId: MessageId, conversation: "room" | "dm") => void | Promise<void>;
 
 /** A refusal or an outage, in words. */
 function inWords(error: unknown): string {
@@ -55,7 +55,7 @@ export function MediaPanel({ apis, onOpen }: { apis: ReadonlyMap<string, AuthedA
   const onOpenItem = useCallback(
     (server: string, roomId: RoomId, messageId: MessageId) => {
       const room = servers.find((one) => one.server === server)?.rooms.find((one) => one.id === roomId);
-      onOpen(server, roomId, messageId, room?.kind === "dm" ? "dm" : "room");
+      void Promise.resolve(onOpen(server, roomId, messageId, room?.kind === "dm" ? "dm" : "room")).catch(() => undefined);
     },
     [servers, onOpen],
   );
@@ -63,6 +63,24 @@ export function MediaPanel({ apis, onOpen }: { apis: ReadonlyMap<string, AuthedA
     (server: string, file: Attachment) => downloadFile(mediaUrl(server, file.url), file.filename),
     [mediaUrl],
   );
+  // A message's link in a server's collection to that same server opens at
+  // its message, where conversations open, as it does in a conversation
+  // (SPEC §4.7, #993); any other link, in the browser.
+  const linkServers = useMemo(
+    () =>
+      new Map(
+        servers.flatMap((one): [string, LinkServer][] => {
+          const api = apis.get(one.server);
+          return api ? [[one.server, { api, name: one.name, messageLinks: one.messageLinks }]] : [];
+        }),
+      ),
+    [apis, servers],
+  );
+  const onOpenLink = useCallback(
+    (server: string, url: string) => followLink(url, linkServers.get(server) ?? null, (roomId, messageId, conversation) => onOpen(server, roomId, messageId, conversation)),
+    [linkServers, onOpen],
+  );
+  const opensHere = useCallback((server: string, url: string) => linkedHere(url, linkServers.get(server) ?? null) !== null, [linkServers]);
   return (
     <MediaView
       servers={servers}
@@ -70,7 +88,8 @@ export function MediaPanel({ apis, onOpen }: { apis: ReadonlyMap<string, AuthedA
       star={star}
       mediaUrl={mediaUrl}
       onOpenItem={onOpenItem}
-      onOpenLink={openExternal}
+      onOpenLink={onOpenLink}
+      opensHere={opensHere}
       onDownload={onDownload}
     />
   );

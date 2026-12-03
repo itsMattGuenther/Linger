@@ -65,7 +65,7 @@ import type { VoicePeer } from "../generated/VoicePeer";
 import { playKnock, playSound, type SoundCue } from "./sound";
 import { controlCue, PeerCueLimit, ShareCues, voiceCueToPlay, WatchCues } from "./sound-events";
 import { clampVolume, loadVoiceVolumes, type RefusedMicrophone, saveVoiceVolume } from "./voice";
-import { ApiError, type AuthedApi } from "./api";
+import { ApiError, type AuthedApi, TransportError } from "./api";
 import { START, advance, type Position } from "./catchup";
 import { hostsHere } from "./host";
 import { reachLocal } from "./localNetwork";
@@ -323,7 +323,38 @@ export interface GatewayState {
    * Cleared by the next try at joining, or waved off (`forgetVoiceOut`).
    */
   voiceOut: VoiceOut | null;
+  /**
+   * Messages somebody linked to (#993, SPEC §4.7), by id: what this window's
+   * cards asked the server about (`lookUpLinked`), which a click opens
+   * without asking. Kept fresh by the message frames, so an edit shows and
+   * a delete takes the words away. Like loaded history, each window keeps its
+   * own, and a fresh `ready` forgets them, so the cards ask again.
+   */
+  linked: Record<MessageId, Linked>;
+  /**
+   * A card's ask out for each linked message (#993), by its number. A frame
+   * that could make the answer out of date (an edit or delete of it, leaving
+   * or joining a DM), the connection going down or coming back, and a fresh
+   * `ready` all take the number away, and an answer whose number isn't here
+   * any more is dropped (`lookUpLinked`). An edit's frame is kept in its place;
+   * a drop that leaves nothing in its place bumps `linkedEpoch`.
+   */
+  linkedAsking: Record<MessageId, number>;
+  /**
+   * Goes up whenever linked messages are forgotten (a fresh `ready`, being
+   * added to a DM, which may make one you couldn't see one you can), or a
+   * card's answer was dropped with nothing in its place, so the cards drawn
+   * ask again.
+   */
+  linkedEpoch: number;
 }
+
+/**
+ * A message a link points at (#993), as the server answered us: the message
+ * as it is now, or `unseen`, its one answer for a message that isn't there
+ * and for one we may not read, which are never told apart.
+ */
+export type Linked = { kind: "message"; message: Message } | { kind: "unseen" };
 
 /** Why voice ended in a room without us leaving it (`GatewayState.voiceOut`). */
 export interface VoiceOut {
@@ -435,6 +466,9 @@ const EMPTY: GatewayState = {
   myVoice: null,
   voiceFailed: null,
   voiceOut: null,
+  linked: {},
+  linkedAsking: {},
+  linkedEpoch: 0,
 };
 
 /**
@@ -769,7 +803,39 @@ function leftDm(current: GatewayState, roomId: RoomId): GatewayState {
     notifyRules: current.notifyRules.some((rule) => rule.room_id === roomId) ? current.notifyRules.filter((rule) => rule.room_id !== roomId) : current.notifyRules,
     voiceFailed: current.voiceFailed?.roomId === roomId ? null : current.voiceFailed,
     voiceOut: current.voiceOut?.roomId === roomId ? null : current.voiceOut,
+    // Out of it, a link into it is one we can't see any more (#993), and
+    // an answer out may be from before: none of them counts now.
+    linked: linkedOutOf(current.linked, roomId),
+    linkedAsking: {},
   };
+}
+
+/** A conversation's linked messages as ones we can't see: we've left it (#993). */
+function linkedOutOf(linked: Record<MessageId, Linked>, roomId: RoomId): Record<MessageId, Linked> {
+  let next: Record<MessageId, Linked> | null = null;
+  for (const [id, one] of Object.entries(linked)) {
+    if (one.kind !== "message" || one.message.room_id !== roomId) continue;
+    next ??= { ...linked };
+    next[id] = { kind: "unseen" };
+  }
+  return next ?? linked;
+}
+
+/**
+ * Added to a DM (#993): a linked message we couldn't see may be one we can
+ * now, so every "can't see" is forgotten, an answer out may be from before,
+ * and the cards ask again.
+ */
+function linkedIntoDm(current: GatewayState): GatewayState {
+  const linked = Object.fromEntries(Object.entries(current.linked).filter(([, one]) => one.kind !== "unseen"));
+  return { ...current, linked, linkedAsking: {}, linkedEpoch: current.linkedEpoch + 1 };
+}
+
+/** A linked message as a frame left it, if it's one we hold (#993). */
+function linkedNow(linked: Record<MessageId, Linked>, id: MessageId, change: (message: Message) => Message): Record<MessageId, Linked> {
+  const held = linked[id];
+  if (held?.kind !== "message") return linked;
+  return { ...linked, [id]: { kind: "message", message: change(held.message) } };
 }
 
 /**
@@ -813,6 +879,12 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         ownEmoji: Array.isArray(frame.d.emoji),
         reactions: frame.d.reactions === true,
         myVoice: null,
+        // Linked messages go with loaded history, for the same reason: the
+        // cards ask again (#993). An answer still out was asked for in the
+        // last session, and isn't kept when it comes.
+        linked: {},
+        linkedAsking: {},
+        linkedEpoch: current.linkedEpoch + 1,
         // `read` and `leftOff` survive: one is a copy of something the server
         // is holding for us, and the other is where this session started, which
         // a reconnect does not change.
@@ -911,9 +983,10 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // list for its kind, because `rooms` is what the rail draws as the
       // server's rooms and a DM is not one of them.
       const same = (r: Room): boolean => r.id === room.id;
-      return room.kind === "dm"
-        ? { ...current, dms: upsert(current.dms, room, same) }
-        : { ...current, rooms: upsert(current.rooms, room, same) };
+      if (room.kind !== "dm") return { ...current, rooms: upsert(current.rooms, room, same) };
+      const added = { ...current, dms: upsert(current.dms, room, same) };
+      // A DM we weren't in: linked messages in it may be ours to see now (#993).
+      return current.dms.some(same) ? added : linkedIntoDm(added);
     }
     case "dm.remove":
       // You left this group DM (#565), from this window or anywhere else
@@ -963,6 +1036,16 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // and neither is a new message of the day or somebody joining voice:
       // they're in the room for whoever comes in, and call nobody over
       // (#464, #473).
+      // A linked message edited, or its reactions or poll changed: its card
+      // shows it as it is now (#993).
+      if (frame.op === "message.update") {
+        // One being asked about is answered by the frame, which is the whole
+        // message as it is now: the answer on its way is dropped.
+        const asking = next.linkedAsking[message.id] !== undefined;
+        const linked = asking ? { ...next.linked, [message.id]: { kind: "message" as const, message } } : linkedNow(next.linked, message.id, () => message);
+        const linkedAsking = asking ? withoutKey(next.linkedAsking, message.id) : next.linkedAsking;
+        if (linked !== next.linked || linkedAsking !== next.linkedAsking) next = { ...next, linked, linkedAsking };
+      }
       const held = next.newest[message.room_id];
       if (frame.op === "message.create" && !isQuietLine(message) && !next.blocked.includes(message.author_id) && (held === undefined || held < message.id)) {
         next = { ...next, newest: { ...next.newest, [message.room_id]: message.id } };
@@ -988,12 +1071,17 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // A delete is a tombstone, not a removal, so reply chains survive
       // (PROTOCOL §4). The frame carries no timestamp and nothing reads the
       // value — only whether there is one.
-      return withStream(current, room_id, (stream) => ({
+      const tombstone = (held: Message): Message => ({ ...held, body: "", deleted_at: held.deleted_at ?? Date.now() });
+      const next = withStream(current, room_id, (stream) => ({
         ...stream,
-        messages: stream.messages.map((held) =>
-          held.id === id ? { ...held, body: "", deleted_at: held.deleted_at ?? Date.now() } : held,
-        ),
+        messages: stream.messages.map((held) => (held.id === id ? tombstone(held) : held)),
       }));
+      // A linked message's card says it was deleted, and nothing it said
+      // (#993). An answer on its way may hold its words: it's dropped, and
+      // the card asks again (`lookUpLinked`).
+      const linked = linkedNow(next.linked, id, tombstone);
+      const linkedAsking = next.linkedAsking[id] === undefined ? next.linkedAsking : withoutKey(next.linkedAsking, id);
+      return linked === next.linked && linkedAsking === next.linkedAsking ? next : { ...next, linked, linkedAsking };
     }
     case "knock": {
       // A knock is a moment, not a record (SPEC §4.9). It goes in so a card
@@ -1184,11 +1272,17 @@ export function unfollow(server: string): void {
 
 /**
  * Take the owner's snapshot as this window's copy. This window's own loaded
- * history is kept: the snapshot never carries any.
+ * history and linked messages are kept: the snapshot never carries any.
  */
 export function adopt(server: string, snapshot: { state: GatewayState; position: Position }): void {
   positions.set(server, snapshot.position);
-  publish(server, { ...snapshot.state, streams: stateOf(server).streams });
+  const own = stateOf(server);
+  // A fresh session in the snapshot means frames this window's linked
+  // messages relied on may be missed: they're forgotten, as a `ready` does,
+  // and the new session is itself what makes the cards ask again.
+  const same = own.sessionId === snapshot.state.sessionId;
+  const mine = same ? { streams: own.streams, linked: own.linked, linkedAsking: own.linkedAsking, linkedEpoch: own.linkedEpoch } : { streams: own.streams, linked: {}, linkedAsking: {} };
+  publish(server, withStatus({ ...snapshot.state, ...mine, status: own.status }, snapshot.state.status));
 }
 
 /** Apply one frame in a viewer window: the fold, and nothing else. */
@@ -1201,7 +1295,18 @@ export function applyFollowed(server: string, frame: ServerFrame): void {
 /** A viewer's copy of the connection's status, as the core reports it. */
 export function followStatus(server: string, status: GatewayStatus): void {
   if (!links.has(server)) return;
-  publish(server, { ...stateOf(server), status });
+  publish(server, withStatus(stateOf(server), status));
+}
+
+/**
+ * A server's state with its connection's new status. Going down or coming
+ * back up, the linked messages being asked about stop counting (#993): a
+ * request that hung on the old connection is never waited on, and the cards
+ * ask afresh.
+ */
+function withStatus(current: GatewayState, status: GatewayStatus): GatewayState {
+  if ((current.status.kind === "ready") === (status.kind === "ready")) return { ...current, status };
+  return { ...current, status, linkedAsking: {} };
 }
 
 /** Where this window's copy of a server stands (`catchup.ts`). */
@@ -1244,7 +1349,7 @@ export function onStateChange(notify: () => void): () => void {
  */
 export function snapshotOf(server: string): { state: GatewayState; position: Position } {
   return {
-    state: { ...stateOf(server), streams: {} },
+    state: { ...stateOf(server), streams: {}, linked: {}, linkedAsking: {} },
     position: positions.get(server) ?? START,
   };
 }
@@ -1346,7 +1451,7 @@ async function attachListeners(): Promise<void> {
       // it, and where a later request means "refused", not "expired".
       if (status.kind === "ready") link.givenToken = null;
       if (status.kind === "needs_token") void supplyToken(server);
-      publish(server, { ...stateOf(server), status });
+      publish(server, withStatus(stateOf(server), status));
     }),
     listen<{ server: string; frame: ServerFrame; replayed?: boolean }>("gateway:frame", (event) => {
       const { server, frame, replayed = false } = event.payload;
@@ -1823,6 +1928,80 @@ export async function openAround(
   // "stale" landing is left alone: the room was opened again meanwhile, and
   // that opening is the one on screen.
   if (landed === "failed") await leaveWindow(api, roomId);
+}
+
+/** The last card's ask's number: each one's own, so only an answer whose number still counts is kept. */
+let asks = 0;
+
+/**
+ * Ask the server about a message somebody linked to, for its card (#993,
+ * PROTOCOL §4), unless it's held in `linked` or a card's ask is out already.
+ * The answer is kept in `linked`, and the message frames keep it fresh there.
+ *
+ * Each ask is numbered (`linkedAsking`), and anything that could make its
+ * answer out of date takes the number away: an edit or a delete of that
+ * message, leaving or joining a DM, the connection going down or coming back,
+ * a fresh `ready`. An answer whose number doesn't count any more is dropped,
+ * so what's kept was never read before the last thing that could change it.
+ * An edit's frame is the message as it is now, and is kept in its place.
+ * When nothing is (a delete, leaving a DM, the connection) and no newer ask
+ * is out, `linkedEpoch` goes up so the cards ask once more. Only a frame or
+ * the connection takes a number away, so that can't go round by itself.
+ *
+ * The server's 404 is kept as `unseen`: it says the same for a message that
+ * never was and one we may not read. Any other failure keeps nothing, and
+ * starts no timer: a card the server didn't answer for asks again when it's
+ * drawn again, when the connection comes back, or when `linkedEpoch` goes
+ * up. A click asks for itself (`openLinked`).
+ */
+export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void> {
+  const before = stateOf(api.baseUrl);
+  if (linkFor(api) === null || before.linked[id] !== undefined || before.linkedAsking[id] !== undefined) return;
+  asks += 1;
+  const ask = asks;
+  publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: ask } });
+  const found = await api.message(id).then(
+    (message): Linked => ({ kind: "message", message }),
+    (error: unknown): Linked | null => (error instanceof ApiError && error.status === 404 ? { kind: "unseen" } : null),
+  );
+  // Signed out, or back in as somebody else, meanwhile: theirs to ask.
+  if (linkFor(api) === null) return;
+  const current = stateOf(api.baseUrl);
+  // Something since may have changed it: dropped. If that left the card
+  // with nothing, and no newer ask is out, the cards ask once more.
+  if (current.linkedAsking[id] !== ask) {
+    if (current.linked[id] === undefined && current.linkedAsking[id] === undefined) publish(api.baseUrl, { ...current, linkedEpoch: current.linkedEpoch + 1 });
+    return;
+  }
+  const linkedAsking = withoutKey(current.linkedAsking, id);
+  publish(api.baseUrl, found === null ? { ...current, linkedAsking } : { ...current, linkedAsking, linked: { ...current.linked, [id]: found } });
+}
+
+/**
+ * A linked message, for a click on its link (#993): the one held in `linked`,
+ * without asking, or else one plain ask now, whose answer is used whatever
+ * happened meanwhile. It has nothing to do with the cards' asks, and keeps
+ * nothing: only a card's numbered ask can be sure an answer is still true.
+ * If its ask fails and a card's ask, or a frame answering one, has found the
+ * message meanwhile, that's used.
+ *
+ * `null` is no answer, and what a signed-out sign-in gets without asking.
+ * `"old"` is a server from before message links, which has other methods on
+ * `/messages/:id` but no GET, so it answers `405` (PROTOCOL §9). Only a
+ * click made before the server said what it answers (`message_links`) can
+ * ask one, and each such click asks once.
+ */
+export async function openLinked(api: AuthedApi, id: MessageId): Promise<Linked | "old" | null> {
+  if (linkFor(api) === null) return null;
+  const held = stateOf(api.baseUrl).linked[id];
+  if (held !== undefined) return held;
+  try {
+    return { kind: "message", message: await api.message(id) };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { kind: "unseen" };
+    if (error instanceof TransportError && error.status === 405) return "old";
+    return stateOf(api.baseUrl).linked[id] ?? null;
+  }
 }
 
 /**

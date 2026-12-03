@@ -170,6 +170,28 @@ pub fn previewable(raw: &str) -> Option<Url> {
     parse_public_shape(raw)
 }
 
+/// Whether a URL is a message's link on this server itself (#993, PROTOCOL
+/// §6): its own name (`domain`, `LINGER_DOMAIN`) and `/message/…`. Such a link
+/// is never fetched for a card. Its page says nothing about the message by
+/// design, so a fetch could only ever bring back that, and a card is no way to
+/// say what a message holds: the app draws one from `GET /messages/:id`, for
+/// whoever may read it. Without a domain the server is reached by an address
+/// or a port, which [`previewable`] already refuses.
+#[must_use]
+pub fn is_own_message_link(raw: &str, domain: Option<&str>) -> bool {
+    let (Some(domain), Ok(url)) = (domain, Url::parse(raw)) else {
+        return false;
+    };
+    let ours = domain
+        .split(':')
+        .next()
+        .unwrap_or(domain)
+        .trim_end_matches('.');
+    url.host_str()
+        .is_some_and(|host| host.trim_end_matches('.').eq_ignore_ascii_case(ours))
+        && url.path().starts_with("/message/")
+}
+
 /// The domain a card shows: the host, minus a leading `www.`.
 #[must_use]
 pub fn domain_of(url: &str) -> String {
@@ -979,6 +1001,41 @@ mod tests {
         assert_eq!(domain_of("https://www.example.com/a/b"), "example.com");
         assert_eq!(domain_of("https://news.example.com/"), "news.example.com");
         assert_eq!(domain_of("nonsense"), "");
+    }
+
+    #[test]
+    fn a_message_link_to_this_server_is_known_however_it_is_written() {
+        let id = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+        let here = Some("linger.example");
+        for raw in [
+            format!("https://linger.example/message/{id}"),
+            format!("http://linger.example/message/{id}"),
+            format!("https://LINGER.example/message/{id}"),
+            format!("https://linger.example./message/{id}"),
+            format!("https://linger.example/message/{id}?x=1#y"),
+            "https://linger.example/message/".to_string(),
+        ] {
+            assert!(is_own_message_link(&raw, here), "{raw}");
+        }
+        // A domain written with a port is still the same name.
+        assert!(is_own_message_link(
+            &format!("https://linger.example/message/{id}"),
+            Some("linger.example:8443")
+        ));
+        for raw in [
+            format!("https://other.example/message/{id}"),
+            format!("https://linger.example.evil.example/message/{id}"),
+            format!("https://cdn.linger.example/message/{id}"),
+            "https://linger.example/invite/abcd".to_string(),
+            "https://linger.example/messages".to_string(),
+            "nonsense".to_string(),
+        ] {
+            assert!(!is_own_message_link(&raw, here), "{raw}");
+        }
+        assert!(!is_own_message_link(
+            &format!("https://linger.example/message/{id}"),
+            None
+        ));
     }
 
     fn video_of(raw: &str) -> Option<String> {

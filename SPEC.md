@@ -570,6 +570,39 @@ A message's words drawn taller than twenty lines fold: the first twenty, fading
 out, with **Show all** under them, and **Show less** once unfolded (#304). Nothing
 is taken away, and a message is still at most 8,000 characters.
 
+**A message's link** (Matt, 2026-12-03, #993: "if I want to share a specific message
+with somebody by way of a link... they should be able to click on it and it takes them
+right to the message"). **Copy link** is in every message's menu, in rooms and DMs, on a
+computer and held on a phone, after Reply (and Copy text on a phone). It copies the
+message's address on the server (PROTOCOL §2.2). Pasted anywhere on the same server it
+draws as a small card the size of a link's: the message's first line, and who wrote it
+and where ("Sam in #general", "Sam in your DM"). Clicking the card or the link
+opens that room or DM at the message, loading the history around it when it isn't
+loaded, and marks it for a moment, as a reply's quote does.
+
+- **Only somebody who can read the message sees anything of it.** The server decides,
+  as for every list of messages (PROTOCOL §4): a link into a DM shows somebody outside
+  it just the link, a card with the server's address on it, the same as a link to a
+  message that never was, and clicking it says "That message isn't there, or isn't one
+  you can see." Nothing else the server answers about a message tells them apart
+  either.
+- **Wherever a link can be clicked** it works the same: in a message, in a room's
+  message of the day, and in Media, whose link tiles open the message instead of a
+  page. A link that can't be opened says why right there.
+- **A deleted message says so**: "This message was deleted", with where it was.
+- **Somebody you blocked** keeps their words to themselves here too: the card says the
+  message is from them and where, and not what it says.
+- **It's for people already on the server** (Matt, 2026-12-03: "It's just for people
+  to navigate who are already inside the server"), to share a message from months ago
+  with a friend there. A message's link to another server is an ordinary link, opened
+  in the browser, and so is one clicked anywhere outside Linger. Nothing outside the
+  app opens a message. The server's page for the link (PROTOCOL §2.2) says only that
+  it's a link to a message on a Linger server, to open from inside Linger, so a click
+  from outside doesn't end on an error.
+- **A board's post or reply** has the same kind of link (§4.21).
+- **An app from before message links** shows a plain link, which opens that page in the
+  browser (PROTOCOL §9). **A server from before them** has no Copy link.
+
 **Sending.** Enter commits the current draft immediately and keeps focus in an
 empty composer. Subsequent typing belongs to the next message. Pending sends
 are visible; a failed send restores its text when the composer is empty, or
@@ -1759,9 +1792,8 @@ don't change: nothing branches off a message said in a room (§2).
 - **Copy link** is on every post and every reply, and builds on a message's link
   (#993), which settles its shape. Pasted in a room or DM on the same server it draws as
   a small card: the board, the post, and the reply when it's one. Clicking it opens the
-  board at that post, scrolled to the reply. Outside Linger the same link opens the
-  server's "Open in Linger" page, like an invite, with nothing of the post on it, and
-  only people on that server can see what's behind it.
+  board at that post, scrolled to the reply. Like a message's, it's for moving around
+  the server from inside it, and only people on that server can see what's behind it.
 - **The phone has boards too** (#992): a board's posts, then a post, by the same rules.
 - **An app from before boards doesn't show them** (PROTOCOL §9). It can't draw a kind of
   room it doesn't know, so the server leaves boards out for it, and it works as it did:

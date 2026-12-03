@@ -53,14 +53,10 @@ async fn send_report(
 
     let (user_id, message) = match (req.message_id, req.user_id) {
         (Some(message_id), None) => {
-            let message = repo::messages::by_id(&state.db.read, &state.config, message_id)
-                .await?
-                .ok_or_else(|| ApiError::not_found("No such message."))?;
             // A message in a DM you're not in is as unknown as one never
             // sent: reporting it must not be a way to learn it exists.
-            repo::rooms::visible_to(&state.db.read, message.room_id, auth.id)
-                .await
-                .map_err(|_| ApiError::not_found("No such message."))?;
+            let message =
+                repo::messages::seen_by(&state.db.read, &state.config, message_id, auth.id).await?;
             if message.author_id == auth.id {
                 return Err(ApiError::validation("You can't report your own message."));
             }

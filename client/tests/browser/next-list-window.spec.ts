@@ -526,6 +526,211 @@ test("a search hit asked for from another window opens beside the list, at that 
   await expect(page.locator('[data-message="m000005"]')).toHaveAttribute("data-flash", "yes");
 });
 
+test.describe("a message's link (#993)", () => {
+  const GOOD = "https://good-company.example";
+  const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+  const UNSEEN = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
+
+  /** #general beside the list, at its newest, on a server that answers messages' links. */
+  async function general(page: Page) {
+    // What Copy link put on the clipboard, written down.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            document.body.dataset.copied = text;
+          },
+        },
+      });
+    });
+    await open(page, "?one&msglinks&many=150");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+  }
+
+  test("pasted on the same server it's a card saying what was said, by whom and where, and clicking it goes there", async ({ page }) => {
+    await general(page);
+    const card = page.locator('[data-message="m000996"] .nx-linkcard');
+    await expect(card).toContainText("the plan for saturday is on the board");
+    await expect(card).toContainText("Callie in #general");
+    // The link alone is only its card, as any link with a card is.
+    await expect(page.locator('[data-message="m000996"] .nx-msg-fold')).toHaveCount(0);
+    // The server was asked about the message, never for the link's page.
+    await expect.poll(async () => did(page)).toContain(`GET ${GOOD}/messages/${LINKED}`);
+    expect((await did(page)).filter((line) => line.startsWith("preview ") && line.includes("/message/"))).toEqual([]);
+
+    await card.click();
+    // Far back, so the room is opened around it, and it's marked.
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("a message you can't see is a plain link to the server, and clicking it says so", async ({ page }) => {
+    await general(page);
+    const card = page.locator('[data-message="m000997"] .nx-linkcard');
+    await expect(card).toContainText("good-company.example");
+    await expect(card).not.toContainText("Sam in");
+    await card.click();
+    await expect(page.locator('[data-message="m000997"]').getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    // Not handed to the browser either: its page says nothing more.
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("Copy link is in a message's menu and copies the message's address on the server", async ({ page }) => {
+    await general(page);
+    const row = page.locator('[data-message="m000997"]');
+    await row.hover();
+    await row.getByRole("button", { name: "Actions for Sam's message" }).click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(`${GOOD}/message/m000997`);
+  });
+
+  test("a room's message linked in a DM opens that room at the message", async ({ page }) => {
+    await open(page, "?one&msglinks&many=150");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "d-jules", conversation: "dm" }), GOOD);
+        return page.locator('[data-message="m000998"]').count();
+      })
+      .toBe(1);
+    const card = page.locator('[data-message="m000998"] .nx-linkcard');
+    await expect(card).toContainText("Callie in #general");
+    await card.click();
+    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+  });
+
+  test("a message's link in the message of the day says why when it can't be opened (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&motd");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+    const motd = page.getByRole("note", { name: "Message of the day" });
+    await motd.getByRole("link").click();
+    await expect(motd.getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("in Media, a message's link opens its message, or says why it can't (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&many=150");
+    await page.getByRole("navigation", { name: "Media and search" }).getByRole("button", { name: "Media" }).click();
+    await expect(page.getByRole("tab", { name: "Media", selected: true })).toBeVisible();
+    // Sam's two links, newest first: to a message he can't see, then to Callie's plan.
+    const links = page.locator(".nx-tile", { has: page.locator(".nx-tile-title", { hasText: "good-company.example" }) });
+    await expect(links).toHaveCount(2);
+    await expect(links.getByRole("button", { name: /in your browser$/ })).toHaveCount(0);
+    await links.nth(0).getByRole("button", { name: "Open the message it links to" }).click();
+    await expect(page.locator(".nx-media-line")).toHaveText("That message isn't there, or isn't one you can see.");
+    await links.nth(1).getByRole("button", { name: "Open the message it links to" }).click();
+    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("a message's link to another server is any link: the browser opens it, and neither server is asked about it", async ({ page }) => {
+    // Signed in to Ashen Lanterns too.
+    await open(page, "?msglinks&many=150");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "d-jules", conversation: "dm" }), GOOD);
+        return page.locator('[data-message="m000999"]').count();
+      })
+      .toBe(1);
+    const elsewhere = `${GUILD}/message/${LINKED}`;
+    const card = page.locator('[data-message="m000999"] .nx-linkcard');
+    await expect(card).not.toContainText("Callie");
+    const asked = async () => (await did(page)).filter((line) => line.includes("/messages/") && line.startsWith("GET ")).length;
+    // Jules's other link, to this server, has its card asked for.
+    await expect.poll(asked).toBe(1);
+    await card.click();
+    await expect.poll(async () => did(page)).toContain(`open ${elsewhere}`);
+    expect(await asked()).toBe(1);
+    expect((await did(page)).filter((line) => line.startsWith(`GET ${GUILD}/messages/`))).toEqual([]);
+  });
+
+  test("the message of the day's line stays with its room: an answer that comes after moving to another room lands nowhere (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&motd&slowlink");
+    const openRoom = (roomId: string, name: string) =>
+      expect
+        .poll(async () => {
+          await page.evaluate(([server, room]) => window.core?.ask("next:intent", { kind: "open", server, roomId: room, conversation: "room" }), [GOOD, roomId]);
+          return page.getByRole("tab", { name, selected: true }).count();
+        })
+        .toBe(1);
+    await openRoom("r-general", "#general");
+    const motd = page.getByRole("note", { name: "Message of the day" });
+    await motd.getByRole("link").click();
+    await expect.poll(async () => did(page)).toContain(`GET ${GOOD}/messages/${UNSEEN}`);
+    // Before the server answers, over to #weekend-plans.
+    await openRoom("r-plans", "#weekend-plans");
+    await expect(motd).toContainText("Walk at ten if it's dry.");
+    await page.waitForTimeout(2_000);
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+    await openRoom("r-general", "#general");
+    await expect(motd).toContainText("Raid night Friday at 8");
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("folding the message of the day clears its line, and keeps it one line (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&motd");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+    const motd = page.getByRole("note", { name: "Message of the day" });
+    await motd.getByRole("link").click();
+    await expect(motd.getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    await motd.getByRole("button", { name: "Fold the message of the day to one line" }).click();
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+    await motd.getByRole("button", { name: "Show the whole message of the day" }).click();
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+
+    // Followed from the folded line, a link that can't open unfolds it to say
+    // why. From the keyboard: the line is cut short, and the link may be past
+    // where it's cut.
+    await motd.getByRole("button", { name: "Fold the message of the day to one line" }).click();
+    await motd.getByRole("link").focus();
+    await page.keyboard.press("Enter");
+    await expect(motd.getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    await expect(motd.getByRole("button", { name: "Fold the message of the day to one line" })).toBeVisible();
+  });
+
+  test("a card the server was too busy to answer for waits, with nothing asking again, until the connection comes back (#993 review, round 4)", async ({ page }) => {
+    await open(page, "?one&msglinks&many=150&linkfail");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+    const card = page.locator('[data-message="m000996"] .nx-linkcard');
+    const asks = async () => (await did(page)).filter((line) => line === `GET ${GOOD}/messages/${LINKED}`).length;
+    await expect.poll(asks).toBe(1);
+    await expect(card).toContainText("A message");
+    // The server asked for two seconds' wait, and nothing asks again by itself.
+    await page.waitForTimeout(2_500);
+    expect(await asks()).toBe(1);
+    await expect(card).toContainText("A message");
+    // The connection goes down and comes back: the card asks again.
+    await page.evaluate((server) => window.core?.status(server, { kind: "waiting", retry_in_ms: 1000, reason: "the server closed the connection" }), GOOD);
+    await page.evaluate((server) => window.core?.status(server, { kind: "ready", latency_ms: 20 }), GOOD);
+    await expect(card).toContainText("Callie in #general");
+  });
+});
+
 test("a clicked desktop banner opens its conversation at the message; one from a server you've left does nothing (decision 20)", async ({ page }) => {
   await open(page, "?one");
   // Nonsense and a server not signed in are ignored.

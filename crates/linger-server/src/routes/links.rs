@@ -44,6 +44,11 @@ pub fn router() -> Router<AppState> {
 /// looking at a message never tells a website who read it (ARCHITECTURE §7).
 /// Splitting it per room would trade a privacy property people have for one
 /// nobody can use.
+///
+/// A message's link to this server (#993) is the one URL here that points at
+/// something of this server's, and it is never fetched: it answers with its
+/// domain alone (`links::is_own_message_link`). Who may read a message is
+/// `GET /messages/:id`'s question, never a card's.
 async fn preview(
     State(state): State<AppState>,
     auth: AuthedUser,
@@ -63,6 +68,10 @@ async fn preview(
 
     let now = now_ms();
     let cached = crate::repo::links::cached(&state.db.read, &request.urls).await?;
+    // A message's link to this server (#993) is never fetched, and never
+    // answered from a card kept before: only its domain.
+    let domain = state.config.domain.as_deref();
+    let own = |url: &str| links::is_own_message_link(url, domain);
 
     // Which of them need the network: never looked at, or looked at long enough
     // ago to be worth asking again.
@@ -70,7 +79,7 @@ async fn preview(
     for url in &request.urls {
         let known = cached.get(url);
         let stale = known.is_none_or(|row| row.wants_another_look(url, now));
-        if stale && links::previewable(url).is_some() && !wanted.contains(url) {
+        if stale && links::previewable(url).is_some() && !own(url) && !wanted.contains(url) {
             wanted.push(url.clone());
         }
     }
@@ -95,6 +104,14 @@ async fn preview(
         .urls
         .iter()
         .map(|url| {
+            if own(url) {
+                return LinkPreview {
+                    url: url.clone(),
+                    domain: links::domain_of(url),
+                    title: None,
+                    icon: None,
+                };
+            }
             if let Some((_, found)) = fetched.iter().find(|(candidate, _)| candidate == url) {
                 return LinkPreview {
                     url: url.clone(),
