@@ -118,7 +118,9 @@ import { UpdateGate } from "./UpdateGate";
 import { AgeGate } from "./AgeGate";
 import { knockOn } from "../../core/knock";
 import { readPasted, type SignInActions, signInActions } from "../../core/signin";
+import { findLinked } from "../../core/messageLinks";
 import { numbering, type Offered, watchOfferedLinks } from "../../core/offeredLink";
+import { readMessageLink, serverOfLink } from "../../../lib/messageLink";
 import { Button, Spinner, Splitter } from "../../kit";
 import { SignInView } from "../signin/SignInView";
 import { WindowMessage } from "../WindowMessage";
@@ -593,16 +595,57 @@ function Servers({
 
   // A link from an invite page (#607) opens the sign-in for another server,
   // with the link in its box. Taken once; going back to the list drops it.
+  // A message's link (#993) to a server signed in to here opens the message
+  // instead, or says at the foot why it can't; to any other server it's
+  // that server's address, for signing in there.
   const [addingFrom, setAddingFrom] = useState<Offered | null>(null);
+  const [unopened, setUnopened] = useState<string | null>(null);
+  const forgetUnopened = useCallback(() => setUnopened(null), []);
+  // The message a link asked for, until its server is connected: a link that
+  // started Linger comes before that, and a room opened at a message before
+  // the server's first word would be emptied by it.
+  const [linkWaiting, setLinkWaiting] = useState<{ server: string; id: MessageId } | null>(null);
   useEffect(() => {
     if (offer === null) return;
+    offerTaken(null);
+    const link = readMessageLink(offer.link);
+    const server = link === null ? null : serverOfLink(apisRef.current.keys(), link);
+    if (link !== null && server !== null) {
+      setUnopened(null);
+      setLinkWaiting({ server, id: link.id });
+      return;
+    }
     setAddingFrom(offer);
     listNow.current.addServer();
-    offerTaken(null);
   }, [offer, offerTaken]);
   useEffect(() => {
     if (!adding) setAddingFrom(null);
   }, [adding]);
+  const waitingState = linkWaiting === null ? undefined : states[linkWaiting.server];
+  const waitingReady = waitingState?.me != null && waitingState.status.kind === "ready";
+  useEffect(() => {
+    if (linkWaiting === null) return;
+    const { server, id } = linkWaiting;
+    const api = apisRef.current.get(server);
+    const name = hostOf(server);
+    if (api === undefined) {
+      // Signed out of it meanwhile.
+      setLinkWaiting(null);
+      return;
+    }
+    if (!waitingReady) {
+      const giveUp = window.setTimeout(() => {
+        setLinkWaiting(null);
+        setUnopened(`Couldn't open that message on ${name}. Try again.`);
+      }, LINK_WAIT_MS);
+      return () => window.clearTimeout(giveUp);
+    }
+    setLinkWaiting(null);
+    void findLinked(api, id, name).then((found) => {
+      if (found.kind === "problem") setUnopened(found.words);
+      else openChat(server, found.roomId, id);
+    });
+  }, [linkWaiting, waitingReady]);
 
   // The push-to-talk key the voice bar says to hold. Settings tells this
   // window the moment it's picked (the `voice.pushtotalk` intent, #231).
@@ -1524,6 +1567,8 @@ function Servers({
       if (![...state.rooms, ...state.dms].some((room) => room.id === out.roomId)) return [];
       return [{ server: session.baseUrl, roomId: out.roomId, where: voiceWhere(state, out.roomId) }];
     }),
+    // A message's link that couldn't be opened (#993), until waved off.
+    unopened,
   );
   // The same lines as last time are the same list, so they aren't drawn again for nothing (#533).
   const notesHeld = useRef(notesNow);
@@ -1694,6 +1739,7 @@ function Servers({
                   onHostGuide={openHostGuide}
                   onJoinVoice={joinVoiceAgain}
                   onForgetVoiceOut={forgetVoiceOut}
+                  onForgetLink={forgetUnopened}
                 />
               }
               onUnfold={!onPhone() && !unfolded && tabs.open.length > 0 ? unfoldAgain : undefined}
@@ -1940,6 +1986,9 @@ function roomPushOn(api: ServerSession["api"], baseUrl: string, info: ListedInfo
 function askShell(command: string, args?: Record<string, unknown>): Promise<unknown> {
   return invoke(command, args);
 }
+
+/** How long a message's link waits for its server to connect before saying it couldn't open (#993). */
+const LINK_WAIT_MS = 20_000;
 
 function takeOfferedLink(): Promise<string | null> {
   return invoke<string | null>("link_offered");

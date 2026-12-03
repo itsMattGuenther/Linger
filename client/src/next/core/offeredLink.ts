@@ -5,8 +5,15 @@
  * list window puts that in the "Server or link" box and nothing more. The
  * person sees the address and presses Continue, exactly as if they'd pasted
  * it, so a page can't make Linger contact anything by itself.
+ *
+ * A message's link (#993) is the one exception, and only for a server
+ * Linger is already signed in to: the list window asks that server about the
+ * message and opens it (`ListWindow`, `core/messageLinks.ts`). For any other
+ * server it goes in the box like the rest, where it reads as the server's
+ * address.
  */
 import { parsePastedLink } from "../../lib/link";
+import { readMessageLink } from "../../lib/messageLink";
 import type { Bus } from "./bus";
 
 /** The shell's word that a link is waiting (`deep_link::OFFERED`). It carries nothing. */
@@ -19,12 +26,14 @@ export interface Offered {
 }
 
 /**
- * Only an invite, a setup or a sign-in link (#581): that's all a link page
- * sends. Read the way the paste box reads it (`lib/link.ts`), as a second
- * check on what the shell already checked.
+ * Only an invite, a setup, a sign-in (#581) or a message's link (#993):
+ * that's all a link page sends. Read the way the paste box reads it
+ * (`lib/link.ts`, `lib/messageLink.ts`), as a second check on what the shell
+ * already checked.
  */
 export function offerable(link: string | null | undefined): string | null {
   if (typeof link !== "string" || link === "") return null;
+  if (readMessageLink(link) !== null) return link;
   const read = parsePastedLink(link);
   return read !== null && (read.kind === "invite" || read.kind === "setup" || read.kind === "signin") ? link : null;
 }

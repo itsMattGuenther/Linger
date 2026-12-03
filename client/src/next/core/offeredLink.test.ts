@@ -33,6 +33,19 @@ describe("a link an invite page sent (#607)", () => {
     }
   });
 
+  it("a message's link is offered too, and only in the shape its page sends (#993)", () => {
+    const link = "https://linger.example/message/0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+    expect(offerable(link)).toBe(link);
+    for (const not of [
+      "https://linger.example/message/",
+      "https://linger.example/message/0193F5A1B2C37D4E8F90A1B2C3D4E5F6",
+      "https://linger.example/message/0193f5a1b2c37d4e8f90a1b2c3d4e5f6?next=x",
+      "https://linger.example/message/0193f5a1-b2c3-7d4e-8f90-a1b2c3d4e5f6",
+    ]) {
+      expect(offerable(not)).toBeNull();
+    }
+  });
+
   it("numbers each link, so the same one opened twice is offered twice", () => {
     const offered: Offered[] = [];
     const next = numbering((one) => offered.push(one));

@@ -39,6 +39,7 @@ export type ChatStream = Pick<
   | "land"
   | "now"
   | "previews"
+  | "cards"
   | "mediaUrl"
   | "goTo"
   | "onWentTo"
@@ -50,7 +51,7 @@ export type ChatStream = Pick<
 >;
 
 /** What the window does for a message. Reply, edit and pictures the view handles itself. */
-export type ChatMessageActions = Pick<MessageActions, "save" | "remove" | "openLink" | "download" | "wantCards" | "openPerson" | "report" | "react">;
+export type ChatMessageActions = Pick<MessageActions, "save" | "remove" | "openLink" | "copyLink" | "download" | "wantCards" | "openPerson" | "report" | "react">;
 
 /** What the window does for the box: uploads and sending. */
 export type ChatComposer = Pick<
@@ -319,6 +320,7 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
     parentActions?.save,
     parentActions?.remove,
     parentActions?.openLink,
+    parentActions?.copyLink,
     parentActions?.download,
     parentActions?.wantCards,
     parentActions?.openPerson,

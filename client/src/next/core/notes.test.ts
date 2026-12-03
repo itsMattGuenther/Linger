@@ -283,3 +283,11 @@ describe("a server you host, when it needs you (#582)", () => {
     expect(both.map((note) => note.kind === "host" && note.what)).toEqual(["disk", "behind"]);
   });
 });
+
+describe("a message's link that couldn't be opened (#993)", () => {
+  it("says why at the foot until it's waved off", () => {
+    const words = "That message isn't there, or isn't one you can see.";
+    expect(listNotes([], null, [], at, [], "this computer", [], null, [], words)).toEqual([{ kind: "messagelink", words }]);
+    expect(listNotes([], null, [], at, [], "this computer", [], null, [], null)).toEqual([]);
+  });
+});

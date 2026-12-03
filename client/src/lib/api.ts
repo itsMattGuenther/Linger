@@ -760,6 +760,15 @@ export class AuthedApi {
     );
   }
 
+  /**
+   * One message, for its link (PROTOCOL §4, #993): the message as it is now,
+   * or the server's 404 for one this person can't see, which reads exactly
+   * like one that was never there.
+   */
+  message(id: string): Promise<Message> {
+    return this.get<Message>(`/messages/${encodeURIComponent(id)}`);
+  }
+
   /** Pin a message, or take its pin off (PROTOCOL §4): the message as it is now. */
   pinMessage(id: string, pinned: boolean): Promise<Message> {
     const path = `/messages/${encodeURIComponent(id)}/pin`;

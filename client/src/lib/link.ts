@@ -14,6 +14,9 @@
  *                                          somebody who forgot their password
  *                                          (#581; also ?code=CODE)
  *   linger.example                         just a server, for signing in
+ *
+ * Anything else on a server's address, a message's link included
+ * (`https://linger.example/message/ID`, #993), is that server.
  */
 
 export type PastedLink =

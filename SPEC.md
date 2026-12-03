@@ -567,6 +567,34 @@ A message's words drawn taller than twenty lines fold: the first twenty, fading
 out, with **Show all** under them, and **Show less** once unfolded (#304). Nothing
 is taken away, and a message is still at most 8,000 characters.
 
+**A message's link** (Matt, 2026-12-03, #993: "if I want to share a specific message
+with somebody by way of a link... they should be able to click on it and it takes them
+right to the message"). **Copy link** is in every message's menu, in rooms and DMs, on a
+computer and held on a phone, after Reply (and Copy text on a phone). It copies the
+message's address on the server (PROTOCOL §2.2). Pasted anywhere on the same server it
+draws as a small card the size of a link's: the message's first line, and who wrote it
+and where ("Sam in #general", "Sam in your DM"). Clicking the card or the link
+opens that room or DM at the message, loading the history around it when it isn't
+loaded, and marks it for a moment, as a reply's quote does.
+
+- **Only somebody who can read the message sees anything of it.** The server decides,
+  as for every list of messages (PROTOCOL §4): a link into a DM shows somebody outside
+  it just the link, a card with the server's address on it, the same as a link to a
+  message that never was, and clicking it says "That message isn't there, or isn't one
+  you can see."
+- **A deleted message says so**: "This message was deleted", with where it was.
+- **Somebody you blocked** keeps their words to themselves here too: the card says the
+  message is from them and where, and not what it says.
+- **A link to another server you're signed in to** draws as an ordinary link, and
+  clicking it opens the message on that server.
+- **Outside Linger** the link opens the server's "Open in Linger" page, like an
+  invite's, with nothing of the message on it. Open in Linger takes it into the app,
+  at the message when you're signed in to that server; when you aren't, it offers to
+  sign in there. A phone opens the page in its browser first.
+- **A board's post or reply** has the same kind of link (§4.21).
+- **An app from before message links** shows a plain link, which opens the page in the
+  browser (PROTOCOL §9).
+
 **Sending.** Enter commits the current draft immediately and keeps focus in an
 empty composer. Subsequent typing belongs to the next message. Pending sends
 are visible; a failed send restores its text when the composer is empty, or

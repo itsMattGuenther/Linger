@@ -17,7 +17,7 @@ import { LeftLine } from "./LeftLine";
 import { ShareLine, type ShareLineState } from "./ShareLine";
 import { PollClosedLine } from "./PollClosedLine";
 import { onIPhone, onPhone } from "../../core/phone";
-import { type MessageActions, MessageRow } from "./MessageRow";
+import { type MessageActions, type MessageCards, MessageRow } from "./MessageRow";
 import type { CustomEmojiByName, MentionLookup } from "./MessageText";
 import "./Conversation.css";
 
@@ -97,6 +97,8 @@ export interface ConversationProps {
   customEmoji?: readonly CustomEmoji[];
   now: number;
   previews: Readonly<Record<string, LinkPreview>>;
+  /** Messages' links on this server, as cards (#993). */
+  cards?: MessageCards;
   mediaUrl: (path: string) => string;
   /** The message being edited in place, if any. */
   editing: MessageId | null;
@@ -770,6 +772,7 @@ export const Conversation = memo(function Conversation(props: ConversationProps)
                     editing={row.kind === "message" && props.editing === row.message.id}
                     flash={row.kind === "message" && flash === row.message.id}
                     previews={props.previews}
+                    cards={props.cards}
                     mentions={mentions}
                     emoji={emojiByName}
                     mediaUrl={props.mediaUrl}
@@ -811,6 +814,7 @@ interface RowViewProps {
   /** This row's message was just jumped to, and is marked. */
   flash: boolean;
   previews: Readonly<Record<string, LinkPreview>>;
+  cards: MessageCards | undefined;
   mentions: MentionLookup;
   emoji: CustomEmojiByName;
   mediaUrl: (path: string) => string;
@@ -840,6 +844,7 @@ const RowView = memo(function RowView({
   editing,
   flash,
   previews,
+  cards,
   mentions,
   emoji,
   mediaUrl,
@@ -904,6 +909,7 @@ const RowView = memo(function RowView({
           editing={editing}
           flashing={flash}
           previews={previews}
+          cards={cards}
           mentions={mentions}
           emoji={emoji}
           mediaUrl={mediaUrl}

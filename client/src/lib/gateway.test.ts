@@ -67,6 +67,9 @@ const {
   loadOlder,
   loadReadMarkers,
   flushReadMarkers,
+  lookUpLinked,
+  adopt,
+  snapshotOf,
   markRead,
   openAround,
   openRoom,
@@ -2026,5 +2029,105 @@ describe("a password change on this device (#496)", () => {
     await vi.waitFor(() => expect(handed().at(-1)).toBe("changed-access"));
     expect(fetched).toEqual([`${HOME}/api/v1/me/password`]);
     expect(onSignedOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("a message somebody linked to (#993)", () => {
+  beforeEach(async () => {
+    await Promise.all([disconnect(HOME), disconnect(WORK)]);
+    invoked.length = 0;
+  });
+
+  /** An `AuthedApi` whose `message` answers from `answer`, counting what it's asked. */
+  function linkApi(answer: (id: string) => Promise<Message>): { api: AuthedApi; asked: string[] } {
+    const asked: string[] = [];
+    const stub = {
+      baseUrl: HOME,
+      accessToken: async () => ({ token: "token", expiresAt: 0 }),
+      message: (id: string) => {
+        asked.push(id);
+        return answer(id);
+      },
+    };
+    return { api: stub as unknown as AuthedApi, asked };
+  }
+
+  const notFound = () => new ApiError(404, { code: "NOT_FOUND", message: "No such message on this server.", retry_after_ms: null });
+
+  async function connected(answer: (id: string) => Promise<Message>) {
+    const made = linkApi(answer);
+    await connect(made.api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt"), rooms: [room("r-garage", "garage", null)], dms: [dm("d1", ["u-matt", "u-callie"])] }));
+    return made;
+  }
+
+  it("asks the server once, however many cards ask, and keeps the answer", async () => {
+    const { api, asked } = await connected(async () => message(5));
+    const [one, two] = await Promise.all([lookUpLinked(api, id(5)), lookUpLinked(api, id(5))]);
+    expect(one).toEqual({ kind: "message", message: message(5) });
+    expect(two).toEqual(one);
+    expect(await lookUpLinked(api, id(5))).toEqual(one);
+    expect(asked).toEqual([id(5)]);
+    expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
+  });
+
+  it("keeps the server's 404 as one it can't see, and never keeps no answer at all", async () => {
+    let reachable = false;
+    const { api, asked } = await connected(async (asking) => {
+      if (asking === id(9)) throw notFound();
+      if (!reachable) throw new TypeError("Failed to fetch");
+      return message(5);
+    });
+    expect(await lookUpLinked(api, id(9))).toEqual({ kind: "unseen" });
+    expect(serverState(HOME).linked[id(9)]).toEqual({ kind: "unseen" });
+
+    // The server couldn't be reached: nothing kept, so the next card asks again.
+    expect(await lookUpLinked(api, id(5))).toBeNull();
+    expect(serverState(HOME).linked[id(5)]).toBeUndefined();
+    reachable = true;
+    expect(await lookUpLinked(api, id(5))).toEqual({ kind: "message", message: message(5) });
+    expect(asked).toEqual([id(9), id(5), id(5)]);
+  });
+
+  it("an edit shows on the card, a delete takes its words away, and leaving the DM makes it one you can't see", async () => {
+    const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
+    const { api } = await connected(async (asking) => (asking === id(7) ? inDm : message(5)));
+    await lookUpLinked(api, id(5));
+    await lookUpLinked(api, id(7));
+
+    arrive(HOME, { s: 2, op: "message.update", d: { ...message(5), body: "changed my mind", edited_at: 9 } } as ServerFrame);
+    const edited = serverState(HOME).linked[id(5)];
+    expect(edited?.kind === "message" ? edited.message.body : null).toBe("changed my mind");
+
+    arrive(HOME, { s: 3, op: "message.delete", d: { id: id(5), room_id: "r-garage" } } as ServerFrame);
+    const deleted = serverState(HOME).linked[id(5)];
+    expect(deleted?.kind === "message" ? [deleted.message.body, deleted.message.deleted_at !== null] : null).toEqual(["", true]);
+
+    arrive(HOME, { s: 4, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
+    expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "unseen" });
+    // A frame about a message nobody linked to adds nothing.
+    arrive(HOME, { s: 5, op: "message.update", d: message(6) } as ServerFrame);
+    expect(serverState(HOME).linked[id(6)]).toBeUndefined();
+  });
+
+  it("is each window's own, like loaded history, and a fresh ready forgets it", async () => {
+    const { api } = await connected(async () => message(5));
+    await lookUpLinked(api, id(5));
+    expect(snapshotOf(HOME).state.linked).toEqual({});
+    adopt(HOME, { state: { ...serverState(HOME), linked: {} }, position: snapshotOf(HOME).position });
+    expect(serverState(HOME).linked[id(5)]).toBeDefined();
+
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    expect(serverState(HOME).linked).toEqual({});
+  });
+
+  it("drops an answer that comes after signing out", async () => {
+    let answer: (found: Message) => void = () => undefined;
+    const { api } = await connected(() => new Promise<Message>((resolve) => (answer = resolve)));
+    const asking = lookUpLinked(api, id(5));
+    await disconnect(HOME);
+    answer(message(5));
+    expect(await asking).toBeNull();
+    expect(serverState(HOME).linked[id(5)]).toBeUndefined();
   });
 });

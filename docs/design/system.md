@@ -643,7 +643,7 @@ The top of every Linger window, drawn by Linger (decided 2026-09-25), 40px.
 ### Menu
 
 A short list of actions that floats by the button that opened it: a
-message's Reply, Edit and Delete.
+message's Reply, Copy link, Edit and Delete.
 
 - **Placement:** drawn in a portal, below the trigger with its right edge on
   the trigger's, or above when there is no room below; always inside the
@@ -1063,7 +1063,15 @@ height before they load (at most 320 by 400), so a row is measured once. One
 so tall it would be under 120 wide at 400 tall (`MIN_INLINE_WIDTH`, #512) is
 drawn 120 wide and filled from its top, so a phone's scrolling screenshot is
 not a sliver; the viewer shows all of it. A message that is nothing but one
-link shows only its link card. Files that aren't pictures, video or sound are
+link shows only its link card. A message's link on the same server (#993,
+SPEC §4.7) has a card of the same size: the `message` icon, the message's
+first line, and under it who wrote it and where ("Sam in #general") in the
+UI face at `--text-label`, not the domain's mono, since it's names. Until the
+server answers it says "A message" over the address; a deleted message, or
+one from somebody you blocked, says so in `--text-secondary` at weight 400.
+One you can't see is an ordinary link card with the server's address, and
+clicking it says why in the message's problem line. Files that aren't
+pictures, video or sound are
 a card with a Download button (FILE-6). Handed to the browser, the card says
 so under its row; a download that fails says so in `--text-danger` and the
 button becomes Try again. Under either note is the file's address, in a small

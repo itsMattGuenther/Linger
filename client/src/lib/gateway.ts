@@ -323,7 +323,22 @@ export interface GatewayState {
    * Cleared by the next try at joining, or waved off (`forgetVoiceOut`).
    */
   voiceOut: VoiceOut | null;
+  /**
+   * Messages somebody linked to (#993, SPEC §4.7), by id: what this window
+   * asked the server about, to draw their cards and open them
+   * (`lookUpLinked`). Kept fresh by the message frames, so an edit shows and
+   * a delete takes the words away. Like loaded history, each window keeps its
+   * own, and a fresh `ready` forgets them, so the cards ask again.
+   */
+  linked: Record<MessageId, Linked>;
 }
+
+/**
+ * A message a link points at (#993), as the server answered us: the message
+ * as it is now, or `unseen`, its one answer for a message that isn't there
+ * and for one we may not read, which are never told apart.
+ */
+export type Linked = { kind: "message"; message: Message } | { kind: "unseen" };
 
 /** Why voice ended in a room without us leaving it (`GatewayState.voiceOut`). */
 export interface VoiceOut {
@@ -435,6 +450,7 @@ const EMPTY: GatewayState = {
   myVoice: null,
   voiceFailed: null,
   voiceOut: null,
+  linked: {},
 };
 
 /**
@@ -769,7 +785,27 @@ function leftDm(current: GatewayState, roomId: RoomId): GatewayState {
     notifyRules: current.notifyRules.some((rule) => rule.room_id === roomId) ? current.notifyRules.filter((rule) => rule.room_id !== roomId) : current.notifyRules,
     voiceFailed: current.voiceFailed?.roomId === roomId ? null : current.voiceFailed,
     voiceOut: current.voiceOut?.roomId === roomId ? null : current.voiceOut,
+    // Out of it, a link into it is one we can't see any more (#993).
+    linked: linkedOutOf(current.linked, roomId),
   };
+}
+
+/** A conversation's linked messages as ones we can't see: we've left it (#993). */
+function linkedOutOf(linked: Record<MessageId, Linked>, roomId: RoomId): Record<MessageId, Linked> {
+  let next: Record<MessageId, Linked> | null = null;
+  for (const [id, one] of Object.entries(linked)) {
+    if (one.kind !== "message" || one.message.room_id !== roomId) continue;
+    next ??= { ...linked };
+    next[id] = { kind: "unseen" };
+  }
+  return next ?? linked;
+}
+
+/** A linked message as a frame left it, if it's one we hold (#993). */
+function linkedNow(linked: Record<MessageId, Linked>, id: MessageId, change: (message: Message) => Message): Record<MessageId, Linked> {
+  const held = linked[id];
+  if (held?.kind !== "message") return linked;
+  return { ...linked, [id]: { kind: "message", message: change(held.message) } };
 }
 
 /**
@@ -813,6 +849,9 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         ownEmoji: Array.isArray(frame.d.emoji),
         reactions: frame.d.reactions === true,
         myVoice: null,
+        // Linked messages go with loaded history, for the same reason: the
+        // cards ask again (#993).
+        linked: {},
         // `read` and `leftOff` survive: one is a copy of something the server
         // is holding for us, and the other is where this session started, which
         // a reconnect does not change.
@@ -963,6 +1002,9 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // and neither is a new message of the day or somebody joining voice:
       // they're in the room for whoever comes in, and call nobody over
       // (#464, #473).
+      // A linked message edited, or its reactions or poll changed: its card
+      // shows it as it is now (#993).
+      if (frame.op === "message.update") next = { ...next, linked: linkedNow(next.linked, message.id, () => message) };
       const held = next.newest[message.room_id];
       if (frame.op === "message.create" && !isQuietLine(message) && !next.blocked.includes(message.author_id) && (held === undefined || held < message.id)) {
         next = { ...next, newest: { ...next.newest, [message.room_id]: message.id } };
@@ -988,12 +1030,14 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // A delete is a tombstone, not a removal, so reply chains survive
       // (PROTOCOL §4). The frame carries no timestamp and nothing reads the
       // value — only whether there is one.
-      return withStream(current, room_id, (stream) => ({
+      const tombstone = (held: Message): Message => ({ ...held, body: "", deleted_at: held.deleted_at ?? Date.now() });
+      const next = withStream(current, room_id, (stream) => ({
         ...stream,
-        messages: stream.messages.map((held) =>
-          held.id === id ? { ...held, body: "", deleted_at: held.deleted_at ?? Date.now() } : held,
-        ),
+        messages: stream.messages.map((held) => (held.id === id ? tombstone(held) : held)),
       }));
+      // A linked message's card says it was deleted, and nothing it said (#993).
+      const linked = linkedNow(next.linked, id, tombstone);
+      return linked === next.linked ? next : { ...next, linked };
     }
     case "knock": {
       // A knock is a moment, not a record (SPEC §4.9). It goes in so a card
@@ -1184,11 +1228,12 @@ export function unfollow(server: string): void {
 
 /**
  * Take the owner's snapshot as this window's copy. This window's own loaded
- * history is kept: the snapshot never carries any.
+ * history and linked messages are kept: the snapshot never carries any.
  */
 export function adopt(server: string, snapshot: { state: GatewayState; position: Position }): void {
   positions.set(server, snapshot.position);
-  publish(server, { ...snapshot.state, streams: stateOf(server).streams });
+  const own = stateOf(server);
+  publish(server, { ...snapshot.state, streams: own.streams, linked: own.linked });
 }
 
 /** Apply one frame in a viewer window: the fold, and nothing else. */
@@ -1244,7 +1289,7 @@ export function onStateChange(notify: () => void): () => void {
  */
 export function snapshotOf(server: string): { state: GatewayState; position: Position } {
   return {
-    state: { ...stateOf(server), streams: {} },
+    state: { ...stateOf(server), streams: {}, linked: {} },
     position: positions.get(server) ?? START,
   };
 }
@@ -1823,6 +1868,43 @@ export async function openAround(
   // "stale" landing is left alone: the room was opened again meanwhile, and
   // that opening is the one on screen.
   if (landed === "failed") await leaveWindow(api, roomId);
+}
+
+/** Linked messages being asked about, by server and id, so a card drawn twice asks once (#993). */
+const lookingUp = new Map<string, Promise<Linked | null>>();
+
+/**
+ * Ask the server about a message somebody linked to (#993, PROTOCOL §4), for
+ * its card and for opening it. The answer is kept in `linked` and kept fresh
+ * by the message frames; a message already held is answered from there.
+ * `null` is no answer at all (the server couldn't be reached, or this
+ * sign-in was replaced meanwhile), which is never kept, so the next card
+ * drawn asks again. The server's 404 is kept as `unseen`: it says the same
+ * for a message that never was and one we may not read.
+ */
+export function lookUpLinked(api: AuthedApi, id: MessageId): Promise<Linked | null> {
+  if (linkFor(api) === null) return Promise.resolve(null);
+  const held = stateOf(api.baseUrl).linked[id];
+  if (held !== undefined) return Promise.resolve(held);
+  const key = `${api.baseUrl} ${id}`;
+  const asking = lookingUp.get(key);
+  if (asking) return asking;
+  const answer = api.message(id).then(
+    (message): Linked => ({ kind: "message", message }),
+    (error: unknown): Linked | null => (error instanceof ApiError && error.status === 404 ? { kind: "unseen" } : null),
+  );
+  const kept = answer.then((found) => {
+    lookingUp.delete(key);
+    // Signed out, or back in as somebody else, meanwhile: theirs to ask.
+    if (found === null || linkFor(api) === null) return null;
+    const current = stateOf(api.baseUrl);
+    // A frame that came meanwhile is newer than this answer.
+    const now = current.linked[id] ?? found;
+    if (current.linked[id] === undefined) publish(api.baseUrl, { ...current, linked: { ...current.linked, [id]: found } });
+    return now;
+  });
+  lookingUp.set(key, kept);
+  return kept;
 }
 
 /**

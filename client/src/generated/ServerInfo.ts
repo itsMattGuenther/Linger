@@ -66,6 +66,13 @@ push?: boolean,
  */
 push_relay?: string, 
 /**
+ * Whether this server answers a message's link (#993, PROTOCOL §2.2):
+ * its page and `GET /messages/:id`. Always `true` on a server that has
+ * them. A server from before leaves it out, and the app offers no Copy
+ * link there and draws a link shaped like one as any other link.
+ */
+message_links?: boolean, 
+/**
  * What the host alone is told about the machine the server runs on
  * (#582): its backups and how full its disk is. Left out for everybody
  * else, co-hosts included, and by a server from before it.

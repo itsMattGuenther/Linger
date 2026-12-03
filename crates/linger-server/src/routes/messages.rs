@@ -34,7 +34,7 @@ pub fn router() -> Router<AppState> {
         .route("/rooms/{id}/messages", get(page).post(create))
         .route("/rooms/{id}/read", put(put_read_marker))
         .route("/read", get(read_map))
-        .route("/messages/{id}", axum::routing::patch(edit).delete(delete))
+        .route("/messages/{id}", get(one).patch(edit).delete(delete))
         .route("/messages/{id}/pin", post(pin).delete(unpin))
         .route(
             "/messages/{id}/reactions/{key}",
@@ -292,6 +292,33 @@ async fn reachable(state: &AppState, id: MessageId, user_id: UserId) -> Result<M
     let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
     repo::rooms::visible_to(&state.db.read, message.room_id, user_id).await?;
     Ok(message)
+}
+
+/// The one answer for a message somebody can't have: never there, or in a
+/// DM they aren't in. `reachable`'s two sentences would tell them apart.
+const NO_SUCH_MESSAGE: &str = "No such message on this server.";
+
+/// One message, for its link (PROTOCOL §4, #993): the app draws a link to a
+/// message as a card and opens it from this. Somebody who couldn't read the
+/// message in its room gets exactly what an id that names nothing gets, word
+/// for word, so a link into a DM tells a stranger holding it nothing, not
+/// even that a message is there. A deleted message is its tombstone, so a
+/// link can say it was deleted.
+async fn one(
+    State(state): State<AppState>,
+    auth: AuthedUser,
+    Path(id): Path<MessageId>,
+) -> Result<Json<Message>, ApiError> {
+    let Some(message) = repo::messages::by_id(&state.db.read, &state.config, id).await? else {
+        return Err(ApiError::not_found(NO_SUCH_MESSAGE));
+    };
+    match repo::rooms::visible_to(&state.db.read, message.room_id, auth.id).await {
+        Ok(_) => Ok(Json(message)),
+        Err(refused) if refused.status == StatusCode::NOT_FOUND => {
+            Err(ApiError::not_found(NO_SUCH_MESSAGE))
+        }
+        Err(other) => Err(other),
+    }
 }
 
 async fn edit(

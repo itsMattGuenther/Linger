@@ -1,12 +1,14 @@
 //! "Open in Linger" (#607): the invite page's button is a `linger://` link,
 //! and the computer hands it to Linger.
 //!
-//! Three shapes, carrying only a server and the code or token (PROTOCOL §2.2):
+//! Four shapes, carrying only a server and the code, token or message id
+//! (PROTOCOL §2.2):
 //!
 //! ```text
 //! linger://invite?server=linger.example&code=CODE
 //! linger://setup?server=linger.example&token=TOKEN
 //! linger://sign-in?server=linger.example&code=CODE    (#581)
+//! linger://message?server=linger.example&id=ID        (#993)
 //! ```
 //!
 //! The link comes from outside the app: any web page can point a browser at
@@ -16,6 +18,13 @@
 //! box (`core/offeredLink.ts`), the person sees the address, and presses
 //! Continue, as if they had pasted it. An invite is still "make a new
 //! account", as a pasted one is.
+//!
+//! A message's link (#993) is the one that does something by itself, and only
+//! for a server the app is already signed in to: the list window asks that
+//! server for the message and opens it, as a search hit opens. For any other
+//! server it goes in the box like the rest, where it reads as the server's
+//! address. So all a web page can make Linger do with one is ask a server the
+//! person already uses about one message they may not be able to see.
 //!
 //! Windows and Linux start a second copy of Linger for a link; the
 //! single-instance plugin hands it to the running one (`lib.rs`). macOS and
@@ -92,7 +101,7 @@ pub fn link_offered(offered: tauri::State<'_, Offered>) -> Option<String> {
 const MOST: usize = 1024;
 
 /// A `linger://` link as the link a person would paste, or `None` for
-/// anything that isn't exactly one of the three shapes.
+/// anything that isn't exactly one of the four shapes.
 #[must_use]
 pub fn pasted_link(raw: &str) -> Option<String> {
     if raw.len() > MOST {
@@ -112,6 +121,7 @@ pub fn pasted_link(raw: &str) -> Option<String> {
     let (key, valid): (&str, fn(&str) -> bool) = match kind {
         "invite" | "sign-in" => ("code", is_code),
         "setup" => ("token", is_token),
+        "message" => ("id", is_message_id),
         _ => return None,
     };
     let mut server = None;
@@ -136,6 +146,7 @@ pub fn pasted_link(raw: &str) -> Option<String> {
     Some(match kind {
         "invite" => format!("{origin}/invite/{secret}"),
         "sign-in" => format!("{origin}/sign-in/{secret}"),
+        "message" => format!("{origin}/message/{secret}"),
         _ => format!("{origin}/setup?token={secret}"),
     })
 }
@@ -214,6 +225,12 @@ fn is_token(token: &str) -> bool {
     (1..=128).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// A message's id as its link writes it (#993): 32 lowercase hex digits, the
+/// form the wire uses, and no other spelling of the same id.
+fn is_message_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{is_share_link, pasted_link};
@@ -286,7 +303,49 @@ mod tests {
     }
 
     #[test]
-    fn anything_but_the_three_shapes_is_dropped() {
+    fn a_message_link_becomes_the_link_a_person_would_paste() {
+        // Exactly as the message link page writes it (`routes/pages.rs`, `app_link`).
+        assert_eq!(
+            pasted_link(
+                "linger://message?server=linger.example&id=0193f5a1b2c37d4e8f90a1b2c3d4e5f6"
+            )
+            .as_deref(),
+            Some("https://linger.example/message/0193f5a1b2c37d4e8f90a1b2c3d4e5f6")
+        );
+        assert_eq!(
+            pasted_link(
+                "linger://message?server=http%3A%2F%2F127.0.0.1%3A8420&id=0193f5a1b2c37d4e8f90a1b2c3d4e5f6"
+            )
+            .as_deref(),
+            Some("http://127.0.0.1:8420/message/0193f5a1b2c37d4e8f90a1b2c3d4e5f6")
+        );
+        for id in [
+            "",
+            "0193f5a1b2c37d4e8f90a1b2c3d4e5f",
+            "0193f5a1b2c37d4e8f90a1b2c3d4e5f60",
+            "0193F5A1B2C37D4E8F90A1B2C3D4E5F6",
+            "0193f5a1-b2c3-7d4e-8f90-a1b2c3d4e5f6",
+            "0193f5a1b2c37d4e8f90a1b2c3d4e5g6",
+        ] {
+            let raw = format!("linger://message?server=linger.example&id={id}");
+            assert_eq!(pasted_link(&raw), None, "{raw}");
+        }
+        assert_eq!(
+            pasted_link("linger://message?server=linger.example&code=abcd"),
+            None,
+            "a message link takes an id, not a code"
+        );
+        assert_eq!(
+            pasted_link(
+                "linger://invite?server=linger.example&id=0193f5a1b2c37d4e8f90a1b2c3d4e5f6"
+            ),
+            None,
+            "an invite takes a code, not an id"
+        );
+    }
+
+    #[test]
+    fn anything_but_the_four_shapes_is_dropped() {
         for raw in [
             "",
             "linger://",

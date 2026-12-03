@@ -14,6 +14,10 @@
 //! download site. What it says about an invite is what the unauthenticated
 //! preview (`GET /auth/invite/:code`) already tells anybody holding the code,
 //! and nothing more.
+//!
+//! A message's link (`/message/ID`, #993) opens the same kind of page, which
+//! says less still: it looks nothing up, so it can't tell anybody what the
+//! message says, whether it's there, or where.
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -50,6 +54,15 @@ pub fn router() -> Router<AppState> {
         .route("/setup/{token}", get(setup_by_path))
         .route("/sign-in", get(sign_in_by_query))
         .route("/sign-in/{code}", get(sign_in_by_path))
+        .route("/message/{id}", get(message_by_path))
+}
+
+async fn message_by_path(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    message_page(&state, &headers, &id)
 }
 
 #[derive(serde::Deserialize)]
@@ -187,6 +200,7 @@ async fn invite_page(
                 lede.push_str(&runs_out_in(at - now));
             }
             Page {
+                footer: WAY_IN,
                 status: StatusCode::OK,
                 title: format!("You're invited to {server_name}"),
                 heading: format!(
@@ -251,6 +265,7 @@ async fn sign_in_page(
                 runs_out_in(open.expires_at - now)
             );
             Page {
+                footer: WAY_IN,
                 status: StatusCode::OK,
                 title: format!("Get back into {server_name}"),
                 heading: format!("Get back into <bdi>{}</bdi>", escape(&server_name)),
@@ -301,6 +316,7 @@ fn setup_page(state: &AppState, headers: &HeaderMap, token: &str) -> Response {
         let link = format!("{origin}/setup?token={token}");
         let open = app_link("setup", &origin, "token", token);
         Page {
+            footer: WAY_IN,
             status: StatusCode::OK,
             title: "Set up your Linger server".into(),
             heading: "Set up your Linger server".into(),
@@ -413,19 +429,10 @@ fn steps(link: &str, open: &str, last_heading: &str, last: &str) -> String {
     let open = escape(open);
     let last_heading = escape(last_heading);
     let last = escape(last);
+    let get_linger = get_linger();
     format!(
         "<ol class=\"steps\">\
-           <li><h2>Get Linger</h2>\
-             <ul class=\"downloads\">\
-               <li><a href=\"{RELEASES_URL}\"><strong>Windows</strong>\
-                 <span>The file ending in <code>x64-setup.exe</code></span></a></li>\
-               <li><a href=\"{RELEASES_URL}\"><strong>Linux</strong>\
-                 <span><code>.deb</code>, <code>.rpm</code> or <code>.AppImage</code></span></a></li>\
-               <li><a href=\"{RELEASES_URL}\"><strong>Android</strong>\
-                 <span>The file ending in <code>.apk</code>, on the phone</span></a></li>\
-             </ul>\
-             <p class=\"muted\">On Arch or Omarchy, or stuck on a step? \
-               <a href=\"{GUIDE_URL}\">The guide</a> goes through each one.</p></li>\
+           <li><h2>Get Linger</h2>{get_linger}</li>\
            <li><h2>Open it and paste this link</h2>\
              <p>Into the box that says <strong>Server or link</strong>.</p>\
              <div class=\"copy\">\
@@ -440,14 +447,87 @@ fn steps(link: &str, open: &str, last_heading: &str, last: &str) -> String {
     )
 }
 
+/// Where to get the app, for every page: the downloads and the guide.
+fn get_linger() -> String {
+    format!(
+        "<ul class=\"downloads\">\
+           <li><a href=\"{RELEASES_URL}\"><strong>Windows</strong>\
+             <span>The file ending in <code>x64-setup.exe</code></span></a></li>\
+           <li><a href=\"{RELEASES_URL}\"><strong>Linux</strong>\
+             <span><code>.deb</code>, <code>.rpm</code> or <code>.AppImage</code></span></a></li>\
+           <li><a href=\"{RELEASES_URL}\"><strong>Android</strong>\
+             <span>The file ending in <code>.apk</code>, on the phone</span></a></li>\
+         </ul>\
+         <p class=\"muted\">On Arch or Omarchy, or stuck on a step? \
+           <a href=\"{GUIDE_URL}\">The guide</a> goes through each one.</p>"
+    )
+}
+
+/// A message's link (#993): `/message/ID`, where `ID` is the message's id as
+/// the wire writes it. The page **looks nothing up**: it is the same for every
+/// id of that shape, whether the message is there, who can read it or
+/// whether it was deleted, and it names neither the server nor anybody. Only
+/// the app, signed in as somebody who can read the message, ever learns what
+/// it says (`GET /messages/:id`).
+fn message_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response {
+    if !is_message_id(id) {
+        let mut page = dead_end(
+            "This link doesn\u{2019}t work",
+            "It isn\u{2019}t a whole link to a message. Ask whoever sent it to copy it again.",
+        );
+        page.footer = STAYS_IN;
+        return page.into_response();
+    }
+    let origin = link_origin(state, headers);
+    let link = escape(&format!("{origin}/message/{id}"));
+    let open = escape(&app_link("message", &origin, "id", id));
+    let get_linger = get_linger();
+    Page {
+        footer: STAYS_IN,
+        status: StatusCode::OK,
+        title: "A message on Linger".into(),
+        heading: "A message on Linger".into(),
+        body: format!(
+            "<p class=\"lede\">This link is to a message on a Linger server. Only people \
+               with an account on that server can see it, in the Linger app.</p>\
+             <ol class=\"steps\">\
+               <li><h2>Open it in Linger</h2>\
+                 <p class=\"open\"><span>Have an account there?</span> \
+                   <a class=\"open-app\" href=\"{open}\">Open in Linger</a></p>\
+                 <p class=\"muted\">Nothing happened? Linger may not be on this device, \
+                   or it may be from before message links and need updating.</p>\
+                 <div class=\"copy\">\
+                   <code id=\"link\" class=\"link\">{link}</code>\
+                   <button id=\"copy\" type=\"button\" hidden>Copy</button>\
+                 </div></li>\
+               <li><h2>Get Linger, or the newest one</h2>{get_linger}</li>\
+             </ol>"
+        ),
+    }
+    .into_response()
+}
+
+/// A message's id as its link writes it: 32 lowercase hex digits, the form
+/// the wire uses (`MessageId`). Nothing else is ever written into the page.
+fn is_message_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn dead_end(heading: &str, said: &str) -> Page {
     Page {
+        footer: WAY_IN,
         status: StatusCode::NOT_FOUND,
         title: heading.into(),
         heading: escape(heading),
         body: format!("<p class=\"lede\">{}</p>", escape(said)),
     }
 }
+
+/// The line under an invite's, a setup link's and a sign-in link's page.
+const WAY_IN: &str = "Linger has no public sign-up: a link like this is the only way in.";
+/// The line under a message's link's page (#993).
+const STAYS_IN: &str =
+    "Nothing said on a Linger server is shown on the web: it stays with the people on it.";
 
 struct Page {
     status: StatusCode,
@@ -457,6 +537,8 @@ struct Page {
     heading: String,
     /// Already HTML.
     body: String,
+    /// Plain text, written as it is: one of the lines above.
+    footer: &'static str,
 }
 
 impl IntoResponse for Page {
@@ -469,11 +551,12 @@ impl IntoResponse for Page {
              <meta name=\"color-scheme\" content=\"dark\">\
              <title>{title} \u{b7} Linger</title><style>{STYLE}</style></head>\
              <body><main><div class=\"logo\">{LOGO}</div><h1>{heading}</h1>{body}</main>\
-             <footer>Linger has no public sign-up: a link like this is the only way in.</footer>\
+             <footer>{footer}</footer>\
              <script>{SCRIPT}</script></body></html>",
             title = escape(&self.title),
             heading = self.heading,
             body = self.body,
+            footer = escape(self.footer),
         );
         let mut response = (self.status, html).into_response();
         let headers = response.headers_mut();
@@ -612,6 +695,37 @@ mod tests {
         );
         assert_eq!(query_value("[::1]:8420"), "%5B%3A%3A1%5D%3A8420");
         assert_eq!(query_value("a&b=c#d"), "a%26b%3Dc%23d");
+    }
+
+    #[test]
+    fn a_message_link_opens_in_linger_with_the_server_and_the_id_and_nothing_else() {
+        assert_eq!(
+            app_link(
+                "message",
+                "https://linger.example",
+                "id",
+                "0193f5a1b2c37d4e8f90a1b2c3d4e5f6"
+            ),
+            "linger://message?server=linger.example&id=0193f5a1b2c37d4e8f90a1b2c3d4e5f6"
+        );
+    }
+
+    #[test]
+    fn only_a_message_id_as_the_wire_writes_it_is_a_message_link() {
+        let id = linger_core::MessageId::new().to_string();
+        assert!(is_message_id(&id), "{id}");
+        assert!(is_message_id("0193f5a1b2c37d4e8f90a1b2c3d4e5f6"));
+        for not in [
+            "",
+            "0193f5a1b2c37d4e8f90a1b2c3d4e5f",
+            "0193f5a1b2c37d4e8f90a1b2c3d4e5f60",
+            "0193F5A1B2C37D4E8F90A1B2C3D4E5F6",
+            "0193f5a1-b2c3-7d4e-8f90-a1b2c3d4e5f6",
+            "0193f5a1b2c37d4e8f90a1b2c3d4e5g6",
+            "0193f5a1b2c37d4e8f90a1b2c3\"><b>x",
+        ] {
+            assert!(!is_message_id(not), "{not}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { memo } from "react";
 import type { LinkPreview } from "../../../generated/LinkPreview";
+import type { LinkedCardWords } from "../../core/chat/linkedCard";
 import { Icon } from "../../kit";
 import "./LinkCard.css";
 
@@ -33,7 +34,42 @@ export const LinkCard = memo(function LinkCard({
   );
 });
 
-function hostOf(url: string): string {
+/**
+ * A message's link on this server, as a card the size of any link's (SPEC
+ * §4.7, #993): the message's first line, and who wrote it and where.
+ * Clicking it opens the conversation at the message.
+ */
+export const MessageLinkCard = memo(function MessageLinkCard({
+  url,
+  words,
+  onOpen,
+}: {
+  url: string;
+  words: LinkedCardWords;
+  onOpen: (url: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="nx-linkcard"
+      data-message-link="yes"
+      data-quiet={words.quiet ? "yes" : undefined}
+      title={url}
+      aria-label={`${words.label}. Go to it.`}
+      onClick={() => onOpen(url)}
+    >
+      <span className="nx-linkcard-icon" aria-hidden="true">
+        <Icon name="message" size="md" />
+      </span>
+      <span className="nx-linkcard-text">
+        <span className="nx-linkcard-title">{words.title}</span>
+        <span className="nx-linkcard-where">{words.where}</span>
+      </span>
+    </button>
+  );
+});
+
+export function hostOf(url: string): string {
   try {
     return new URL(url).host.replace(/^www\./, "");
   } catch {

@@ -16,8 +16,10 @@ import {
   editMessage,
   type GatewayState,
   leaveWindow,
+  type Linked,
   loadNewer,
   loadOlder,
+  lookUpLinked,
   noteDm,
   openAround,
   pinMessage,
@@ -34,10 +36,14 @@ import {
   sendReport,
   takeOutWith,
 } from "../../../lib/gateway";
+import { messageLinkOf, originOf, readMessageLink, serverOfLink } from "../../../lib/messageLink";
 import { useLinkPreviews, wantPreviews } from "../../../lib/previews";
 import { absoluteUrl } from "../../../lib/url";
 import { onWindows, voiceStartProblem } from "../../../lib/voice";
+import { copyText } from "../../core/copy";
 import { downloadFile } from "../../core/download";
+import { findLinked } from "../../core/messageLinks";
+import { linkedCardWords } from "../../core/chat/linkedCard";
 import { onPhone } from "../../core/phone";
 import { tauriBus } from "../../core/bus";
 import { conversationIn, dmPeople, micsHere, peopleInRoom, tabModel, typingIn, voiceHere, volumesHere } from "../../core/chat/conversation";
@@ -58,6 +64,8 @@ import { PersonCard } from "../list/PersonCard";
 import { useHideReactions } from "../useHideReactions";
 import { hostOf, type ServerTagInfo, useServerInfos } from "../useServerInfos";
 import type { ChatPane } from "./ChatView";
+import { hostOf as linkHostOf } from "./LinkCard";
+import type { MessageCards } from "./MessageRow";
 import { usePaneScreen } from "../screen/usePaneScreen";
 import type { ReactionKit } from "./Reactions";
 import { useFileDrafts } from "./useFileDrafts";
@@ -308,13 +316,23 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
     [state?.users, state?.presence, state?.occupancy, state?.me, room],
   );
   const previews = useLinkPreviews(active?.server ?? "");
+  // Messages' links on this server (#993): Copy link, and their cards, only
+  // where the server answers them. Not known until the server has said.
+  const messageLinks = active ? infos[active.server]?.messageLinks : false;
+  const cards = useMemo(
+    () => (active && messageLinks === true && state ? cardsOf(active.server, state.linked, { me: state.me?.id ?? null, users: state.users, conversations: [...state.rooms, ...state.dms], blocked, gone }) : undefined),
+    [active?.server, messageLinks, state?.linked, state?.me, state?.users, state?.rooms, state?.dms, blocked, gone],
+  );
+  // A message's link opens in the app, wherever it's to (#993); any other
+  // link, and one to a server this place isn't signed in to, in the browser.
+  const openLink = useMemo(() => linkOpener(apis, infos, intend), [apis, infos, intend]);
 
   // What the conversation, its box and its messages do: made by functions
   // out here, so each holds only the sign-in and the room it's for (#534).
   const inRoom = useMemo(() => roomCalls(api, roomId), [api, roomId]);
-  const onServer = useMemo(() => serverCalls(api, setKnocks), [api]);
+  const onServer = useMemo(() => serverCalls(api, setKnocks, messageLinks), [api, messageLinks]);
   const { onNearStart, onNearEnd, onLetGo, onBackToNewest, setMotd, startPoll, onTyping } = inRoom;
-  const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards, knock, leaveGroup } = onServer;
+  const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards, copyLink, knock, leaveGroup } = onServer;
   // The name that opened it gets the keyboard back when it closes.
   const cardOpener = useRef<HTMLElement | null>(null);
   const activeNow = useRef(active);
@@ -343,8 +361,8 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const serverName = active ? serverTag(active.server).name : "";
   const react = useMemo(() => (hideReactions || reactionsOff ? undefined : reactionsWith(api, custom, serverName)), [api, hideReactions, reactionsOff, custom, serverName]);
   const actions = useMemo(
-    () => ({ save, remove, pin, openLink: openExternal, download, wantCards, openPerson, report, vote, closePoll: closeAsked, react }),
-    [save, remove, pin, download, wantCards, openPerson, report, vote, closeAsked, react],
+    () => ({ save, remove, pin, openLink, copyLink, download, wantCards, openPerson, report, vote, closePoll: closeAsked, react }),
+    [save, remove, pin, openLink, copyLink, download, wantCards, openPerson, report, vote, closeAsked, react],
   );
 
   // A room's message of the day (#464): `/motd` sets it, for the host or a
@@ -460,6 +478,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
         land,
         now,
         previews,
+        cards,
         mediaUrl,
         onNearStart,
         onNearEnd,
@@ -547,6 +566,42 @@ function goingTo(apis: ReadonlyMap<string, AuthedApi>, setGoTo: (to: { tab: stri
   };
 }
 
+/**
+ * Messages' links on the pane's server as cards (#993), from what the server
+ * answered (`GatewayState.linked`). A link to anywhere else is any link.
+ */
+function cardsOf(server: string, linked: Readonly<Record<MessageId, Linked>>, place: Parameters<typeof linkedCardWords>[1]): MessageCards {
+  const here = originOf(server);
+  return (url) => {
+    const link = readMessageLink(url);
+    if (link === null || link.origin !== here) return undefined;
+    return linkedCardWords(linked[link.id], place, linkHostOf(url));
+  };
+}
+
+/**
+ * A link clicked in a message (#993). A message's link to a server this
+ * place is signed in to, one that answers them, opens the conversation at
+ * the message, wherever conversations open; one it can't open says why, on
+ * the message. Any other link goes to the browser, as it always has: a
+ * message's link to a server you aren't signed in to opens its page there.
+ */
+function linkOpener(apis: ReadonlyMap<string, AuthedApi>, infos: Readonly<Record<string, ServerTagInfo>>, intend: PaneHost["intend"]): (href: string) => void | Promise<void> {
+  return (href) => {
+    const link = readMessageLink(href);
+    const server = link === null ? null : serverOfLink(apis.keys(), link);
+    const api = server === null ? undefined : apis.get(server);
+    if (link === null || server === null || api === undefined || infos[server]?.messageLinks !== true) {
+      openExternal(href);
+      return;
+    }
+    return findLinked(api, link.id, infos[server]?.name ?? hostOf(server)).then(async (found) => {
+      if (found.kind === "problem") throw new Error(found.words);
+      await intend({ kind: "open", server, roomId: found.roomId, conversation: found.dm ? "dm" : "room", messageId: link.id });
+    });
+  };
+}
+
 /** A server's name and color, as its tab and header show them (MULTI-6). */
 function taggerOf(infos: Readonly<Record<string, ServerTagInfo>>): (server: string) => { name: string; color: string } {
   return (server) => ({ name: infos[server]?.name ?? hostOf(server), color: infos[server]?.accent ?? "slate" });
@@ -616,7 +671,7 @@ function roomCalls(api: AuthedApi | null, roomId: RoomId | null) {
 }
 
 /** What the showing conversation's server does with a message, a knock from a DM's header, or leaving a group. */
-function serverCalls(api: AuthedApi | null, setKnocks: Dispatch<SetStateAction<ReadonlyMap<string, HeaderKnockNow>>>) {
+function serverCalls(api: AuthedApi | null, setKnocks: Dispatch<SetStateAction<ReadonlyMap<string, HeaderKnockNow>>>, messageLinks: boolean | undefined) {
   const connected = (): AuthedApi => {
     if (!api) throw new Error("This conversation isn't connected.");
     return api;
@@ -642,9 +697,27 @@ function serverCalls(api: AuthedApi | null, setKnocks: Dispatch<SetStateAction<R
     },
     // The browser, or on an iPhone the share sheet (#703).
     download: (file: Attachment) => downloadFile(mediaUrl(file.url), file.filename),
+    // A message's link to this server is asked about as a message, never as
+    // a page (#993, PROTOCOL §6), and not at all until the server has said
+    // whether it answers them; every other link, for its card.
     wantCards: (urls: readonly string[]) => {
-      if (api) wantPreviews(api, [...urls]);
+      if (!api) return;
+      const here = originOf(api.baseUrl);
+      const pages: string[] = [];
+      for (const url of urls) {
+        const link = readMessageLink(url);
+        if (link === null || link.origin !== here || messageLinks === false) pages.push(url);
+        else if (messageLinks === true) void lookUpLinked(api, link.id);
+      }
+      if (pages.length > 0) wantPreviews(api, pages);
     },
+    // Copy link (#993): the message's address on the server, built from the
+    // address this app signed in with, as an invite's is.
+    copyLink: messageLinks === true
+      ? async (message: Message) => {
+          if (!(await copyText(messageLinkOf(connected().baseUrl, message.id)))) throw new Error("Couldn't copy the link.");
+        }
+      : undefined,
     knock: (user: User) => {
       if (!api) return;
       // Each step replaces the last, and a step's timer clears only itself,

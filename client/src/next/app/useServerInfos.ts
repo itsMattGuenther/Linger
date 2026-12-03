@@ -20,6 +20,8 @@ export interface ServerTagInfo {
   screens?: boolean;
   /** Whether it passes a shared screen's sound on too (#736); left out by a server from before. */
   screenSound?: boolean;
+  /** Whether it answers a message's link (#993): Copy link, and its cards. Left out by a server from before. */
+  messageLinks?: boolean;
 }
 
 /**
@@ -47,6 +49,7 @@ export function useServerInfos(apis: ReadonlyMap<string, AuthedApi>): Readonly<R
             voice: info.voice,
             screens: info.screens,
             screenSound: info.screen_sound,
+            messageLinks: info.message_links === true,
           } })),
         )
         .catch(() => undefined);

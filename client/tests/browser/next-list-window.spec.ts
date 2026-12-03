@@ -526,6 +526,93 @@ test("a search hit asked for from another window opens beside the list, at that 
   await expect(page.locator('[data-message="m000005"]')).toHaveAttribute("data-flash", "yes");
 });
 
+test.describe("a message's link (#993)", () => {
+  const GOOD = "https://good-company.example";
+  const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+  const UNSEEN = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
+
+  /** #general beside the list, at its newest, on a server that answers messages' links. */
+  async function general(page: Page) {
+    // What Copy link put on the clipboard, written down.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            document.body.dataset.copied = text;
+          },
+        },
+      });
+    });
+    await open(page, "?one&msglinks&many=150");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+  }
+
+  test("pasted on the same server it's a card saying what was said, by whom and where, and clicking it goes there", async ({ page }) => {
+    await general(page);
+    const card = page.locator('[data-message="m000996"] .nx-linkcard');
+    await expect(card).toContainText("the plan for saturday is on the board");
+    await expect(card).toContainText("Callie in #general");
+    // The link alone is only its card, as any link with a card is.
+    await expect(page.locator('[data-message="m000996"] .nx-msg-fold')).toHaveCount(0);
+    // The server was asked about the message, never for the link's page.
+    await expect.poll(async () => did(page)).toContain(`GET ${GOOD}/messages/${LINKED}`);
+    expect((await did(page)).filter((line) => line.startsWith("preview ") && line.includes("/message/"))).toEqual([]);
+
+    await card.click();
+    // Far back, so the room is opened around it, and it's marked.
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("a message you can't see is a plain link to the server, and clicking it says so", async ({ page }) => {
+    await general(page);
+    const card = page.locator('[data-message="m000997"] .nx-linkcard');
+    await expect(card).toContainText("good-company.example");
+    await expect(card).not.toContainText("Sam in");
+    await card.click();
+    await expect(page.locator('[data-message="m000997"]').getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    // Not handed to the browser either: its page says nothing more.
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("Copy link is in a message's menu and copies the message's address on the server", async ({ page }) => {
+    await general(page);
+    const row = page.locator('[data-message="m000997"]');
+    await row.hover();
+    await row.getByRole("button", { name: "Actions for Sam's message" }).click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(`${GOOD}/message/m000997`);
+  });
+
+  test("Open in Linger on its page opens it, or says at the foot why it can't", async ({ page }) => {
+    await open(page, "?one&msglinks");
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("ready ")).length).toBeGreaterThan(0);
+    // To a server not signed in to here, it's that server's address, for signing in there.
+    const elsewhere = `https://ashen-lanterns.example/message/${LINKED}`;
+    await page.evaluate((sent) => window.core?.link(sent), elsewhere);
+    await expect(page.getByRole("textbox", { name: "Server or link" })).toHaveValue(elsewhere);
+    expect((await did(page)).filter((line) => line.startsWith("GET https://ashen-lanterns.example"))).toEqual([]);
+    await page.getByRole("button", { name: "Back to the list" }).click();
+
+    await page.evaluate((sent) => window.core?.link(sent), `${GOOD}/message/${UNSEEN}`);
+    await expect(page.locator('[data-note="messagelink"]')).toContainText("That message isn't there, or isn't one you can see.");
+    await expect(page.getByRole("heading", { name: "Add a server." })).toHaveCount(0);
+    await page.locator('[data-note="messagelink"]').getByRole("button", { name: "Close" }).click();
+    await expect(page.locator('[data-note="messagelink"]')).toHaveCount(0);
+
+    await page.evaluate((sent) => window.core?.link(sent), `${GOOD}/message/${LINKED}`);
+    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+  });
+});
+
 test("a clicked desktop banner opens its conversation at the message; one from a server you've left does nothing (decision 20)", async ({ page }) => {
   await open(page, "?one");
   // Nonsense and a server not signed in are ignored.

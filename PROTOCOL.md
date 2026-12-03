@@ -153,6 +153,7 @@ It carries the server and the code or token, and nothing else:
 linger://invite?server=linger.example&code=CODE
 linger://setup?server=linger.example&token=TOKEN
 linger://sign-in?server=linger.example&code=CODE     (#581, on a sign-in link's page)
+linger://message?server=linger.example&id=ID         (#993, on a message's link's page, below)
 linger://shared                                      (#785, the iPhone's share extension)
 ```
 
@@ -165,7 +166,8 @@ two parameters once each, a host the paste box would accept, a code of letters a
 digits, a hex token, or it's dropped. It turns it into the `https://` link above and
 puts that in the **Server or link** box, with the paste box's own rules after that
 (an invite still makes a new account). Nothing is contacted until the person presses
-Continue, so a page can't make the app reach any server by itself.
+Continue, so a page can't make the app reach any server by itself. A message's link
+is the one exception, and only for a server the app is already signed in to (below).
 
 `linger://shared` comes from no page (#785, SPEC §4.15): the iPhone's share
 extension opens it to bring Linger forward after leaving a share in the app's
@@ -177,11 +179,55 @@ server.
 https://linger.example/setup?token=…   first-run link, printed to the console
 https://linger.example/invite/CODE     an invite (?code=CODE is also accepted)
 https://linger.example/sign-in/CODE    a sign-in link (§5, #581; ?code=CODE too)
+https://linger.example/message/ID      a message's link (#993, below); pasted, it's the server's address
 linger.example                         no path: sign in to an existing account
 ```
 
 An app from before sign-in links reads one as a bare address and goes to signing in,
 which is harmless: the link is still unused.
+
+**A message's link** (SPEC §4.7, #993). **Copy link** in a message's menu copies
+`https://linger.example/message/ID`, where `ID` is the message's id as the wire writes
+it, 32 lowercase hex digits. The app builds it from the address it signed in with, as it
+builds an invite link. The id is all it carries: the room comes from asking for the
+message (`GET /messages/:id`, §4), so a link into a DM doesn't say which DM. A message id
+is a UUIDv7, which holds the moment it was made, so the link says roughly when the
+message was written to whoever holds it, and nothing else. **A board's post or reply
+(SPEC §4.21, #991) has this same link**, to the message that opens the post or to the
+reply, with nothing added: the message it leads to carries `title` or `post_id`, which is
+how the app knows to open the board at that post (§4, "Links to posts and replies").
+
+`GET /message/:id` answers a browser with the same kind of page as an invite, under the
+same rules (inert, the same headers, only on the app's host), and **looks nothing up**.
+It is the same page for every id of that shape, whether the message is there, who can
+read it, or whether it was deleted, and it names neither the server nor anybody: only
+the address, which is already in the address bar. It says the link is to a message on a
+Linger server, which only people with an account there can see, in the app; then **Open
+in Linger**, the link with its Copy button, and "Nothing happened?": Linger may not be on
+this device, or may be from before message links and need updating, with where to get
+it. An id of any other shape says the link doesn't work (`404`), and only an id of that
+shape is written into the page.
+
+Its Open in Linger is `linger://message?server=…&id=ID`, read as strictly as the others:
+those two parameters once each, `server` as above, and an id of exactly 32 lowercase hex
+digits, or it's dropped. The app turns it into the `https://` link and hands that to the
+list window, which is the one place a link from outside does something before anybody
+presses Continue:
+
+- **Signed in to that server**, the app asks it for the message, with the sign-in it
+  already has, and opens the room or DM at it, as a search hit opens: the history around
+  the message, and the message marked for a moment. One the person can't see, or that
+  isn't there, opens nothing, and the foot of the list says "That message isn't there,
+  or isn't one you can see." until it's closed.
+- **Not signed in to it**, the link goes in the **Server or link** box of the sign-in for
+  another server, where it reads as that server's address: sign in there, and nothing
+  more.
+
+So all a page can make the app do is ask a server it's already signed in to about one
+message, which reads nothing new to anybody and changes nothing. A phone opens the
+`https://` link in its browser, since Linger can't claim every host's address as its own:
+the phone app's intent filter and the iPhone's URL types take `linger://` only. The page's
+Open in Linger then brings it to the app, as on a computer.
 
 `username`: `[a-z0-9_]{2,24}`, unique, immutable after creation.
 `display_name`: 1–32 chars after trimming, mutable, stored trimmed. Any script,
@@ -333,7 +379,7 @@ consumes the token. Once any user exists, both endpoints return `NOT_FOUND`.
 GET  /server             → { name, accent_key, icon_key, member_count, created_at,
                              storage_used_bytes, storage_limit_bytes, file_expiry_days,
                              file_expiry_when_full?, voice?, screens?, screen_sound?,
-                             push?, push_relay?, health? }
+                             push?, push_relay?, message_links?, health? }
 PATCH /server            (host or co-host) { name?, accent_key?, icon_key? }   # accent_key from PALETTE
 
 GET  /rooms              → Room[]                       # public rooms only
@@ -450,6 +496,11 @@ them through, when `push` is `true`: `https://push.linger.im` unless the host se
 `LINGER_PUSH_RELAY`. A phone seals its push address with that relay, since only the relay
 that sealed one can open it. A server from before leaves both out, and the phone app says
 the server needs an update before it can notify.
+
+**`message_links`** says this server answers a message's link (#993): its page
+(`GET /message/:id`, §2.2) and `GET /messages/:id` (§4). Always `true` on a server that
+has them. A server from before leaves it out, and the app offers no Copy link there and
+draws a link shaped like a message's as any other link.
 
 ### 3.1 DMs
 
@@ -569,6 +620,7 @@ and offers none, New board included.
 GET  /rooms/:id/messages?before=<id>&after=<id>&limit=<1..100>   → Message[]
 GET  /rooms/:id/messages?around=<id>&limit=<1..100>              → Message[]
 POST /rooms/:id/messages   { body, reply_to?, attachment_ids?, nonce? }  → Message
+GET    /messages/:id                                             → Message   # a message's link (#993)
 PATCH  /messages/:id       { body }                              → Message
 DELETE /messages/:id                                             → 204
 POST   /messages/:id/pin                                         → Message
@@ -596,6 +648,19 @@ A client holding a window from `around` is **not** at the newest message, and
 that is the thing to get right: folding a live message frame into it would
 leave a gap in the middle of the history with nothing to show that it is there.
 Read forwards to the end of the room, or open the room again.
+
+**One message, for its link** (SPEC §4.7, #993). `GET /messages/:id` answers one message
+as it is now, edited or deleted, with the room it's in (`room_id`). The app asks it to
+draw a message's link as a card and to open one (§2.2). **Only somebody who can read the
+message gets it**, by the same check every list of messages makes (§3.1): a message in a
+DM the asker isn't in, and an id that names no message, both get `404 NOT_FOUND` "No such
+message on this server.", word for word, so the answer never tells somebody outside a DM
+that something is there. A deleted message is its tombstone (`deleted_at` set, the body
+empty, no files), so a link says it was deleted rather than going quiet. On a board it
+takes `boards=true`, as search and Media do (§3.2): without it, a message on a board is
+that same `404`, which is what an app from before boards asks, and that app draws the
+link as one it can't open. Nothing here sends a frame: an app drawing a linked message
+keeps it fresh from the `message.update` and `message.delete` frames it already gets.
 
 `body` is 1–8000 chars after trimming (`linger-core::limits::MAX_MESSAGE_CHARS`);
 empty or oversize bodies are `VALIDATION_FAILED` — **except** that a message
@@ -876,13 +941,15 @@ app draws their post or reply as a single grey line, doesn't make anything bold 
 and doesn't name them as a row's last reply.
 
 **Links to posts and replies** (SPEC §4.21, #991). A post's link is the link to the message
-that opens it, and a reply's is its own, in the shape #993 settles for any message, with
-its https page and its `linger://` form; nothing here fixes that shape. Any member can
-follow one, as any member can read a board, and the message it leads to carries `title`
-or `post_id`, which is how the app knows to open the board at that post. Whatever #993
-looks a linked message up with takes `boards=true`, as search and Media do: without it, a
+that opens it, and a reply's is its own, in the shape every message's link has
+(`https://linger.example/message/ID`, with its page and its `linger://` form, §2.2, #993).
+Any member can follow one, as any member can read a board, and the message it leads to
+carries `title` or `post_id`, which is how the app knows to open the board at that post.
+`GET /messages/:id` (above) takes `boards=true`, as search and Media do: without it, a
 message on a board is answered as one the asker can't see, so an app from after #993 but
-before boards draws the link as it draws any it can't open.
+before boards draws the link as it draws any it can't open. The card and the opening are
+a message's (SPEC §4.7) with the board's words (SPEC §4.21): nothing on the wire changes
+for them.
 
 **Read markers**
 
@@ -1898,6 +1965,16 @@ answers with is private, pins the connection to the address it checked, follows
 at most three redirects with the same check on every hop, and caps both time and
 bytes (ARCHITECTURE §7).
 
+**A message's link to this server is never fetched** (#993). A URL on the server's own
+name (`LINGER_DOMAIN`, any letter case, a trailing dot or not) whose path starts
+`/message/` (§2.2) answers with the card made of its domain, and nothing is fetched or
+kept for it, nor answered from a card kept before: asking itself would only get the page
+that shows nothing, and a card is no way to say what a message holds. The app doesn't
+ask about its own server's message links here at all, and draws them from
+`GET /messages/:id` (§4); an app from before them asks, and gets that domain-only card.
+A message's link to another Linger server is that server's page to this one, and is
+looked at like any page: it says nothing about the message either.
+
 **Search**
 
 ```
@@ -2847,6 +2924,42 @@ in the voice bar and Watch staying lit are an app's own, drawn from `voice.state
 they work on any server that passes screens on. The line in the conversation is the
 server's: a server from before it writes none, and an app from before it shows the line
 as an ordinary message from whoever shared, "shared their screen".
+
+**A message's link (#993)** works both ways because it is an ordinary `https://` link
+with a page behind it, and adds no frame and no field to `Message`. **An app from before
+shows it as a plain link.** That was checked against 0.5.5's code on 2026-12-03, not
+guessed. Everything that handles a link is unchanged from 0.5.5 to the commit before
+this one (`git diff v0.5.5`), so the app's link code was run as it is there, and 0.5.5's
+own `deep_link.rs` was run on its own:
+
+- **In a message** (run), the link is found like any other (`linkTargets`,
+  `client/src/lib/markdown.ts`) and drawn as words and a link card under them. The app
+  asks the server for the card (`POST /links/preview`), which answers with its own
+  domain and nothing else (§6), so the card reads as a link to the server's address. A
+  message that is nothing but the link shows only that card (`cardOnly`), as for any
+  link with a card. It never shows anything of the linked message, wherever it is.
+- **Clicking it** (read) hands it to the browser (`openExternal`), which opens the page
+  (§2.2). Its Open in Linger hands the app `linger://message?…`, which 0.5.5's reader
+  drops as a shape it doesn't know (run: `pasted_link` answers `None`). On Windows and
+  Linux the list comes forward and nothing else happens: the second copy started for
+  the link only tells the first to show itself (`tray::show_list`, from the
+  single-instance plugin). On a Mac, Android and the iPhone the app comes forward. The
+  page's "Nothing happened?" says Linger may need updating. An app from before 0.5.0
+  has no `linger://` at all, and the browser says it can't open it.
+- **Pasted in the Server or link box** (run), it reads as the server's address
+  (`parsePastedLink` answers `server`), so it goes to signing in there, which is what a
+  new app does too.
+- **Nothing else changes for it.** It has no Copy link, and the server sends it nothing
+  new.
+
+| App | Server | What happens |
+|---|---|---|
+| new | new | Copy link, the card, and the link opening the message, as SPEC §4.7 says |
+| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser |
+| old | new | A plain link to the server's address, opening the page, whose Open in Linger the app ignores |
+| old | old | As before |
+
+`OLDEST_CLIENT` doesn't move.
 
 **Boards (#987)** work both ways because the server leaves them out for any app that
 doesn't say it knows them (§3.2). What an older app does with one was checked against

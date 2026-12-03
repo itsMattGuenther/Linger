@@ -791,6 +791,36 @@ if (query.has("file")) {
     ];
   }
 }
+// `?msglinks`: The Good Company answers messages' links (#993). Callie's
+// plan, said long ago with an id the way the server writes one, and two
+// links Sam pastes at the end of the evening: to her plan, and to a message
+// that isn't one he can see.
+const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+const UNSEEN = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
+if (query.has("msglinks")) {
+  const held = history["r-general"] ?? [];
+  const first = held[0]?.created_at ?? Date.now();
+  const last = held.at(-1)?.created_at ?? Date.now();
+  const line = (id: string, author: string, body: string, created_at: number): Message => ({
+    id,
+    room_id: "r-general",
+    author_id: author,
+    body,
+    reply_to: null,
+    attachments: [],
+    reactions: [],
+    pinned_at: null,
+    edited_at: null,
+    deleted_at: null,
+    created_at,
+  });
+  history["r-general"] = [
+    line(LINKED, people.callie.id, "the plan for saturday is on the board", first - 60_000),
+    ...held,
+    line("m000996", people.sam.id, `${SERVER}/message/${LINKED}`, last + 60_000),
+    line("m000997", people.sam.id, `${SERVER}/message/${UNSEEN}`, last + 120_000),
+  ];
+}
 /** The Good Company's open reports, for its host: `?reports` has one of Jules's messages reported by Eli. */
 let reports: Report[] = (() => {
   if (!query.has("reports")) return [];
@@ -1001,7 +1031,18 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     window.setTimeout(() => window.core?.frame(SERVER, { op: "dm.remove", d: { room_id: id } } as Omit<ServerFrame, "s">), 10);
     return new Response(null, { status: 204 });
   }
-  if (path === "/links/preview") return json([]);
+  if (path === "/links/preview") {
+    note(`preview ${JSON.stringify(body.urls)}`);
+    return json([]);
+  }
+  // One message, for its link (#993): only The Good Company's, with `?msglinks`.
+  const oneMessage = server === SERVER && query.has("msglinks") ? /^\/messages\/([0-9a-f]{32})$/.exec(path) : null;
+  if (oneMessage && method === "GET") {
+    const found = Object.values(history)
+      .flat()
+      .find((message) => message.id === oneMessage[1]);
+    return found ? json(found) : refuse(404, "NOT_FOUND", "No such message on this server.");
+  }
   // Media and Search beside the list (#337), from the same finds as their own windows' page.
   if (path === "/search" && method === "GET") {
     const params = url.searchParams;
@@ -1159,6 +1200,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
       file_expiry_days: 90,
       // `?screens`: the server passes shared screens on (#360, #746).
       ...(query.has("screens") ? { screens: true } : {}),
+      // `?msglinks`: The Good Company answers messages' links (#993).
+      ...(query.has("msglinks") && server === SERVER ? { message_links: true } : {}),
       // `?push`: The Good Company notifies phones, through a relay (#830).
       ...(query.has("push") && server === SERVER ? { push: true, push_relay: PUSH_RELAY } : {}),
       // `?hostissues`: the server you host has a nearly full disk and no
