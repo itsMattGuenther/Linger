@@ -484,8 +484,9 @@ has them. A server from before leaves it out, and the app offers no Copy link th
 draws a link shaped like a message's as any other link, with no card. Until the server
 has said either way, the app draws no card for one, and a click on one asks
 `GET /messages/:id`; a server from before answers that `405` (it has `PATCH` and `DELETE`
-on that path, and no `GET`), and the app then opens the link in the browser, keeps
-nothing about the message and doesn't ask again (§9).
+on that path, and no `GET`), and the app then opens the link in the browser and keeps
+nothing about the message. It doesn't ask by itself: each click asks once, until the
+server has said (§9).
 
 ### 3.1 DMs
 
@@ -2940,7 +2941,7 @@ this one (`git diff v0.5.5`), so the app's link code was run as it is there:
 | App | Server | What happens |
 |---|---|---|
 | new | new | Copy link, the card, and the link opening the message, as SPEC §4.7 says |
-| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser. Clicked before the app has the server's answer, it asks `GET /messages/:id`, which a 0.5.5 server answers `405` with no body (checked against its router on 2026-12-03: `PATCH` and `DELETE` only on that path), and the link goes to the browser all the same |
+| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser. Clicked before the app has the server's answer, each click asks `GET /messages/:id` once, which a 0.5.5 server answers `405` with no body (checked against its router on 2026-12-03: `PATCH` and `DELETE` only on that path), and the link goes to the browser all the same |
 | old | new | A plain link to the server's address, opening the page |
 | old | old | As before |
 

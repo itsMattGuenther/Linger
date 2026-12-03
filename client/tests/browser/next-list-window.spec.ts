@@ -708,7 +708,7 @@ test.describe("a message's link (#993)", () => {
     await expect(motd.getByRole("button", { name: "Fold the message of the day to one line" })).toBeVisible();
   });
 
-  test("a card the server was too busy to answer for asks again when it said to, while the connection stays up (#993 review)", async ({ page }) => {
+  test("a card the server was too busy to answer for waits, with nothing asking again, until the connection comes back (#993 review, round 4)", async ({ page }) => {
     await open(page, "?one&msglinks&many=150&linkfail");
     await expect
       .poll(async () => {
@@ -720,9 +720,14 @@ test.describe("a message's link (#993)", () => {
     const asks = async () => (await did(page)).filter((line) => line === `GET ${GOOD}/messages/${LINKED}`).length;
     await expect.poll(asks).toBe(1);
     await expect(card).toContainText("A message");
-    // The server asked for two seconds' wait; nothing else happens meanwhile.
+    // The server asked for two seconds' wait, and nothing asks again by itself.
+    await page.waitForTimeout(2_500);
+    expect(await asks()).toBe(1);
+    await expect(card).toContainText("A message");
+    // The connection goes down and comes back: the card asks again.
+    await page.evaluate((server) => window.core?.status(server, { kind: "waiting", retry_in_ms: 1000, reason: "the server closed the connection" }), GOOD);
+    await page.evaluate((server) => window.core?.status(server, { kind: "ready", latency_ms: 20 }), GOOD);
     await expect(card).toContainText("Callie in #general");
-    expect(await asks()).toBe(2);
   });
 });
 

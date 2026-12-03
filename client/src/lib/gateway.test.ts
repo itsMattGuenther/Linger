@@ -20,6 +20,7 @@ import type { Room } from "../generated/Room";
 import type { ServerFrame } from "../generated/ServerFrame";
 import type { User } from "../generated/User";
 import { ApiError, AuthedApi, TransportError } from "./api";
+import type { Linked } from "./gateway";
 
 /** Every command the store sent down to the core, in order. */
 const invoked: { cmd: string; args: Record<string, unknown> }[] = [];
@@ -68,6 +69,7 @@ const {
   loadReadMarkers,
   flushReadMarkers,
   lookUpLinked,
+  openLinked,
   adopt,
   snapshotOf,
   markRead,
@@ -2054,9 +2056,11 @@ describe("a message somebody linked to (#993)", () => {
   }
 
   const notFound = () => new ApiError(404, { code: "NOT_FOUND", message: "No such message on this server.", retry_after_ms: null });
-  const busy = (retryAfterMs: number | null = null) => new ApiError(503, { code: "INTERNAL", message: "The server is busy.", retry_after_ms: retryAfterMs });
+  const busy = () => new ApiError(503, { code: "INTERNAL", message: "The server is busy.", retry_after_ms: 2_000 });
+  const old = () => new TransportError(`${HOME} answered with 405, but not in Linger's format. Is that address a Linger server?`, 405);
   const up = { kind: "ready", latency_ms: 20 };
   const down = { kind: "waiting", retry_in_ms: 1000, reason: "the server closed the connection" };
+  const edit = (s: number) => ({ s, op: "message.update", d: { ...message(5), body: "changed my mind", edited_at: 9 } }) as ServerFrame;
 
   async function connected(answer: (id: string) => Promise<Message>) {
     const made = linkApi(answer);
@@ -2066,124 +2070,79 @@ describe("a message somebody linked to (#993)", () => {
     return made;
   }
 
-  it("asks the server once, however many cards ask, and keeps the answer", async () => {
+  /** A server whose answers wait until the test lets each one go, in order: what `found` says when it's let go. */
+  async function heldBack(found: (asking: string) => Message | Error) {
+    const out: (() => void)[] = [];
+    const made = await connected(
+      (asking) =>
+        new Promise<Message>((resolve, reject) =>
+          out.push(() => {
+            const now = found(asking);
+            if (now instanceof Error) reject(now);
+            else resolve(now);
+          }),
+        ),
+    );
+    return { ...made, letGo: () => out.shift()?.(), waiting: () => out.length };
+  }
+
+  /** A message's words, when that's what it is. */
+  const bodyOf = (got: Linked | "old" | null | undefined) => (got != null && got !== "old" && got.kind === "message" ? got.message.body : null);
+
+  it("a card asks the server once, however many cards ask, and keeps the answer", async () => {
     const { api, asked } = await connected(async () => message(5));
-    const [one, two] = await Promise.all([lookUpLinked(api, id(5)), lookUpLinked(api, id(5))]);
-    expect(one).toEqual({ kind: "message", message: message(5) });
-    expect(two).toEqual(one);
-    expect(await lookUpLinked(api, id(5))).toEqual(one);
+    await Promise.all([lookUpLinked(api, id(5)), lookUpLinked(api, id(5))]);
+    await lookUpLinked(api, id(5));
     expect(asked).toEqual([id(5)]);
     expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
+    expect(serverState(HOME).linkedAsking).toEqual({});
   });
 
-  it("keeps the server's 404 as one it can't see, and never keeps no answer at all", async () => {
-    let reachable = false;
-    const { api, asked } = await connected(async (asking) => {
-      if (asking === id(9)) throw notFound();
-      if (!reachable) throw new TypeError("Failed to fetch");
-      return message(5);
+  it("a card keeps the server's 404 as one it can't see", async () => {
+    const { api } = await connected(async () => {
+      throw notFound();
     });
-    expect(await lookUpLinked(api, id(9))).toEqual({ kind: "unseen" });
+    await lookUpLinked(api, id(9));
     expect(serverState(HOME).linked[id(9)]).toEqual({ kind: "unseen" });
+  });
 
-    // The server couldn't be reached: nothing kept, and a card waits its
-    // turn to ask again, but a click asks at once.
-    expect(await lookUpLinked(api, id(5))).toBeNull();
+  it("a card's failure keeps nothing and starts no timer: it asks again only when it's drawn again (#993 review, round 4)", async () => {
+    vi.useFakeTimers();
+    let reachable = false;
+    const { api, asked } = await connected(async () => {
+      if (!reachable) throw busy();
+      return message(5);
+    });
+    const timers = vi.getTimerCount();
+    await lookUpLinked(api, id(5));
     expect(serverState(HOME).linked[id(5)]).toBeUndefined();
-    expect(await lookUpLinked(api, id(5))).toBeNull();
-    expect(asked).toEqual([id(9), id(5)]);
-    reachable = true;
-    expect(await lookUpLinked(api, id(5), true)).toEqual({ kind: "message", message: message(5) });
-    expect(asked).toEqual([id(9), id(5), id(5)]);
-  });
-
-  it("asks a busy server again by itself, after the wait it asked for, while the connection stays up (#993 review)", async () => {
-    vi.useFakeTimers();
-    const answers: (Message | Error)[] = [busy(5_000), busy(), busy(), message(5)];
-    const { api, asked } = await connected(async () => {
-      const next = answers.shift();
-      if (next === undefined || next instanceof Error) throw next ?? busy();
-      return next;
-    });
-    expect(await lookUpLinked(api, id(5))).toBeNull();
-    expect(asked).toHaveLength(1);
-    // The server asked for five seconds.
-    await vi.advanceTimersByTimeAsync(4_900);
-    expect(asked).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(asked).toHaveLength(2);
-    // Then a wait that doubles with each try: four seconds for the second, eight for the third.
-    await vi.advanceTimersByTimeAsync(3_900);
-    expect(asked).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(asked).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(7_900);
-    expect(asked).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(asked).toHaveLength(4);
-    expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
-    // Kept: nothing more is asked.
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(asked).toHaveLength(4);
-  });
-
-  it("stops asking by itself after a few tries, and the next card drawn asks afresh", async () => {
-    vi.useFakeTimers();
-    let answering = false;
-    const { api, asked } = await connected(async () => {
-      if (!answering) throw busy(1_000);
-      return message(5);
-    });
-    await lookUpLinked(api, id(5));
-    // Its own wait is longer than the second the server asks for: 2, 4, 8, 16, 32 seconds.
-    await vi.advanceTimersByTimeAsync(61_900);
-    expect(asked).toHaveLength(5);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(asked).toHaveLength(6);
+    expect(serverState(HOME).linkedAsking).toEqual({});
+    expect(vi.getTimerCount()).toBe(timers);
+    // Not after the two seconds the server asked for, nor ten minutes.
     await vi.advanceTimersByTimeAsync(600_000);
-    expect(asked).toHaveLength(6);
-    // Nothing waits now: a card drawn again asks.
-    answering = true;
-    expect(await lookUpLinked(api, id(5))).toEqual({ kind: "message", message: message(5) });
-    expect(asked).toHaveLength(7);
-  });
-
-  it("a card waiting to ask again asks at once when the connection comes back", async () => {
-    vi.useFakeTimers();
-    let answering = false;
-    const { api, asked } = await connected(async () => {
-      if (!answering) throw busy(30_000);
-      return message(5);
-    });
+    expect(asked).toEqual([id(5)]);
+    // Drawn again, as the cards are when the connection comes back.
+    reachable = true;
     await lookUpLinked(api, id(5));
-    expect(await lookUpLinked(api, id(5))).toBeNull();
-    expect(asked).toHaveLength(1);
-    answering = true;
-    statusOf(HOME, down);
-    statusOf(HOME, up);
-    expect(await lookUpLinked(api, id(5))).toEqual({ kind: "message", message: message(5) });
-    expect(asked).toHaveLength(2);
-    // The wait it was in is gone with it.
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(asked).toHaveLength(2);
+    expect(asked).toEqual([id(5), id(5)]);
+    expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
   });
 
-  it("an ask that hangs through the connection going down and back up is asked again, and its late answer isn't kept (#993 review)", async () => {
+  it("a card's ask that hangs through the connection going down and back up is dropped, and the card drawn again asks afresh", async () => {
     const answers: ((found: Message) => void)[] = [];
     const { api, asked } = await connected(() => new Promise<Message>((resolve) => answers.push(resolve)));
     const hung = lookUpLinked(api, id(5));
-    // No fresh `ready`: the connection resumed.
+    // No fresh `ready`: the connection resumed, and the cards are drawn again.
     statusOf(HOME, down);
     statusOf(HOME, up);
     const again = lookUpLinked(api, id(5));
     expect(asked).toEqual([id(5), id(5)]);
     answers[0]?.({ ...message(5), body: "read before" });
-    // The old answer isn't kept: whoever waited on it gets the new one.
-    await Promise.resolve();
+    await hung;
     expect(serverState(HOME).linked[id(5)]).toBeUndefined();
     answers[1]?.(message(5));
-    expect(await again).toEqual({ kind: "message", message: message(5) });
-    expect(await hung).toEqual({ kind: "message", message: message(5) });
+    await again;
+    expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
     expect(asked).toEqual([id(5), id(5)]);
   });
 
@@ -2193,9 +2152,8 @@ describe("a message somebody linked to (#993)", () => {
     await lookUpLinked(api, id(5));
     await lookUpLinked(api, id(7));
 
-    arrive(HOME, { s: 2, op: "message.update", d: { ...message(5), body: "changed my mind", edited_at: 9 } } as ServerFrame);
-    const edited = serverState(HOME).linked[id(5)];
-    expect(edited?.kind === "message" ? edited.message.body : null).toBe("changed my mind");
+    arrive(HOME, edit(2));
+    expect(bodyOf(serverState(HOME).linked[id(5)])).toBe("changed my mind");
 
     arrive(HOME, { s: 3, op: "message.delete", d: { id: id(5), room_id: "r-garage" } } as ServerFrame);
     const deleted = serverState(HOME).linked[id(5)];
@@ -2221,116 +2179,60 @@ describe("a message somebody linked to (#993)", () => {
     expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
   });
 
-  it("drops an answer that comes after signing out", async () => {
+  it("drops a card's answer that comes after signing out", async () => {
     let answer: (found: Message) => void = () => undefined;
     const { api } = await connected(() => new Promise<Message>((resolve) => (answer = resolve)));
     const asking = lookUpLinked(api, id(5));
     await disconnect(HOME);
     answer(message(5));
-    expect(await asking).toBeNull();
+    await asking;
     expect(serverState(HOME).linked[id(5)]).toBeUndefined();
   });
 
-  /** A server whose answers wait until the test lets each one go, in order: what `found` says when it's let go. */
-  async function heldBack(found: (asking: string) => Message | Error) {
-    const out: (() => void)[] = [];
-    const made = await connected(
-      (asking) =>
-        new Promise<Message>((resolve, reject) =>
-          out.push(() => {
-            const now = found(asking);
-            if (now instanceof Error) reject(now);
-            else resolve(now);
-          }),
-        ),
-    );
-    return { ...made, letGo: () => out.shift()?.(), waiting: () => out.length };
-  }
-
-  it("a delete that lands while the answer is on its way asks again, so the words the server read first aren't kept (#993 review)", async () => {
-    let gone = false;
-    const { api, asked, letGo, waiting } = await heldBack(() => (gone ? { ...message(5), body: "", deleted_at: 9 } : message(5)));
+  it("a card's answer read before an edit is dropped, and the edit's frame stays (#993 review, round 4)", async () => {
+    const { api, asked, letGo } = await heldBack(() => message(5));
     const asking = lookUpLinked(api, id(5));
-    arrive(HOME, { s: 2, op: "message.delete", d: { id: id(5), room_id: "r-garage" } } as ServerFrame);
-    // The answer on its way was read before the delete.
-    letGo();
-    gone = true;
-    await vi.waitFor(() => expect(waiting()).toBe(1));
-    letGo();
-    const got = await asking;
-    expect(got !== null && got !== "old" && got.kind === "message" ? [got.message.body, got.message.deleted_at !== null] : null).toEqual(["", true]);
-    expect(serverState(HOME).linked[id(5)]).toEqual(got);
+    arrive(HOME, edit(2));
+    // The frame is the message as it is now: the card has it before any answer.
+    expect(bodyOf(serverState(HOME).linked[id(5)])).toBe("changed my mind");
     expect(serverState(HOME).linkedAsking).toEqual({});
-    expect(asked).toEqual([id(5), id(5)]);
+    // The answer on its way was read before the edit.
+    letGo();
+    await asking;
+    expect(bodyOf(serverState(HOME).linked[id(5)])).toBe("changed my mind");
+    expect(asked).toEqual([id(5)]);
   });
 
-  /** A message's words, when that's what came back. */
-  const bodyOf = (got: Awaited<ReturnType<typeof lookUpLinked>>) => (got !== null && got !== "old" && got.kind === "message" ? got.message.body : null);
-
-  it("an edit landing while the answer is on its way answers it at once; leaving the DM asks again (#993 review)", async () => {
-    let left = false;
+  it("a card's answer read before a delete, or before leaving the DM, is dropped, so what it said isn't kept, and nothing asks again (#993 review)", async () => {
     const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
-    const { api, asked, letGo, waiting } = await heldBack((asking) => {
-      if (asking === id(7)) return left ? notFound() : inDm;
-      return message(5);
-    });
-    const editing = lookUpLinked(api, id(5));
+    const { api, asked, letGo } = await heldBack((asking) => (asking === id(7) ? inDm : message(5)));
+    const deleting = lookUpLinked(api, id(5));
     const leaving = lookUpLinked(api, id(7));
-    arrive(HOME, { s: 2, op: "message.update", d: { ...message(5), body: "changed my mind", edited_at: 9 } } as ServerFrame);
-    // The frame is the message as it is now: the card has it before any answer.
-    expect(bodyOf(serverState(HOME).linked[id(5)] ?? null)).toBe("changed my mind");
-    expect(serverState(HOME).linkedAsking[id(5)]).toBeUndefined();
+    arrive(HOME, { s: 2, op: "message.delete", d: { id: id(5), room_id: "r-garage" } } as ServerFrame);
     arrive(HOME, { s: 3, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
     letGo();
     letGo();
-    left = true;
-    await vi.waitFor(() => expect(waiting()).toBe(1));
-    letGo();
-    expect(bodyOf(await editing)).toBe("changed my mind");
-    expect(await leaving).toEqual({ kind: "unseen" });
-    expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "unseen" });
-    // Only the DM's message was asked about again.
-    expect(asked).toEqual([id(5), id(7), id(7)]);
-  });
-
-  it("a failure that's thrown away waits its turn, rather than asking again at once (#993 review)", async () => {
-    vi.useFakeTimers();
-    const fails: ((error: Error) => void)[] = [];
-    const { api, asked } = await connected(() => new Promise<Message>((_, reject) => fails.push(reject)));
-    const asking = lookUpLinked(api, id(5));
-    statusOf(HOME, down);
-    statusOf(HOME, up);
-    fails[0]?.(busy(5_000));
-    expect(await asking).toBeNull();
-    expect(asked).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(4_900);
-    expect(asked).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(asked).toHaveLength(2);
-  });
-
-  it("a server from before message links answers 405: nothing is kept and nothing is tried again (#993 review)", async () => {
-    vi.useFakeTimers();
-    const { api, asked } = await connected(async () => {
-      throw new TransportError(`${HOME} answered with 405, but not in Linger's format. Is that address a Linger server?`, 405);
-    });
-    expect(await lookUpLinked(api, id(5), true)).toBe("old");
-    expect(serverState(HOME).linked[id(5)]).toBeUndefined();
+    await Promise.all([deleting, leaving]);
+    expect(serverState(HOME).linked).toEqual({});
     expect(serverState(HOME).linkedAsking).toEqual({});
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(asked).toHaveLength(1);
+    expect(asked).toEqual([id(5), id(7)]);
   });
 
-  it("being added back to a DM before the answer comes doesn't leave its link as one you can't see (#993 review)", async () => {
+  it("being added back to a DM before a card's answer comes doesn't leave its link as one you can't see (#993 review)", async () => {
     const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
-    const { api, asked, letGo, waiting } = await heldBack(() => inDm);
+    const { api, asked, letGo } = await heldBack(() => inDm);
     const asking = lookUpLinked(api, id(7));
+    const epoch = serverState(HOME).linkedEpoch;
     arrive(HOME, { s: 2, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
     arrive(HOME, { s: 3, op: "room.create", d: dm("d1", ["u-matt", "u-callie"]) } as ServerFrame);
     letGo();
-    await vi.waitFor(() => expect(waiting()).toBe(1));
+    await asking;
+    expect(serverState(HOME).linked[id(7)]).toBeUndefined();
+    // The cards ask again, and that answer is kept.
+    expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
+    const again = lookUpLinked(api, id(7));
     letGo();
-    expect(await asking).toEqual({ kind: "message", message: inDm });
+    await again;
     expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "message", message: inDm });
     expect(asked).toEqual([id(7), id(7)]);
   });
@@ -2342,32 +2244,108 @@ describe("a message somebody linked to (#993)", () => {
       if (!inIt) throw notFound();
       return inDm;
     });
-    expect(await lookUpLinked(api, id(7))).toEqual({ kind: "unseen" });
+    await lookUpLinked(api, id(7));
+    expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "unseen" });
     const epoch = serverState(HOME).linkedEpoch;
     inIt = true;
     arrive(HOME, { s: 2, op: "room.create", d: dm("d2", ["u-matt", "u-sam"]) } as ServerFrame);
     expect(serverState(HOME).linked[id(7)]).toBeUndefined();
     expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
-    expect(await lookUpLinked(api, id(7))).toEqual({ kind: "message", message: inDm });
+    await lookUpLinked(api, id(7));
+    expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "message", message: inDm });
     // Its name changing is no news.
     arrive(HOME, { s: 3, op: "room.create", d: { ...dm("d2", ["u-matt", "u-sam"]), name: "plans" } } as ServerFrame);
     expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
   });
 
-  it("an answer asked for before a fresh ready isn't kept, and whoever waited gets the one asked after", async () => {
+  it("a card's answer asked for before a fresh ready isn't kept, and the one asked after is", async () => {
     const { api, asked, letGo } = await heldBack(() => message(5));
     const before = lookUpLinked(api, id(5));
     arrive(HOME, ready({ user: person("u-matt", "Matt"), rooms: [room("r-garage", "garage", null)] }));
     const after = lookUpLinked(api, id(5));
     expect(asked).toEqual([id(5), id(5)]);
     letGo();
-    await Promise.resolve();
+    await before;
     // Frames between the two sessions may be missing from it: not kept.
     expect(serverState(HOME).linked[id(5)]).toBeUndefined();
     letGo();
-    expect(await after).toEqual({ kind: "message", message: message(5) });
-    expect(await before).toEqual({ kind: "message", message: message(5) });
+    await after;
     expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
+    expect(asked).toEqual([id(5), id(5)]);
+  });
+
+  it("a click on a message a card holds opens it without asking (#993 review, round 4)", async () => {
+    const { api, asked } = await connected(async (asking) => {
+      if (asking === id(9)) throw notFound();
+      return message(5);
+    });
+    await lookUpLinked(api, id(5));
+    await lookUpLinked(api, id(9));
+    expect(await openLinked(api, id(5))).toEqual({ kind: "message", message: message(5) });
+    expect(await openLinked(api, id(9))).toEqual({ kind: "unseen" });
+    expect(asked).toEqual([id(5), id(9)]);
+  });
+
+  it("a click with nothing held asks once and uses the answer, whatever came meanwhile, and keeps nothing (#993 review, round 4)", async () => {
+    const { api, asked, letGo } = await heldBack((asking) => (asking === id(9) ? notFound() : message(5)));
+    const click = openLinked(api, id(5));
+    // An edit's frame on its way: no card asked, so there's nothing for it to change.
+    arrive(HOME, edit(2));
+    letGo();
+    expect(await click).toEqual({ kind: "message", message: message(5) });
+    const unseen = openLinked(api, id(9));
+    letGo();
+    expect(await unseen).toEqual({ kind: "unseen" });
+    expect(asked).toEqual([id(5), id(9)]);
+    expect(serverState(HOME).linked).toEqual({});
+    expect(serverState(HOME).linkedAsking).toEqual({});
+  });
+
+  it("a click asks once and opens though the connection went down and came back meanwhile (#993 review, round 4)", async () => {
+    let asks = 0;
+    const answers: ((found: Message) => void)[] = [];
+    const { api, asked } = await connected(() => {
+      asks += 1;
+      // Only the first ask is answered: the server is busy after that.
+      return asks === 1 ? new Promise<Message>((resolve) => answers.push(resolve)) : Promise.reject(busy());
+    });
+    const click = openLinked(api, id(5));
+    statusOf(HOME, down);
+    statusOf(HOME, up);
+    answers[0]?.(message(5));
+    expect(await click).toEqual({ kind: "message", message: message(5) });
+    expect(asked).toEqual([id(5)]);
+  });
+
+  it("a click while a card's ask is out opens what an edit's frame brought, though its own ask fails (#993 review, round 4)", async () => {
+    const { api, letGo, waiting } = await heldBack(() => busy());
+    const card = lookUpLinked(api, id(5));
+    const click = openLinked(api, id(5));
+    arrive(HOME, edit(2));
+    while (waiting() > 0) letGo();
+    await card;
+    expect(bodyOf(await click)).toBe("changed my mind");
+  });
+
+  it("a click whose ask fails has no answer, and nothing asks again (#993 review, round 4)", async () => {
+    vi.useFakeTimers();
+    const { api, asked } = await connected(async () => {
+      throw busy();
+    });
+    expect(await openLinked(api, id(5))).toBeNull();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(asked).toEqual([id(5)]);
+    expect(serverState(HOME).linked).toEqual({});
+  });
+
+  it("a click on a server from before message links gets its 405: nothing is kept, and the next click asks again (#993 review)", async () => {
+    const { api, asked } = await connected(async () => {
+      throw old();
+    });
+    expect(await openLinked(api, id(5))).toBe("old");
+    expect(serverState(HOME).linked).toEqual({});
+    expect(serverState(HOME).linkedAsking).toEqual({});
+    expect(await openLinked(api, id(5))).toBe("old");
     expect(asked).toEqual([id(5), id(5)]);
   });
 });

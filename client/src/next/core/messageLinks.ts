@@ -1,16 +1,16 @@
 /**
  * Following a message's link (SPEC §4.7, #993), clicked in a conversation,
- * its message of the day or Media: the server it's shown on is asked about
- * the one message (`lookUpLinked`), and the conversation it's in opens at
- * it, as a search hit's does. A message's link is for moving around a server
- * from inside it: one to any other server is an ordinary link, for the
- * browser.
+ * its message of the day or Media: the message is the one a card already
+ * holds, or the server it's shown on is asked about it once (`openLinked`),
+ * and the conversation it's in opens at it, as a search hit's does. A
+ * message's link is for moving around a server from inside it: one to any
+ * other server is an ordinary link, for the browser.
  */
 import type { MessageId } from "../../generated/MessageId";
 import type { RoomId } from "../../generated/RoomId";
 import type { AuthedApi } from "../../lib/api";
 import { openExternal } from "../../lib/external";
-import { lookUpLinked, serverState } from "../../lib/gateway";
+import { openLinked, serverState } from "../../lib/gateway";
 import { originOf, readMessageLink } from "../../lib/messageLink";
 
 /**
@@ -24,11 +24,12 @@ export const CANT_SEE = "That message isn't there, or isn't one you can see.";
 export type Found = { kind: "found"; roomId: RoomId; dm: boolean } | { kind: "problem"; words: string } | { kind: "old" };
 
 /**
- * Ask the server where a linked message is, now: a click doesn't wait out a
- * card's wait to try again. `name` is the server's, for when it can't be asked.
+ * Where a linked message is, for a click: the one a card holds, or the
+ * server's answer to one ask now (`openLinked`). `name` is the server's, for
+ * when it can't be asked.
  */
 export async function findLinked(api: AuthedApi, id: MessageId, name: string): Promise<Found> {
-  const found = await lookUpLinked(api, id, true);
+  const found = await openLinked(api, id);
   if (found === "old") return { kind: "old" };
   if (found === null) return { kind: "problem", words: `Couldn't open that message on ${name}. Try again.` };
   if (found.kind === "unseen") return { kind: "problem", words: CANT_SEE };
@@ -64,6 +65,17 @@ export function linkedHere(href: string, at: LinkServer | null): MessageId | nul
 
 /** Where a found message opens: its conversation, at the message, wherever this window opens them. */
 export type OpenAt = (roomId: RoomId, id: MessageId, conversation: "room" | "dm") => void | Promise<void>;
+
+/**
+ * An open asked of another window, Media's of the list through the window
+ * bus, with its failure in words the place it was clicked can say (#993):
+ * what the bus says is for logs.
+ */
+export function openInWords(opening: Promise<void>): Promise<void> {
+  return opening.catch(() => {
+    throw new Error("Couldn't open that message.");
+  });
+}
 
 /**
  * Follow a link clicked in Linger, on the server `at` it's shown on. A

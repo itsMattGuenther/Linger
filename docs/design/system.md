@@ -1077,7 +1077,9 @@ link shows only its link card. A message's link on the same server (#993,
 SPEC §4.7) has a card of the same size: the `message` icon, the message's
 first line, and under it who wrote it and where ("Sam in #general") in the
 UI face at `--text-label`, not the domain's mono, since it's names. Until the
-server answers it says "A message" over the address; a deleted message, or
+server answers it says "A message" over the address, and so does one the
+server couldn't answer for, until the connection comes back or it's drawn
+again: nothing asks again in the background. A deleted message, or
 one from somebody you blocked, says so in `--text-secondary` at weight 400.
 One you can't see is an ordinary link card with the server's address, and
 clicking it says why in the message's problem line. A message's link to

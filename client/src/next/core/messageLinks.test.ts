@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AuthedApi } from "../../lib/api";
-import { followLink, followSaying, type LinkServer, linkedHere } from "./messageLinks";
+import { CANT_SEE, followLink, followSaying, type LinkServer, linkedHere, openInWords } from "./messageLinks";
 
 // What the server answers, and the browser: stand-ins (#993 review).
 const answer = vi.hoisted(() => ({ now: "old" as unknown }));
 const opened = vi.hoisted(() => [] as string[]);
 vi.mock("../../lib/gateway", () => ({
-  lookUpLinked: async () => answer.now,
+  openLinked: async () => answer.now,
   serverState: () => ({ dms: [] }),
 }));
 vi.mock("../../lib/external", () => ({
@@ -60,6 +60,33 @@ describe("a click on a server that hasn't said whether it answers message links 
     });
     expect(went).toEqual(["r-general"]);
     expect(opened).toEqual([]);
+  });
+});
+
+describe("a click the app can't open the message for (#993 review, round 4)", () => {
+  const href = `https://linger.example/message/${ID}`;
+  const nowhere = () => {
+    throw new Error("Nothing should open.");
+  };
+
+  it("says to try again when the server didn't answer", async () => {
+    answer.now = null;
+    await expect(followLink(href, at("https://linger.example", true), nowhere)).rejects.toThrow("Couldn't open that message on The Good Company. Try again.");
+  });
+
+  it("says it can't be seen when the server says so", async () => {
+    answer.now = { kind: "unseen" };
+    await expect(followLink(href, at("https://linger.example", true), nowhere)).rejects.toThrow(CANT_SEE);
+  });
+
+  it("says it couldn't open it when another window was asked to and failed, in its own words, not the bus's", async () => {
+    answer.now = { kind: "message", message: { id: ID, room_id: "r-general" } };
+    const turns = { current: 0 };
+    const said: (string | null)[] = [];
+    const follow = (link: string) => followLink(link, at("https://linger.example", true), () => openInWords(Promise.reject(new Error("No answer on the window bus."))));
+    followSaying(follow, href, turns, (words) => said.push(words));
+    await vi.waitFor(() => expect(said).toEqual([null, "Couldn't open that message."]));
+    await expect(openInWords(Promise.resolve())).resolves.toBeUndefined();
   });
 });
 
