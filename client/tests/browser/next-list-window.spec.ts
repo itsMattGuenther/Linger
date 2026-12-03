@@ -611,6 +611,54 @@ test.describe("a message's link (#993)", () => {
     await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
     await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
   });
+
+  test("a room's message linked in a DM opens that room at the message", async ({ page }) => {
+    await open(page, "?one&msglinks&many=150");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "d-jules", conversation: "dm" }), GOOD);
+        return page.locator('[data-message="m000998"]').count();
+      })
+      .toBe(1);
+    const card = page.locator('[data-message="m000998"] .nx-linkcard');
+    await expect(card).toContainText("Callie in #general");
+    await card.click();
+    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+  });
+
+  test("a link that started Linger waits for its server's first word, then opens the message", async ({ page }) => {
+    const link = `${GOOD}/message/${LINKED}`;
+    await page.goto(`/tests/fixtures/next-list-window.html?one&msglinks&many=150&slowready&opened=${encodeURIComponent(link)}`);
+    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+    // Asked about only once the server had said its first word: a room
+    // opened before then would be emptied by it.
+    const lines = await did(page);
+    const up = lines.findIndex((line) => line.startsWith("ready "));
+    expect(up).toBeGreaterThan(-1);
+    expect(lines.indexOf(`GET ${GOOD}/messages/${LINKED}`)).toBeGreaterThan(up);
+  });
+
+  test("a link to a server that never connects gives up after 20 seconds and says so", async ({ page }) => {
+    await page.clock.install();
+    await open(page, "?one&msglinks");
+    await page.evaluate((server) => window.core?.status(server, { kind: "waiting", retry_in_ms: 60_000, reason: "connection refused" }), GOOD);
+    const asked = async () => (await did(page)).filter((line) => line === "link_offered").length;
+    const before = await asked();
+    await page.evaluate((sent) => window.core?.link(sent), `${GOOD}/message/${LINKED}`);
+    await expect.poll(asked).toBeGreaterThan(before);
+    // The list takes the link in a few renders, which the faked clock doesn't hold up.
+    await page.waitForTimeout(200);
+    await page.clock.runFor(19_000);
+    await expect(page.locator('[data-note="messagelink"]')).toHaveCount(0);
+    expect((await did(page)).filter((line) => line.startsWith(`GET ${GOOD}/messages/`))).toEqual([]);
+    await page.clock.runFor(2_000);
+    await expect(page.locator('[data-note="messagelink"]')).toContainText("Couldn't open that message on good-company.example. Try again.");
+    await expect(page.getByRole("tab")).toHaveCount(0);
+  });
 });
 
 test("a clicked desktop banner opens its conversation at the message; one from a server you've left does nothing (decision 20)", async ({ page }) => {

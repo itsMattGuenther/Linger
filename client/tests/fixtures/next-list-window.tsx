@@ -355,6 +355,8 @@ mockIPC((cmd, args) => {
     case "gateway_connect": {
       const server = String(a.baseUrl);
       note(`connect ${server}`);
+      // `?slowready`: every server's first word takes a while, as it can
+      // when Linger has just started (#993).
       window.setTimeout(() => {
         seq[server] = 1;
         // `?neverup`: Casa da Ribeira's gateway never takes this app (#797 review).
@@ -368,7 +370,7 @@ mockIPC((cmd, args) => {
         // React's development mode connects twice, and a second `ready`
         // clears what the first one's rooms had loaded (#339, #355).
         note(`ready ${server}`);
-      }, 20);
+      }, query.has("slowready") ? 800 : 20);
       return null;
     }
     case "voice_join":
@@ -794,16 +796,16 @@ if (query.has("file")) {
 // `?msglinks`: The Good Company answers messages' links (#993). Callie's
 // plan, said long ago with an id the way the server writes one, and two
 // links Sam pastes at the end of the evening: to her plan, and to a message
-// that isn't one he can see.
+// that isn't one he can see. Jules sends the plan's link in your DM too.
 const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
 const UNSEEN = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
 if (query.has("msglinks")) {
   const held = history["r-general"] ?? [];
   const first = held[0]?.created_at ?? Date.now();
   const last = held.at(-1)?.created_at ?? Date.now();
-  const line = (id: string, author: string, body: string, created_at: number): Message => ({
+  const line = (id: string, author: string, body: string, created_at: number, room_id = "r-general"): Message => ({
     id,
-    room_id: "r-general",
+    room_id,
     author_id: author,
     body,
     reply_to: null,
@@ -820,6 +822,8 @@ if (query.has("msglinks")) {
     line("m000996", people.sam.id, `${SERVER}/message/${LINKED}`, last + 60_000),
     line("m000997", people.sam.id, `${SERVER}/message/${UNSEEN}`, last + 120_000),
   ];
+  const dm = history["d-jules"] ?? [];
+  history["d-jules"] = [...dm, line("m000998", people.jules.id, `${SERVER}/message/${LINKED}`, (dm.at(-1)?.created_at ?? Date.now()) + 60_000, "d-jules")];
 }
 /** The Good Company's open reports, for its host: `?reports` has one of Jules's messages reported by Eli. */
 let reports: Report[] = (() => {
