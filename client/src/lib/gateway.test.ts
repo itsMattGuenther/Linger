@@ -2179,7 +2179,7 @@ describe("a message somebody linked to (#993)", () => {
     expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
   });
 
-  it("drops a card's answer that comes after signing out", async () => {
+  it("drops a card's answer that comes after signing out, and writes nothing for the server (#993 review, round 5)", async () => {
     let answer: (found: Message) => void = () => undefined;
     const { api } = await connected(() => new Promise<Message>((resolve) => (answer = resolve)));
     const asking = lookUpLinked(api, id(5));
@@ -2187,6 +2187,15 @@ describe("a message somebody linked to (#993)", () => {
     answer(message(5));
     await asking;
     expect(serverState(HOME).linked[id(5)]).toBeUndefined();
+    // Not even a nudge for the cards: there are none, signed out.
+    expect(serverState(HOME).linkedEpoch).toBe(0);
+  });
+
+  it("a click on a sign-in that's gone asks nothing (#993 review, round 5)", async () => {
+    const { api, asked } = await connected(async () => message(5));
+    await disconnect(HOME);
+    expect(await openLinked(api, id(5))).toBeNull();
+    expect(asked).toEqual([]);
   });
 
   it("a card's answer read before an edit is dropped, and the edit's frame stays (#993 review, round 4)", async () => {
@@ -2197,25 +2206,64 @@ describe("a message somebody linked to (#993)", () => {
     expect(bodyOf(serverState(HOME).linked[id(5)])).toBe("changed my mind");
     expect(serverState(HOME).linkedAsking).toEqual({});
     // The answer on its way was read before the edit.
+    const epoch = serverState(HOME).linkedEpoch;
     letGo();
     await asking;
     expect(bodyOf(serverState(HOME).linked[id(5)])).toBe("changed my mind");
+    // The edit is in its place, so the cards aren't asked to ask again.
+    expect(serverState(HOME).linkedEpoch).toBe(epoch);
     expect(asked).toEqual([id(5)]);
   });
 
-  it("a card's answer read before a delete, or before leaving the DM, is dropped, so what it said isn't kept, and nothing asks again (#993 review)", async () => {
-    const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
-    const { api, asked, letGo } = await heldBack((asking) => (asking === id(7) ? inDm : message(5)));
-    const deleting = lookUpLinked(api, id(5));
-    const leaving = lookUpLinked(api, id(7));
+  it("a card's answer read before a delete is dropped, so its words aren't kept, and the card asks once more and says it was deleted (#993 review, round 5)", async () => {
+    let gone = false;
+    const { api, asked, letGo } = await heldBack(() => (gone ? { ...message(5), body: "", deleted_at: 9 } : message(5)));
+    const asking = lookUpLinked(api, id(5));
+    const epoch = serverState(HOME).linkedEpoch;
     arrive(HOME, { s: 2, op: "message.delete", d: { id: id(5), room_id: "r-garage" } } as ServerFrame);
-    arrive(HOME, { s: 3, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
+    // The answer on its way was read before the delete.
+    letGo();
+    gone = true;
+    await asking;
+    expect(serverState(HOME).linked[id(5)]).toBeUndefined();
+    expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
+    // So the cards drawn ask again, once.
+    const again = lookUpLinked(api, id(5));
+    letGo();
+    await again;
+    const deleted = serverState(HOME).linked[id(5)];
+    expect(deleted?.kind === "message" ? [deleted.message.body, deleted.message.deleted_at !== null] : null).toEqual(["", true]);
+    expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
+    expect(asked).toEqual([id(5), id(5)]);
+  });
+
+  it("leaving a DM drops every card's answer on its way, and the cards ask once more: one in a room fills in, one in that DM can't be seen (#993 review, round 5)", async () => {
+    let left = false;
+    const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
+    const { api, asked, letGo, waiting } = await heldBack((asking) => {
+      if (asking !== id(7)) return message(5);
+      return left ? notFound() : inDm;
+    });
+    const inRoom = lookUpLinked(api, id(5));
+    const inTheDm = lookUpLinked(api, id(7));
+    const epoch = serverState(HOME).linkedEpoch;
+    arrive(HOME, { s: 2, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
     letGo();
     letGo();
-    await Promise.all([deleting, leaving]);
+    left = true;
+    await Promise.all([inRoom, inTheDm]);
     expect(serverState(HOME).linked).toEqual({});
-    expect(serverState(HOME).linkedAsking).toEqual({});
-    expect(asked).toEqual([id(5), id(7)]);
+    expect(serverState(HOME).linkedEpoch).toBeGreaterThan(epoch);
+    const bumped = serverState(HOME).linkedEpoch;
+    // The cards drawn again ask, and what they get is kept.
+    const again = [lookUpLinked(api, id(5)), lookUpLinked(api, id(7))];
+    while (waiting() > 0) letGo();
+    await Promise.all(again);
+    expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
+    expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "unseen" });
+    // Kept answers ask nobody to ask again.
+    expect(serverState(HOME).linkedEpoch).toBe(bumped);
+    expect(asked).toEqual([id(5), id(7), id(5), id(7)]);
   });
 
   it("being added back to a DM before a card's answer comes doesn't leave its link as one you can't see (#993 review)", async () => {
@@ -2225,11 +2273,13 @@ describe("a message somebody linked to (#993)", () => {
     const epoch = serverState(HOME).linkedEpoch;
     arrive(HOME, { s: 2, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
     arrive(HOME, { s: 3, op: "room.create", d: dm("d1", ["u-matt", "u-callie"]) } as ServerFrame);
+    // Joining asks the cards to ask again, and so does the answer dropped.
+    expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
     letGo();
     await asking;
     expect(serverState(HOME).linked[id(7)]).toBeUndefined();
-    // The cards ask again, and that answer is kept.
-    expect(serverState(HOME).linkedEpoch).toBe(epoch + 1);
+    expect(serverState(HOME).linkedEpoch).toBe(epoch + 2);
+    // The card asks again, and that answer is kept.
     const again = lookUpLinked(api, id(7));
     letGo();
     await again;

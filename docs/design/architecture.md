@@ -778,16 +778,19 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   Whatever could make its answer out of date takes the number away: an
   edit or a delete of the message, leaving or joining a DM, the connection
   going down or coming back, a fresh `ready`. An answer whose number is
-  gone is dropped, and nothing asks again. An edit's frame is the message
-  as it is now, so it is kept in the answer's place. Joining a DM and a
-  fresh `ready` also forget what's held and bump `linkedEpoch`.
+  gone is dropped. An edit's frame is the message as it is now, so it is
+  kept in the answer's place; when nothing is (a delete, leaving a DM, the
+  connection) and no newer ask is out, the drop bumps `linkedEpoch`, so the
+  cards ask once more (round 5 of the review). Only a frame or the
+  connection takes a number away, so that can't go round by itself.
+  Joining a DM and a fresh `ready` also forget what's held and bump
+  `linkedEpoch`.
   **There are no background retries, on purpose** (Matt, 2026-12-03, round
   4 of the review): a card the server didn't answer for (busy, not reached)
-  stays "A message" until it's drawn again, the connection comes back, or a
-  fresh `ready` or joining a DM bumps `linkedEpoch`. The connection, the
-  session and `linkedEpoch` are the key for `wantCards` in
-  `useConversationPane`, so a change in any of them makes every row with a
-  link call it again. **A click is separate** (`openLinked`): a message a card holds
+  stays "A message" until it's drawn again, the connection comes back, or
+  `linkedEpoch` goes up. The connection, the session and `linkedEpoch` are
+  the key for `wantCards` in `useConversationPane`, so a change in any of
+  them makes every row with a link call it again. **A click is separate** (`openLinked`): a message a card holds
   opens without asking; otherwise it asks once, plainly, and uses the
   answer whatever happened meanwhile, keeping nothing. A `404` says the
   message can't be seen, anything else that isn't an answer says to try

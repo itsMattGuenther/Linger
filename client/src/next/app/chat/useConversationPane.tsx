@@ -334,11 +334,11 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards: wantCardsOnce, copyLink, knock, leaveGroup } = onServer;
   // Cards ask again (#993) when the connection changes, which drops every
   // ask still out, and when linked messages are forgotten (a fresh `ready`,
-  // being added to a DM): each is a new `wantCards`, which every row with a
-  // link calls again. Whatever's already known is answered from what's
-  // kept, and only what isn't is asked. Nothing else asks again: a card the
-  // server didn't answer for waits for one of these, or to be drawn again
-  // (`lookUpLinked`).
+  // being added to a DM) or an answer was dropped with nothing in its place:
+  // each is a new `wantCards`, which every row with a link calls again.
+  // Whatever's already known is answered from what's kept, and only what
+  // isn't is asked. Nothing else asks again: a card the server didn't answer
+  // for waits for one of these, or to be drawn again (`lookUpLinked`).
   const connection = state === null ? "" : `${state.sessionId ?? ""} ${state.status.kind === "ready" ? "up" : "down"} ${state.linkedEpoch}`;
   const wantCards = useMemo(() => (urls: readonly string[]) => wantCardsOnce(urls), [wantCardsOnce, connection]);
   // The name that opened it gets the keyboard back when it closes.

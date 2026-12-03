@@ -336,13 +336,15 @@ export interface GatewayState {
    * that could make the answer out of date (an edit or delete of it, leaving
    * or joining a DM), the connection going down or coming back, and a fresh
    * `ready` all take the number away, and an answer whose number isn't here
-   * any more is dropped (`lookUpLinked`). An edit's frame is kept in its place.
+   * any more is dropped (`lookUpLinked`). An edit's frame is kept in its place;
+   * a drop that leaves nothing in its place bumps `linkedEpoch`.
    */
   linkedAsking: Record<MessageId, number>;
   /**
    * Goes up whenever linked messages are forgotten (a fresh `ready`, being
-   * added to a DM, which may make one you couldn't see one you can), so the
-   * cards drawn ask again.
+   * added to a DM, which may make one you couldn't see one you can), or a
+   * card's answer was dropped with nothing in its place, so the cards drawn
+   * ask again.
    */
   linkedEpoch: number;
 }
@@ -1075,7 +1077,8 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         messages: stream.messages.map((held) => (held.id === id ? tombstone(held) : held)),
       }));
       // A linked message's card says it was deleted, and nothing it said
-      // (#993). An answer on its way may hold its words: it's dropped.
+      // (#993). An answer on its way may hold its words: it's dropped, and
+      // the card asks again (`lookUpLinked`).
       const linked = linkedNow(next.linked, id, tombstone);
       const linkedAsking = next.linkedAsking[id] === undefined ? next.linkedAsking : withoutKey(next.linkedAsking, id);
       return linked === next.linked && linkedAsking === next.linkedAsking ? next : { ...next, linked, linkedAsking };
@@ -1941,12 +1944,15 @@ let asks = 0;
  * a fresh `ready`. An answer whose number doesn't count any more is dropped,
  * so what's kept was never read before the last thing that could change it.
  * An edit's frame is the message as it is now, and is kept in its place.
+ * When nothing is (a delete, leaving a DM, the connection) and no newer ask
+ * is out, `linkedEpoch` goes up so the cards ask once more. Only a frame or
+ * the connection takes a number away, so that can't go round by itself.
  *
  * The server's 404 is kept as `unseen`: it says the same for a message that
- * never was and one we may not read. Any other failure keeps nothing. Nothing
- * here asks again by itself: a card the server didn't answer for asks again
- * when it's drawn again, when the connection comes back, or after a fresh
- * `ready`. A click asks for itself (`openLinked`).
+ * never was and one we may not read. Any other failure keeps nothing, and
+ * starts no timer: a card the server didn't answer for asks again when it's
+ * drawn again, when the connection comes back, or when `linkedEpoch` goes
+ * up. A click asks for itself (`openLinked`).
  */
 export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void> {
   const before = stateOf(api.baseUrl);
@@ -1958,9 +1964,15 @@ export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void>
     (message): Linked => ({ kind: "message", message }),
     (error: unknown): Linked | null => (error instanceof ApiError && error.status === 404 ? { kind: "unseen" } : null),
   );
-  // Signed out, or something since may have changed it: dropped.
+  // Signed out, or back in as somebody else, meanwhile: theirs to ask.
+  if (linkFor(api) === null) return;
   const current = stateOf(api.baseUrl);
-  if (current.linkedAsking[id] !== ask) return;
+  // Something since may have changed it: dropped. If that left the card
+  // with nothing, and no newer ask is out, the cards ask once more.
+  if (current.linkedAsking[id] !== ask) {
+    if (current.linked[id] === undefined && current.linkedAsking[id] === undefined) publish(api.baseUrl, { ...current, linkedEpoch: current.linkedEpoch + 1 });
+    return;
+  }
   const linkedAsking = withoutKey(current.linkedAsking, id);
   publish(api.baseUrl, found === null ? { ...current, linkedAsking } : { ...current, linkedAsking, linked: { ...current.linked, [id]: found } });
 }
@@ -1973,12 +1985,14 @@ export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void>
  * If its ask fails and a card's ask, or a frame answering one, has found the
  * message meanwhile, that's used.
  *
- * `null` is no answer. `"old"` is a server from before message links, which
- * has other methods on `/messages/:id` but no GET, so it answers `405`
- * (PROTOCOL §9). Only a click made before the server said what it answers
- * (`message_links`) can ask one, and each such click asks once.
+ * `null` is no answer, and what a signed-out sign-in gets without asking.
+ * `"old"` is a server from before message links, which has other methods on
+ * `/messages/:id` but no GET, so it answers `405` (PROTOCOL §9). Only a
+ * click made before the server said what it answers (`message_links`) can
+ * ask one, and each such click asks once.
  */
 export async function openLinked(api: AuthedApi, id: MessageId): Promise<Linked | "old" | null> {
+  if (linkFor(api) === null) return null;
   const held = stateOf(api.baseUrl).linked[id];
   if (held !== undefined) return held;
   try {
