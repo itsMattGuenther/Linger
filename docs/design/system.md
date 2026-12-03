@@ -1199,7 +1199,9 @@ replaces an unread count.
   so it outlasts a restart and a new one opens again. On the phone it sits
   under the title bar the same way. A message's link in it that can't be
   opened (#993) says why under the words, as a message's problem line does:
-  `--text-danger`, meta size. Folded, it has no such line: folding clears it.
+  `--text-danger`, meta size. Folded, it has no such line: folding clears it,
+  and a link clicked on the folded line that can't be opened unfolds it to say
+  why.
 - **Voice strip**, 40px in every state, so voice changing never moves the
   conversation: who's in voice as chips (lit while talking; in a room you're in with
   more people than chips, you and whoever just talked, by the voice bar's seat rule;

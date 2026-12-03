@@ -697,6 +697,15 @@ test.describe("a message's link (#993)", () => {
     await expect(motd.getByRole("alert")).toHaveCount(0);
     await motd.getByRole("button", { name: "Show the whole message of the day" }).click();
     await expect(motd.getByRole("alert")).toHaveCount(0);
+
+    // Followed from the folded line, a link that can't open unfolds it to say
+    // why. From the keyboard: the line is cut short, and the link may be past
+    // where it's cut.
+    await motd.getByRole("button", { name: "Fold the message of the day to one line" }).click();
+    await motd.getByRole("link").focus();
+    await page.keyboard.press("Enter");
+    await expect(motd.getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    await expect(motd.getByRole("button", { name: "Fold the message of the day to one line" })).toBeVisible();
   });
 
   test("a card the server was too busy to answer for asks again when it said to, while the connection stays up (#993 review)", async ({ page }) => {
@@ -711,7 +720,7 @@ test.describe("a message's link (#993)", () => {
     const asks = async () => (await did(page)).filter((line) => line === `GET ${GOOD}/messages/${LINKED}`).length;
     await expect.poll(asks).toBe(1);
     await expect(card).toContainText("A message");
-    // The server asked for a second's wait; nothing else happens meanwhile.
+    // The server asked for two seconds' wait; nothing else happens meanwhile.
     await expect(card).toContainText("Callie in #general");
     expect(await asks()).toBe(2);
   });

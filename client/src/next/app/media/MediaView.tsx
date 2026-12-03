@@ -136,6 +136,8 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   // Clicks on links, and anything else said (`followSaying`): a link's
   // answer is said only while nothing newer has been.
   const turns = useRef(0);
+  // Which collection was last asked for: its servers and filters.
+  const lastCollection = useRef("");
   const setSaid = useCallback((line: SetStateAction<{ words: string; problem: boolean } | null>) => {
     turns.current += 1;
     setSaidNow(line);
@@ -217,8 +219,12 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   useEffect(() => {
     generation.current += 1;
     setProblems([]);
-    // A link's line answers a click, and stays until the next (#993).
-    setSaidNow((now) => (now?.link === true ? now : null));
+    // A link's line answers a click (#993): it goes with a different
+    // collection, and stays through the same one asked for again.
+    const collection = `${coveredKey} ${JSON.stringify(filters)}`;
+    if (collection !== lastCollection.current) setSaid(null);
+    else setSaidNow((now) => (now?.link === true ? now : null));
+    lastCollection.current = collection;
     setLoading(true);
     const dated = lastDates.current.from !== filters.from || lastDates.current.to !== filters.to;
     lastDates.current = { from: filters.from, to: filters.to };

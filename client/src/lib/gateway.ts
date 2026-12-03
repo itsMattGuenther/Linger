@@ -1935,10 +1935,14 @@ let asks = 0;
 /**
  * Linked messages the server couldn't answer about (busy, refusing for a
  * moment, not reached), with how often it's been tried and the wait before
- * the next try, while there is one. A card doesn't ask while one is here.
+ * the next try. A card doesn't ask while one is here.
  */
 const retrying = new Map<string, { tries: number; timer: ReturnType<typeof setTimeout> | null }>();
-/** How often a card asks again by itself before it waits for the connection to change or a click (#993). */
+/**
+ * How often a linked message is asked about by itself (#993). After that it
+ * isn't asked again until something asks: a card drawn again, a click, the
+ * connection coming back.
+ */
 const LINKED_TRIES = 6;
 /** The first wait before asking again, doubled each time up to the last. */
 const LINKED_RETRY_MS = 2_000;
@@ -1960,8 +1964,8 @@ const LINKED_RETRY_MAX_MS = 60_000;
  * `null` is no answer at all. The server's 404 is kept as `unseen`: it says
  * the same for a message that never was and one we may not read. A busy or
  * unreachable server is asked again by itself, after the wait it asked for
- * (`retry_after_ms`) or a growing one, a few times; meanwhile a card doesn't
- * ask, and a click (`now`) asks at once.
+ * (`retry_after_ms`) or a growing one if that's longer, a few times;
+ * meanwhile a card doesn't ask, and a click (`now`) asks at once.
  */
 export function lookUpLinked(api: AuthedApi, id: MessageId, now = false): Promise<Linked | null> {
   if (linkFor(api) === null) return Promise.resolve(null);
@@ -1971,7 +1975,7 @@ export function lookUpLinked(api: AuthedApi, id: MessageId, now = false): Promis
   const key = `${api.baseUrl} ${id}`;
   const out = lookingUp.get(key);
   if (out !== undefined && before.linkedAsking[id] === out.ask) return out.answer;
-  if (!now && retrying.has(key)) return Promise.resolve(null);
+  if (!now && retrying.get(key)?.timer != null) return Promise.resolve(null);
   asks += 1;
   const ask = asks;
   publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: ask } });
@@ -2002,17 +2006,18 @@ export function lookUpLinked(api: AuthedApi, id: MessageId, now = false): Promis
   return kept;
 }
 
-/** Ask about a linked message again later, after the server's wait or a growing one, until the tries run out (#993). */
+/**
+ * Ask about a linked message again later (#993): after the wait the server
+ * asked for, or a growing one if that's longer, until the tries run out.
+ * Then nothing waits, so the next card drawn or click asks afresh.
+ */
 function tryAgainLater(api: AuthedApi, id: MessageId, key: string, retryAfterMs: number | null): void {
-  const before = retrying.get(key);
-  if (before?.timer != null) clearTimeout(before.timer);
-  const tries = (before?.tries ?? 0) + 1;
-  if (tries >= LINKED_TRIES) {
-    retrying.set(key, { tries, timer: null });
-    return;
-  }
-  const wait = retryAfterMs ?? Math.min(LINKED_RETRY_MS * 2 ** (tries - 1), LINKED_RETRY_MAX_MS);
+  const tries = (retrying.get(key)?.tries ?? 0) + 1;
+  stopRetrying(key);
+  if (tries >= LINKED_TRIES) return;
+  const wait = Math.max(retryAfterMs ?? 0, Math.min(LINKED_RETRY_MS * 2 ** (tries - 1), LINKED_RETRY_MAX_MS));
   const timer = setTimeout(() => {
+    // Its turn: the ask goes ahead, and its answer counts this try.
     retrying.set(key, { tries, timer: null });
     void lookUpLinked(api, id, true);
   }, wait);

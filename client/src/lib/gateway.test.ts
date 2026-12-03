@@ -2127,7 +2127,7 @@ describe("a message somebody linked to (#993)", () => {
     expect(asked).toHaveLength(4);
   });
 
-  it("stops after a few tries, until the connection changes or it's clicked", async () => {
+  it("stops asking by itself after a few tries, and the next card drawn asks afresh", async () => {
     vi.useFakeTimers();
     let answering = false;
     const { api, asked } = await connected(async () => {
@@ -2135,18 +2135,37 @@ describe("a message somebody linked to (#993)", () => {
       return message(5);
     });
     await lookUpLinked(api, id(5));
-    await vi.advanceTimersByTimeAsync(60_000);
+    // Its own wait is longer than the second the server asks for: 2, 4, 8, 16, 32 seconds.
+    await vi.advanceTimersByTimeAsync(61_900);
+    expect(asked).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(100);
     expect(asked).toHaveLength(6);
     await vi.advanceTimersByTimeAsync(600_000);
     expect(asked).toHaveLength(6);
-    // A card waits; the connection coming back lets it ask.
+    // Nothing waits now: a card drawn again asks.
+    answering = true;
+    expect(await lookUpLinked(api, id(5))).toEqual({ kind: "message", message: message(5) });
+    expect(asked).toHaveLength(7);
+  });
+
+  it("a card waiting to ask again asks at once when the connection comes back", async () => {
+    vi.useFakeTimers();
+    let answering = false;
+    const { api, asked } = await connected(async () => {
+      if (!answering) throw busy(30_000);
+      return message(5);
+    });
+    await lookUpLinked(api, id(5));
     expect(await lookUpLinked(api, id(5))).toBeNull();
-    expect(asked).toHaveLength(6);
+    expect(asked).toHaveLength(1);
     answering = true;
     statusOf(HOME, down);
     statusOf(HOME, up);
     expect(await lookUpLinked(api, id(5))).toEqual({ kind: "message", message: message(5) });
-    expect(asked).toHaveLength(7);
+    expect(asked).toHaveLength(2);
+    // The wait it was in is gone with it.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveLength(2);
   });
 
   it("an ask that hangs through the connection going down and back up is asked again, and its late answer isn't kept (#993 review)", async () => {

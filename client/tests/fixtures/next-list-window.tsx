@@ -1085,7 +1085,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (oneMessage && method === "GET") {
     if (query.has("linkfail") && !linkFailed.has(oneMessage[1] ?? "")) {
       linkFailed.add(oneMessage[1] ?? "");
-      return refuse(503, "INTERNAL", "The server is busy.", 1_000);
+      return refuse(503, "INTERNAL", "The server is busy.", 2_000);
     }
     if (query.has("slowlink")) await new Promise((settle) => window.setTimeout(settle, 1_500));
     const found = Object.values(history)

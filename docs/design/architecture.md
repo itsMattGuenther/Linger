@@ -782,14 +782,15 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   a fresh `ready` also forget what's held and bump `linkedEpoch`, which
   makes the cards ask again. A busy or unreachable server is asked again by
   itself after its `retry_after_ms`, or a wait that doubles from 2 seconds
-  to a minute, six times at most; a click asks at once. Every place a link
+  to a minute if that's longer, six times at most; then nothing waits, and
+  the next card drawn asks afresh. A click asks at once. Every place a link
   can be clicked (a message, the message of the day, Media) follows it the
   same way, `followLink`, and says why a message's link couldn't be opened
   where it was clicked, `followSaying` (both in `core/messageLinks.ts`).
   Each place numbers its clicks, and anything else it says counts too, so
   only the newest click's answer is said. The message of the day's strip is
-  drawn afresh for each room and each message of the day, and folding it
-  clears its line. Opening sends the owner the same `open` intent a search
+  drawn afresh for each room and each message of the day; folding it clears
+  its line, and a click on the folded line that fails unfolds it. Opening sends the owner the same `open` intent a search
   hit does.
 
 ## A page nobody can see

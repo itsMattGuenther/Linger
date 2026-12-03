@@ -481,7 +481,7 @@ the server needs an update before it can notify.
 **`message_links`** says this server answers a message's link (#993): its page
 (`GET /message/:id`, §2.2) and `GET /messages/:id` (§4). Always `true` on a server that
 has them. A server from before leaves it out, and the app offers no Copy link there and
-draws a link shaped like a message's as any other link. That's all the app uses it for.
+draws a link shaped like a message's as any other link.
 
 ### 3.1 DMs
 

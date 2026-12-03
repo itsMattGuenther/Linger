@@ -62,9 +62,19 @@ export const MotdStrip = memo(function MotdStrip({
   // message of the day (`ChatView`), so what's said is this one's alone.
   const [problem, setProblem] = useState<string | null>(null);
   const turns = useRef(0);
-  const openLink = useCallback((href: string) => followSaying(onOpenLink, href, turns, setProblem), [onOpenLink]);
+  // A link clicked on the folded line that can't be opened unfolds the strip
+  // to say why, rather than saying nothing.
+  const foldedNow = useRef(folded);
+  foldedNow.current = folded;
+  const onFoldNow = useRef(onFold);
+  onFoldNow.current = onFold;
+  const say = useCallback((words: string | null) => {
+    setProblem(words);
+    if (words !== null && foldedNow.current) onFoldNow.current(false);
+  }, []);
+  const openLink = useCallback((href: string) => followSaying(onOpenLink, href, turns, say), [onOpenLink, say]);
   // Folded to one line, it has no line under it: folding clears what was
-  // said, and an answer still out says nothing.
+  // said, and an answer to a click from before the fold says nothing.
   const fold = () => {
     if (!folded) {
       turns.current += 1;
