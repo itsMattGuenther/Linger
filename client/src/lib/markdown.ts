@@ -31,6 +31,9 @@
  * must read them as this does. A rule changed here is changed there in the same
  * pull request, and an example added to
  * `crates/linger-server/tests/fixtures/markdown.json`, which both test.
+ * The empty lines between blocks (`gap`, #985) change neither, so that copy
+ * doesn't count them. The export's pages (`export/body.rs`), which draw a
+ * body, do, and check the examples' `blocks` against the same file.
  */
 
 export type Inline =
@@ -54,11 +57,19 @@ export type Inline =
    */
   | { kind: "shortcode"; name: string };
 
-export type Block =
+/**
+ * `gap` is how many empty lines were typed between a block and the one before
+ * it (#985), and `MessageText.tsx` draws that many lines there. It is left off
+ * when there were none, and always off the first block of a message or of a
+ * quote: empty lines at the start and the end are trimmed, as the server trims
+ * a body's ends.
+ */
+export type Block = (
   | { kind: "paragraph"; children: Inline[] }
   | { kind: "quote"; children: Block[] }
   | { kind: "code"; text: string }
-  | { kind: "list"; ordered: boolean; start: number; items: Inline[][] };
+  | { kind: "list"; ordered: boolean; start: number; items: Inline[][] }
+) & { gap?: number };
 
 /**
  * How deep nesting is allowed to go. Both caps exist because the input is
@@ -114,11 +125,19 @@ function startsBlock(line: string): boolean {
 
 function parseBlocks(lines: readonly string[], depth: number): Block[] {
   const blocks: Block[] = [];
+  // Empty lines since the last block, given to the next one. A run with no
+  // block after it, at the end, is dropped, as one before the first is.
+  let empty = 0;
+  const push = (block: Block): void => {
+    blocks.push(blocks.length > 0 && empty > 0 ? { ...block, gap: empty } : block);
+    empty = 0;
+  };
   let at = 0;
 
   while (at < lines.length) {
     const line = lines[at] ?? "";
     if (line.trim() === "") {
+      empty += 1;
       at += 1;
       continue;
     }
@@ -141,7 +160,7 @@ function parseBlocks(lines: readonly string[], depth: number): Block[] {
         body.push(lines[at] ?? "");
         at += 1;
       }
-      blocks.push({ kind: "code", text: body.join("\n") });
+      push({ kind: "code", text: body.join("\n") });
       continue;
     }
 
@@ -152,9 +171,9 @@ function parseBlocks(lines: readonly string[], depth: number): Block[] {
         at += 1;
       }
       if (depth >= MAX_BLOCK_DEPTH) {
-        blocks.push({ kind: "paragraph", children: parseInline(inner.join("\n"), 0) });
+        push({ kind: "paragraph", children: parseInline(inner.join("\n"), 0) });
       } else {
-        blocks.push({ kind: "quote", children: parseBlocks(inner, depth + 1) });
+        push({ kind: "quote", children: parseBlocks(inner, depth + 1) });
       }
       continue;
     }
@@ -167,7 +186,7 @@ function parseBlocks(lines: readonly string[], depth: number): Block[] {
         items.push(parseInline(item[1] ?? "", 0));
         at += 1;
       }
-      blocks.push({ kind: "list", ordered: false, start: 1, items });
+      push({ kind: "list", ordered: false, start: 1, items });
       continue;
     }
 
@@ -183,7 +202,7 @@ function parseBlocks(lines: readonly string[], depth: number): Block[] {
         items.push(parseInline(item[2] ?? "", 0));
         at += 1;
       }
-      blocks.push({ kind: "list", ordered: true, start, items });
+      push({ kind: "list", ordered: true, start, items });
       continue;
     }
 
@@ -199,7 +218,7 @@ function parseBlocks(lines: readonly string[], depth: number): Block[] {
     // That way the indentation someone typed survives too — which markdown
     // would otherwise eat, and which is half of why people paste text into a
     // chat window at all.
-    blocks.push({ kind: "paragraph", children: parseInline(paragraph.join("\n"), 0) });
+    push({ kind: "paragraph", children: parseInline(paragraph.join("\n"), 0) });
   }
 
   return blocks;

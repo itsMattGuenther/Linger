@@ -20,6 +20,8 @@
 
 use reqwest::Url;
 
+use crate::markdown::js_space;
+
 /// How deep nesting is allowed to go, as in the app. `>>>>…` a thousand deep,
 /// or `****…`, is hostile input, and without a cap it is a stack overflow
 /// anybody could put in a room and then in everybody's archive.
@@ -46,13 +48,23 @@ enum Inline {
 #[derive(Debug, PartialEq)]
 enum Block {
     Paragraph(Vec<Inline>),
-    Quote(Vec<Block>),
+    Quote(Vec<Placed>),
     Code(String),
     List {
         ordered: bool,
         start: u32,
         items: Vec<Vec<Inline>>,
     },
+}
+
+/// A block and the empty lines typed between it and the one before (#985),
+/// drawn as that many lines, as in the app (`gap` in `markdown.ts`). The
+/// first block of a body or a quote has none: empty lines at the start and
+/// the end are trimmed.
+#[derive(Debug, PartialEq)]
+struct Placed {
+    gap: usize,
+    block: Block,
 }
 
 /// Text made safe for HTML, inside an element or inside a double-quoted
@@ -107,8 +119,8 @@ pub fn plain_text(source: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn flatten_blocks(blocks: &[Block], out: &mut String) {
-    for block in blocks {
+fn flatten_blocks(blocks: &[Placed], out: &mut String) {
+    for Placed { block, .. } in blocks {
         match block {
             Block::Paragraph(children) => flatten_inline(children, out),
             Block::Quote(children) => flatten_blocks(children, out),
@@ -213,12 +225,30 @@ fn starts_block(line: &str) -> bool {
         || numbered(line).is_some()
 }
 
-fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
+/// A line with nothing but spaces on it: an empty line. Spaces as the app's
+/// `trim()` sees them (`js_space`), which Rust's `trim()` doesn't quite
+/// match: a line of U+FEFF is empty in the app, and one of U+0085 isn't.
+fn blank(line: &str) -> bool {
+    line.chars().all(js_space)
+}
+
+/// Adds a block with the empty lines since the last one, and starts the
+/// count again. A run with no block after it, at the end, is never added.
+fn place(blocks: &mut Vec<Placed>, empty: &mut usize, block: Block) {
+    let gap = if blocks.is_empty() { 0 } else { *empty };
+    blocks.push(Placed { gap, block });
+    *empty = 0;
+}
+
+fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Placed> {
     let mut blocks = Vec::new();
+    // Empty lines since the last block.
+    let mut empty = 0;
     let mut at = 0;
     while at < lines.len() {
         let line = lines[at];
-        if line.trim().is_empty() {
+        if blank(line) {
+            empty += 1;
             at += 1;
             continue;
         }
@@ -237,7 +267,7 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
                 body.push(lines[at]);
                 at += 1;
             }
-            blocks.push(Block::Code(body.join("\n")));
+            place(&mut blocks, &mut empty, Block::Code(body.join("\n")));
             continue;
         }
 
@@ -247,11 +277,12 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
                 inner.push(text);
                 at += 1;
             }
-            if depth >= MAX_BLOCK_DEPTH {
-                blocks.push(Block::Paragraph(parse_inline(&inner.join("\n"), 0, false)));
+            let block = if depth >= MAX_BLOCK_DEPTH {
+                Block::Paragraph(parse_inline(&inner.join("\n"), 0, false))
             } else {
-                blocks.push(Block::Quote(parse_blocks(&inner, depth + 1)));
-            }
+                Block::Quote(parse_blocks(&inner, depth + 1))
+            };
+            place(&mut blocks, &mut empty, block);
             continue;
         }
 
@@ -261,11 +292,12 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
                 items.push(parse_inline(text, 0, false));
                 at += 1;
             }
-            blocks.push(Block::List {
+            let block = Block::List {
                 ordered: false,
                 start: 1,
                 items,
-            });
+            };
+            place(&mut blocks, &mut empty, block);
             continue;
         }
 
@@ -275,17 +307,18 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
                 items.push(parse_inline(text, 0, false));
                 at += 1;
             }
-            blocks.push(Block::List {
+            let block = Block::List {
                 ordered: true,
                 start,
                 items,
-            });
+            };
+            place(&mut blocks, &mut empty, block);
             continue;
         }
 
         let mut paragraph = Vec::new();
         while let Some(candidate) = lines.get(at) {
-            if candidate.trim().is_empty() || starts_block(candidate) {
+            if blank(candidate) || starts_block(candidate) {
                 break;
             }
             paragraph.push(*candidate);
@@ -294,11 +327,8 @@ fn parse_blocks(lines: &[&str], depth: usize) -> Vec<Block> {
         // Single newlines stay newlines: the page draws words with
         // `white-space: pre-wrap`, as the app does, so typed indentation
         // survives too.
-        blocks.push(Block::Paragraph(parse_inline(
-            &paragraph.join("\n"),
-            0,
-            false,
-        )));
+        let block = Block::Paragraph(parse_inline(&paragraph.join("\n"), 0, false));
+        place(&mut blocks, &mut empty, block);
     }
     blocks
 }
@@ -782,21 +812,29 @@ fn match_emphasis(
 // Rendering
 // ---------------------------------------------------------------------------
 
-fn render_blocks(blocks: &[Block], out: &mut String) {
-    for block in blocks {
+fn render_blocks(blocks: &[Placed], out: &mut String) {
+    for Placed { gap, block } in blocks {
+        // The empty lines above it, for the page's style to draw as that
+        // many lines (`page.rs`). Only the count reaches the attribute,
+        // never anything from the body.
+        let gap = if *gap > 0 {
+            format!(" data-gap=\"{gap}\" style=\"--gap:{gap}\"")
+        } else {
+            String::new()
+        };
         match block {
             Block::Paragraph(children) => {
-                out.push_str("<p>");
+                out.push_str(&format!("<p{gap}>"));
                 render_inline(children, out);
                 out.push_str("</p>");
             }
             Block::Quote(children) => {
-                out.push_str("<blockquote>");
+                out.push_str(&format!("<blockquote{gap}>"));
                 render_blocks(children, out);
                 out.push_str("</blockquote>");
             }
             Block::Code(text) => {
-                out.push_str("<pre><code>");
+                out.push_str(&format!("<pre{gap}><code>"));
                 out.push_str(&escape(text));
                 out.push_str("</code></pre>");
             }
@@ -807,12 +845,12 @@ fn render_blocks(blocks: &[Block], out: &mut String) {
             } => {
                 if *ordered {
                     if *start == 1 {
-                        out.push_str("<ol>");
+                        out.push_str(&format!("<ol{gap}>"));
                     } else {
-                        out.push_str(&format!("<ol start=\"{start}\">"));
+                        out.push_str(&format!("<ol start=\"{start}\"{gap}>"));
                     }
                 } else {
-                    out.push_str("<ul>");
+                    out.push_str(&format!("<ul{gap}>"));
                 }
                 for item in items {
                     out.push_str("<li>");
@@ -923,11 +961,12 @@ mod tests {
         assert_eq!(to_html("\\*not em\\*"), "<p>*not em*</p>");
         assert_eq!(
             to_html("> quoted\n> more\n\nafter"),
-            "<blockquote><p>quoted\nmore</p></blockquote><p>after</p>"
+            "<blockquote><p>quoted\nmore</p></blockquote><p data-gap=\"1\" style=\"--gap:1\">after</p>"
         );
         assert_eq!(
             to_html("- one\n- two\n\n7. seven\n8. eight"),
-            "<ul><li>one</li><li>two</li></ul><ol start=\"7\"><li>seven</li><li>eight</li></ol>"
+            "<ul><li>one</li><li>two</li></ul><ol start=\"7\" data-gap=\"1\" style=\"--gap:1\">\
+             <li>seven</li><li>eight</li></ol>"
         );
         assert_eq!(
             to_html("```rust\nfn <main>() {}\n```\nafter"),
@@ -937,6 +976,71 @@ mod tests {
             to_html("line one\n  line two"),
             "<p>line one\n  line two</p>"
         );
+    }
+
+    #[test]
+    fn empty_lines_between_blocks_are_drawn_as_many_as_were_typed() {
+        assert_eq!(
+            to_html("one\n\n\ntwo"),
+            "<p>one</p><p data-gap=\"2\" style=\"--gap:2\">two</p>"
+        );
+        assert_eq!(
+            to_html("look:\n\n```\na\n\nb\n```\n\n> q\n>\n> r"),
+            "<p>look:</p><pre data-gap=\"1\" style=\"--gap:1\"><code>a\n\nb</code></pre>\
+             <blockquote data-gap=\"1\" style=\"--gap:1\"><p>q</p>\
+             <p data-gap=\"1\" style=\"--gap:1\">r</p></blockquote>"
+        );
+        // None typed, none drawn; and none at the start or end, of the body
+        // or of a quote.
+        assert_eq!(to_html("text\n- a"), "<p>text</p><ul><li>a</li></ul>");
+        assert_eq!(
+            to_html("\n\n>\n> q\n>\n\n"),
+            "<blockquote><p>q</p></blockquote>"
+        );
+    }
+
+    /// The blocks a body draws and the empty lines between them, as the
+    /// shared examples write them: `paragraph, empty, quote(paragraph)`.
+    fn shape(blocks: &[Placed]) -> String {
+        blocks
+            .iter()
+            .flat_map(|Placed { gap, block }| {
+                let kind = match block {
+                    Block::Paragraph(_) => "paragraph".to_string(),
+                    Block::Quote(children) => format!("quote({})", shape(children)),
+                    Block::Code(_) => "code".to_string(),
+                    Block::List { .. } => "list".to_string(),
+                };
+                std::iter::repeat_n("empty".to_string(), *gap).chain(std::iter::once(kind))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The examples the app's parser reads too (`markdown.test.ts`), so the
+    /// archive draws empty lines where the app does (#985).
+    #[test]
+    fn draws_the_shared_examples_blocks_as_the_app_does() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            body: String,
+            blocks: Option<String>,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../tests/fixtures/markdown.json")).unwrap();
+        let mut checked = 0;
+        for case in cases {
+            let Some(blocks) = case.blocks else { continue };
+            let lines: Vec<&str> = case.body.split('\n').collect();
+            assert_eq!(
+                shape(&parse_blocks(&lines, 0)),
+                blocks,
+                "blocks of {:?}",
+                case.body
+            );
+            checked += 1;
+        }
+        assert!(checked > 5, "the examples with empty lines are all there");
     }
 
     #[test]

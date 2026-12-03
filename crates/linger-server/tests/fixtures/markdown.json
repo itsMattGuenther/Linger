@@ -422,5 +422,91 @@
       "jo"
     ],
     "plain": "😀@jo 😀"
+  },
+  {
+    "body": "one\n\ntwo",
+    "mentions": [],
+    "plain": "one two",
+    "blocks": "paragraph, empty, paragraph"
+  },
+  {
+    "body": "one\n\n\n\ntwo",
+    "mentions": [],
+    "plain": "one two",
+    "blocks": "paragraph, empty, empty, empty, paragraph"
+  },
+  {
+    "body": "one\ntwo",
+    "mentions": [],
+    "plain": "one two",
+    "blocks": "paragraph"
+  },
+  {
+    "body": "one\n   \n\ntwo",
+    "mentions": [],
+    "plain": "one two",
+    "blocks": "paragraph, empty, empty, paragraph"
+  },
+  {
+    "body": "look:\n\n- a\n- b\n\n\nafter",
+    "mentions": [],
+    "plain": "look: a b after",
+    "blocks": "paragraph, empty, list, empty, empty, paragraph"
+  },
+  {
+    "body": "- a\n\n- b\n\n\n1. c",
+    "mentions": [],
+    "plain": "a b c",
+    "blocks": "list, empty, list, empty, empty, list"
+  },
+  {
+    "body": "text\n- a\n> b",
+    "mentions": [],
+    "plain": "text a b",
+    "blocks": "paragraph, list, quote(paragraph)"
+  },
+  {
+    "body": "said:\n\n> one\n>\n>\n> two @matt\n\nok",
+    "mentions": [
+      "matt"
+    ],
+    "plain": "said: one two @matt ok",
+    "blocks": "paragraph, empty, quote(paragraph, empty, empty, paragraph), empty, paragraph"
+  },
+  {
+    "body": ">\n> a\n>\n\nb",
+    "mentions": [],
+    "plain": "a b",
+    "blocks": "quote(paragraph), empty, paragraph"
+  },
+  {
+    "body": "code:\n\n```\na\n\n\nb\n```\n\n\nafter",
+    "mentions": [],
+    "plain": "code: a b after",
+    "blocks": "paragraph, empty, code, empty, empty, paragraph"
+  },
+  {
+    "body": "\n\none\n\n",
+    "mentions": [],
+    "plain": "one",
+    "blocks": "paragraph"
+  },
+  {
+    "body": "one\n\u00a0\ntwo",
+    "mentions": [],
+    "plain": "one two",
+    "blocks": "paragraph, empty, paragraph"
+  },
+  {
+    "body": "one\n\ufeff\ntwo",
+    "mentions": [],
+    "plain": "one two",
+    "blocks": "paragraph, empty, paragraph"
+  },
+  {
+    "body": "one\n\u0085\ntwo",
+    "mentions": [],
+    "plain": "one \u0085 two",
+    "blocks": "paragraph"
   }
 ]

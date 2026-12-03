@@ -245,6 +245,20 @@ describe("blocks", () => {
     expect(first.children[0]).toEqual({ kind: "text", text: "one\nstill one" });
   });
 
+  it("counts the empty lines typed between blocks, but not at the start or end (#985)", () => {
+    expect(parseMarkdown("one\n\n\ntwo")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "one" }] },
+      { kind: "paragraph", children: [{ kind: "text", text: "two" }], gap: 2 },
+    ]);
+    // None typed, none counted: a list straight under its line has no gap.
+    expect(parseMarkdown("text\n- a").map((block) => block.gap)).toEqual([undefined, undefined]);
+    // A quote's own first and last empty lines are its start and end.
+    const quote = firstBlock(">\n> a\n>\n> b\n>");
+    if (quote?.kind !== "quote") throw new Error("expected a quote");
+    expect(quote.gap).toBeUndefined();
+    expect(quote.children.map((block) => block.gap)).toEqual([undefined, 1]);
+  });
+
   it("reads a fenced code block and keeps it literal", () => {
     const blocks = parseMarkdown("```rust\nlet x = *y;\n```");
     expect(blocks).toEqual([{ kind: "code", text: "let x = *y;" }]);
@@ -457,14 +471,28 @@ describe("hostile messages parse about as fast as ordinary ones (#512)", () => {
 describe("the examples the server reads the same way", () => {
   const cases = JSON.parse(
     readFileSync(new URL("../../../crates/linger-server/tests/fixtures/markdown.json", import.meta.url), "utf8"),
-  ) as { body: string; mentions: string[]; plain: string }[];
+  ) as { body: string; mentions: string[]; plain: string; blocks?: string }[];
 
   it("are all there", () => {
     expect(cases.length).toBeGreaterThan(20);
+    expect(cases.filter((c) => c.blocks !== undefined).length).toBeGreaterThan(5);
   });
 
-  it.each(cases.map((c) => [JSON.stringify(c.body), c] as const))("%s", (_, { body, mentions, plain }) => {
+  it.each(cases.map((c) => [JSON.stringify(c.body), c] as const))("%s", (_, { body, mentions, plain, blocks }) => {
     expect(mentionHandles(body)).toEqual(mentions);
     expect(plainText(body)).toBe(plain);
+    // The blocks it draws, and the empty lines typed between them (#985),
+    // which the export (`export/body.rs`) draws from the same examples.
+    if (blocks !== undefined) expect(shape(parseMarkdown(body))).toBe(blocks);
   });
 });
+
+/** Blocks as the examples write them: `paragraph, empty, quote(paragraph)`. */
+function shape(blocks: readonly Block[]): string {
+  return blocks
+    .flatMap((block) => [
+      ...Array.from({ length: block.gap ?? 0 }, () => "empty"),
+      block.kind === "quote" ? `quote(${shape(block.children)})` : block.kind,
+    ])
+    .join(", ");
+}

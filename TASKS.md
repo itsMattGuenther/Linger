@@ -30,6 +30,9 @@ empties the list (`docs/releasing.md`).
   `entrance_sounds` table: personal entrance sounds are cut, and no Linger
   app ever set one. `update.sh` backs up the database first, as
   always. An older app sees no difference.
+- **Empty lines in a message stay** (#985). An empty line typed on purpose
+  shows as an empty line once the message is sent, and three in a row as
+  three, on computers, phones and the export's pages.
 
 ## Written down, not planned
 
