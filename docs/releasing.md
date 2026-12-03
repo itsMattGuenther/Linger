@@ -384,6 +384,8 @@ in to, run by their host, and the notification relay passes each one on and
 keeps nothing. Google counts everything the app sends anywhere, which is why
 the Data safety answers above differ. If Linger ever sends something the
 project itself keeps, both change, and linger.im/privacy with them (step 5).
+A server that Linger's maker hosts, like the Linger community server
+(`docs/decisions.md`), is one more host's server and changes neither.
 
 ## The iPhone
 

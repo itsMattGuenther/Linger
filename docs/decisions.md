@@ -2317,8 +2317,13 @@ would've used Linger to hang out with my friends and play games."
 - **Teens use Linger as everybody else does.** Discord also gives teens
   stricter defaults (messages from strangers held back, sensitive images
   blurred, age-restricted servers closed); those keep strangers away from
-  teens, and Linger has no strangers: no public servers, no messages from
-  anybody outside a server the host invited them to, nothing age-restricted.
+  teens, and Linger has no way to meet random people: no directory of
+  servers, no search for people, no messages from anybody outside a server
+  whose invite they opened, nothing age-restricted. Any host can post an
+  invite publicly, and the Linger community server (2026-12-03, its own
+  section below) does, on linger.im, so people who don't know each other
+  meet there, under its rules and the same Report, Block and removal as on
+  any server.
 
 **Not built, and why.** Apple's Texas notice lists three more pieces; none is
 needed until something happens that Linger hasn't done:
@@ -2327,8 +2332,8 @@ needed until something happens that Linger hasn't done:
   say), Apple's Significant Change API and Play Console's significant change
   notice go in with it.
 - *Consent withdrawn by a parent* reaches a developer's own server as an App
-  Store Server Notification. Linger has no server of its own to receive it,
-  and Apple stops the app from opening for that child itself.
+  Store Server Notification. Linger runs nothing that receives them, and
+  Apple stops the app from opening for that child itself.
 - *Screen Time's communication limits* for a child are for apps that let
   children message people their parents haven't approved; Linger isn't open
   to children.
@@ -2349,11 +2354,13 @@ submission (it carries 0.5.5; the age decision, #953, has its own section).
   chat. The host and co-hosts delete messages and remove people, Report goes
   to them, and Block hides a person. The notes for App Review say so. If
   Apple rejects the app over it, the smallest filter Apple will take is built
-  then, not before.
+  then, not before. The Linger community server (2026-12-03) still takes an
+  invite to join, so the notes stand (its own section below).
 - **The App Privacy label is "Data Not Collected".** Apple counts data as
   collected only when the developer or its partners can get at it; Linger
   the project gets nothing (`docs/releasing.md`, "Google Play"). It matches
-  linger.im/privacy.
+  linger.im/privacy. The Linger community server doesn't change it (its own
+  section below).
 - **Not a trader**, on both stores (the EU's Digital Services Act): Linger is
   free, earns nothing and isn't a business, so no address or phone number is
   published.
@@ -2534,3 +2541,43 @@ and were never built.
   `room.enter`. #974 drops the table and stops the server reading or writing
   it. The fields stay on the wire, always null, so older apps see what they
   always have (PROTOCOL §9).
+
+## Decided: the Linger community server, chat.linger.im
+
+**Matt, 2026-11-29 and 2026-12-03.** A Linger server Matt hosts, at
+chat.linger.im, with an invite anybody can open, posted on linger.im and on
+his X account. People can try Linger there before anybody in their group
+hosts a server (most can't judge an app from screenshots, and hosting costs
+a little time and money), ask questions, hear what's new, and give feedback.
+Hosting servers for other people is separate and later (#81).
+
+- **It's one more host's server**, like any friend's. Matt: "The application
+  is the application and the people who host the servers are the people who
+  host the servers. I just so happen to also host a server." Nothing in
+  Linger knows it: the app has no address for it, and the store listings
+  don't mention it. Somebody has to seek out its invite to join.
+- **So the project's privacy answers don't change.** Apple's label stays
+  "Data Not Collected", Google Play's Data safety answers stay as they are,
+  and linger.im/privacy doesn't name the server or its host, as it names no
+  other host. The privacy page's "the host can read everything on their
+  server" covers it as it covers every server; the server says who hosts it
+  in its own welcome message. Mastodon's official app reads it the same way:
+  its maker runs mastodon.social, and its App Store label says Data Not
+  Collected. Apple's definition turns on whether the developer can get at the
+  data, so a stricter reading is possible; Matt chose this one.
+- **One invite, for any number of people, that never expires.** It lives in
+  the website's `site.json`, so replacing a revoked one is one change; the
+  README points at linger.im, not at the invite.
+- **Nothing exists for it alone**: no public listing, no switch only it has.
+  Its rules are pinned in #hangout and repeated in #hangout's message of the
+  day, because any member can unpin a message (PROTOCOL §4) and only the
+  host or a co-host sets a message of the day (§3). Report, Block and
+  removal are the moderation, as on every server; co-hosts join as Matt's
+  friends arrive.
+- **DMs stay on.** Matt: DMs are core, and a server without them undercuts
+  the point. It's revisited only if a real problem happens.
+- **Still invite-only**, Matt holds: nobody posts without opening an invite.
+  So the stores' review notes stand as written.
+- **On the same droplet as Matt's own server** (Matt, 2026-11-29: keep the
+  bill the same, look again if it grows), in its own container with its own
+  CPU and memory caps, a smaller upload pool, and its own voice port.
