@@ -22,9 +22,16 @@
   margin: 0;
 }
 
-.nx-text-p + .nx-text-p,
 .nx-text > * + * {
   margin-top: var(--space-1);
+}
+
+/* Empty lines typed between blocks (#985) are drawn as that many lines of
+   the words, in place of the step above: one empty line reads as one line,
+   three as three. lib/markdown.ts counts them and MessageText.tsx sets the
+   count as --gap. A run at the start or end is trimmed, as the server does. */
+.nx-text [data-gap] {
+  margin-top: calc(var(--line-body) * var(--gap));
 }
 
 .nx-text-quote {

@@ -13,7 +13,11 @@
 //! (escapes, code spans, links, emphasis, bare addresses, `:shortcodes:` and
 //! `@mentions`), with the same depth caps. Both are tested against the same
 //! examples (`tests/fixtures/markdown.json`, read by `markdown.test.ts` too),
-//! so a change to one that the other doesn't follow fails a test.
+//! so a change to one that the other doesn't follow fails a test. The empty
+//! lines the app draws between blocks (#985) change neither who a body
+//! mentions nor its words, so they aren't counted here: the examples'
+//! `blocks` are checked by the export's pages (`export/body.rs`), which draw
+//! them.
 //!
 //! It works on `char`s where the app works on UTF-16 units. The two differ
 //! only for characters outside the Basic Multilingual Plane (most emoji, and
@@ -106,8 +110,9 @@ fn parse(body: &str) -> Vec<Block> {
 // ---------------------------------------------------------------------------
 
 /// JavaScript's `\s`, which `trim()` also uses. Not quite Rust's
-/// `is_whitespace`: it has U+FEFF and lacks U+0085.
-fn js_space(c: char) -> bool {
+/// `is_whitespace`: it has U+FEFF and lacks U+0085. The export's pages ask
+/// it too, so an empty line there is one the app sees (#985).
+pub(crate) fn js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
