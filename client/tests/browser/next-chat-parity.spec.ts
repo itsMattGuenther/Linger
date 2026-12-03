@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { still } from "./still";
 
 // The conversation's items in docs/design/parity.md that had no test in the
@@ -97,6 +97,15 @@ test.describe("a long message folds", () => {
       await expect(row(page, id).getByRole("button", { name: /Show (all|less)/ })).toHaveCount(0);
       expect((await drawn(page, id)).mask).toBe("none");
     }
+  });
+
+  test("empty lines count toward the fold like any other line (#985)", async ({ page }) => {
+    await open(page);
+    // Ten empty lines between each of three words: twenty-three lines in all.
+    const id = await post(page, ["one", "two", "three"].join("\n".repeat(11)));
+    expect((await drawn(page, id)).lines).toBe(20);
+    await row(page, id).getByRole("button", { name: "Show all" }).click();
+    await expect.poll(async () => (await drawn(page, id)).lines).toBe(23);
   });
 
   test("unfolded stays unfolded after scrolling far away and back (#304)", async ({ page }) => {
@@ -272,6 +281,55 @@ test.describe("what a message says", () => {
     await expect(paragraphs).toHaveCount(2);
     expect(await drawn(paragraphs.first())).toEqual({ text: "the steps:\n  first, the ladder\n    then the bulb", lines: 3 });
     expect(await drawn(paragraphs.last())).toEqual({ text: "and done", lines: 1 });
+  });
+
+  test("empty lines someone typed are drawn as empty lines, as many as were typed (#985)", async ({ page }) => {
+    await open(page);
+    /** The space above each block after the first, in lines of the words. */
+    const gaps = (words: Locator) =>
+      words.evaluate((node) => {
+        const line = parseFloat(getComputedStyle(node).lineHeight);
+        const blocks = [...node.children].map((block) => block.getBoundingClientRect());
+        return blocks.slice(1).map((block, i) => Math.round(((block.top - (blocks[i]?.bottom ?? 0)) / line) * 100) / 100);
+      });
+
+    // Typed as the report did: a line, Shift+Enter twice, the next line, Enter.
+    await box(page).click();
+    await page.keyboard.type("first");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("second");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("sent:")).at(-1)).toContain(
+      JSON.stringify({ body: "first\n\nsecond" }).slice(1, -1),
+    );
+    const typed = log(page).locator(".nx-text", { hasText: "second" });
+    await expect(typed).toBeVisible();
+    expect(await gaps(typed)).toEqual([1]);
+
+    // A run of three is three, and the same around a list, a quote and code,
+    // and inside a quote.
+    const id = await post(
+      page,
+      "one\n\n\n\ntwo\n\n- a\n- b\n\n\n> quoted\n>\n> still quoted\n\n```\ncode\n```\n\nlast",
+    );
+    const words = row(page, id).locator(".nx-text");
+    expect(await gaps(words)).toEqual([3, 1, 2, 1, 1]);
+    expect(await gaps(words.locator(".nx-text-quote"))).toEqual([1]);
+
+    // None typed, none drawn: a list, code or a quote typed straight under a
+    // line, and a line straight under each, sit a small step apart (more than
+    // nothing, under half a line), at the top and inside a quote.
+    const close = "line\n- a\nline\n```\ncode\n```\nline\n> q";
+    const steps = async (words: Locator) => {
+      const found = await gaps(words);
+      expect(found.length).toBe(5);
+      expect(found.every((gap) => gap > 0 && gap < 0.5), JSON.stringify(found)).toBe(true);
+    };
+    const top = await post(page, close);
+    await steps(row(page, top).locator(".nx-text"));
+    const quoted = await post(page, close.split("\n").map((line) => `> ${line}`).join("\n"));
+    await steps(row(page, quoted).locator(".nx-text > .nx-text-quote"));
   });
 
   test("words are drawn in sans, code alone in mono, and names in the face their owner chose (CONV-5)", async ({ page }) => {

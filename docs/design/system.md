@@ -1045,6 +1045,16 @@ from the row's left edge, with a 2px rule, the quoted person's name and an excer
 It is a button that jumps to the quoted message and marks it for a moment.
 When the quoted message isn't loaded it says "an earlier message".
 
+**Lines as typed** (#289, #985). A message's words keep the lines someone
+typed: a single line break is a new line, with its indentation, and an empty
+line is an empty line, `--line-body` tall. A run of three is three lines,
+between paragraphs and around lists, quotes and code alike; the parser counts
+them (`gap` in `lib/markdown.ts`) and the space above the next block is that
+many lines, not the `--space-1` step between blocks typed one under the
+other (a paragraph, a list, code or a quote alike, in a quote too). Empty
+lines at the very start and end are trimmed, as the server trims a body. The
+export's pages draw them the same way.
+
 **Long messages fold** (#304). A message's words drawn taller than
 `--message-fold` (twenty lines of `--line-body`) show their first twenty lines,
 fading out over the last two (a mask to `--mask-solid`), with a small quiet

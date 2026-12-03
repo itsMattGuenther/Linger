@@ -38,6 +38,9 @@ empties the list (`docs/releasing.md`).
   opens a page with Open in Linger and nothing of the message. Hosts: the
   server needs this release for Copy link to show; an older app shows the
   link as a plain link to the server.
+- **Empty lines in a message stay** (#985). An empty line typed on purpose
+  shows as an empty line once the message is sent, and three in a row as
+  three, on computers, phones and the export's pages.
 
 ## Written down, not planned
 

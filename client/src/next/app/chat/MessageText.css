@@ -18,24 +18,37 @@
   white-space: pre-wrap;
 }
 
-.nx-text-p {
+/* No block brings a margin of its own: the step and the empty lines below are
+   the only space between blocks. Before them, so the step wins. */
+.nx-text-p,
+.nx-text-quote,
+.nx-text-code,
+.nx-text-list {
   margin: 0;
 }
 
-.nx-text-p + .nx-text-p,
-.nx-text > * + * {
+/* Blocks typed one under the other sit a small step apart, in a quote too:
+   a paragraph, a list, code or a quote alike. */
+.nx-text > * + *,
+.nx-text-quote > * + * {
   margin-top: var(--space-1);
 }
 
+/* Empty lines typed between blocks (#985) are drawn as that many lines of
+   the words, in place of the step above: one empty line reads as one line,
+   three as three. lib/markdown.ts counts them and MessageText.tsx sets the
+   count as --gap. A run at the start or end is trimmed, as the server does. */
+.nx-text [data-gap] {
+  margin-top: calc(var(--line-body) * var(--gap));
+}
+
 .nx-text-quote {
-  margin: 0;
   padding-left: var(--space-2-5);
   border-left: var(--rule-strong) solid var(--hairline-strong);
   color: var(--text-secondary);
 }
 
 .nx-text-code {
-  margin: 0;
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-sm);
   border: 1px solid var(--hairline);
@@ -56,7 +69,6 @@
 }
 
 .nx-text-list {
-  margin: 0;
   padding-left: var(--space-5);
 }
 

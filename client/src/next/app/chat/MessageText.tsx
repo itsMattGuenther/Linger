@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, memo, useMemo, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, memo, useMemo, useState } from "react";
 import type { CustomEmoji } from "../../../generated/CustomEmoji";
 import { disguisedHost } from "../../../lib/linkHost";
 import { type Block, type Inline, flattenInline, parseMarkdown } from "../../../lib/markdown";
@@ -137,7 +137,7 @@ function BlockView({ block, ctx, trailing }: { block: Block; ctx: Ctx; trailing?
       // message may hold a character that turns the text after it around,
       // and it mustn't reach the mark.
       return (
-        <p className="nx-text-p">
+        <p className="nx-text-p" {...gapOf(block)}>
           {trailing ? (
             <span className="nx-text-words">
               <Inlines nodes={block.children} ctx={ctx} />
@@ -150,7 +150,7 @@ function BlockView({ block, ctx, trailing }: { block: Block; ctx: Ctx; trailing?
       );
     case "quote":
       return (
-        <blockquote className="nx-text-quote">
+        <blockquote className="nx-text-quote" {...gapOf(block)}>
           {block.children.map((child, index) => (
             <BlockView key={index} block={child} ctx={ctx} />
           ))}
@@ -158,7 +158,7 @@ function BlockView({ block, ctx, trailing }: { block: Block; ctx: Ctx; trailing?
       );
     case "code":
       return (
-        <pre className="nx-text-code">
+        <pre className="nx-text-code" {...gapOf(block)}>
           <code>{block.text}</code>
         </pre>
       );
@@ -169,14 +169,24 @@ function BlockView({ block, ctx, trailing }: { block: Block; ctx: Ctx; trailing?
         </li>
       ));
       return block.ordered ? (
-        <ol className="nx-text-list" start={block.start}>
+        <ol className="nx-text-list" start={block.start} {...gapOf(block)}>
           {items}
         </ol>
       ) : (
-        <ul className="nx-text-list">{items}</ul>
+        <ul className="nx-text-list" {...gapOf(block)}>{items}</ul>
       );
     }
   }
+}
+
+/**
+ * The empty lines typed above a block (#985), for `MessageText.css` to draw
+ * as that many lines of the words: the count as `--gap`, and `data-gap` to
+ * say there is one.
+ */
+function gapOf(block: Block): { "data-gap"?: number; style?: CSSProperties } {
+  if (block.gap === undefined) return {};
+  return { "data-gap": block.gap, style: { "--gap": block.gap } as CSSProperties };
 }
 
 function Inlines({ nodes, ctx }: { nodes: readonly Inline[]; ctx: Ctx }) {
