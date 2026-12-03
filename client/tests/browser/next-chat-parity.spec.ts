@@ -101,11 +101,11 @@ test.describe("a long message folds", () => {
 
   test("empty lines count toward the fold like any other line (#985)", async ({ page }) => {
     await open(page);
-    // Thirty empty lines between two words: thirty-two lines in all.
-    const id = await post(page, `top${"\n".repeat(31)}bottom`);
+    // Ten empty lines between each of three words: twenty-three lines in all.
+    const id = await post(page, ["one", "two", "three"].join("\n".repeat(11)));
     expect((await drawn(page, id)).lines).toBe(20);
     await row(page, id).getByRole("button", { name: "Show all" }).click();
-    await expect.poll(async () => (await drawn(page, id)).lines).toBe(32);
+    await expect.poll(async () => (await drawn(page, id)).lines).toBe(23);
   });
 
   test("unfolded stays unfolded after scrolling far away and back (#304)", async ({ page }) => {
@@ -317,10 +317,19 @@ test.describe("what a message says", () => {
     expect(await gaps(words)).toEqual([3, 1, 2, 1, 1]);
     expect(await gaps(words.locator(".nx-text-quote"))).toEqual([1]);
 
-    // None typed, none drawn: a list straight under its line sits close.
-    const close = await post(page, "the list:\n- a\n- b");
-    const [under] = await gaps(row(page, close).locator(".nx-text"));
+    // None typed, none drawn: a list straight under its line sits close,
+    // and in a quote a line straight under a list is a small step away.
+    const close = await post(page, "the list:\n- a\n- b\n\n> - c\n> d");
+    const closeWords = row(page, close).locator(".nx-text");
+    const [under] = await gaps(closeWords);
     expect(under).toBeLessThan(0.5);
+    const [step] = await gaps(closeWords.locator(".nx-text-quote"));
+    expect(step).toBeGreaterThan(0);
+    expect(step).toBeLessThan(0.5);
+
+    // Past ten, a run draws as ten: the message of the day doesn't fold.
+    const long = await post(page, `top${"\n".repeat(13)}bottom`);
+    expect(await gaps(row(page, long).locator(".nx-text"))).toEqual([10]);
   });
 
   test("words are drawn in sans, code alone in mono, and names in the face their owner chose (CONV-5)", async ({ page }) => {

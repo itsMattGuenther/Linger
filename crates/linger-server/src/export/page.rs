@@ -94,8 +94,8 @@ time,.meta{flex:none;font:12.5px/20px var(--font-mono);color:var(--text-muted);w
 @media (hover:none){.line time{visibility:visible}}
 .words{min-width:0;margin-left:16px;overflow-wrap:anywhere;unicode-bidi:isolate}
 .words *{margin:0}
-.words>*+*{margin-top:4px}
-.words [data-gap]{margin-top:calc(20px*var(--gap))}
+.words>*+*,.words blockquote>*+*{margin-top:4px}
+.words [data-gap]{margin-top:calc(20px*min(var(--gap),10))}
 .words p,.words li{white-space:pre-wrap}
 .words blockquote{padding-left:10px;border-left:2px solid var(--hairline-strong);color:var(--text-secondary)}
 .words pre{padding:8px 10px;overflow-x:auto;border:1px solid var(--hairline);border-radius:6px;background:var(--surface-sunken);font:12.5px/16px var(--font-mono)}

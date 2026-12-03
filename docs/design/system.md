@@ -1050,9 +1050,11 @@ typed: a single line break is a new line, with its indentation, and an empty
 line is an empty line, `--line-body` tall. A run of three is three lines,
 between paragraphs and around lists, quotes and code alike; the parser counts
 them (`gap` in `lib/markdown.ts`) and the space above the next block is that
-many lines, not the small step between blocks typed one under the other.
-Empty lines at the very start and end are trimmed, as the server trims a
-body. The export's pages draw them the same way.
+many lines, not the small step between blocks typed one under the other (in a
+quote too). A run longer than ten draws as ten: the message of the day and the
+export's pages don't fold, and a run of hundreds would make them thousands of
+pixels tall. Empty lines at the very start and end are trimmed, as the server
+trims a body. The export's pages draw them the same way.
 
 **Long messages fold** (#304). A message's words drawn taller than
 `--message-fold` (twenty lines of `--line-body`) show their first twenty lines,

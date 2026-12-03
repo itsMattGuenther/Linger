@@ -22,16 +22,20 @@
   margin: 0;
 }
 
-.nx-text > * + * {
+/* Blocks typed one under the other sit a small step apart, in a quote too. */
+.nx-text > * + *,
+.nx-text-quote > * + * {
   margin-top: var(--space-1);
 }
 
 /* Empty lines typed between blocks (#985) are drawn as that many lines of
    the words, in place of the step above: one empty line reads as one line,
    three as three. lib/markdown.ts counts them and MessageText.tsx sets the
-   count as --gap. A run at the start or end is trimmed, as the server does. */
+   count as --gap. A run at the start or end is trimmed, as the server does.
+   At most ten are drawn: the message of the day doesn't fold, so a run of
+   hundreds would otherwise make it thousands of pixels tall. */
 .nx-text [data-gap] {
-  margin-top: calc(var(--line-body) * var(--gap));
+  margin-top: calc(var(--line-body) * min(var(--gap), 10));
 }
 
 .nx-text-quote {
