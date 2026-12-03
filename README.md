@@ -38,8 +38,8 @@ people who already know each other, not a stadium of fifty thousand strangers.
 different networks and some desktop setups still need checks on real
 computers. [SPEC.md](SPEC.md) is the full product description.
 
-**Try it before anybody hosts:** Linger's own server is open to anyone 13 or
-older. The invite is on [linger.im](https://linger.im/#try).
+**Try it before anybody hosts:** the Linger community server is open to
+anyone 13 or older. Its invite is on [linger.im](https://linger.im/#try).
 
 ## 🏠 The case for running your own
 

@@ -1503,9 +1503,7 @@ that keeps the account so the host can let them back in.
   on labels what they left "Deleted account".
 - **For people without the app:** the website has a page saying how (Google's
   requirement): delete it in the app, or ask your server's host, who removes the account
-  and then deletes it. The project itself holds nobody's data, except on Linger's own
-  server, chat.linger.im, whose host is Matt (`docs/decisions.md`): there, the host to
-  ask is him, at hello@linger.im.
+  and then deletes it. The project itself holds nobody's data.
 
 ### 4.20 Screen sharing
 

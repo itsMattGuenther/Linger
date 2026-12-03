@@ -377,32 +377,15 @@ terms of service (on its developer pages). Play Console's target audience is
 13 and older, as on the App Store.
 
 The App Store's privacy answers (App Store Connect → the app → App Privacy)
-were **Data Not Collected** from 2026-11-24 until Linger's own server
-(`docs/decisions.md`). Apple counts data as collected only when the developer
-or its partners can get at it. What Linger sends goes to the server the person
-signed in to, run by their host, and the notification relay passes each one on
-and keeps nothing; but chat.linger.im is run by Linger's maker, so what people
-put there counts. From 2026-12-03 the label lists it. Every type is **linked to
-the person**, **not used for tracking**, and for **App Functionality** only:
-
-| Apple's type | What it is in Linger |
-|---|---|
-| Contact Info → Name | the display name |
-| Identifiers → User ID | the username |
-| Identifiers → Device ID | the phone's notification address, only with notifications on |
-| User Content → Emails or Text Messages | messages and DMs |
-| User Content → Photos or Videos | photos and videos shared |
-| User Content → Audio Data | voice messages (voice in a room is passed on, never kept) |
-| User Content → Other User Content | files, statuses, reactions and polls |
-| Usage Data → Product Interaction | where you've read up to, and whether you're around |
-| Other Data → Other Data Types | your time zone, only with "Show my local time" |
-
-Nothing else: search is answered and never kept, and there's no location,
-contacts, diagnostics, purchases or browsing history. Google counts everything
-the app sends anywhere, so its Data safety answers above already cover all of
-this and don't change. linger.im/privacy says who hosts chat.linger.im. If the
-project ever keeps something more, the label, Data safety and linger.im/privacy
-change together (step 5).
+are **Data Not Collected** (Matt, 2026-11-24, `docs/decisions.md`), and
+published. Apple counts data as collected only when the developer or its
+partners can get at it: what Linger sends goes to the server the person signed
+in to, run by their host, and the notification relay passes each one on and
+keeps nothing. Google counts everything the app sends anywhere, which is why
+the Data safety answers above differ. If Linger ever sends something the
+project itself keeps, both change, and linger.im/privacy with them (step 5).
+A server that Linger's maker hosts, like the Linger community server
+(`docs/decisions.md`), is one more host's server and changes neither.
 
 ## The iPhone
 
