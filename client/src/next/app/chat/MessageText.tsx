@@ -34,9 +34,12 @@ const EMOJI_RUN =
  * message can never become markup: there is no raw HTML anywhere in the
  * client (ARCHITECTURE §7). Mono is for code only (AGENTS rule 11).
  *
- * Links never open in the app: a click is handed to `onOpenLink`, which sends
- * it to the system browser. `trailing` rides inside the last paragraph, so a
- * small "edited" stays on the words' last line.
+ * A link never opens inside this window: a click is handed to `onOpenLink`,
+ * which sends a page to the system browser, and a message's link to a server
+ * signed in to here to that message in the app (#993). Whatever goes wrong
+ * there is the caller's to say (`followSaying`), so this takes nothing back.
+ * `trailing` rides inside the last paragraph, so a small "edited" stays on
+ * the words' last line.
  *
  * With `writtenAt`, a time written with a zone ("8PM CDT") is read in the
  * reader's own clock, placed on the day the words were written (#584).
@@ -53,6 +56,7 @@ export const MessageText = memo(function MessageText({
   mentions: MentionLookup;
   /** The message's server's own emoji (#359), drawn for their `:name:`. */
   emoji?: CustomEmojiByName;
+  /** A link clicked: already handled, with anything that went wrong said by the caller. */
   onOpenLink: (href: string) => void;
   trailing?: ReactNode;
   /** When the words were written, in milliseconds: the day their times fall on. */

@@ -50,6 +50,7 @@ describe("a server's name and color, held for the list (#536)", () => {
       screen_sound: true,
       push: true,
       push_relay: "https://push.linger.im",
+      message_links: true,
     } satisfies Required<Omit<ListedInfo, "health">>;
     const held = withInfo({}, HOME, info(everything));
     expect(held[HOME]).toEqual(everything);
@@ -57,6 +58,7 @@ describe("a server's name and color, held for the list (#536)", () => {
     expect(withInfo(held, HOME, info({ ...everything, push: false }))[HOME]?.push).toBe(false);
     expect(withInfo(held, HOME, info({ ...everything, push_relay: "https://relay.example" }))[HOME]?.push_relay).toBe("https://relay.example");
     expect(withInfo(held, HOME, info({ ...everything, screens: false }))[HOME]?.screens).toBe(false);
+    expect(withInfo(held, HOME, info({ ...everything, message_links: false }))[HOME]?.message_links).toBe(false);
   });
 
   it("keeps what a server tells its host about the machine, and notices when it changes (#582)", () => {

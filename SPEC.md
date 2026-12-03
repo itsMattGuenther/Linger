@@ -584,7 +584,11 @@ loaded, and marks it for a moment, as a reply's quote does.
   as for every list of messages (PROTOCOL §4): a link into a DM shows somebody outside
   it just the link, a card with the server's address on it, the same as a link to a
   message that never was, and clicking it says "That message isn't there, or isn't one
-  you can see."
+  you can see." Nothing else the server answers about a message tells them apart
+  either.
+- **Wherever a link can be clicked** it works the same: in a message, in a room's
+  message of the day, and in Media, whose link tiles open the message instead of a
+  page. A link that can't be opened says why right there.
 - **A deleted message says so**: "This message was deleted", with where it was.
 - **Somebody you blocked** keeps their words to themselves here too: the card says the
   message is from them and where, and not what it says.
@@ -596,7 +600,8 @@ loaded, and marks it for a moment, as a reply's quote does.
   sign in there. A phone opens the page in its browser first.
 - **A board's post or reply** has the same kind of link (§4.21).
 - **An app from before message links** shows a plain link, which opens the page in the
-  browser (PROTOCOL §9).
+  browser (PROTOCOL §9). **A server from before them** has no Copy link, and its
+  links' Open in Linger says it needs an update, naming it.
 
 **Sending.** Enter commits the current draft immediately and keeps focus in an
 empty composer. Subsequent typing belongs to the next message. Pending sends

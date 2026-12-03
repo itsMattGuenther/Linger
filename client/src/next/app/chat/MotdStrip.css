@@ -35,6 +35,14 @@
   line-height: var(--line-meta);
 }
 
+/* Why a message's link in it couldn't be opened (#993), as a message says it. */
+.nx-motd-problem {
+  margin: var(--space-1) 0 0;
+  color: var(--text-danger);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+}
+
 /* Folded: one line that stays where it is, the rest of it behind the arrow. */
 .nx-motd[data-folded="yes"] {
   align-items: center;

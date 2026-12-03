@@ -174,6 +174,127 @@ async fn a_dm_message_answers_somebody_outside_it_as_if_it_never_was() {
     }
 }
 
+/// The same, for every route that takes a message id from the caller (#993
+/// review): editing, deleting, pinning, reacting, voting and closing a poll,
+/// a read marker, a window of history around it, a reply to it and a report
+/// of it. Any of them answering a DM's message differently from an id that
+/// names nothing would tell somebody outside the DM that it's there, so each
+/// answer is compared byte for byte. What's compared is the answer, not how
+/// long it takes (PROTOCOL §4 promises nothing about that).
+#[tokio::test]
+async fn every_route_that_takes_a_message_id_answers_an_outsider_as_if_it_never_was() {
+    let (server, host, _callie, dave, dm, room) = a_dm_and_an_outsider().await;
+    let secret = say(&server, &host.access_token, &dm, "between the two of us").await;
+    let made_up = MessageId::new();
+
+    let ask = |id: MessageId| {
+        let c = client();
+        let room = room.id;
+        vec![
+            ("look up", c.get(server.url(&format!("/messages/{id}")))),
+            (
+                "edit",
+                c.patch(server.url(&format!("/messages/{id}")))
+                    .json(&json!({ "body": "not yours" })),
+            ),
+            ("delete", c.delete(server.url(&format!("/messages/{id}")))),
+            ("pin", c.post(server.url(&format!("/messages/{id}/pin")))),
+            (
+                "unpin",
+                c.delete(server.url(&format!("/messages/{id}/pin"))),
+            ),
+            (
+                "react",
+                c.put(server.url(&format!("/messages/{id}/reactions/❤️"))),
+            ),
+            (
+                "unreact",
+                c.delete(server.url(&format!("/messages/{id}/reactions/❤️"))),
+            ),
+            (
+                "vote",
+                c.put(server.url(&format!("/messages/{id}/vote")))
+                    .json(&json!({ "choices": [0] })),
+            ),
+            (
+                "close",
+                c.post(server.url(&format!("/messages/{id}/close"))),
+            ),
+            (
+                "read marker",
+                c.put(server.url(&format!("/rooms/{room}/read")))
+                    .json(&json!({ "last_read_id": id })),
+            ),
+            (
+                "window around it",
+                c.get(server.url(&format!("/rooms/{room}/messages?around={id}"))),
+            ),
+            (
+                "reply",
+                c.post(server.url(&format!("/rooms/{room}/messages")))
+                    .json(&json!({ "body": "re", "reply_to": id })),
+            ),
+            (
+                "report",
+                c.post(server.url("/reports"))
+                    .json(&json!({ "message_id": id })),
+            ),
+        ]
+    };
+    for ((what, outsider), (_, nothing)) in ask(secret.id).into_iter().zip(ask(made_up)) {
+        let outsider = outsider
+            .bearer_auth(&dave.access_token)
+            .send()
+            .await
+            .unwrap();
+        let outsider = (outsider.status().as_u16(), outsider.text().await.unwrap());
+        let nothing = nothing
+            .bearer_auth(&dave.access_token)
+            .send()
+            .await
+            .unwrap();
+        let nothing = (nothing.status().as_u16(), nothing.text().await.unwrap());
+        assert_eq!(outsider.0, 404, "{what}: {}", outsider.1);
+        assert_eq!(
+            outsider, nothing,
+            "{what} tells a DM's message from a made-up id"
+        );
+        let error: Value = serde_json::from_str(&outsider.1).unwrap();
+        assert_eq!(error["error"]["code"], "NOT_FOUND", "{what}");
+        assert_eq!(
+            error["error"]["message"], "No such message on this server.",
+            "{what}"
+        );
+    }
+
+    // Still there, and untouched, for the two in it.
+    let (status, body) = look_up(&server, &host.access_token, &secret.id.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let got: Message = serde_json::from_str(&body).unwrap();
+    assert_eq!(got.body, "between the two of us");
+    assert!(got.pinned_at.is_none() && got.reactions.is_empty());
+
+    // A message the caller can see, in another room, still says which it is.
+    let elsewhere = say(&server, &host.access_token, &room, "in the garage").await;
+    let other = common::join_member(&server, &host.access_token, "erin").await;
+    let other_dm = dm_with(&server, &host.access_token, &other).await;
+    let resp = client()
+        .get(server.url(&format!(
+            "/rooms/{}/messages?around={}",
+            other_dm.id, elsewhere.id
+        )))
+        .bearer_auth(&host.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+    let error: Value = resp.json().await.unwrap();
+    assert_eq!(
+        error["error"]["message"],
+        "That message isn't in this room."
+    );
+}
+
 #[tokio::test]
 async fn somebody_who_left_a_dm_gets_nothing_from_its_links() {
     let (server, host, callie, _dave, dm, _room) = a_dm_and_an_outsider().await;

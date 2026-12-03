@@ -33,11 +33,12 @@ export const INFO_RETRY_MS = 2 * 60_000;
 
 /**
  * What the list keeps of a server, besides `health`: its name and the
- * host's color (a palette key), whether it passes shared screens on, and
- * whether it notifies phones (#830). Compared and copied from this one list,
- * so a field can't be compared and then left behind (#888: `push` was).
+ * host's color (a palette key), whether it passes shared screens on, whether
+ * it notifies phones (#830), and whether it answers a message's link (#993).
+ * Compared and copied from this one list, so a field can't be compared and
+ * then left behind (#888: `push` was).
  */
-const LISTED = ["name", "accent_key", "screens", "screen_sound", "push", "push_relay"] as const satisfies readonly (keyof ServerInfo)[];
+const LISTED = ["name", "accent_key", "screens", "screen_sound", "push", "push_relay", "message_links"] as const satisfies readonly (keyof ServerInfo)[];
 
 /**
  * What the list shows of a server: `LISTED`, and for the host, how its

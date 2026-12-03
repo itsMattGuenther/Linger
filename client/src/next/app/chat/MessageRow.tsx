@@ -17,6 +17,7 @@ import { EditBox } from "./EditBox";
 import { LinkCard, MessageLinkCard } from "./LinkCard";
 import { PollCard, type PollActions } from "./PollCard";
 import { startHold } from "../../core/hold";
+import { followSaying } from "../../core/messageLinks";
 import { onPhone } from "../../core/phone";
 import { FloatingForm, ReportForm } from "./ReportBlock";
 import { type CustomEmojiByName, type MentionLookup, MessageText } from "./MessageText";
@@ -180,15 +181,7 @@ export const MessageRow = memo(function MessageRow({
     );
   // A message's link that can't be opened says why here (#993).
   const opener = actions.openLink;
-  const openLink = useCallback(
-    (href: string) => {
-      const opening = opener(href);
-      if (!opening) return;
-      setProblem(null);
-      void opening.catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Couldn't open it."));
-    },
-    [opener],
-  );
+  const openLink = useCallback((href: string) => followSaying(opener, href, setProblem), [opener]);
   // What it shows besides its words: files, then the links' cards.
   const shown = (
     <>

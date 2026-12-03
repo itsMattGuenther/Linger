@@ -621,13 +621,18 @@ function Servers({
   useEffect(() => {
     if (!adding) setAddingFrom(null);
   }, [adding]);
+  // It also waits for the server to say its name and whether it answers a
+  // message's link at all: one from before them can't, and asking would say
+  // to try again when trying again can never work.
   const waitingState = linkWaiting === null ? undefined : states[linkWaiting.server];
-  const waitingReady = waitingState?.me != null && waitingState.status.kind === "ready";
+  const waitingInfo = linkWaiting === null ? undefined : infos[linkWaiting.server];
+  const waitingReady = waitingState?.me != null && waitingState.status.kind === "ready" && waitingInfo !== undefined;
+  const waitingName = linkWaiting === null ? "" : (waitingInfo?.name ?? hostOf(linkWaiting.server));
+  const waitingAnswers = waitingInfo?.message_links === true;
   useEffect(() => {
     if (linkWaiting === null) return;
     const { server, id } = linkWaiting;
     const api = apisRef.current.get(server);
-    const name = hostOf(server);
     if (api === undefined) {
       // Signed out of it meanwhile.
       setLinkWaiting(null);
@@ -636,16 +641,20 @@ function Servers({
     if (!waitingReady) {
       const giveUp = window.setTimeout(() => {
         setLinkWaiting(null);
-        setUnopened(`Couldn't open that message on ${name}. Try again.`);
+        setUnopened(`Couldn't open that message on ${waitingName}. Try again.`);
       }, LINK_WAIT_MS);
       return () => window.clearTimeout(giveUp);
     }
     setLinkWaiting(null);
-    void findLinked(api, id, name).then((found) => {
+    if (!waitingAnswers) {
+      setUnopened(`${waitingName} needs an update before its message links open. Ask its host to update it.`);
+      return;
+    }
+    void findLinked(api, id, waitingName).then((found) => {
       if (found.kind === "problem") setUnopened(found.words);
       else openChat(server, found.roomId, id);
     });
-  }, [linkWaiting, waitingReady]);
+  }, [linkWaiting, waitingReady, waitingName, waitingAnswers]);
 
   // The push-to-talk key the voice bar says to hold. Settings tells this
   // window the moment it's picked (the `voice.pushtotalk` intent, #231).

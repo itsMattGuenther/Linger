@@ -87,8 +87,10 @@ async fn page(
     }
     // A message that is not in this room means the caller is holding a stale
     // id — after a delete, or from another room. "Nothing here" and "not that
-    // room" send a reader looking in different places.
-    let target = repo::messages::expect(&state.db.read, &state.config, around).await?;
+    // room" send a reader looking in different places. Only for a message the
+    // caller can see, though: one in a DM they aren't in is "no such message",
+    // like an id that names nothing (#993).
+    let target = repo::messages::seen_by(&state.db.read, &state.config, around, auth.id).await?;
     if target.room_id != room_id {
         return Err(ApiError::not_found("That message isn't in this room."));
     }
@@ -134,7 +136,10 @@ async fn create(
         validate::caption(&req.body)?
     };
     if let Some(reply_to) = req.reply_to {
-        let parent = repo::messages::expect(&state.db.read, &state.config, reply_to).await?;
+        // A reply to a message in a DM you aren't in is to no message at all
+        // (#993): "replies stay in their room" would say it's there.
+        let parent =
+            repo::messages::seen_by(&state.db.read, &state.config, reply_to, auth.id).await?;
         if parent.room_id != room_id {
             return Err(ApiError::validation("Replies stay in their room."));
         }
@@ -286,17 +291,11 @@ async fn check_attachments(
 /// without this, a DM's message could be edited, deleted, pinned, reacted to or
 /// used as a read marker by anybody who came by the id (SPEC §4.13). The room
 /// check is the same one the room routes make, and it answers the same way: a
-/// message in a DM you are not in is `NOT_FOUND`, exactly like a message that
-/// was never there.
+/// message in a DM you are not in is `NOT_FOUND` "No such message on this
+/// server.", word for word what a message that was never there gets (#993).
 async fn reachable(state: &AppState, id: MessageId, user_id: UserId) -> Result<Message, ApiError> {
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
-    repo::rooms::visible_to(&state.db.read, message.room_id, user_id).await?;
-    Ok(message)
+    repo::messages::seen_by(&state.db.read, &state.config, id, user_id).await
 }
-
-/// The one answer for a message somebody can't have: never there, or in a
-/// DM they aren't in. `reachable`'s two sentences would tell them apart.
-const NO_SUCH_MESSAGE: &str = "No such message on this server.";
 
 /// One message, for its link (PROTOCOL §4, #993): the app draws a link to a
 /// message as a card and opens it from this. Somebody who couldn't read the
@@ -309,16 +308,7 @@ async fn one(
     auth: AuthedUser,
     Path(id): Path<MessageId>,
 ) -> Result<Json<Message>, ApiError> {
-    let Some(message) = repo::messages::by_id(&state.db.read, &state.config, id).await? else {
-        return Err(ApiError::not_found(NO_SUCH_MESSAGE));
-    };
-    match repo::rooms::visible_to(&state.db.read, message.room_id, auth.id).await {
-        Ok(_) => Ok(Json(message)),
-        Err(refused) if refused.status == StatusCode::NOT_FOUND => {
-            Err(ApiError::not_found(NO_SUCH_MESSAGE))
-        }
-        Err(other) => Err(other),
-    }
+    reachable(&state, id, auth.id).await.map(Json)
 }
 
 async fn edit(

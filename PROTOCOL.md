@@ -219,9 +219,17 @@ presses Continue:
   the message, and the message marked for a moment. One the person can't see, or that
   isn't there, opens nothing, and the foot of the list says "That message isn't there,
   or isn't one you can see." until it's closed.
+- **Signed in to a server from before message links** (no `message_links` in
+  `GET /server`), it asks nothing, and the foot says "Ashen Lanterns needs an update before
+  its message links open. Ask its host to update it.", with the server's name.
 - **Not signed in to it**, the link goes in the **Server or link** box of the sign-in for
   another server, where it reads as that server's address: sign in there, and nothing
   more.
+
+A link that started Linger waits for its server to connect and to say whether it answers
+them, for up to 20 seconds, and then says "Couldn't open that message on The Good
+Company. Try again." A room opened before the server's first word would be emptied by
+it.
 
 So all a page can make the app do is ask a server it's already signed in to about one
 message, which reads nothing new to anybody and changes nothing. A phone opens the
@@ -655,7 +663,14 @@ draw a message's link as a card and to open one (§2.2). **Only somebody who can
 message gets it**, by the same check every list of messages makes (§3.1): a message in a
 DM the asker isn't in, and an id that names no message, both get `404 NOT_FOUND` "No such
 message on this server.", word for word, so the answer never tells somebody outside a DM
-that something is there. A deleted message is its tombstone (`deleted_at` set, the body
+that something is there. **Every route that takes a message id from the caller answers
+the same way** (#993 review): editing, deleting, pinning and reacting to it, voting in it
+and closing it as a poll, a read marker at it, a page `around` it, a reply to it and a
+report of it. Each checks the message first, and a message the asker can't see is that
+same `404`, whatever the route would have said next. What's the same is the answer, not
+how long it takes, which this doesn't promise: what keeps a DM's message from a stranger
+is its id, mostly random and not something to guess, not the time an answer takes. A
+deleted message is its tombstone (`deleted_at` set, the body
 empty, no files), so a link says it was deleted rather than going quiet. On a board it
 takes `boards=true`, as search and Media do (§3.2): without it, a message on a board is
 that same `404`, which is what an app from before boards asks, and that app draws the
@@ -2955,7 +2970,7 @@ own `deep_link.rs` was run on its own:
 | App | Server | What happens |
 |---|---|---|
 | new | new | Copy link, the card, and the link opening the message, as SPEC §4.7 says |
-| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser |
+| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser. Its page's Open in Linger says the server needs an update (§2.2) |
 | old | new | A plain link to the server's address, opening the page, whose Open in Linger the app ignores |
 | old | old | As before |
 

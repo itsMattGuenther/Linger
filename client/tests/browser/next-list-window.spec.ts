@@ -656,8 +656,67 @@ test.describe("a message's link (#993)", () => {
     await expect(page.locator('[data-note="messagelink"]')).toHaveCount(0);
     expect((await did(page)).filter((line) => line.startsWith(`GET ${GOOD}/messages/`))).toEqual([]);
     await page.clock.runFor(2_000);
-    await expect(page.locator('[data-note="messagelink"]')).toContainText("Couldn't open that message on good-company.example. Try again.");
+    await expect(page.locator('[data-note="messagelink"]')).toContainText("Couldn't open that message on The Good Company. Try again.");
     await expect(page.getByRole("tab")).toHaveCount(0);
+  });
+
+  test("Open in Linger for a server from before message links says it needs an update, by its name", async ({ page }) => {
+    await open(page, "?msglinks");
+    await page.evaluate((sent) => window.core?.link(sent), `${GUILD}/message/${LINKED}`);
+    await expect(page.locator('[data-note="messagelink"]')).toContainText("Ashen Lanterns needs an update before its message links open. Ask its host to update it.");
+    // Not asked: it has nothing to answer with.
+    expect((await did(page)).filter((line) => line.startsWith(`GET ${GUILD}/messages/`))).toEqual([]);
+    await expect(page.getByRole("heading", { name: "Add a server." })).toHaveCount(0);
+  });
+
+  test("a message's link in the message of the day says why when it can't be opened (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&motd");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+    const motd = page.getByRole("note", { name: "Message of the day" });
+    await motd.getByRole("link").click();
+    await expect(motd.getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("in Media, a message's link opens its message, or says why it can't (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&many=150");
+    await page.getByRole("navigation", { name: "Media and search" }).getByRole("button", { name: "Media" }).click();
+    await expect(page.getByRole("tab", { name: "Media", selected: true })).toBeVisible();
+    // Sam's two links, newest first: to a message he can't see, then to Callie's plan.
+    const links = page.locator(".nx-tile", { has: page.locator(".nx-tile-title", { hasText: "good-company.example" }) });
+    await expect(links).toHaveCount(2);
+    await expect(links.getByRole("button", { name: /in your browser$/ })).toHaveCount(0);
+    await links.nth(0).getByRole("button", { name: "Open the message it links to" }).click();
+    await expect(page.locator(".nx-media-line")).toHaveText("That message isn't there, or isn't one you can see.");
+    await links.nth(1).getByRole("button", { name: "Open the message it links to" }).click();
+    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
+    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
+    expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
+  });
+
+  test("a card the server couldn't answer for asks again once the server is back (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&many=150&linkfail");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+    const card = page.locator('[data-message="m000996"] .nx-linkcard');
+    const asks = async () => (await did(page)).filter((line) => line === `GET ${GOOD}/messages/${LINKED}`).length;
+    await expect.poll(asks).toBe(1);
+    await expect(card).toContainText("A message");
+    // The connection drops and comes back, as on waking the computer.
+    await page.evaluate((server) => window.core?.status(server, { kind: "waiting", retry_in_ms: 1000, reason: "connection refused" }), GOOD);
+    await page.evaluate((server) => window.core?.status(server, { kind: "ready", latency_ms: 20 }), GOOD);
+    await expect(card).toContainText("Callie in #general");
+    expect(await asks()).toBeGreaterThan(1);
   });
 });
 

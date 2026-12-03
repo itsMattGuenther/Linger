@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use axum::http::StatusCode;
 use linger_core::wire::{Message, PollClosed, ReactionGroup};
 use linger_core::{MessageId, RoomId, UserId};
 use sqlx::sqlite::SqliteRow;
@@ -117,7 +118,34 @@ pub async fn by_id(
 pub async fn expect(db: &SqlitePool, config: &Config, id: MessageId) -> Result<Message, ApiError> {
     by_id(db, config, id)
         .await?
-        .ok_or_else(|| ApiError::not_found("No such message."))
+        .ok_or_else(|| ApiError::not_found(NO_SUCH_MESSAGE))
+}
+
+/// The one answer for a message somebody can't have (#993, PROTOCOL §4):
+/// never there, or in a DM they aren't in. Every route that takes a message
+/// id from the caller says this, word for word, for both.
+pub const NO_SUCH_MESSAGE: &str = "No such message on this server.";
+
+/// A message this person can see, deleted or not, by the same check every
+/// list of messages makes (SPEC §4.13). A message id is a bare UUID with
+/// nothing in it that says which room it's in, so every route that takes one
+/// from the caller asks this first. Without it, a route that answered "no
+/// such message" for one id and "no such room" for another would tell
+/// somebody holding an id from a DM they aren't in that a message is there.
+pub async fn seen_by(
+    db: &SqlitePool,
+    config: &Config,
+    id: MessageId,
+    user_id: UserId,
+) -> Result<Message, ApiError> {
+    let message = expect(db, config, id).await?;
+    match crate::repo::rooms::visible_to(db, message.room_id, user_id).await {
+        Ok(_) => Ok(message),
+        Err(refused) if refused.status == StatusCode::NOT_FOUND => {
+            Err(ApiError::not_found(NO_SUCH_MESSAGE))
+        }
+        Err(other) => Err(other),
+    }
 }
 
 /// A page of messages, newest-first (PROTOCOL §4). `before`/`after` are ids;

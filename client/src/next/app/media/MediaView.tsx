@@ -23,6 +23,7 @@ import {
   type TileLine,
 } from "../../core/media";
 import { downloadFailedLine, downloadWay, gettingLine } from "../../core/download";
+import { followSaying } from "../../core/messageLinks";
 import { merge, type Stream } from "../../core/pages";
 import { EVERY_SERVER, inScope, startScope, type ViewServer } from "../../core/scope";
 import { directory, personChoices } from "../../core/search";
@@ -42,6 +43,8 @@ export interface MediaServer extends ViewServer {
   whenFull?: boolean;
   /** How much its files take up, of how much it allows (SRV-7); left out while it hasn't said. */
   storage?: { used: number; limit: number };
+  /** Whether it answers a message's link (#993); left out while it hasn't said. */
+  messageLinks?: boolean;
 }
 
 /** One page asked of one server. */
@@ -71,8 +74,14 @@ export interface MediaViewProps {
   mediaUrl: (server: string, path: string) => string;
   /** Go to the message and moment an item came from (MEDIA-4, CONV-17). */
   onOpenItem: (server: string, roomId: RoomId, messageId: MessageId) => void;
-  /** A link's own page, in the browser. */
-  onOpenLink: (url: string) => void;
+  /**
+   * Open a link: its own page, in the browser, or a message's link at its
+   * message (#993). One that can't be opened rejects with a sentence, which
+   * the status line says.
+   */
+  onOpenLink: (url: string) => void | Promise<void>;
+  /** Whether a link opens a message in the app rather than a page in the browser (#993). Left out: none does. */
+  opensHere?: (url: string) => boolean;
   /**
    * Save a file through the system: the browser, or on an iPhone the share
    * sheet (#703). Resolves once it's there, and rejects when it couldn't be.
@@ -114,7 +123,7 @@ const GLYPH: Record<MediaKind, IconName> = { image: "media", video: "play", audi
  * Keyboard: the arrows, Home and End move through the tiles, and Enter opens
  * one. Only one tile, and its buttons, are in the tab order at a time.
  */
-export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem, onOpenLink, onDownload }: MediaViewProps) {
+export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem, onOpenLink, opensHere, onDownload }: MediaViewProps) {
   const [scope, setScope] = useState(() => startScope(servers, startOn));
   const [filters, setFilters] = useState<MediaFilters>(NO_FILTERS);
   const [streams, setStreams] = useState<ReadonlyMap<string, Stream<MediaItem>> | null>(null);
@@ -387,7 +396,8 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
                     if (line.opens && roomId !== null && messageId !== null) onOpenItem(server, roomId, messageId);
                   }}
                   onStar={() => void toggleStar(server, key, item, line)}
-                  onLink={link ? () => onOpenLink(link.url) : null}
+                  onLink={link ? () => followSaying(onOpenLink, link.url, (words) => setSaid(words === null ? null : { words, problem: true })) : null}
+                  linkHere={link ? (opensHere?.(link.url) ?? false) : false}
                   // A picture opens at its message; anything else can be saved from here.
                   onDownload={attachment && renderAs(attachment.mime) !== "image" ? () => void download(server, key, attachment, line.title) : null}
                 />
@@ -423,6 +433,7 @@ function Tile({
   onOpen,
   onStar,
   onLink,
+  linkHere,
   onDownload,
 }: {
   line: TileLine;
@@ -437,6 +448,8 @@ function Tile({
   onOpen: () => void;
   onStar: () => void;
   onLink: (() => void) | null;
+  /** The link is a message's, which opens in the app (#993), not a page in the browser. */
+  linkHere: boolean;
   onDownload: (() => void) | null;
 }) {
   const actions = [
@@ -452,7 +465,13 @@ function Tile({
         onClick={onStar}
       />
     ) : null,
-    onLink ? <IconButton key="link" icon="popout" size="sm" label={`Open ${line.title} in your browser`} skipTab={!current} onClick={onLink} /> : null,
+    onLink ? (
+      linkHere ? (
+        <IconButton key="link" icon="message" size="sm" label="Open the message it links to" skipTab={!current} onClick={onLink} />
+      ) : (
+        <IconButton key="link" icon="popout" size="sm" label={`Open ${line.title} in your browser`} skipTab={!current} onClick={onLink} />
+      )
+    ) : null,
     onDownload ? (
       <IconButton
         key="save"

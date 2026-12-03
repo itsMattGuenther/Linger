@@ -2130,4 +2130,53 @@ describe("a message somebody linked to (#993)", () => {
     expect(await asking).toBeNull();
     expect(serverState(HOME).linked[id(5)]).toBeUndefined();
   });
+
+  /** A server whose answers wait until the test lets each one go, in order. */
+  async function heldBack(found: (asking: string) => Message) {
+    const out: (() => void)[] = [];
+    const made = await connected((asking) => new Promise<Message>((resolve) => out.push(() => resolve(found(asking)))));
+    return { ...made, letGo: () => out.shift()?.() };
+  }
+
+  it("a delete that lands while the answer is on its way is kept, not the words the server read first (#993 review)", async () => {
+    const { api, letGo } = await heldBack(() => message(5));
+    const asking = lookUpLinked(api, id(5));
+    arrive(HOME, { s: 2, op: "message.delete", d: { id: id(5), room_id: "r-garage" } } as ServerFrame);
+    letGo();
+    const got = await asking;
+    expect(got?.kind === "message" ? [got.message.body, got.message.deleted_at !== null] : null).toEqual(["", true]);
+    const kept = serverState(HOME).linked[id(5)];
+    expect(kept?.kind === "message" ? [kept.message.body, kept.message.deleted_at !== null] : null).toEqual(["", true]);
+    expect(serverState(HOME).linkedAsking).toEqual({});
+  });
+
+  it("so is an edit, and leaving the DM it's in, while the answer is on its way", async () => {
+    const inDm: Message = { ...message(7), room_id: "d1", body: "between us" };
+    const { api, letGo } = await heldBack((asking) => (asking === id(7) ? inDm : message(5)));
+    const editing = lookUpLinked(api, id(5));
+    const leaving = lookUpLinked(api, id(7));
+    arrive(HOME, { s: 2, op: "message.update", d: { ...message(5), body: "changed my mind", edited_at: 9 } } as ServerFrame);
+    arrive(HOME, { s: 3, op: "dm.remove", d: { room_id: "d1" } } as ServerFrame);
+    letGo();
+    letGo();
+    const edited = await editing;
+    expect(edited?.kind === "message" ? edited.message.body : null).toBe("changed my mind");
+    expect(await leaving).toEqual({ kind: "unseen" });
+    expect(serverState(HOME).linked[id(7)]).toEqual({ kind: "unseen" });
+  });
+
+  it("an answer asked for before a fresh ready isn't kept, and a card asking after it asks again", async () => {
+    const { api, asked, letGo } = await heldBack(() => message(5));
+    const before = lookUpLinked(api, id(5));
+    arrive(HOME, ready({ user: person("u-matt", "Matt"), rooms: [room("r-garage", "garage", null)] }));
+    const after = lookUpLinked(api, id(5));
+    expect(asked).toEqual([id(5), id(5)]);
+    letGo();
+    await before;
+    // Frames between the two sessions may be missing from it: not kept.
+    expect(serverState(HOME).linked[id(5)]).toBeUndefined();
+    letGo();
+    expect(await after).toEqual({ kind: "message", message: message(5) });
+    expect(serverState(HOME).linked[id(5)]).toEqual({ kind: "message", message: message(5) });
+  });
 });

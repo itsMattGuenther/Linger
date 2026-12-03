@@ -331,6 +331,13 @@ export interface GatewayState {
    * own, and a fresh `ready` forgets them, so the cards ask again.
    */
   linked: Record<MessageId, Linked>;
+  /**
+   * Linked messages being asked about right now (#993), with what the frames
+   * said about each meanwhile. The answer can be older than a frame that came
+   * before it (an edit, a delete, leaving the DM), so `lookUpLinked` lays
+   * these over it rather than keeping what the server read first.
+   */
+  linkedAsking: Record<MessageId, LinkedAsking>;
 }
 
 /**
@@ -339,6 +346,18 @@ export interface GatewayState {
  * and for one we may not read, which are never told apart.
  */
 export type Linked = { kind: "message"; message: Message } | { kind: "unseen" };
+
+/** One ask about a linked message, and what frames said about it while it was out (#993). */
+export interface LinkedAsking {
+  /** Which ask this is: only its own answer is kept. */
+  ask: number;
+  /** The message as the newest `message.update` left it. */
+  message: Message | null;
+  /** A `message.delete` came. */
+  deleted: boolean;
+  /** DMs left meanwhile (`dm.remove`): an answer in one of them is one we can't see. */
+  left: RoomId[];
+}
 
 /** Why voice ended in a room without us leaving it (`GatewayState.voiceOut`). */
 export interface VoiceOut {
@@ -451,6 +470,7 @@ const EMPTY: GatewayState = {
   voiceFailed: null,
   voiceOut: null,
   linked: {},
+  linkedAsking: {},
 };
 
 /**
@@ -787,6 +807,7 @@ function leftDm(current: GatewayState, roomId: RoomId): GatewayState {
     voiceOut: current.voiceOut?.roomId === roomId ? null : current.voiceOut,
     // Out of it, a link into it is one we can't see any more (#993).
     linked: linkedOutOf(current.linked, roomId),
+    linkedAsking: mapValues(current.linkedAsking, (asking) => ({ ...asking, left: [...asking.left, roomId] })),
   };
 }
 
@@ -799,6 +820,19 @@ function linkedOutOf(linked: Record<MessageId, Linked>, roomId: RoomId): Record<
     next[id] = { kind: "unseen" };
   }
   return next ?? linked;
+}
+
+/** Every value of a record changed, or the very same record when it's empty. */
+function mapValues<T>(record: Record<string, T>, change: (value: T) => T): Record<string, T> {
+  const keys = Object.keys(record);
+  if (keys.length === 0) return record;
+  return Object.fromEntries(keys.map((key) => [key, change(record[key] as T)]));
+}
+
+/** What a frame said about a linked message being asked about, if it is (#993). */
+function askingNow(asking: Record<MessageId, LinkedAsking>, id: MessageId, change: (held: LinkedAsking) => LinkedAsking): Record<MessageId, LinkedAsking> {
+  const held = asking[id];
+  return held === undefined ? asking : { ...asking, [id]: change(held) };
 }
 
 /** A linked message as a frame left it, if it's one we hold (#993). */
@@ -850,8 +884,10 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         reactions: frame.d.reactions === true,
         myVoice: null,
         // Linked messages go with loaded history, for the same reason: the
-        // cards ask again (#993).
+        // cards ask again (#993). An answer still out was asked for in the
+        // last session, and isn't kept when it comes.
         linked: {},
+        linkedAsking: {},
         // `read` and `leftOff` survive: one is a copy of something the server
         // is holding for us, and the other is where this session started, which
         // a reconnect does not change.
@@ -1004,7 +1040,9 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // (#464, #473).
       // A linked message edited, or its reactions or poll changed: its card
       // shows it as it is now (#993).
-      if (frame.op === "message.update") next = { ...next, linked: linkedNow(next.linked, message.id, () => message) };
+      if (frame.op === "message.update") {
+        next = { ...next, linked: linkedNow(next.linked, message.id, () => message), linkedAsking: askingNow(next.linkedAsking, message.id, (held) => ({ ...held, message })) };
+      }
       const held = next.newest[message.room_id];
       if (frame.op === "message.create" && !isQuietLine(message) && !next.blocked.includes(message.author_id) && (held === undefined || held < message.id)) {
         next = { ...next, newest: { ...next.newest, [message.room_id]: message.id } };
@@ -1035,9 +1073,11 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         ...stream,
         messages: stream.messages.map((held) => (held.id === id ? tombstone(held) : held)),
       }));
-      // A linked message's card says it was deleted, and nothing it said (#993).
+      // A linked message's card says it was deleted, and nothing it said
+      // (#993), and so does one whose answer is still on its way.
       const linked = linkedNow(next.linked, id, tombstone);
-      return linked === next.linked ? next : { ...next, linked };
+      const linkedAsking = askingNow(next.linkedAsking, id, (held) => ({ ...held, deleted: true }));
+      return linked === next.linked && linkedAsking === next.linkedAsking ? next : { ...next, linked, linkedAsking };
     }
     case "knock": {
       // A knock is a moment, not a record (SPEC §4.9). It goes in so a card
@@ -1233,7 +1273,7 @@ export function unfollow(server: string): void {
 export function adopt(server: string, snapshot: { state: GatewayState; position: Position }): void {
   positions.set(server, snapshot.position);
   const own = stateOf(server);
-  publish(server, { ...snapshot.state, streams: own.streams, linked: own.linked });
+  publish(server, { ...snapshot.state, streams: own.streams, linked: own.linked, linkedAsking: own.linkedAsking });
 }
 
 /** Apply one frame in a viewer window: the fold, and nothing else. */
@@ -1289,7 +1329,7 @@ export function onStateChange(notify: () => void): () => void {
  */
 export function snapshotOf(server: string): { state: GatewayState; position: Position } {
   return {
-    state: { ...stateOf(server), streams: {}, linked: {} },
+    state: { ...stateOf(server), streams: {}, linked: {}, linkedAsking: {} },
     position: positions.get(server) ?? START,
   };
 }
@@ -1871,40 +1911,69 @@ export async function openAround(
 }
 
 /** Linked messages being asked about, by server and id, so a card drawn twice asks once (#993). */
-const lookingUp = new Map<string, Promise<Linked | null>>();
+const lookingUp = new Map<string, { ask: number; answer: Promise<Linked | null> }>();
+/** The last ask's number: each one's own, so only its answer is kept. */
+let asks = 0;
 
 /**
  * Ask the server about a message somebody linked to (#993, PROTOCOL §4), for
  * its card and for opening it. The answer is kept in `linked` and kept fresh
  * by the message frames; a message already held is answered from there.
- * `null` is no answer at all (the server couldn't be reached, or this
- * sign-in was replaced meanwhile), which is never kept, so the next card
- * drawn asks again. The server's 404 is kept as `unseen`: it says the same
- * for a message that never was and one we may not read.
+ *
+ * A frame can come while the answer is on its way, and the server may have
+ * read the message before it: an edit, a delete, leaving the DM. Those are
+ * written down beside the ask (`linkedAsking`) and laid over the answer, so
+ * a card never keeps words that were taken back. A fresh `ready` meanwhile
+ * means frames may have been missed, so that answer isn't kept at all and
+ * the cards ask again.
+ *
+ * `null` is no answer at all (the server couldn't be reached or refused for
+ * now, or this sign-in was replaced meanwhile). It's never kept, so the card
+ * asks again when the server is back. The server's 404 is kept as `unseen`:
+ * it says the same for a message that never was and one we may not read.
  */
 export function lookUpLinked(api: AuthedApi, id: MessageId): Promise<Linked | null> {
   if (linkFor(api) === null) return Promise.resolve(null);
-  const held = stateOf(api.baseUrl).linked[id];
+  const before = stateOf(api.baseUrl);
+  const held = before.linked[id];
   if (held !== undefined) return Promise.resolve(held);
   const key = `${api.baseUrl} ${id}`;
-  const asking = lookingUp.get(key);
-  if (asking) return asking;
+  const out = lookingUp.get(key);
+  if (out !== undefined && before.linkedAsking[id]?.ask === out.ask) return out.answer;
+  asks += 1;
+  const ask = asks;
+  publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: { ask, message: null, deleted: false, left: [] } } });
   const answer = api.message(id).then(
     (message): Linked => ({ kind: "message", message }),
     (error: unknown): Linked | null => (error instanceof ApiError && error.status === 404 ? { kind: "unseen" } : null),
   );
   const kept = answer.then((found) => {
-    lookingUp.delete(key);
+    if (lookingUp.get(key)?.ask === ask) lookingUp.delete(key);
     // Signed out, or back in as somebody else, meanwhile: theirs to ask.
-    if (found === null || linkFor(api) === null) return null;
+    if (linkFor(api) === null) return null;
     const current = stateOf(api.baseUrl);
-    // A frame that came meanwhile is newer than this answer.
-    const now = current.linked[id] ?? found;
-    if (current.linked[id] === undefined) publish(api.baseUrl, { ...current, linked: { ...current.linked, [id]: found } });
+    const meanwhile = current.linkedAsking[id];
+    // A fresh session, or a newer ask, since: not this answer's to keep.
+    if (meanwhile?.ask !== ask) return found === null ? null : laidOver(found, meanwhile ?? null);
+    const linkedAsking = withoutKey(current.linkedAsking, id);
+    if (found === null) {
+      publish(api.baseUrl, { ...current, linkedAsking });
+      return null;
+    }
+    const now = laidOver(found, meanwhile);
+    publish(api.baseUrl, { ...current, linkedAsking, linked: { ...current.linked, [id]: now } });
     return now;
   });
-  lookingUp.set(key, kept);
+  lookingUp.set(key, { ask, answer: kept });
   return kept;
+}
+
+/** The server's answer about a linked message, with what frames said since it was asked (#993). */
+function laidOver(found: Linked, meanwhile: LinkedAsking | null): Linked {
+  if (found.kind === "unseen" || meanwhile === null) return found;
+  const message = meanwhile.message ?? found.message;
+  if (meanwhile.left.includes(message.room_id)) return { kind: "unseen" };
+  return { kind: "message", message: meanwhile.deleted ? { ...message, body: "", deleted_at: message.deleted_at ?? Date.now() } : message };
 }
 
 /**

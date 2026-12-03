@@ -770,14 +770,20 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   nothing is signed in, otherwise the sign-in for another server. It waits
   while the sign-ins are restored. Nothing is contacted until Continue.
   A message's link (#993) is the exception, for a server signed in to here:
-  the list asks that server for the message (`core/messageLinks.ts`,
+  once that server is connected and has said it answers them
+  (`message_links`), the list asks it for the message (`core/messageLinks.ts`,
   `lookUpLinked` in `lib/gateway.ts`) and opens it where conversations open,
-  as a banner does, or says at its foot that it isn't one you can see.
+  as a banner does, or says at its foot why it can't, naming the server.
 - **A message's link in a message** (#993) is drawn from the server's
   answer to `GET /messages/:id`, kept per window in `GatewayState.linked`
   like loaded history (never in a snapshot, forgotten by a fresh `ready`)
-  and kept fresh by the message frames. Clicking one sends the owner the
-  same `open` intent a search hit does (`useConversationPane`, `linkOpener`).
+  and kept fresh by the message frames. Frames that land while an answer is
+  on its way are written down beside the ask (`GatewayState.linkedAsking`)
+  and laid over the answer when it comes. Every place a link can be clicked
+  (a message, the message of the day, Media) follows it the same way,
+  `followLink`, and says why a message's link couldn't be opened where it
+  was clicked, `followSaying` (both in `core/messageLinks.ts`). Opening sends
+  the owner the same `open` intent a search hit does.
 
 ## A page nobody can see
 

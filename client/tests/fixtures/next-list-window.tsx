@@ -126,6 +126,7 @@ import { invoke } from "@tauri-apps/api/core";
 import "../../src/next/styles/app.css";
 import { hearSounds } from "./next/audio";
 import { Counted } from "./next/commits";
+import type { MediaItem } from "../../src/generated/MediaItem";
 import type { Message } from "../../src/generated/Message";
 import type { Report } from "../../src/generated/Report";
 import type { User } from "../../src/generated/User";
@@ -824,7 +825,32 @@ if (query.has("msglinks")) {
   ];
   const dm = history["d-jules"] ?? [];
   history["d-jules"] = [...dm, line("m000998", people.jules.id, `${SERVER}/message/${LINKED}`, (dm.at(-1)?.created_at ?? Date.now()) + 60_000, "d-jules")];
+  // Sam's two links are in Media too, as links the server never fetched:
+  // only its address on their cards.
+  const linkItem = (message_id: string, to: string, created_at: number): MediaItem => ({
+    kind: "link",
+    cursor: message_id,
+    author_id: people.sam.id,
+    created_at,
+    message_id,
+    room_id: "r-general",
+    attachment: null,
+    link: { url: `${SERVER}/message/${to}`, domain: new URL(SERVER).host, title: null, icon: null },
+    excerpt: `${SERVER}/message/${to}`,
+    starred_at: null,
+  });
+  collections[SERVER] = [...(collections[SERVER] ?? []), linkItem("m000996", LINKED, last + 60_000), linkItem("m000997", UNSEEN, last + 120_000)];
+  // With `?motd` too, the message of the day points at the message he can't see.
+  const good = states[SERVER];
+  if (query.has("motd") && good) {
+    states[SERVER] = {
+      ...good,
+      rooms: good.rooms.map((room) => (room.id === "r-general" && room.motd ? { ...room, motd: { ...room.motd, text: `Raid night Friday at 8, as planned: ${SERVER}/message/${UNSEEN}` } } : room)),
+    };
+  }
 }
+/** `?linkfail`: The Good Company can't answer about a linked message the first time it's asked, as a busy server can't. */
+const linkFailed = new Set<string>();
 /** The Good Company's open reports, for its host: `?reports` has one of Jules's messages reported by Eli. */
 let reports: Report[] = (() => {
   if (!query.has("reports")) return [];
@@ -1042,6 +1068,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   // One message, for its link (#993): only The Good Company's, with `?msglinks`.
   const oneMessage = server === SERVER && query.has("msglinks") ? /^\/messages\/([0-9a-f]{32})$/.exec(path) : null;
   if (oneMessage && method === "GET") {
+    if (query.has("linkfail") && !linkFailed.has(oneMessage[1] ?? "")) {
+      linkFailed.add(oneMessage[1] ?? "");
+      return refuse(503, "INTERNAL", "The server is busy.");
+    }
     const found = Object.values(history)
       .flat()
       .find((message) => message.id === oneMessage[1]);

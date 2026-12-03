@@ -1,10 +1,10 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { Attachment } from "../../../generated/Attachment";
 import type { MessageId } from "../../../generated/MessageId";
 import type { RoomId } from "../../../generated/RoomId";
 import { ApiError, type AuthedApi, TransportError } from "../../../lib/api";
-import { openExternal } from "../../../lib/external";
 import { downloadFile } from "../../core/download";
+import { followLink, type LinkServer, linkedHere } from "../../core/messageLinks";
 import { absoluteUrl } from "../../../lib/url";
 import { type MediaAsk, MediaView } from "../media/MediaView";
 import { type SearchAsk, SearchView } from "../search/SearchView";
@@ -63,6 +63,20 @@ export function MediaPanel({ apis, onOpen }: { apis: ReadonlyMap<string, AuthedA
     (server: string, file: Attachment) => downloadFile(mediaUrl(server, file.url), file.filename),
     [mediaUrl],
   );
+  // A message's link opens at its message, where conversations open, as it
+  // does in a conversation (SPEC §4.7, #993); any other link, in the browser.
+  const linkServers = useMemo(
+    () =>
+      new Map(
+        servers.flatMap((one): [string, LinkServer][] => {
+          const api = apis.get(one.server);
+          return api ? [[one.server, { api, name: one.name, messageLinks: one.messageLinks }]] : [];
+        }),
+      ),
+    [apis, servers],
+  );
+  const onOpenLink = useCallback((url: string) => followLink(url, linkServers, onOpen), [linkServers, onOpen]);
+  const opensHere = useCallback((url: string) => linkedHere(url, linkServers) !== null, [linkServers]);
   return (
     <MediaView
       servers={servers}
@@ -70,7 +84,8 @@ export function MediaPanel({ apis, onOpen }: { apis: ReadonlyMap<string, AuthedA
       star={star}
       mediaUrl={mediaUrl}
       onOpenItem={onOpenItem}
-      onOpenLink={openExternal}
+      onOpenLink={onOpenLink}
+      opensHere={opensHere}
       onDownload={onDownload}
     />
   );

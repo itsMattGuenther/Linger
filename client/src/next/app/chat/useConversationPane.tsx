@@ -9,7 +9,6 @@ import type { User } from "../../../generated/User";
 import { ApiError, type AuthedApi, TransportError } from "../../../lib/api";
 import { useNow } from "../../../lib/clock";
 import { canLeave, dmLabel, lastOneIn } from "../../../lib/dm";
-import { openExternal } from "../../../lib/external";
 import { hostsHere } from "../../../lib/host";
 import {
   deleteMessage,
@@ -36,13 +35,13 @@ import {
   sendReport,
   takeOutWith,
 } from "../../../lib/gateway";
-import { messageLinkOf, originOf, readMessageLink, serverOfLink } from "../../../lib/messageLink";
+import { messageLinkOf, originOf, readMessageLink } from "../../../lib/messageLink";
 import { useLinkPreviews, wantPreviews } from "../../../lib/previews";
 import { absoluteUrl } from "../../../lib/url";
 import { onWindows, voiceStartProblem } from "../../../lib/voice";
 import { copyText } from "../../core/copy";
 import { downloadFile } from "../../core/download";
-import { findLinked } from "../../core/messageLinks";
+import { followLink, type LinkServer } from "../../core/messageLinks";
 import { linkedCardWords } from "../../core/chat/linkedCard";
 import { onPhone } from "../../core/phone";
 import { tauriBus } from "../../core/bus";
@@ -332,7 +331,14 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const inRoom = useMemo(() => roomCalls(api, roomId), [api, roomId]);
   const onServer = useMemo(() => serverCalls(api, setKnocks, messageLinks), [api, messageLinks]);
   const { onNearStart, onNearEnd, onLetGo, onBackToNewest, setMotd, startPoll, onTyping } = inRoom;
-  const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards, copyLink, knock, leaveGroup } = onServer;
+  const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards: wantCardsOnce, copyLink, knock, leaveGroup } = onServer;
+  // A card the server couldn't be asked about (offline, busy, or refusing
+  // for a moment) asks again when the server is back (#993): a new
+  // connection, or this one coming back, is a new `wantCards`, which every
+  // row with a link calls again. Whatever's already known is answered from
+  // what's kept, and only what isn't is asked.
+  const connection = state === null ? "" : `${state.sessionId ?? ""} ${state.status.kind === "ready" ? "up" : "down"}`;
+  const wantCards = useMemo(() => (urls: readonly string[]) => wantCardsOnce(urls), [wantCardsOnce, connection]);
   // The name that opened it gets the keyboard back when it closes.
   const cardOpener = useRef<HTMLElement | null>(null);
   const activeNow = useRef(active);
@@ -587,19 +593,13 @@ function cardsOf(server: string, linked: Readonly<Record<MessageId, Linked>>, pl
  * message's link to a server you aren't signed in to opens its page there.
  */
 function linkOpener(apis: ReadonlyMap<string, AuthedApi>, infos: Readonly<Record<string, ServerTagInfo>>, intend: PaneHost["intend"]): (href: string) => void | Promise<void> {
-  return (href) => {
-    const link = readMessageLink(href);
-    const server = link === null ? null : serverOfLink(apis.keys(), link);
-    const api = server === null ? undefined : apis.get(server);
-    if (link === null || server === null || api === undefined || infos[server]?.messageLinks !== true) {
-      openExternal(href);
-      return;
-    }
-    return findLinked(api, link.id, infos[server]?.name ?? hostOf(server)).then(async (found) => {
-      if (found.kind === "problem") throw new Error(found.words);
-      await intend({ kind: "open", server, roomId: found.roomId, conversation: found.dm ? "dm" : "room", messageId: link.id });
-    });
-  };
+  const servers = linkServersOf(apis, infos);
+  return (href) => followLink(href, servers, (server, roomId, messageId, conversation) => intend({ kind: "open", server, roomId, conversation, messageId }));
+}
+
+/** The servers signed in to here, as following a message's link needs them (#993). */
+function linkServersOf(apis: ReadonlyMap<string, AuthedApi>, infos: Readonly<Record<string, ServerTagInfo>>): ReadonlyMap<string, LinkServer> {
+  return new Map([...apis].map(([server, api]) => [server, { api, name: infos[server]?.name ?? hostOf(server), messageLinks: infos[server]?.messageLinks }]));
 }
 
 /** A server's name and color, as its tab and header show them (MULTI-6). */

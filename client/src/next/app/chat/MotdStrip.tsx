@@ -1,9 +1,10 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import type { CustomEmoji } from "../../../generated/CustomEmoji";
 import type { Motd } from "../../../generated/Motd";
 import type { User } from "../../../generated/User";
 import { nameless } from "../../../lib/gone";
 import { setWhen } from "../../../lib/time";
+import { followSaying } from "../../core/messageLinks";
 import { Icon, IconButton, Name } from "../../kit";
 import { type CustomEmojiByName, type MentionLookup, MessageText } from "./MessageText";
 import "./MotdStrip.css";
@@ -41,7 +42,11 @@ export const MotdStrip = memo(function MotdStrip({
   now: number;
   folded: boolean;
   onFold: (folded: boolean) => void;
-  onOpenLink: (href: string) => void;
+  /**
+   * Open a link: in the browser, or a message's link in the app (#993). One
+   * that can't be opened rejects with a sentence, shown under the words.
+   */
+  onOpenLink: (href: string) => void | Promise<void>;
 }) {
   const byHandle = useMemo(() => new Map([...people.values()].map((person) => [person.username, person])), [people]);
   const mentions = useCallback<MentionLookup>(
@@ -52,6 +57,9 @@ export const MotdStrip = memo(function MotdStrip({
     [byHandle, me?.id],
   );
   const emoji = useMemo<CustomEmojiByName>(() => new Map(customEmoji.map((one) => [one.name, one])), [customEmoji]);
+  // A message's link in it that can't be opened says why here, as on a message (#993).
+  const [problem, setProblem] = useState<string | null>(null);
+  const openLink = useCallback((href: string) => followSaying(onOpenLink, href, setProblem), [onOpenLink]);
   const by = people.get(motd.set_by);
   // Nothing, for a time that can't be drawn (#509).
   const when = setWhen(motd.set_at, now);
@@ -60,7 +68,12 @@ export const MotdStrip = memo(function MotdStrip({
     <div className="nx-motd" role="note" aria-label="Message of the day" data-folded={folded ? "yes" : undefined}>
       <Icon name="pin" size="sm" />
       <div className="nx-motd-words">
-        <MessageText source={motd.text} mentions={mentions} emoji={emoji} onOpenLink={onOpenLink} writtenAt={motd.set_at} />
+        <MessageText source={motd.text} mentions={mentions} emoji={emoji} onOpenLink={openLink} writtenAt={motd.set_at} />
+        {problem ? (
+          <p className="nx-motd-problem" role="alert">
+            {problem}
+          </p>
+        ) : null}
         {folded ? null : (
           <p className="nx-motd-by">
             Message of the day, set by {by ? <Name person={by} size="inline" /> : nameless(motd.set_by, gone)}
