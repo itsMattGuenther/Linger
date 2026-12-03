@@ -1688,31 +1688,46 @@ don't change: nothing branches off a message said in a room (§2).
   Tuesday"). Never how many replies it has, or how many are new.
 - **Inside a post** the title and the opening message come first, then the replies,
   oldest first, drawn as a room's messages are (§4.7): names, sessions, aging, files,
-  link cards and reactions. Replies are flat: one can't quote another, and nothing
-  branches off one. The box at the bottom adds a reply to this post.
+  link cards and reactions. The box at the bottom adds a reply to this post.
+- **Replies are flat, and can quote** (Matt, 2026-12-03). A post is one list in the order
+  things were said, and nothing branches off a reply. A reply can quote an earlier reply,
+  or the opening, exactly as a reply in a room quotes a message (§4.7): a short quote
+  above it, which goes to what it quotes when clicked. A quote is only that. It doesn't
+  move the reply, nest it under anything or start anything new.
 - **Starting a post**: New post, at the top of the board, asks for a title (up to 120
   characters) and the opening message, with files if you like, and posts them as one.
   **Anybody on the server starts a post or replies**, as anybody pins. Sending again
   after a failure never posts it twice (§4.7). A board has no `/poll` and no message of
   the day: a pinned post is its note for everybody.
 - **Editing and deleting go as for any message** (§4.7, §4.16). Only whoever wrote
-  something edits it, and whoever started a post edits its title. Deleting is the
-  author's, the host's or a co-host's, and a co-host can't delete the host's. Deleting a
-  post deletes its opening: the title, the words and the files. Other people's replies
-  stay, under "Deleted post", and it takes no new ones; a deleted post with no replies
-  left leaves the list.
+  something edits it, and whoever started a post edits its title. Deleting a message is
+  its author's, the host's or a co-host's, and a co-host can't delete the host's.
+  Whoever started a post deletes it by deleting its opening: the title, the words and
+  the files go. Other people's replies stay, under "Deleted post", and it takes no new
+  ones; a deleted post with no replies left leaves the list.
+- **Delete post and replies** is the host's and the co-hosts' (Matt, 2026-12-03), for
+  spam or something that shouldn't be there: one step, from the post's menu, that
+  deletes the post and every reply in it, whoever wrote them. It asks first: "Delete this
+  post and every reply in it? Everybody's replies go too, and this can't be undone.",
+  with **Delete post and replies** and **Cancel**. Then the post is gone from the board
+  for everybody, with nothing left in its place, its files go at once, and a link to
+  anything in it says it was deleted. A co-host can't do it to a post with any of the
+  host's messages in it.
 - **Pins are posts.** Anybody pins or unpins a post from its menu: it goes to the top of
   the board and into Media's pins (§4.4), and the files on its opening are kept as a
   pinned message's are (§4.10). A reply isn't pinned on its own, and the files in replies
   go by the server's usual rules.
-- **New is weight, never a count** (§4.2). A board keeps one place for you, as a room
-  does, not one per post, and being in the board, its list or any of its posts, moves it
-  on, as being in a room does. Its row is bold when somebody has posted or replied since
-  you were last in it. Come in, and every post with something new since then is bold
-  until you open that post or leave the board. Next time, only what came after this
-  visit is new, wherever in the board you spent it, so a board never turns into a list
-  of posts you owe a read. Opening a bold post lands on "you left off here", before the
-  first thing in it from after your last visit; any other post opens at its top. Somebody
+- **New is weight, never a count** (§4.2). **Each post keeps your place in it** (Matt,
+  2026-12-03), as a room does. A post with something in it you haven't read is bold, and
+  stays bold until you open that post: opening another one, from the board, a link or a
+  notification, leaves it bold. Opening a bold post lands on "you left off here" at your
+  place in it; any other post opens at its top. A post you've never opened counts from
+  where it stood when you joined the server, so somebody new isn't handed every post ever
+  written as new. Something you post or reply is something you've seen.
+- **The board's row in the list** turns bold when one of its posts gets something new,
+  and goes back to normal once you've looked at the board's list of posts, where the
+  bold posts are; they stay bold there until each is opened. Opening a single post from
+  elsewhere leaves the row bold, so news on another post isn't hidden behind it. Somebody
   you blocked never makes a post or a board bold for you, and a row doesn't name them as
   its last reply (§4.15). No number anywhere: no reply count on a post, nothing like "3
   new" on a board.

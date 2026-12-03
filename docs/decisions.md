@@ -2620,18 +2620,33 @@ branching off chat messages", AGENTS rule 10 says the same, and the line stays
 never-build. The README's never-list and the `linger-report` skill were
 narrowed with it.
 
+**Matt, 2026-12-03, on reading the docs** (#988), three changes to what they
+first said:
+
+- **New is per post.** Each post keeps each person's place in it and stays
+  bold until they open that post; opening one, even from a notification,
+  leaves the others bold. The first draft kept one place per board, so a
+  visit cleared every post's bold. It's still weight, never a count.
+- **A reply can quote**, an earlier reply or the opening, exactly as a reply
+  in a room quotes a message. The post stays one flat list: a quote doesn't
+  nest the reply or start anything.
+- **The host and co-hosts can delete a whole post, replies included, in one
+  step** ("Delete post and replies"), for spam or something that shouldn't be
+  there. It asks first and can't be undone. Whoever started a post still
+  deletes only their own opening, and other people's replies stay under
+  "Deleted post".
+
 **Settled in the docs pull request (#988)**, beyond what #987 said:
 
-- **A board keeps one place for each person**, as a room does, not one per
-  post, and being anywhere in the board moves it on. What's bold is what's new
-  since they were last in the board, so a board never becomes a pile of posts
-  somebody owes a read.
-- **Deleting a post goes as deleting a message does.** Its opening goes, title
-  and files with it; other people's replies stay, under "Deleted post", since
-  only their authors, the host or a co-host delete those. It takes no new
-  replies.
-- **Pins are posts, and replies don't quote each other**, so a post stays
-  flat and the top of a board is its pinned posts.
+- **A post nobody has opened counts from where it stood when they joined the
+  server**, so somebody new isn't handed every post ever written as new.
+- **The board's row is bold when one of its posts gets something new**, until
+  its list of posts is looked at; opening a single post from elsewhere leaves
+  the row bold, so news on another post isn't hidden.
+- **Deleting a post's opening goes as deleting a message does.** Its title and
+  files go with it; other people's replies stay, since only their authors, the
+  host or a co-host delete those. It takes no new replies.
+- **Pins are posts**, so the top of a board is its pinned posts.
 - **Older apps don't see boards** (PROTOCOL §9, checked against 0.5.5's code).
   An app from before boards can't read a room of a kind it doesn't know, and
   one board in its `ready` would leave it looking connected to an empty

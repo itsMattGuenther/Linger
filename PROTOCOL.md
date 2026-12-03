@@ -545,7 +545,7 @@ and takes no new post or reply (`VALIDATION_FAILED`). What a board doesn't have:
 | `POST /rooms/:id/polls` | `422 VALIDATION_FAILED` "Polls are for rooms." |
 | `voice.join` | ignored, as any client frame that breaks a rule (§8); a board never has a `voice.state` |
 | `DELETE /rooms/:id/voice/:user_id` | `404 NOT_FOUND` |
-| `POST /rooms/:id/messages` with neither `title` nor `post_id`, or with `reply_to` | `422 VALIDATION_FAILED` (§4, "Posts and replies") |
+| `POST /rooms/:id/messages` with neither `title` nor `post_id` | `422 VALIDATION_FAILED` (§4, "Posts and replies") |
 | `GET /rooms/:id/messages` with neither `post` nor `around` | `422 VALIDATION_FAILED` "Name a post." |
 
 **Being in a board** is `room.focus` with its id, whether its list or one of its posts is
@@ -775,8 +775,10 @@ GET   /rooms/:id/posts?before=<cursor>&limit=<1..100>                     → Po
 GET   /rooms/:id/posts/:post_id                                           → Post
 GET   /rooms/:id/messages?post=<post_id>&before|after|around=<id>&limit=… → Message[]
 POST  /rooms/:id/messages   { title, body, attachment_ids?, nonce? }      → Message   # starts a post
-POST  /rooms/:id/messages   { post_id, body, attachment_ids?, nonce? }    → Message   # a reply
+POST  /rooms/:id/messages   { post_id, body, reply_to?, attachment_ids?, nonce? }   → Message   # a reply
 PATCH /messages/:id         { body?, title? }                             → Message
+DELETE /rooms/:id/posts/:post_id         (host or co-host)                → 204       # the post and every reply
+PUT   /rooms/:id/posts/:post_id/read     { last_read_id }                 → 204       # your place in it (below)
 ```
 
 - **Starting a post** is a `POST` with `title`, by anybody on the server. The title is
@@ -785,12 +787,18 @@ PATCH /messages/:id         { body?, title? }                             → Me
   visible in it, by the rule a body is held to (above). Otherwise it's
   `VALIDATION_FAILED`: "Give the post a title." or "A post's title is at most 120
   characters." The body keeps every rule a message's does, files and `nonce` included,
-  so starting a post again after its answer was lost never starts two.
+  so starting a post again after its answer was lost never starts two. A post doesn't
+  start with a quote: `reply_to` with `title` is `VALIDATION_FAILED`.
 - **Replying** is a `POST` with `post_id`, the id of a message that opens a post on this
   board, by anybody on the server. An id that opens no post here is `NOT_FOUND`, and a
   post whose opening was deleted takes no reply (`VALIDATION_FAILED` "That post was
-  deleted."). Replies are flat: `reply_to` on a board is `VALIDATION_FAILED` "Replies on a
-  board don't quote each other."
+  deleted.").
+- **A reply can quote** (Matt, 2026-12-03): `reply_to` names an earlier message in the
+  same post, its opening or a reply, exactly as `reply_to` names a message in a room, and
+  the app draws the quote the same way. One in another post or room is
+  `VALIDATION_FAILED` "A reply quotes something in its own post." A quote only draws the
+  quote: replies stay one list in the order they were posted, nothing nests under
+  anything, and a quote never moves a post or starts one.
 - **Exactly one of the two, and only on a board.** Both, or neither, on a board is
   `VALIDATION_FAILED`, and so is either one in a room or a DM.
 - **Reading a post** is `GET /rooms/:id/messages` with `post`: its opening and its
@@ -805,6 +813,16 @@ PATCH /messages/:id         { body?, title? }                             → Me
 - **Deleting** goes as for any message: the author, the host or a co-host, never a
   co-host deleting the host's. Deleting the message that opens a post empties its `title`
   with its body and takes its files; the post's replies stay, and it takes no new one.
+- **Deleting a whole post** (Matt, 2026-12-03) is `DELETE /rooms/:id/posts/:post_id`, the
+  host's or a co-host's (`FORBIDDEN` for anybody else, the person who started it included,
+  who deletes their opening instead). A co-host can't when any message in the post is the
+  host's (`FORBIDDEN` "Only the host can delete a post with the host's messages in it.");
+  an id that opens no post listed here is `NOT_FOUND`. One transaction deletes the opening
+  and every reply, each as `DELETE /messages/:id` deletes a message (a tombstone, its
+  body and title emptied, its files swept at once rather than at the sweeper's next pass,
+  §6), takes everybody's place in the post (below), and writes no line. The post is then
+  in no list, and a link to anything in it reads as deleted. Open apps hear it as one
+  `post.delete` (§8), not a `message.delete` for each message or a `post.update`.
 - **Pinning** on a board is for the message that opens a post, and pins the post. Any
   member pins and unpins, as anywhere. Pinning a reply is `VALIDATION_FAILED` "Pin the
   post instead."
@@ -827,6 +845,7 @@ type Post = {
   newest_author_id: string;
   newest_at: number;
   cursor: string;             // opaque; hand back as `before`
+  read_id?: string | null;    // the asker's place in it (below); only in answers to GET, never in post.update
 }
 ```
 
@@ -849,7 +868,7 @@ without its row, and is `NOT_FOUND` for an id that opens no post listed here.
 
 **`Post` has no count, and must never get one** (AGENTS rule 3): no replies counted, no
 people. `newest_id` is a position, as a room's `last_message_id` is, which an app compares
-with the board's read marker (below) to make a row bold.
+with `read_id`, the asker's place in the post (below), to make a row bold.
 
 **Block** (§5, "Report and block") stays the client's on a board. A post's place in the
 list is the same for everybody, so a reply from somebody you blocked still moves it; your
@@ -900,16 +919,35 @@ or endpoint tells anybody else, and this is not read receipts and must not becom
 A server from before it never sends the frame, and a client catches up on its next fresh
 `ready` as before.
 
-**A board has one place for each person, not one per post** (SPEC §4.21, #987).
-`PUT /rooms/:id/read` names a message on the board, and `GET /read` and `read.update` carry
-it as a room's. The app moves it to the board's newest message for as long as somebody is
-in the board, with its list or any of its posts on screen, however they came there (the
-list, a link, a search hit, a notification), and a post or reply moves its author's, as
-anywhere. A post is new to somebody when its `newest_id` is past the place the board had
-when they came in, which the app keeps for as long as they stay; "you left off here"
-inside a post goes before its first message past that place. Nothing is stored per post, so a board never piles up
-posts somebody hasn't opened. An app from before boards finds the board's entry in
-`GET /read` and never looks it up (§9).
+**On a board, each post keeps each person's place in it** (SPEC §4.21, Matt, 2026-12-03).
+`PUT /rooms/:id/posts/:post_id/read { last_read_id }` moves the caller's place in that post
+to a message in it, and answers `204`. It only moves forward, as a room's marker does: an
+earlier message changes nothing and sends nothing. A message from another post is
+`VALIDATION_FAILED`, and a post not listed here `NOT_FOUND`. The app sends it as it reads,
+at most once per 5 seconds per post, and at once as the phone app leaves the screen.
+
+`Post.read_id` is the asker's place, in every answer to `GET /rooms/:id/posts` and
+`GET /rooms/:id/posts/:post_id`: the newest message in the post they've read. In a post
+they've never opened it's the newest message in it from before their account was made,
+or `null` when there's none, so somebody new to a server isn't handed every post ever
+written as new. It's theirs alone, so `post.update`, which goes to everybody, leaves it
+out, and an app keeps the one it holds. A post is new to somebody while its `newest_id` is
+past their `read_id`, and "you left off here" in a post goes after `read_id`. A place that
+moves is told to its owner's open sessions as `read.update` with the post's `post_id`
+(§8), and to nobody else, as a room's is. Starting a post or replying moves the author's
+place in that post to it and sends no `read.update`, as posting in a room doesn't. Places
+are stored for each person and each post they've opened, and go when the post is deleted
+whole. Never a count: a place is a message id.
+
+**The board keeps a place of its own as well, for its row in the list.** It is the room
+marker every room has: `PUT /rooms/:id/read` naming a message on the board, carried by
+`GET /read` and `read.update` as a room's. The row is bold while the board's
+`last_message_id` is past it. The app moves it to the board's newest message while the
+board's list of posts is on screen, where the posts still new are bold, and only then:
+opening one post from a link, a search hit or a notification leaves it, so the row stays
+bold for news on another post. Posting on a board moves the author's place in that post,
+never the board's. An app from before boards finds the board's entry in `GET /read` and
+never looks it up (§9).
 
 ---
 
@@ -1522,9 +1560,12 @@ a follow (for that board, or every room) and a board chosen in `rooms` notify ab
 posts and replies as about a room's messages, and only a new post or reply does. A reply
 to somebody's post is not a reason of its own: it notifies them only as anything else
 would. `title` names the post, "Sam in “WoW dungeon guides”", `room_id` is the board, and
-`post_id` is the post, so a tap opens the post at that message. **A phone gets nothing
-from a board unless its app said `boards: true`.** A `POST` sets it from what it says,
-left out being no, and a `PATCH` changes it only when it names it. An app from before
+`post_id` is the post, so a tap opens the post at that message. A board chosen as
+`every` goes quiet after one as a room does, until its owner's place in the post they were
+told about reaches that message (§4, "Read markers"), or 15 minutes pass.
+
+**A phone gets nothing from a board unless its app said `boards: true`.** A `POST` sets it
+from what it says, left out being no, and a `PATCH` changes it only when it names it. An app from before
 boards never says it, and couldn't open a board if it were told about one (§9). For the
 same reason, **using Linger** (above) counts for a board only sessions that said
 `boards: true`: somebody with an older app open is told nothing about a board there, so
@@ -2255,10 +2296,11 @@ that tells everybody nothing new is told to nobody.
 | `room.create` / `room.update` | `Room` — a DM's `room.create` reaches its members and nobody else, which is how the other members find out it exists |
 | `dm.remove` | `{ room_id }` — **sent to the sessions of the person who left that group DM and nobody else's** (§3.1, #565): it's gone from their list. Nothing about the DM reaches them after it |
 | `typing` | `{ room_id, user_id, post_id? }`: `post_id` on a board, the post they're writing in (#987) |
-| `post.update` | `Post` (§4, "Posts and replies"): a post on a board as it now is, **sent only to sessions that said `boards: true`** (#987). It follows each message frame that changed it: a post started, a reply posted or deleted, the title edited, the post pinned or unpinned, its opening deleted. A client moves the post's row to where it now goes, and takes it out when its `deleted_at` is set and its `newest_id` is its own `id`, as no reply is left |
+| `post.update` | `Post` (§4, "Posts and replies"): a post on a board as it now is, **sent only to sessions that said `boards: true`** (#987). It follows each message frame that changed it: a post started, a reply posted or deleted, the title edited, the post pinned or unpinned, its opening deleted. A client moves the post's row to where it now goes, keeping the `read_id` it holds (the frame never carries one), and takes the row out when its `deleted_at` is set and its `newest_id` is its own `id`, as no reply is left |
+| `post.delete` | `{ id, room_id }`: the host or a co-host deleted that post and every reply in it at once (§4, "Deleting a whole post", #987), **sent only to sessions that said `boards: true`**. A client takes the post out of the board's list, shows every message of it that it holds as deleted, and an open post says it was deleted. No `message.delete` comes for its messages |
 | `knock` | `{ from_user_id }` — **sent to that one person's sessions and nobody else's** (SPEC §4.9) |
 | `block.update` | `{ user_id, blocked }` — **sent to the blocker's own sessions and nobody else's** (§5, "Report and block") |
-| `read.update` | `{ room_id, last_read_id }` — **sent to the reader's own sessions and nobody else's** (§4, #647): your place in that room moved forward, on this device or another. A client moves its copy forward only. A position, never a count |
+| `read.update` | `{ room_id, last_read_id, post_id? }`: **sent to the reader's own sessions and nobody else's** (§4, #647): your place in that room moved forward, on this device or another. With `post_id`, it's your place in that post on a board (§4, #987). A client moves its copy forward only. A position, never a count |
 | `reports.changed` | `{}` — **sent to the host's and the co-hosts' sessions and nobody else's**: the open reports changed, so ask `GET /reports` again |
 | `emoji.update` | `{ emoji: CustomEmoji[] }` — the server's emoji changed (one added, renamed or removed, §5): the whole set every time, to everybody |
 | `voice.state` | `{ room_id, peers: [{ session_id, user_id, controls?, forwarded? }] }` — who is in voice in that room, whole every time |
@@ -2664,7 +2706,7 @@ told the thing.
 - **A frame that names a room the receiver cannot see is not sent.** That covers
   `message.create`, `message.update`, `message.delete`, `reaction.update`,
   `room.occupancy`, `room.enter`, `room.leave`, `room.create`, `room.update`,
-  `typing`, `voice.state` and `post.update`. The server resolves the audience when it publishes; there is no filtering
+  `typing`, `voice.state`, `post.update` and `post.delete`. The server resolves the audience when it publishes; there is no filtering
   left for anybody downstream to forget.
 - **A board is seen by every session that said `boards: true`** in `identify` (§3.2,
   #987), and by no other. A board's members are everybody, as a room's are, but a session
