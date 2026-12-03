@@ -153,7 +153,6 @@ It carries the server and the code or token, and nothing else:
 linger://invite?server=linger.example&code=CODE
 linger://setup?server=linger.example&token=TOKEN
 linger://sign-in?server=linger.example&code=CODE     (#581, on a sign-in link's page)
-linger://message?server=linger.example&id=ID         (#993, on a message's link's page, below)
 linger://shared                                      (#785, the iPhone's share extension)
 ```
 
@@ -166,8 +165,7 @@ two parameters once each, a host the paste box would accept, a code of letters a
 digits, a hex token, or it's dropped. It turns it into the `https://` link above and
 puts that in the **Server or link** box, with the paste box's own rules after that
 (an invite still makes a new account). Nothing is contacted until the person presses
-Continue, so a page can't make the app reach any server by itself. A message's link
-is the one exception, and only for a server the app is already signed in to (below).
+Continue, so a page can't make the app reach any server by itself.
 
 `linger://shared` comes from no page (#785, SPEC §4.15): the iPhone's share
 extension opens it to bring Linger forward after leaving a share in the app's
@@ -179,7 +177,7 @@ server.
 https://linger.example/setup?token=…   first-run link, printed to the console
 https://linger.example/invite/CODE     an invite (?code=CODE is also accepted)
 https://linger.example/sign-in/CODE    a sign-in link (§5, #581; ?code=CODE too)
-https://linger.example/message/ID      a message's link (#993, below); pasted, it's the server's address
+https://linger.example/message/ID      a message's link (#993, below): pasted, it's the server's address
 linger.example                         no path: sign in to an existing account
 ```
 
@@ -197,45 +195,20 @@ message was written to whoever holds it, and nothing else. **A board's post or r
 reply, with nothing added: the message it leads to carries `title` or `post_id`, which is
 how the app knows to open the board at that post (§4, "Links to posts and replies").
 
-`GET /message/:id` answers a browser with the same kind of page as an invite, under the
-same rules (inert, the same headers, only on the app's host), and **looks nothing up**.
-It is the same page for every id of that shape, whether the message is there, who can
-read it, or whether it was deleted, and it names neither the server nor anybody: only
-the address, which is already in the address bar. It says the link is to a message on a
-Linger server, which only people with an account there can see, in the app; then **Open
-in Linger**, the link with its Copy button, and "Nothing happened?": Linger may not be on
-this device, or may be from before message links and need updating, with where to get
-it. An id of any other shape says the link doesn't work (`404`), and only an id of that
-shape is written into the page.
+**It's for moving around a server from inside it**, pasted in that server's
+conversations. Clicked there, the app asks the server for the message and opens the room
+or DM at it (SPEC §4.7). It has no `linger://` form, and nothing outside the app opens a
+message: on any other server, in a browser or in an app from before message links, it's
+an ordinary link. Pasted in the **Server or link** box, it reads as the server's address,
+as it always has.
 
-Its Open in Linger is `linger://message?server=…&id=ID`, read as strictly as the others:
-those two parameters once each, `server` as above, and an id of exactly 32 lowercase hex
-digits, or it's dropped. The app turns it into the `https://` link and hands that to the
-list window, which is the one place a link from outside does something before anybody
-presses Continue:
-
-- **Signed in to that server**, the app asks it for the message, with the sign-in it
-  already has, and opens the room or DM at it, as a search hit opens: the history around
-  the message, and the message marked for a moment. One the person can't see, or that
-  isn't there, opens nothing, and the foot of the list says "That message isn't there,
-  or isn't one you can see." until it's closed.
-- **Signed in to a server from before message links** (no `message_links` in
-  `GET /server`), it asks nothing, and the foot says "Ashen Lanterns needs an update before
-  its message links open. Ask its host to update it.", with the server's name.
-- **Not signed in to it**, the link goes in the **Server or link** box of the sign-in for
-  another server, where it reads as that server's address: sign in there, and nothing
-  more.
-
-A link that started Linger waits for its server to connect and to say whether it answers
-them, for up to 20 seconds, and then says "Couldn't open that message on The Good
-Company. Try again." A room opened before the server's first word would be emptied by
-it.
-
-So all a page can make the app do is ask a server it's already signed in to about one
-message, which reads nothing new to anybody and changes nothing. A phone opens the
-`https://` link in its browser, since Linger can't claim every host's address as its own:
-the phone app's intent filter and the iPhone's URL types take `linger://` only. The page's
-Open in Linger then brings it to the app, as on a computer.
+`GET /message/:id` answers a browser with a plain page, under the same rules as an
+invite's (inert, the same headers, only on the app's host), so a click from outside
+doesn't end on an error. It **looks nothing up** and is **the same page, byte for byte,
+for every link**, whatever the id, whether the message is there, who can read it, or
+whether it was deleted. It says only that this is a link to a message on a Linger server,
+and that it opens from inside Linger: no button, no `linger://` link, and nothing about
+the message, the server or anybody.
 
 `username`: `[a-z0-9_]{2,24}`, unique, immutable after creation.
 `display_name`: 1–32 chars after trimming, mutable, stored trimmed. Any script,
@@ -508,7 +481,7 @@ the server needs an update before it can notify.
 **`message_links`** says this server answers a message's link (#993): its page
 (`GET /message/:id`, §2.2) and `GET /messages/:id` (§4). Always `true` on a server that
 has them. A server from before leaves it out, and the app offers no Copy link there and
-draws a link shaped like a message's as any other link.
+draws a link shaped like a message's as any other link. That's all the app uses it for.
 
 ### 3.1 DMs
 
@@ -957,8 +930,8 @@ and doesn't name them as a row's last reply.
 
 **Links to posts and replies** (SPEC §4.21, #991). A post's link is the link to the message
 that opens it, and a reply's is its own, in the shape every message's link has
-(`https://linger.example/message/ID`, with its page and its `linger://` form, §2.2, #993).
-Any member can follow one, as any member can read a board, and the message it leads to
+(`https://linger.example/message/ID`, §2.2, #993), followed from inside the server as
+any is. Any member can follow one, as any member can read a board, and the message it leads to
 carries `title` or `post_id`, which is how the app knows to open the board at that post.
 `GET /messages/:id` (above) takes `boards=true`, as search and Media do: without it, a
 message on a board is answered as one the asker can't see, so an app from after #993 but
@@ -2944,8 +2917,7 @@ as an ordinary message from whoever shared, "shared their screen".
 with a page behind it, and adds no frame and no field to `Message`. **An app from before
 shows it as a plain link.** That was checked against 0.5.5's code on 2026-12-03, not
 guessed. Everything that handles a link is unchanged from 0.5.5 to the commit before
-this one (`git diff v0.5.5`), so the app's link code was run as it is there, and 0.5.5's
-own `deep_link.rs` was run on its own:
+this one (`git diff v0.5.5`), so the app's link code was run as it is there:
 
 - **In a message** (run), the link is found like any other (`linkTargets`,
   `client/src/lib/markdown.ts`) and drawn as words and a link card under them. The app
@@ -2954,13 +2926,7 @@ own `deep_link.rs` was run on its own:
   message that is nothing but the link shows only that card (`cardOnly`), as for any
   link with a card. It never shows anything of the linked message, wherever it is.
 - **Clicking it** (read) hands it to the browser (`openExternal`), which opens the page
-  (§2.2). Its Open in Linger hands the app `linger://message?…`, which 0.5.5's reader
-  drops as a shape it doesn't know (run: `pasted_link` answers `None`). On Windows and
-  Linux the list comes forward and nothing else happens: the second copy started for
-  the link only tells the first to show itself (`tray::show_list`, from the
-  single-instance plugin). On a Mac, Android and the iPhone the app comes forward. The
-  page's "Nothing happened?" says Linger may need updating. An app from before 0.5.0
-  has no `linger://` at all, and the browser says it can't open it.
+  (§2.2): a link to a message on a Linger server, which opens from inside Linger.
 - **Pasted in the Server or link box** (run), it reads as the server's address
   (`parsePastedLink` answers `server`), so it goes to signing in there, which is what a
   new app does too.
@@ -2970,8 +2936,8 @@ own `deep_link.rs` was run on its own:
 | App | Server | What happens |
 |---|---|---|
 | new | new | Copy link, the card, and the link opening the message, as SPEC §4.7 says |
-| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser. Its page's Open in Linger says the server needs an update (§2.2) |
-| old | new | A plain link to the server's address, opening the page, whose Open in Linger the app ignores |
+| new | old | No `message_links` in `GET /server`, so no Copy link and no card: a link shaped like a message's is any other link, and goes to the browser |
+| old | new | A plain link to the server's address, opening the page |
 | old | old | As before |
 
 `OLDEST_CLIENT` doesn't move.

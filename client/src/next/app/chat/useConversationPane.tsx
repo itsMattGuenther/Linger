@@ -322,9 +322,9 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
     () => (active && messageLinks === true && state ? cardsOf(active.server, state.linked, { me: state.me?.id ?? null, users: state.users, conversations: [...state.rooms, ...state.dms], blocked, gone }) : undefined),
     [active?.server, messageLinks, state?.linked, state?.me, state?.users, state?.rooms, state?.dms, blocked, gone],
   );
-  // A message's link opens in the app, wherever it's to (#993); any other
-  // link, and one to a server this place isn't signed in to, in the browser.
-  const openLink = useMemo(() => linkOpener(apis, infos, intend), [apis, infos, intend]);
+  // A message's link to this server opens in the app (#993); any other link,
+  // a message's link to another server included, in the browser.
+  const openLink = useMemo(() => linkOpener(active?.server ?? null, api, infos, intend), [active?.server, api, infos, intend]);
 
   // What the conversation, its box and its messages do: made by functions
   // out here, so each holds only the sign-in and the room it's for (#534).
@@ -332,12 +332,13 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const onServer = useMemo(() => serverCalls(api, setKnocks, messageLinks), [api, messageLinks]);
   const { onNearStart, onNearEnd, onLetGo, onBackToNewest, setMotd, startPoll, onTyping } = inRoom;
   const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards: wantCardsOnce, copyLink, knock, leaveGroup } = onServer;
-  // A card the server couldn't be asked about (offline, busy, or refusing
-  // for a moment) asks again when the server is back (#993): a new
-  // connection, or this one coming back, is a new `wantCards`, which every
-  // row with a link calls again. Whatever's already known is answered from
-  // what's kept, and only what isn't is asked.
-  const connection = state === null ? "" : `${state.sessionId ?? ""} ${state.status.kind === "ready" ? "up" : "down"}`;
+  // Cards ask again (#993) when the connection changes, which drops every
+  // ask still out, and when linked messages are forgotten (a fresh `ready`,
+  // being added to a DM): each is a new `wantCards`, which every row with a
+  // link calls again. Whatever's already known is answered from what's
+  // kept, and only what isn't is asked. A busy server's card asks again by
+  // itself (`lookUpLinked`).
+  const connection = state === null ? "" : `${state.sessionId ?? ""} ${state.status.kind === "ready" ? "up" : "down"} ${state.linkedEpoch}`;
   const wantCards = useMemo(() => (urls: readonly string[]) => wantCardsOnce(urls), [wantCardsOnce, connection]);
   // The name that opened it gets the keyboard back when it closes.
   const cardOpener = useRef<HTMLElement | null>(null);
@@ -586,20 +587,15 @@ function cardsOf(server: string, linked: Readonly<Record<MessageId, Linked>>, pl
 }
 
 /**
- * A link clicked in a message (#993). A message's link to a server this
- * place is signed in to, one that answers them, opens the conversation at
- * the message, wherever conversations open; one it can't open says why, on
- * the message. Any other link goes to the browser, as it always has: a
- * message's link to a server you aren't signed in to opens its page there.
+ * A link clicked in a message (#993). A message's link to the server it's
+ * shown on opens the conversation at the message, wherever conversations
+ * open; one it can't open says why, on the message. Any other link goes to
+ * the browser, as it always has, a message's link to another server included.
  */
-function linkOpener(apis: ReadonlyMap<string, AuthedApi>, infos: Readonly<Record<string, ServerTagInfo>>, intend: PaneHost["intend"]): (href: string) => void | Promise<void> {
-  const servers = linkServersOf(apis, infos);
-  return (href) => followLink(href, servers, (server, roomId, messageId, conversation) => intend({ kind: "open", server, roomId, conversation, messageId }));
-}
-
-/** The servers signed in to here, as following a message's link needs them (#993). */
-function linkServersOf(apis: ReadonlyMap<string, AuthedApi>, infos: Readonly<Record<string, ServerTagInfo>>): ReadonlyMap<string, LinkServer> {
-  return new Map([...apis].map(([server, api]) => [server, { api, name: infos[server]?.name ?? hostOf(server), messageLinks: infos[server]?.messageLinks }]));
+function linkOpener(server: string | null, api: AuthedApi | null, infos: Readonly<Record<string, ServerTagInfo>>, intend: PaneHost["intend"]): (href: string) => void | Promise<void> {
+  if (server === null || api === null) return (href) => followLink(href, null, () => undefined);
+  const at: LinkServer = { api, name: infos[server]?.name ?? hostOf(server), messageLinks: infos[server]?.messageLinks };
+  return (href) => followLink(href, at, (roomId, messageId, conversation) => intend({ kind: "open", server, roomId, conversation, messageId }));
 }
 
 /** A server's name and color, as its tab and header show them (MULTI-6). */

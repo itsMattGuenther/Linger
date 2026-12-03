@@ -385,12 +385,14 @@ async fn the_server_says_it_answers_message_links() {
 // The page a browser gets (PROTOCOL §2.2)
 // ---------------------------------------------------------------------------
 
-/// The page looks nothing up. A real message, a DM's message, a deleted one
-/// and an id that names nothing all get the same page, so the page can't be
-/// used to ask whether a message is there, and it never names the server, the
-/// room, the person or a word of what was said.
+/// The page looks nothing up. A real message, a DM's message, a deleted one,
+/// an id that names nothing and a path that's no id at all get the very same
+/// page, so it can't be used to ask whether a message is there, and it never
+/// names the server, the room, the person or a word of what was said. A
+/// message's link is for moving around a server from inside Linger: the page
+/// says so, and offers no way to open anything.
 #[tokio::test]
-async fn the_page_is_the_same_for_every_message_and_says_nothing_about_any() {
+async fn the_page_is_the_same_for_every_link_and_says_nothing_about_any() {
     let server = common::spawn_named_server("linger.example", "cdn.linger.example").await;
     let host = common::bootstrap_host(&server).await;
     let resp = client()
@@ -423,11 +425,21 @@ async fn the_page_is_the_same_for_every_message_and_says_nothing_about_any() {
         .await
         .unwrap();
 
+    let made_up = MessageId::new().to_string();
+    let mut paths: Vec<String> = [open.id, secret.id, gone.id]
+        .iter()
+        .map(|id| format!("/message/{id}"))
+        .collect();
+    paths.extend([
+        format!("/message/{made_up}"),
+        format!("/message/{}", made_up.to_uppercase()),
+        format!("/message/{}", &made_up[..31]),
+        "/message/%3Cscript%3Ealert(1)%3C%2Fscript%3E".to_string(),
+    ]);
     let mut pages = Vec::new();
-    for id in [open.id, secret.id, gone.id, MessageId::new()] {
-        let id = id.to_string();
-        let resp = page(&server, &format!("/message/{id}")).await;
-        assert_eq!(resp.status(), 200);
+    for path in &paths {
+        let resp = page(&server, path).await;
+        assert_eq!(resp.status(), 200, "{path}");
         assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
         assert_eq!(resp.headers()["cache-control"], "no-store");
         assert_eq!(resp.headers()["referrer-policy"], "no-referrer");
@@ -435,6 +447,7 @@ async fn the_page_is_the_same_for_every_message_and_says_nothing_about_any() {
         let html = resp.text().await.unwrap();
         for never in [
             "The Good Company",
+            "linger.example",
             "garage",
             "callie",
             "Callie",
@@ -443,30 +456,22 @@ async fn the_page_is_the_same_for_every_message_and_says_nothing_about_any() {
             "secret words",
             "gone words",
             "deleted",
+            "linger://",
+            "<script>alert",
+            &made_up[..31],
         ] {
             assert!(!html.contains(never), "{never} on the page: {html}");
         }
-        assert!(
-            html.contains(&format!(">https://linger.example/message/{id}</code>")),
-            "the link, to copy: {html}"
-        );
-        assert!(
-            html.contains(&format!(
-                "href=\"linger://message?server=linger.example&amp;id={id}\""
-            )),
-            "Open in Linger: {html}"
-        );
-        assert!(html.contains("releases/latest"), "where to get the app");
-        assert!(html.contains("need updating"), "{html}");
+        assert!(html.contains("opens from inside Linger"), "{html}");
         assert!(
             !html.contains("public sign-up"),
             "the invite's footer is about joining, and this isn't: {html}"
         );
-        pages.push(html.replace(&id, "ID"));
+        pages.push(html);
     }
     assert!(
         pages.windows(2).all(|pair| pair[0] == pair[1]),
-        "one page for every id"
+        "one page for every link"
     );
 
     // Like every page: only the app's host, never the media host.
@@ -492,42 +497,8 @@ async fn the_page_runs_nothing_but_its_own_style_and_script() {
     assert!(!policy.contains("unsafe-inline"), "{policy}");
     assert!(policy.contains(&hash(inside(&html, "style"))), "{policy}");
     assert!(policy.contains(&hash(inside(&html, "script"))), "{policy}");
-    assert_eq!(html.matches("<script").count(), 1, "one script: Copy");
+    assert_eq!(html.matches("<script").count(), 1, "the pages' one script");
     assert!(!html.contains("<img"), "nothing loaded");
-}
-
-/// Only the shape the app writes is a message's link. Anything else is a
-/// dead end that writes none of what it was given back into the page.
-#[tokio::test]
-async fn a_link_of_any_other_shape_is_a_dead_end_that_echoes_nothing() {
-    let server = common::spawn_server().await;
-    let id = MessageId::new().to_string();
-    for path in [
-        format!("/message/{}", id.to_uppercase()),
-        format!("/message/{}", &id[..31]),
-        format!("/message/{id}0"),
-        format!(
-            "/message/{}-{}-{}-{}-{}",
-            &id[..8],
-            &id[8..12],
-            &id[12..16],
-            &id[16..20],
-            &id[20..]
-        ),
-        "/message/%3Cscript%3Ealert(1)%3C%2Fscript%3E".to_string(),
-    ] {
-        let resp = page(&server, &path).await;
-        assert_eq!(resp.status(), 404, "{path}");
-        let html = resp.text().await.unwrap();
-        assert!(html.contains("This link doesn\u{2019}t work"), "{html}");
-        assert!(!html.contains("linger://"), "nothing to open: {html}");
-        assert!(!html.contains("id=\"link\""), "nothing to copy: {html}");
-        assert!(!html.contains("<script>alert"), "{html}");
-        assert!(
-            !html.contains(&id[..31]),
-            "the id isn't written back: {html}"
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------

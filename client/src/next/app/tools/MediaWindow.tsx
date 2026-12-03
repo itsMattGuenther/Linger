@@ -18,9 +18,7 @@ export function MediaWindow() {
 
 function Media({ following }: { following: Following }) {
   const { apis, intend } = following;
-  const onOpen = useCallback<OpenFound>(
-    (server, roomId, messageId, conversation) => void intend({ kind: "open", server, roomId, conversation, messageId }).catch(() => undefined),
-    [intend],
-  );
+  // The open's own failure goes back to whoever asked: Media says it (#993).
+  const onOpen = useCallback<OpenFound>((server, roomId, messageId, conversation) => intend({ kind: "open", server, roomId, conversation, messageId }), [intend]);
   return <MediaPanel apis={apis} onOpen={onOpen} />;
 }

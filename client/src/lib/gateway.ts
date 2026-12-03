@@ -332,12 +332,19 @@ export interface GatewayState {
    */
   linked: Record<MessageId, Linked>;
   /**
-   * Linked messages being asked about right now (#993), with what the frames
-   * said about each meanwhile. The answer can be older than a frame that came
-   * before it (an edit, a delete, leaving the DM), so `lookUpLinked` lays
-   * these over it rather than keeping what the server read first.
+   * The ask out for each linked message (#993), by its number. A frame that
+   * could make the answer out of date (an edit or delete of it, leaving or
+   * joining a DM), the connection going down or coming back, and a fresh
+   * `ready` all take the number away, and an answer whose number isn't here
+   * any more is thrown away and asked again (`lookUpLinked`).
    */
-  linkedAsking: Record<MessageId, LinkedAsking>;
+  linkedAsking: Record<MessageId, number>;
+  /**
+   * Goes up whenever linked messages are forgotten (a fresh `ready`, being
+   * added to a DM, which may make one you couldn't see one you can), so the
+   * cards drawn ask again.
+   */
+  linkedEpoch: number;
 }
 
 /**
@@ -346,18 +353,6 @@ export interface GatewayState {
  * and for one we may not read, which are never told apart.
  */
 export type Linked = { kind: "message"; message: Message } | { kind: "unseen" };
-
-/** One ask about a linked message, and what frames said about it while it was out (#993). */
-export interface LinkedAsking {
-  /** Which ask this is: only its own answer is kept. */
-  ask: number;
-  /** The message as the newest `message.update` left it. */
-  message: Message | null;
-  /** A `message.delete` came. */
-  deleted: boolean;
-  /** DMs left meanwhile (`dm.remove`): an answer in one of them is one we can't see. */
-  left: RoomId[];
-}
 
 /** Why voice ended in a room without us leaving it (`GatewayState.voiceOut`). */
 export interface VoiceOut {
@@ -471,6 +466,7 @@ const EMPTY: GatewayState = {
   voiceOut: null,
   linked: {},
   linkedAsking: {},
+  linkedEpoch: 0,
 };
 
 /**
@@ -496,6 +492,7 @@ function publish(server: string, next: GatewayState): void {
 }
 
 function forget(server: string): void {
+  dropLookups(server);
   if (!(server in states)) return;
   const next = { ...states };
   delete next[server];
@@ -805,9 +802,10 @@ function leftDm(current: GatewayState, roomId: RoomId): GatewayState {
     notifyRules: current.notifyRules.some((rule) => rule.room_id === roomId) ? current.notifyRules.filter((rule) => rule.room_id !== roomId) : current.notifyRules,
     voiceFailed: current.voiceFailed?.roomId === roomId ? null : current.voiceFailed,
     voiceOut: current.voiceOut?.roomId === roomId ? null : current.voiceOut,
-    // Out of it, a link into it is one we can't see any more (#993).
+    // Out of it, a link into it is one we can't see any more (#993), and
+    // an answer out may be from before: none of them counts now.
     linked: linkedOutOf(current.linked, roomId),
-    linkedAsking: mapValues(current.linkedAsking, (asking) => ({ ...asking, left: [...asking.left, roomId] })),
+    linkedAsking: {},
   };
 }
 
@@ -822,17 +820,14 @@ function linkedOutOf(linked: Record<MessageId, Linked>, roomId: RoomId): Record<
   return next ?? linked;
 }
 
-/** Every value of a record changed, or the very same record when it's empty. */
-function mapValues<T>(record: Record<string, T>, change: (value: T) => T): Record<string, T> {
-  const keys = Object.keys(record);
-  if (keys.length === 0) return record;
-  return Object.fromEntries(keys.map((key) => [key, change(record[key] as T)]));
-}
-
-/** What a frame said about a linked message being asked about, if it is (#993). */
-function askingNow(asking: Record<MessageId, LinkedAsking>, id: MessageId, change: (held: LinkedAsking) => LinkedAsking): Record<MessageId, LinkedAsking> {
-  const held = asking[id];
-  return held === undefined ? asking : { ...asking, [id]: change(held) };
+/**
+ * Added to a DM (#993): a linked message we couldn't see may be one we can
+ * now, so every "can't see" is forgotten, an answer out may be from before,
+ * and the cards ask again.
+ */
+function linkedIntoDm(current: GatewayState): GatewayState {
+  const linked = Object.fromEntries(Object.entries(current.linked).filter(([, one]) => one.kind !== "unseen"));
+  return { ...current, linked, linkedAsking: {}, linkedEpoch: current.linkedEpoch + 1 };
 }
 
 /** A linked message as a frame left it, if it's one we hold (#993). */
@@ -888,6 +883,7 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         // last session, and isn't kept when it comes.
         linked: {},
         linkedAsking: {},
+        linkedEpoch: current.linkedEpoch + 1,
         // `read` and `leftOff` survive: one is a copy of something the server
         // is holding for us, and the other is where this session started, which
         // a reconnect does not change.
@@ -986,9 +982,10 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // list for its kind, because `rooms` is what the rail draws as the
       // server's rooms and a DM is not one of them.
       const same = (r: Room): boolean => r.id === room.id;
-      return room.kind === "dm"
-        ? { ...current, dms: upsert(current.dms, room, same) }
-        : { ...current, rooms: upsert(current.rooms, room, same) };
+      if (room.kind !== "dm") return { ...current, rooms: upsert(current.rooms, room, same) };
+      const added = { ...current, dms: upsert(current.dms, room, same) };
+      // A DM we weren't in: linked messages in it may be ours to see now (#993).
+      return current.dms.some(same) ? added : linkedIntoDm(added);
     }
     case "dm.remove":
       // You left this group DM (#565), from this window or anywhere else
@@ -1041,7 +1038,11 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // A linked message edited, or its reactions or poll changed: its card
       // shows it as it is now (#993).
       if (frame.op === "message.update") {
-        next = { ...next, linked: linkedNow(next.linked, message.id, () => message), linkedAsking: askingNow(next.linkedAsking, message.id, (held) => ({ ...held, message })) };
+        // One being asked about is asked again: the answer on its way may
+        // have been read before the change.
+        const linked = linkedNow(next.linked, message.id, () => message);
+        const linkedAsking = next.linkedAsking[message.id] === undefined ? next.linkedAsking : withoutKey(next.linkedAsking, message.id);
+        if (linked !== next.linked || linkedAsking !== next.linkedAsking) next = { ...next, linked, linkedAsking };
       }
       const held = next.newest[message.room_id];
       if (frame.op === "message.create" && !isQuietLine(message) && !next.blocked.includes(message.author_id) && (held === undefined || held < message.id)) {
@@ -1074,9 +1075,9 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         messages: stream.messages.map((held) => (held.id === id ? tombstone(held) : held)),
       }));
       // A linked message's card says it was deleted, and nothing it said
-      // (#993), and so does one whose answer is still on its way.
+      // (#993). One being asked about is asked again.
       const linked = linkedNow(next.linked, id, tombstone);
-      const linkedAsking = askingNow(next.linkedAsking, id, (held) => ({ ...held, deleted: true }));
+      const linkedAsking = next.linkedAsking[id] === undefined ? next.linkedAsking : withoutKey(next.linkedAsking, id);
       return linked === next.linked && linkedAsking === next.linkedAsking ? next : { ...next, linked, linkedAsking };
     }
     case "knock": {
@@ -1273,7 +1274,12 @@ export function unfollow(server: string): void {
 export function adopt(server: string, snapshot: { state: GatewayState; position: Position }): void {
   positions.set(server, snapshot.position);
   const own = stateOf(server);
-  publish(server, { ...snapshot.state, streams: own.streams, linked: own.linked, linkedAsking: own.linkedAsking });
+  // A fresh session in the snapshot means frames this window's linked
+  // messages relied on may be missed: they're forgotten, as a `ready` does,
+  // and the new session is itself what makes the cards ask again.
+  const same = own.sessionId === snapshot.state.sessionId;
+  const mine = same ? { streams: own.streams, linked: own.linked, linkedAsking: own.linkedAsking, linkedEpoch: own.linkedEpoch } : { streams: own.streams, linked: {}, linkedAsking: {} };
+  publish(server, withStatus(server, { ...snapshot.state, ...mine, status: own.status }, snapshot.state.status));
 }
 
 /** Apply one frame in a viewer window: the fold, and nothing else. */
@@ -1286,7 +1292,19 @@ export function applyFollowed(server: string, frame: ServerFrame): void {
 /** A viewer's copy of the connection's status, as the core reports it. */
 export function followStatus(server: string, status: GatewayStatus): void {
   if (!links.has(server)) return;
-  publish(server, { ...stateOf(server), status });
+  publish(server, withStatus(server, stateOf(server), status));
+}
+
+/**
+ * A server's state with its connection's new status. Going down or coming
+ * back up, the linked messages being asked about stop counting and their
+ * retries are dropped (#993): a request that hung on the old connection is
+ * never waited on again, and the cards ask afresh.
+ */
+function withStatus(server: string, current: GatewayState, status: GatewayStatus): GatewayState {
+  if ((current.status.kind === "ready") === (status.kind === "ready")) return { ...current, status };
+  dropLookups(server);
+  return { ...current, status, linkedAsking: {} };
 }
 
 /** Where this window's copy of a server stands (`catchup.ts`). */
@@ -1431,7 +1449,7 @@ async function attachListeners(): Promise<void> {
       // it, and where a later request means "refused", not "expired".
       if (status.kind === "ready") link.givenToken = null;
       if (status.kind === "needs_token") void supplyToken(server);
-      publish(server, { ...stateOf(server), status });
+      publish(server, withStatus(server, stateOf(server), status));
     }),
     listen<{ server: string; frame: ServerFrame; replayed?: boolean }>("gateway:frame", (event) => {
       const { server, frame, replayed = false } = event.payload;
@@ -1912,68 +1930,110 @@ export async function openAround(
 
 /** Linked messages being asked about, by server and id, so a card drawn twice asks once (#993). */
 const lookingUp = new Map<string, { ask: number; answer: Promise<Linked | null> }>();
-/** The last ask's number: each one's own, so only its answer is kept. */
+/** The last ask's number: each one's own, so only an answer whose number still counts is kept. */
 let asks = 0;
+/**
+ * Linked messages the server couldn't answer about (busy, refusing for a
+ * moment, not reached), with how often it's been tried and the wait before
+ * the next try, while there is one. A card doesn't ask while one is here.
+ */
+const retrying = new Map<string, { tries: number; timer: ReturnType<typeof setTimeout> | null }>();
+/** How often a card asks again by itself before it waits for the connection to change or a click (#993). */
+const LINKED_TRIES = 6;
+/** The first wait before asking again, doubled each time up to the last. */
+const LINKED_RETRY_MS = 2_000;
+const LINKED_RETRY_MAX_MS = 60_000;
 
 /**
  * Ask the server about a message somebody linked to (#993, PROTOCOL §4), for
  * its card and for opening it. The answer is kept in `linked` and kept fresh
  * by the message frames; a message already held is answered from there.
  *
- * A frame can come while the answer is on its way, and the server may have
- * read the message before it: an edit, a delete, leaving the DM. Those are
- * written down beside the ask (`linkedAsking`) and laid over the answer, so
- * a card never keeps words that were taken back. A fresh `ready` meanwhile
- * means frames may have been missed, so that answer isn't kept at all and
- * the cards ask again.
+ * Each ask is numbered (`linkedAsking`), and anything that could make its
+ * answer out of date takes the number away: an edit or delete of that
+ * message, leaving or joining a DM, the connection going down or coming
+ * back, a fresh `ready`. An answer whose number doesn't count any more is
+ * thrown away and the message asked about again, and whoever was waiting on
+ * it gets the new answer. So what's kept was always read after the last
+ * thing that could change it.
  *
- * `null` is no answer at all (the server couldn't be reached or refused for
- * now, or this sign-in was replaced meanwhile). It's never kept, so the card
- * asks again when the server is back. The server's 404 is kept as `unseen`:
- * it says the same for a message that never was and one we may not read.
+ * `null` is no answer at all. The server's 404 is kept as `unseen`: it says
+ * the same for a message that never was and one we may not read. A busy or
+ * unreachable server is asked again by itself, after the wait it asked for
+ * (`retry_after_ms`) or a growing one, a few times; meanwhile a card doesn't
+ * ask, and a click (`now`) asks at once.
  */
-export function lookUpLinked(api: AuthedApi, id: MessageId): Promise<Linked | null> {
+export function lookUpLinked(api: AuthedApi, id: MessageId, now = false): Promise<Linked | null> {
   if (linkFor(api) === null) return Promise.resolve(null);
   const before = stateOf(api.baseUrl);
   const held = before.linked[id];
   if (held !== undefined) return Promise.resolve(held);
   const key = `${api.baseUrl} ${id}`;
   const out = lookingUp.get(key);
-  if (out !== undefined && before.linkedAsking[id]?.ask === out.ask) return out.answer;
+  if (out !== undefined && before.linkedAsking[id] === out.ask) return out.answer;
+  if (!now && retrying.has(key)) return Promise.resolve(null);
   asks += 1;
   const ask = asks;
-  publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: { ask, message: null, deleted: false, left: [] } } });
+  publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: ask } });
   const answer = api.message(id).then(
-    (message): Linked => ({ kind: "message", message }),
-    (error: unknown): Linked | null => (error instanceof ApiError && error.status === 404 ? { kind: "unseen" } : null),
+    (message): { found: Linked } => ({ found: { kind: "message", message } }),
+    (error: unknown): { found: Linked } | { failed: number | null } =>
+      error instanceof ApiError && error.status === 404 ? { found: { kind: "unseen" } } : { failed: error instanceof ApiError ? error.retryAfterMs : null },
   );
-  const kept = answer.then((found) => {
+  const kept = answer.then((said): Linked | null | Promise<Linked | null> => {
     if (lookingUp.get(key)?.ask === ask) lookingUp.delete(key);
     // Signed out, or back in as somebody else, meanwhile: theirs to ask.
     if (linkFor(api) === null) return null;
     const current = stateOf(api.baseUrl);
-    const meanwhile = current.linkedAsking[id];
-    // A fresh session, or a newer ask, since: not this answer's to keep.
-    if (meanwhile?.ask !== ask) return found === null ? null : laidOver(found, meanwhile ?? null);
+    // Something since may have changed it: this answer isn't kept, and
+    // whoever waited for it gets a fresh one.
+    if (current.linkedAsking[id] !== ask) return lookUpLinked(api, id, now);
     const linkedAsking = withoutKey(current.linkedAsking, id);
-    if (found === null) {
+    if ("failed" in said) {
       publish(api.baseUrl, { ...current, linkedAsking });
+      tryAgainLater(api, id, key, said.failed);
       return null;
     }
-    const now = laidOver(found, meanwhile);
-    publish(api.baseUrl, { ...current, linkedAsking, linked: { ...current.linked, [id]: now } });
-    return now;
+    stopRetrying(key);
+    publish(api.baseUrl, { ...current, linkedAsking, linked: { ...current.linked, [id]: said.found } });
+    return said.found;
   });
   lookingUp.set(key, { ask, answer: kept });
   return kept;
 }
 
-/** The server's answer about a linked message, with what frames said since it was asked (#993). */
-function laidOver(found: Linked, meanwhile: LinkedAsking | null): Linked {
-  if (found.kind === "unseen" || meanwhile === null) return found;
-  const message = meanwhile.message ?? found.message;
-  if (meanwhile.left.includes(message.room_id)) return { kind: "unseen" };
-  return { kind: "message", message: meanwhile.deleted ? { ...message, body: "", deleted_at: message.deleted_at ?? Date.now() } : message };
+/** Ask about a linked message again later, after the server's wait or a growing one, until the tries run out (#993). */
+function tryAgainLater(api: AuthedApi, id: MessageId, key: string, retryAfterMs: number | null): void {
+  const before = retrying.get(key);
+  if (before?.timer != null) clearTimeout(before.timer);
+  const tries = (before?.tries ?? 0) + 1;
+  if (tries >= LINKED_TRIES) {
+    retrying.set(key, { tries, timer: null });
+    return;
+  }
+  const wait = retryAfterMs ?? Math.min(LINKED_RETRY_MS * 2 ** (tries - 1), LINKED_RETRY_MAX_MS);
+  const timer = setTimeout(() => {
+    retrying.set(key, { tries, timer: null });
+    void lookUpLinked(api, id, true);
+  }, wait);
+  retrying.set(key, { tries, timer });
+}
+
+function stopRetrying(key: string): void {
+  const held = retrying.get(key);
+  if (held?.timer != null) clearTimeout(held.timer);
+  retrying.delete(key);
+}
+
+/**
+ * Forget every linked message being asked about on a server, and every wait
+ * to ask again (#993): it was signed out of, or its connection went down or
+ * came back. An answer still out is thrown away when it comes.
+ */
+function dropLookups(server: string): void {
+  const mine = (key: string) => key.startsWith(`${server} `);
+  for (const key of [...lookingUp.keys()]) if (mine(key)) lookingUp.delete(key);
+  for (const key of [...retrying.keys()]) if (mine(key)) stopRetrying(key);
 }
 
 /**

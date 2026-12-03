@@ -143,7 +143,11 @@ export const MessageRow = memo(function MessageRow({
   const [menu, setMenu] = useState<{ anchor: MenuAnchor; confirming: boolean } | null>(null);
   // Reporting it to the host (T-1605): the form floats where the menu was.
   const [reporting, setReporting] = useState<MenuAnchor | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  // What went wrong, and whether a clicked link said it (#993): a click
+  // clears only a line a click left.
+  const [problem, setProblem] = useState<{ words: string; link: boolean } | null>(null);
+  // Clicks on its links, and anything else said there (`followSaying`).
+  const turns = useRef(0);
   const trigger = useRef<HTMLElement | null>(null);
   // Picking a reaction (#485): where the picker floats from.
   const [picking, setPicking] = useState<MenuAnchor | null>(null);
@@ -181,7 +185,8 @@ export const MessageRow = memo(function MessageRow({
     );
   // A message's link that can't be opened says why here (#993).
   const opener = actions.openLink;
-  const openLink = useCallback((href: string) => followSaying(opener, href, setProblem), [opener]);
+  const sayLink = useCallback((words: string | null) => setProblem((now) => (words !== null ? { words, link: true } : now?.link === true ? null : now)), []);
+  const openLink = useCallback((href: string) => followSaying(opener, href, turns, sayLink), [opener, sayLink]);
   // What it shows besides its words: files, then the links' cards.
   const shown = (
     <>
@@ -207,8 +212,9 @@ export const MessageRow = memo(function MessageRow({
   const who = author?.display_name ?? nameless(message.author_id, gone);
 
   const run = (work: Promise<void>): void => {
+    turns.current += 1;
     setProblem(null);
-    void work.catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Couldn't reach the server."));
+    void work.catch((error: unknown) => setProblem({ words: error instanceof Error ? error.message : "Couldn't reach the server.", link: false }));
   };
 
   const closeMenu = (refocus: boolean) => {
@@ -478,7 +484,7 @@ export const MessageRow = memo(function MessageRow({
         ) : null}
         {problem ? (
           <p className="nx-msg-problem" role="alert">
-            {problem}
+            {problem.words}
           </p>
         ) : null}
       </div>

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import type { AuthedApi } from "../../lib/api";
+import { followSaying, type LinkServer, linkedHere } from "./messageLinks";
+
+const ID = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
+
+function at(baseUrl: string, messageLinks: boolean | undefined): LinkServer {
+  return { api: { baseUrl } as unknown as AuthedApi, name: "The Good Company", messageLinks };
+}
+
+describe("following a message's link (#993)", () => {
+  it("opens in Linger only on the server it's shown on", () => {
+    const here = at("https://linger.example", true);
+    expect(linkedHere(`https://linger.example/message/${ID}`, here)).toBe(ID);
+    // Another server's, signed in to here or not, is any link.
+    expect(linkedHere(`https://other.example/message/${ID}`, here)).toBeNull();
+    expect(linkedHere(`https://linger.example:8443/message/${ID}`, here)).toBeNull();
+    expect(linkedHere("https://linger.example/invite/abcd", here)).toBeNull();
+    expect(linkedHere(`https://linger.example/message/${ID}`, null)).toBeNull();
+  });
+
+  it("is any link on a server that says it doesn't answer them, and is asked on one that hasn't said yet", () => {
+    expect(linkedHere(`https://linger.example/message/${ID}`, at("https://linger.example", false))).toBeNull();
+    expect(linkedHere(`https://linger.example/message/${ID}`, at("https://linger.example", undefined))).toBe(ID);
+  });
+});
+
+describe("saying why a link couldn't be opened (#993 review)", () => {
+  /** A follow that waits until the test settles it. */
+  function slow() {
+    const settle: ((words: string | null) => void)[] = [];
+    const follow = () =>
+      new Promise<void>((resolve, reject) =>
+        settle.push((words) => {
+          if (words === null) resolve();
+          else reject(new Error(words));
+        }),
+      );
+    return { follow, settle };
+  }
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("says only the newest click's answer", async () => {
+    const { follow, settle } = slow();
+    const turns = { current: 0 };
+    const said: (string | null)[] = [];
+    followSaying(follow, "https://linger.example/message/a", turns, (words) => said.push(words));
+    followSaying(follow, "https://linger.example/message/b", turns, (words) => said.push(words));
+    // The second answers first, then the first, late.
+    settle[1]?.("That message isn't there, or isn't one you can see.");
+    await flush();
+    settle[0]?.("Couldn't open that message on The Good Company. Try again.");
+    await flush();
+    expect(said).toEqual([null, null, "That message isn't there, or isn't one you can see."]);
+  });
+
+  it("says nothing once something else was said there", async () => {
+    const { follow, settle } = slow();
+    const turns = { current: 0 };
+    const said: (string | null)[] = [];
+    followSaying(follow, "https://linger.example/message/a", turns, (words) => said.push(words));
+    // A star's line, or a fold.
+    turns.current += 1;
+    settle[0]?.("That message isn't there, or isn't one you can see.");
+    await flush();
+    expect(said).toEqual([null]);
+  });
+
+  it("says nothing, and clears nothing, for a link that went to the browser", () => {
+    const turns = { current: 0 };
+    const said: (string | null)[] = [];
+    followSaying(() => undefined, "https://example.com", turns, (words) => said.push(words));
+    expect(said).toEqual([]);
+    expect(turns.current).toBe(0);
+  });
+});

@@ -356,8 +356,6 @@ mockIPC((cmd, args) => {
     case "gateway_connect": {
       const server = String(a.baseUrl);
       note(`connect ${server}`);
-      // `?slowready`: every server's first word takes a while, as it can
-      // when Linger has just started (#993).
       window.setTimeout(() => {
         seq[server] = 1;
         // `?neverup`: Casa da Ribeira's gateway never takes this app (#797 review).
@@ -371,7 +369,7 @@ mockIPC((cmd, args) => {
         // React's development mode connects twice, and a second `ready`
         // clears what the first one's rooms had loaded (#339, #355).
         note(`ready ${server}`);
-      }, query.has("slowready") ? 800 : 20);
+      }, 20);
       return null;
     }
     case "voice_join":
@@ -797,7 +795,8 @@ if (query.has("file")) {
 // `?msglinks`: The Good Company answers messages' links (#993). Callie's
 // plan, said long ago with an id the way the server writes one, and two
 // links Sam pastes at the end of the evening: to her plan, and to a message
-// that isn't one he can see. Jules sends the plan's link in your DM too.
+// that isn't one he can see. Jules sends the plan's link in your DM too, and
+// then one to a message on Ashen Lanterns, which is just a link here.
 const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
 const UNSEEN = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
 if (query.has("msglinks")) {
@@ -824,7 +823,12 @@ if (query.has("msglinks")) {
     line("m000997", people.sam.id, `${SERVER}/message/${UNSEEN}`, last + 120_000),
   ];
   const dm = history["d-jules"] ?? [];
-  history["d-jules"] = [...dm, line("m000998", people.jules.id, `${SERVER}/message/${LINKED}`, (dm.at(-1)?.created_at ?? Date.now()) + 60_000, "d-jules")];
+  const lastInDm = dm.at(-1)?.created_at ?? Date.now();
+  history["d-jules"] = [
+    ...dm,
+    line("m000998", people.jules.id, `${SERVER}/message/${LINKED}`, lastInDm + 60_000, "d-jules"),
+    line("m000999", people.jules.id, `${GUILD}/message/${LINKED}`, lastInDm + 120_000, "d-jules"),
+  ];
   // Sam's two links are in Media too, as links the server never fetched:
   // only its address on their cards.
   const linkItem = (message_id: string, to: string, created_at: number): MediaItem => ({
@@ -840,16 +844,27 @@ if (query.has("msglinks")) {
     starred_at: null,
   });
   collections[SERVER] = [...(collections[SERVER] ?? []), linkItem("m000996", LINKED, last + 60_000), linkItem("m000997", UNSEEN, last + 120_000)];
-  // With `?motd` too, the message of the day points at the message he can't see.
+  // With `?motd` too, the message of the day points at the message he can't
+  // see, and #weekend-plans has one of its own.
   const good = states[SERVER];
   if (query.has("motd") && good) {
     states[SERVER] = {
       ...good,
-      rooms: good.rooms.map((room) => (room.id === "r-general" && room.motd ? { ...room, motd: { ...room.motd, text: `Raid night Friday at 8, as planned: ${SERVER}/message/${UNSEEN}` } } : room)),
+      rooms: good.rooms.map((room) =>
+        room.id === "r-general" && room.motd
+          ? { ...room, motd: { ...room.motd, text: `Raid night Friday at 8, as planned: ${SERVER}/message/${UNSEEN}` } }
+          : room.id === "r-plans"
+            ? { ...room, motd: { text: "Walk at ten if it's dry.", set_by: people.callie.id, set_at: last } }
+            : room,
+      ),
     };
   }
 }
-/** `?linkfail`: The Good Company can't answer about a linked message the first time it's asked, as a busy server can't. */
+/**
+ * `?linkfail`: The Good Company can't answer about a linked message the first
+ * time it's asked, as a busy server can't, and asks for a moment's wait.
+ * `?slowlink`: every answer about one takes a second and a half.
+ */
 const linkFailed = new Set<string>();
 /** The Good Company's open reports, for its host: `?reports` has one of Jules's messages reported by Eli. */
 let reports: Report[] = (() => {
@@ -1070,8 +1085,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (oneMessage && method === "GET") {
     if (query.has("linkfail") && !linkFailed.has(oneMessage[1] ?? "")) {
       linkFailed.add(oneMessage[1] ?? "");
-      return refuse(503, "INTERNAL", "The server is busy.");
+      return refuse(503, "INTERNAL", "The server is busy.", 1_000);
     }
+    if (query.has("slowlink")) await new Promise((settle) => window.setTimeout(settle, 1_500));
     const found = Object.values(history)
       .flat()
       .find((message) => message.id === oneMessage[1]);
@@ -1234,8 +1250,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
       file_expiry_days: 90,
       // `?screens`: the server passes shared screens on (#360, #746).
       ...(query.has("screens") ? { screens: true } : {}),
-      // `?msglinks`: The Good Company answers messages' links (#993).
-      ...(query.has("msglinks") && server === SERVER ? { message_links: true } : {}),
+      // `?msglinks`: every server says it answers messages' links (#993);
+      // The Good Company is the one asked.
+      ...(query.has("msglinks") ? { message_links: true } : {}),
       // `?push`: The Good Company notifies phones, through a relay (#830).
       ...(query.has("push") && server === SERVER ? { push: true, push_relay: PUSH_RELAY } : {}),
       // `?hostissues`: the server you host has a nearly full disk and no

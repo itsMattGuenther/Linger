@@ -592,16 +592,16 @@ loaded, and marks it for a moment, as a reply's quote does.
 - **A deleted message says so**: "This message was deleted", with where it was.
 - **Somebody you blocked** keeps their words to themselves here too: the card says the
   message is from them and where, and not what it says.
-- **A link to another server you're signed in to** draws as an ordinary link, and
-  clicking it opens the message on that server.
-- **Outside Linger** the link opens the server's "Open in Linger" page, like an
-  invite's, with nothing of the message on it. Open in Linger takes it into the app,
-  at the message when you're signed in to that server; when you aren't, it offers to
-  sign in there. A phone opens the page in its browser first.
+- **It's for people already on the server** (Matt, 2026-12-03: "It's just for people
+  to navigate who are already inside the server"), to share a message from months ago
+  with a friend there. A message's link to another server is an ordinary link, opened
+  in the browser, and so is one clicked anywhere outside Linger. Nothing outside the
+  app opens a message. The server's page for the link (PROTOCOL §2.2) says only that
+  it's a link to a message on a Linger server, to open from inside Linger, so a click
+  from outside doesn't end on an error.
 - **A board's post or reply** has the same kind of link (§4.21).
-- **An app from before message links** shows a plain link, which opens the page in the
-  browser (PROTOCOL §9). **A server from before them** has no Copy link, and its
-  links' Open in Linger says it needs an update, naming it.
+- **An app from before message links** shows a plain link, which opens that page in the
+  browser (PROTOCOL §9). **A server from before them** has no Copy link.
 
 **Sending.** Enter commits the current draft immediately and keeps focus in an
 empty composer. Subsequent typing belongs to the next message. Pending sends
@@ -1792,9 +1792,8 @@ don't change: nothing branches off a message said in a room (§2).
 - **Copy link** is on every post and every reply, and builds on a message's link
   (#993), which settles its shape. Pasted in a room or DM on the same server it draws as
   a small card: the board, the post, and the reply when it's one. Clicking it opens the
-  board at that post, scrolled to the reply. Outside Linger the same link opens the
-  server's "Open in Linger" page, like an invite, with nothing of the post on it, and
-  only people on that server can see what's behind it.
+  board at that post, scrolled to the reply. Like a message's, it's for moving around
+  the server from inside it, and only people on that server can see what's behind it.
 - **The phone has boards too** (#992): a board's posts, then a post, by the same rules.
 - **An app from before boards doesn't show them** (PROTOCOL §9). It can't draw a kind of
   room it doesn't know, so the server leaves boards out for it, and it works as it did:

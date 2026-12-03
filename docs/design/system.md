@@ -1080,9 +1080,11 @@ UI face at `--text-label`, not the domain's mono, since it's names. Until the
 server answers it says "A message" over the address; a deleted message, or
 one from somebody you blocked, says so in `--text-secondary` at weight 400.
 One you can't see is an ordinary link card with the server's address, and
-clicking it says why in the message's problem line. In Media a message's
-link tile has the `message` icon, "Open the message it links to", in place
-of the browser's `popout`, and what went wrong goes in Media's status line.
+clicking it says why in the message's problem line. A message's link to
+another server is an ordinary link card. In Media a message's link tile to
+the same server has the `message` icon, "Open the message it links to", in
+place of the browser's `popout`, and what went wrong goes in Media's status
+line.
 Files that aren't
 pictures, video or sound are
 a card with a Download button (FILE-6). Handed to the browser, the card says
@@ -1197,7 +1199,7 @@ replaces an unread count.
   so it outlasts a restart and a new one opens again. On the phone it sits
   under the title bar the same way. A message's link in it that can't be
   opened (#993) says why under the words, as a message's problem line does:
-  `--text-danger`, meta size.
+  `--text-danger`, meta size. Folded, it has no such line: folding clears it.
 - **Voice strip**, 40px in every state, so voice changing never moves the
   conversation: who's in voice as chips (lit while talking; in a room you're in with
   more people than chips, you and whoever just talked, by the voice bar's seat rule;

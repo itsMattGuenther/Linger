@@ -48,9 +48,3 @@ export function originOf(baseUrl: string): string | null {
     return null;
   }
 }
-
-/** Which of the servers signed in to a message's link is to, if any. */
-export function serverOfLink(servers: Iterable<string>, link: MessageLink): string | null {
-  for (const server of servers) if (originOf(server) === link.origin) return server;
-  return null;
-}

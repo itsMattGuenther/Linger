@@ -591,27 +591,6 @@ test.describe("a message's link (#993)", () => {
     await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(`${GOOD}/message/m000997`);
   });
 
-  test("Open in Linger on its page opens it, or says at the foot why it can't", async ({ page }) => {
-    await open(page, "?one&msglinks");
-    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("ready ")).length).toBeGreaterThan(0);
-    // To a server not signed in to here, it's that server's address, for signing in there.
-    const elsewhere = `https://ashen-lanterns.example/message/${LINKED}`;
-    await page.evaluate((sent) => window.core?.link(sent), elsewhere);
-    await expect(page.getByRole("textbox", { name: "Server or link" })).toHaveValue(elsewhere);
-    expect((await did(page)).filter((line) => line.startsWith("GET https://ashen-lanterns.example"))).toEqual([]);
-    await page.getByRole("button", { name: "Back to the list" }).click();
-
-    await page.evaluate((sent) => window.core?.link(sent), `${GOOD}/message/${UNSEEN}`);
-    await expect(page.locator('[data-note="messagelink"]')).toContainText("That message isn't there, or isn't one you can see.");
-    await expect(page.getByRole("heading", { name: "Add a server." })).toHaveCount(0);
-    await page.locator('[data-note="messagelink"]').getByRole("button", { name: "Close" }).click();
-    await expect(page.locator('[data-note="messagelink"]')).toHaveCount(0);
-
-    await page.evaluate((sent) => window.core?.link(sent), `${GOOD}/message/${LINKED}`);
-    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
-    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
-  });
-
   test("a room's message linked in a DM opens that room at the message", async ({ page }) => {
     await open(page, "?one&msglinks&many=150");
     await expect
@@ -626,47 +605,6 @@ test.describe("a message's link (#993)", () => {
     await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
     await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
     await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
-  });
-
-  test("a link that started Linger waits for its server's first word, then opens the message", async ({ page }) => {
-    const link = `${GOOD}/message/${LINKED}`;
-    await page.goto(`/tests/fixtures/next-list-window.html?one&msglinks&many=150&slowready&opened=${encodeURIComponent(link)}`);
-    await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
-    await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general"))).toContain(`history r-general?around=${LINKED}&limit=100`);
-    await expect(page.locator(`[data-message="${LINKED}"]`)).toHaveAttribute("data-flash", "yes");
-    // Asked about only once the server had said its first word: a room
-    // opened before then would be emptied by it.
-    const lines = await did(page);
-    const up = lines.findIndex((line) => line.startsWith("ready "));
-    expect(up).toBeGreaterThan(-1);
-    expect(lines.indexOf(`GET ${GOOD}/messages/${LINKED}`)).toBeGreaterThan(up);
-  });
-
-  test("a link to a server that never connects gives up after 20 seconds and says so", async ({ page }) => {
-    await page.clock.install();
-    await open(page, "?one&msglinks");
-    await page.evaluate((server) => window.core?.status(server, { kind: "waiting", retry_in_ms: 60_000, reason: "connection refused" }), GOOD);
-    const asked = async () => (await did(page)).filter((line) => line === "link_offered").length;
-    const before = await asked();
-    await page.evaluate((sent) => window.core?.link(sent), `${GOOD}/message/${LINKED}`);
-    await expect.poll(asked).toBeGreaterThan(before);
-    // The list takes the link in a few renders, which the faked clock doesn't hold up.
-    await page.waitForTimeout(200);
-    await page.clock.runFor(19_000);
-    await expect(page.locator('[data-note="messagelink"]')).toHaveCount(0);
-    expect((await did(page)).filter((line) => line.startsWith(`GET ${GOOD}/messages/`))).toEqual([]);
-    await page.clock.runFor(2_000);
-    await expect(page.locator('[data-note="messagelink"]')).toContainText("Couldn't open that message on The Good Company. Try again.");
-    await expect(page.getByRole("tab")).toHaveCount(0);
-  });
-
-  test("Open in Linger for a server from before message links says it needs an update, by its name", async ({ page }) => {
-    await open(page, "?msglinks");
-    await page.evaluate((sent) => window.core?.link(sent), `${GUILD}/message/${LINKED}`);
-    await expect(page.locator('[data-note="messagelink"]')).toContainText("Ashen Lanterns needs an update before its message links open. Ask its host to update it.");
-    // Not asked: it has nothing to answer with.
-    expect((await did(page)).filter((line) => line.startsWith(`GET ${GUILD}/messages/`))).toEqual([]);
-    await expect(page.getByRole("heading", { name: "Add a server." })).toHaveCount(0);
   });
 
   test("a message's link in the message of the day says why when it can't be opened (#993 review)", async ({ page }) => {
@@ -700,7 +638,68 @@ test.describe("a message's link (#993)", () => {
     expect((await did(page)).filter((line) => line.startsWith("open "))).toEqual([]);
   });
 
-  test("a card the server couldn't answer for asks again once the server is back (#993 review)", async ({ page }) => {
+  test("a message's link to another server is any link: the browser opens it, and neither server is asked about it", async ({ page }) => {
+    // Signed in to Ashen Lanterns too.
+    await open(page, "?msglinks&many=150");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "d-jules", conversation: "dm" }), GOOD);
+        return page.locator('[data-message="m000999"]').count();
+      })
+      .toBe(1);
+    const elsewhere = `${GUILD}/message/${LINKED}`;
+    const card = page.locator('[data-message="m000999"] .nx-linkcard');
+    await expect(card).not.toContainText("Callie");
+    const asked = async () => (await did(page)).filter((line) => line.includes("/messages/") && line.startsWith("GET ")).length;
+    // Jules's other link, to this server, has its card asked for.
+    await expect.poll(asked).toBe(1);
+    await card.click();
+    await expect.poll(async () => did(page)).toContain(`open ${elsewhere}`);
+    expect(await asked()).toBe(1);
+    expect((await did(page)).filter((line) => line.startsWith(`GET ${GUILD}/messages/`))).toEqual([]);
+  });
+
+  test("the message of the day's line stays with its room: an answer that comes after moving to another room lands nowhere (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&motd&slowlink");
+    const openRoom = (roomId: string, name: string) =>
+      expect
+        .poll(async () => {
+          await page.evaluate(([server, room]) => window.core?.ask("next:intent", { kind: "open", server, roomId: room, conversation: "room" }), [GOOD, roomId]);
+          return page.getByRole("tab", { name, selected: true }).count();
+        })
+        .toBe(1);
+    await openRoom("r-general", "#general");
+    const motd = page.getByRole("note", { name: "Message of the day" });
+    await motd.getByRole("link").click();
+    await expect.poll(async () => did(page)).toContain(`GET ${GOOD}/messages/${UNSEEN}`);
+    // Before the server answers, over to #weekend-plans.
+    await openRoom("r-plans", "#weekend-plans");
+    await expect(motd).toContainText("Walk at ten if it's dry.");
+    await page.waitForTimeout(2_000);
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+    await openRoom("r-general", "#general");
+    await expect(motd).toContainText("Raid night Friday at 8");
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("folding the message of the day clears its line, and keeps it one line (#993 review)", async ({ page }) => {
+    await open(page, "?one&msglinks&motd");
+    await expect
+      .poll(async () => {
+        await page.evaluate((server) => window.core?.ask("next:intent", { kind: "open", server, roomId: "r-general", conversation: "room" }), GOOD);
+        return page.getByRole("tab", { name: "#general", selected: true }).count();
+      })
+      .toBe(1);
+    const motd = page.getByRole("note", { name: "Message of the day" });
+    await motd.getByRole("link").click();
+    await expect(motd.getByRole("alert")).toHaveText("That message isn't there, or isn't one you can see.");
+    await motd.getByRole("button", { name: "Fold the message of the day to one line" }).click();
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+    await motd.getByRole("button", { name: "Show the whole message of the day" }).click();
+    await expect(motd.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("a card the server was too busy to answer for asks again when it said to, while the connection stays up (#993 review)", async ({ page }) => {
     await open(page, "?one&msglinks&many=150&linkfail");
     await expect
       .poll(async () => {
@@ -712,11 +711,9 @@ test.describe("a message's link (#993)", () => {
     const asks = async () => (await did(page)).filter((line) => line === `GET ${GOOD}/messages/${LINKED}`).length;
     await expect.poll(asks).toBe(1);
     await expect(card).toContainText("A message");
-    // The connection drops and comes back, as on waking the computer.
-    await page.evaluate((server) => window.core?.status(server, { kind: "waiting", retry_in_ms: 1000, reason: "connection refused" }), GOOD);
-    await page.evaluate((server) => window.core?.status(server, { kind: "ready", latency_ms: 20 }), GOOD);
+    // The server asked for a second's wait; nothing else happens meanwhile.
     await expect(card).toContainText("Callie in #general");
-    expect(await asks()).toBeGreaterThan(1);
+    expect(await asks()).toBe(2);
   });
 });
 

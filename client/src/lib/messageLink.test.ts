@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parsePastedLink } from "./link";
-import { messageLinkOf, readMessageLink, serverOfLink } from "./messageLink";
+import { messageLinkOf, readMessageLink } from "./messageLink";
 
 const ID = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";
 
@@ -33,15 +33,6 @@ describe("a message's link (#993)", () => {
     ]) {
       expect(readMessageLink(not), not).toBeNull();
     }
-  });
-
-  it("is to whichever signed-in server has its origin", () => {
-    const link = readMessageLink(`https://linger.example/message/${ID}`);
-    expect(link).not.toBeNull();
-    if (link === null) return;
-    expect(serverOfLink(["https://other.example", "https://linger.example"], link)).toBe("https://linger.example");
-    expect(serverOfLink(["https://other.example", "https://linger.example:8443"], link)).toBeNull();
-    expect(serverOfLink([], link)).toBeNull();
   });
 
   it("pasted in the Server or link box, it's the server's address, as in an app from before", () => {

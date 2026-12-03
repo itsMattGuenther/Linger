@@ -46,7 +46,6 @@ export const ListNotes = memo(function ListNotes({
   onHostGuide,
   onJoinVoice,
   onForgetVoiceOut,
-  onForgetLink,
 }: {
   notes: readonly ListNote[];
   updates: UpdateActions;
@@ -58,8 +57,6 @@ export const ListNotes = memo(function ListNotes({
   onJoinVoice?: (server: string, roomId: string) => void;
   /** Wave that line off. */
   onForgetVoiceOut?: (server: string) => void;
-  /** Wave off the line saying a message's link couldn't be opened (#993). */
-  onForgetLink?: () => void;
 }) {
   if (notes.length === 0) return null;
   const lines = notes.filter((note): note is Line => !isBlock(note) && !isTooOld(note));
@@ -98,7 +95,6 @@ export const ListNotes = memo(function ListNotes({
               {note.kind === "voiceaway" && onForgetVoiceOut ? (
                 <IconButton icon="close" label="Close" size="sm" onClick={() => onForgetVoiceOut(note.server)} />
               ) : null}
-              {note.kind === "messagelink" && onForgetLink ? <IconButton icon="close" label="Close" size="sm" onClick={onForgetLink} /> : null}
             </p>
           ))}
         </div>
@@ -194,7 +190,7 @@ function TooOldBlock({ note, actions }: { note: TooOld; actions: UpdateActions }
 }
 
 /** Each line's mark, where it isn't a spinner. */
-const MARK = { keyring: "key", host: "house", voiceaway: "mic", messagelink: "link" } as const;
+const MARK = { keyring: "key", host: "house", voiceaway: "mic" } as const;
 
 /** One server can have several host lines, so those are told apart by what they're about. */
 function keyOf(note: Line): string {

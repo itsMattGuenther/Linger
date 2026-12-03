@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment } from "../../../generated/Attachment";
 import type { MediaItem } from "../../../generated/MediaItem";
 import type { MediaKind } from "../../../generated/MediaKind";
@@ -75,13 +75,13 @@ export interface MediaViewProps {
   /** Go to the message and moment an item came from (MEDIA-4, CONV-17). */
   onOpenItem: (server: string, roomId: RoomId, messageId: MessageId) => void;
   /**
-   * Open a link: its own page, in the browser, or a message's link at its
-   * message (#993). One that can't be opened rejects with a sentence, which
-   * the status line says.
+   * Open a link from a server's collection: its own page, in the browser, or
+   * a message's link to that same server at its message (#993). One that
+   * can't be opened rejects with a sentence, which the status line says.
    */
-  onOpenLink: (url: string) => void | Promise<void>;
-  /** Whether a link opens a message in the app rather than a page in the browser (#993). Left out: none does. */
-  opensHere?: (url: string) => boolean;
+  onOpenLink: (server: string, url: string) => void | Promise<void>;
+  /** Whether a link in a server's collection opens a message in the app rather than a page in the browser (#993). Left out: none does. */
+  opensHere?: (server: string, url: string) => boolean;
   /**
    * Save a file through the system: the browser, or on an iPhone the share
    * sheet (#703). Resolves once it's there, and rejects when it couldn't be.
@@ -130,8 +130,17 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   // Loading from the start: the first page is asked for as soon as it mounts.
   const [loading, setLoading] = useState(true);
   const [problems, setProblems] = useState<readonly { server: string | null; words: string }[]>([]);
-  // What the last star said, until the next thing happens.
-  const [said, setSaid] = useState<{ words: string; problem: boolean } | null>(null);
+  // What the last star said, until the next thing happens; or why a
+  // message's link couldn't be opened (#993), which a click clears.
+  const [said, setSaidNow] = useState<{ words: string; problem: boolean; link?: true } | null>(null);
+  // Clicks on links, and anything else said (`followSaying`): a link's
+  // answer is said only while nothing newer has been.
+  const turns = useRef(0);
+  const setSaid = useCallback((line: SetStateAction<{ words: string; problem: boolean } | null>) => {
+    turns.current += 1;
+    setSaidNow(line);
+  }, []);
+  const sayLink = useCallback((words: string | null) => setSaidNow((now) => (words !== null ? { words, problem: true, link: true } : now?.link === true ? null : now)), []);
   // Stars the server has taken since this list loaded, drawn over the items
   // without moving them.
   const [stars, setStars] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -208,7 +217,8 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   useEffect(() => {
     generation.current += 1;
     setProblems([]);
-    setSaid(null);
+    // A link's line answers a click, and stays until the next (#993).
+    setSaidNow((now) => (now?.link === true ? now : null));
     setLoading(true);
     const dated = lastDates.current.from !== filters.from || lastDates.current.to !== filters.to;
     lastDates.current = { from: filters.from, to: filters.to };
@@ -284,7 +294,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
     if (mine !== generation.current) return;
     if (failed) setSaid({ words: downloadFailedLine(way, title), problem: true });
     // The sheet is the answer: the line goes back to what it said.
-    else if (asking !== null) setSaid((now) => (now?.words === asking ? null : now));
+    else if (asking !== null) setSaidNow((now) => (now?.words === asking ? null : now));
   };
 
   const filtered = isFiltered(filters);
@@ -396,8 +406,8 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
                     if (line.opens && roomId !== null && messageId !== null) onOpenItem(server, roomId, messageId);
                   }}
                   onStar={() => void toggleStar(server, key, item, line)}
-                  onLink={link ? () => followSaying(onOpenLink, link.url, (words) => setSaid(words === null ? null : { words, problem: true })) : null}
-                  linkHere={link ? (opensHere?.(link.url) ?? false) : false}
+                  onLink={link ? () => followSaying((url) => onOpenLink(server, url), link.url, turns, sayLink) : null}
+                  linkHere={link ? (opensHere?.(server, link.url) ?? false) : false}
                   // A picture opens at its message; anything else can be saved from here.
                   onDownload={attachment && renderAs(attachment.mime) !== "image" ? () => void download(server, key, attachment, line.title) : null}
                 />

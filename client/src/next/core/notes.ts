@@ -43,12 +43,6 @@ export type ListNote =
    */
   | { kind: "voiceaway"; server: string; roomId: string; words: string }
   /**
-   * A message's link handed to Linger (#993) that couldn't be opened: why,
-   * the same words for a message that isn't there and one you can't see.
-   * With ×, until it's waved off or another link comes.
-   */
-  | { kind: "messagelink"; words: string }
-  /**
    * The host's server needs them (#582): its disk nearly full, its file
    * space nearly used up, no backup for days, or none reaching the host's
    * bucket for days (#614). The host's alone; the server tells nobody else.
@@ -229,7 +223,6 @@ export function listNotes(
   hosted: readonly Hosted[] = [],
   newest: string | null = null,
   away: readonly VoiceAway[] = [],
-  unopened: string | null = null,
 ): ListNote[] {
   const notes: ListNote[] = [];
   for (const connection of connections) {
@@ -238,7 +231,6 @@ export function listNotes(
   }
   for (const one of waiting) notes.push(waitingNote(one));
   for (const one of away) notes.push(voiceAwayNote(one));
-  if (unopened !== null) notes.push({ kind: "messagelink", words: unopened });
   if (keyring !== null) notes.push({ kind: "keyring", words: `Sign-ins aren't remembered on ${device}.`, detail: keyring });
   for (const one of hosted) notes.push(...hostNotes(one, now, newest));
   notes.push(...updates);

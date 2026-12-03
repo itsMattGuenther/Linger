@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { CustomEmoji } from "../../../generated/CustomEmoji";
 import type { Motd } from "../../../generated/Motd";
 import type { User } from "../../../generated/User";
@@ -57,9 +57,21 @@ export const MotdStrip = memo(function MotdStrip({
     [byHandle, me?.id],
   );
   const emoji = useMemo<CustomEmojiByName>(() => new Map(customEmoji.map((one) => [one.name, one])), [customEmoji]);
-  // A message's link in it that can't be opened says why here, as on a message (#993).
+  // A message's link in it that can't be opened says why here, as on a
+  // message (#993). The strip is drawn again for another room or another
+  // message of the day (`ChatView`), so what's said is this one's alone.
   const [problem, setProblem] = useState<string | null>(null);
-  const openLink = useCallback((href: string) => followSaying(onOpenLink, href, setProblem), [onOpenLink]);
+  const turns = useRef(0);
+  const openLink = useCallback((href: string) => followSaying(onOpenLink, href, turns, setProblem), [onOpenLink]);
+  // Folded to one line, it has no line under it: folding clears what was
+  // said, and an answer still out says nothing.
+  const fold = () => {
+    if (!folded) {
+      turns.current += 1;
+      setProblem(null);
+    }
+    onFold(!folded);
+  };
   const by = people.get(motd.set_by);
   // Nothing, for a time that can't be drawn (#509).
   const when = setWhen(motd.set_at, now);
@@ -69,7 +81,7 @@ export const MotdStrip = memo(function MotdStrip({
       <Icon name="pin" size="sm" />
       <div className="nx-motd-words">
         <MessageText source={motd.text} mentions={mentions} emoji={emoji} onOpenLink={openLink} writtenAt={motd.set_at} />
-        {problem ? (
+        {problem !== null && !folded ? (
           <p className="nx-motd-problem" role="alert">
             {problem}
           </p>
@@ -85,7 +97,7 @@ export const MotdStrip = memo(function MotdStrip({
         icon={folded ? "down" : "up"}
         label={folded ? "Show the whole message of the day" : "Fold the message of the day to one line"}
         size="sm"
-        onClick={() => onFold(!folded)}
+        onClick={fold}
       />
     </div>
   );

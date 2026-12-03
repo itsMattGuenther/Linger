@@ -769,21 +769,28 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   (`core/offeredLink.ts`) and puts it in a paste box: the sign-in when
   nothing is signed in, otherwise the sign-in for another server. It waits
   while the sign-ins are restored. Nothing is contacted until Continue.
-  A message's link (#993) is the exception, for a server signed in to here:
-  once that server is connected and has said it answers them
-  (`message_links`), the list asks it for the message (`core/messageLinks.ts`,
-  `lookUpLinked` in `lib/gateway.ts`) and opens it where conversations open,
-  as a banner does, or says at its foot why it can't, naming the server.
-- **A message's link in a message** (#993) is drawn from the server's
-  answer to `GET /messages/:id`, kept per window in `GatewayState.linked`
-  like loaded history (never in a snapshot, forgotten by a fresh `ready`)
-  and kept fresh by the message frames. Frames that land while an answer is
-  on its way are written down beside the ask (`GatewayState.linkedAsking`)
-  and laid over the answer when it comes. Every place a link can be clicked
-  (a message, the message of the day, Media) follows it the same way,
-  `followLink`, and says why a message's link couldn't be opened where it
-  was clicked, `followSaying` (both in `core/messageLinks.ts`). Opening sends
-  the owner the same `open` intent a search hit does.
+- **A message's link in a message** (#993) is for moving around the server
+  it's shown on: one to any other server is an ordinary link. It's drawn
+  from the server's answer to `GET /messages/:id` (`lookUpLinked` in
+  `lib/gateway.ts`), kept per window in `GatewayState.linked` like loaded
+  history (never in a snapshot) and kept fresh by the message frames. Each
+  ask is numbered in `GatewayState.linkedAsking`, and whatever could make
+  its answer out of date takes the number away: an edit or delete of the
+  message, leaving or joining a DM, the connection going down or coming
+  back, a fresh `ready`. An answer whose number is gone is thrown away and
+  asked again, and whoever waited on it gets the new one. Joining a DM and
+  a fresh `ready` also forget what's held and bump `linkedEpoch`, which
+  makes the cards ask again. A busy or unreachable server is asked again by
+  itself after its `retry_after_ms`, or a wait that doubles from 2 seconds
+  to a minute, six times at most; a click asks at once. Every place a link
+  can be clicked (a message, the message of the day, Media) follows it the
+  same way, `followLink`, and says why a message's link couldn't be opened
+  where it was clicked, `followSaying` (both in `core/messageLinks.ts`).
+  Each place numbers its clicks, and anything else it says counts too, so
+  only the newest click's answer is said. The message of the day's strip is
+  drawn afresh for each room and each message of the day, and folding it
+  clears its line. Opening sends the owner the same `open` intent a search
+  hit does.
 
 ## A page nobody can see
 

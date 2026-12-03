@@ -34,8 +34,8 @@ empties the list (`docs/releasing.md`).
   Every message's menu has Copy link, on a computer and a phone. Pasted on
   the same server it's a small card with the message's first line, who wrote
   it and where, and clicking it opens the room or DM at the message. Only
-  people who can read the message see any of it. Outside Linger the link
-  opens a page with Open in Linger and nothing of the message. Hosts: the
+  people who can read the message see any of it. It's for moving around a
+  server from inside it: anywhere else it's an ordinary link. Hosts: the
   server needs this release for Copy link to show; an older app shows the
   link as a plain link to the server.
 - **Empty lines in a message stay** (#985). An empty line typed on purpose

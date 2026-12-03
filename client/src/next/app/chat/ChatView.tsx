@@ -398,6 +398,9 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
             {alone ? null : <PaneHeader {...pane.header} />}
             {pane.motd ? (
               <MotdStrip
+                // Its own for each room and each message of the day: a
+                // link's answer for one never lands on another (#993).
+                key={`${pane.id} ${pane.motd.motd.set_at}`}
                 motd={pane.motd.motd}
                 people={pane.people}
                 gone={pane.gone}
