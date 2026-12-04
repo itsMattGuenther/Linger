@@ -553,6 +553,9 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   (`openTapped` in `ListWindow.tsx`), once its server has said `ready`: until
   then the app can't tell a board from a room, and a reply's post is found
   from the message, so a tap that came while Linger was starting waits for it.
+  A tap still waiting is let go once the person opens or closes anything (a
+  conversation, Media, Search or Settings), so it never opens minutes later
+  over what they turned to.
 - **Nothing opens a window.** The phone's capability (`capabilities/phone.json`)
   grants none of the window commands. Settings, a window of its own on a
   computer, is drawn over the list (`.nx-phone-over` in `ListWindow.tsx`):

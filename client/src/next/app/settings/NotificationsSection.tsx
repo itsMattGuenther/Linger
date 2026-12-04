@@ -184,8 +184,9 @@ function PhoneNotifications({ push, rooms }: { push: PhonePushProps; rooms: read
     </Block>
   );
   // A board is chosen as a room is (SPEC §4.21, #992), named as it is in
-  // words, with no #.
+  // words, with no #; a room named "#music" is still "#music", not "##music".
   const boards = rooms.some((room) => room.kind === "board");
+  const named = (room: Room) => (room.kind === "board" ? room.name : `#${room.name.replace(/^#/, "")}`);
   return (
     <>
       {main}
@@ -202,10 +203,10 @@ function PhoneNotifications({ push, rooms }: { push: PhonePushProps; rooms: read
             {rooms.map((room) => (
               <li key={room.id}>
                 <SettingRow
-                  title={placeWords(room)}
+                  title={named(room)}
                   control={
                     <Select<RoomPick>
-                      label={`Notifications from ${placeWords(room)}`}
+                      label={`Notifications from ${named(room)}`}
                       hideLabel
                       size="sm"
                       value={roomChoice(settings, room.id) ?? "off"}

@@ -1413,7 +1413,7 @@ test.describe("phone notifications, from a server that sends them (#830)", () =>
     await hold(page, "general");
     await sheet(page).getByRole("menuitemcheckbox", { name: "Every message" }).tap();
     const failed = page.getByRole("dialog", { name: "Notifications from #general" });
-    await expect(failed).toContainText("#general's notifications didn't change");
+    await expect(failed).toContainText("Notifications from #general didn't change");
     await expect(failed.getByRole("alert")).toHaveText("The server is busy. Try again in a moment.");
     expect(await sticksOut(page), "the problem").toEqual([]);
     await failed.getByRole("button", { name: "Try again" }).tap();

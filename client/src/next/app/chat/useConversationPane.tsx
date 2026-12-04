@@ -310,9 +310,14 @@ export function useConversationPane({
   const forgetPost = useCallback((tab: string) => openIn(tab, null), [openIn]);
   // The phone's Back (SPEC §4.15): from a post, or New post, it's the
   // board's posts, before it's whatever is under the board (#992).
+  // What it asks is updated at once, not at the next drawing: a second
+  // Back straight after the first is the board's, not the post's again.
   const backIn = useCallback(
     (tab: string): boolean => {
       if (!openedNow.current.has(tab)) return false;
+      const next = new Map(openedNow.current);
+      next.delete(tab);
+      openedNow.current = next;
       openIn(tab, null);
       return true;
     },
@@ -320,7 +325,11 @@ export function useConversationPane({
   );
   // A new post's title, by its board's tab, until it's started.
   const [newTitles, setNewTitles] = useState<ReadonlyMap<string, string>>(new Map());
-  const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn), [apis, openIn]);
+  // Whether a tab is still open, for an answer that comes after it may have closed.
+  const findNow = useRef(find);
+  findNow.current = find;
+  const isOpen = useCallback((tab: string) => findNow.current(tab) !== undefined, []);
+  const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn, isOpen), [apis, openIn, isOpen]);
   // Opened on a message: asked for before the conversation's first visit
   // below, so the room is opened once, at the message, rather than at its
   // newest page and then again around the message (#266).
@@ -851,11 +860,15 @@ export function useConversationPane({
  * board, that's in its post (SPEC §4.21: a search hit, a Media item or a
  * notification "opens it at that message"): the post is found from the
  * message, held or asked for, then opened around it in the board's tab.
+ * Asked for, the answer opens nothing in a tab closed meanwhile (`isOpen`):
+ * Back on the phone while it was on its way (#992) would otherwise leave
+ * the post open in the board, to show the next time it's opened.
  */
 function goingTo(
   apis: ReadonlyMap<string, AuthedApi>,
   setGoTo: (to: { tab: string; id: MessageId }) => void,
   openIn: (tab: string, post: MessageId | "new" | null) => void,
+  isOpen: (tab: string) => boolean,
 ): (tab: TabKey, id: MessageId) => void {
   return (tab, id) => {
     const api = apis.get(tab.server);
@@ -870,17 +883,24 @@ function goingTo(
       void openAround(api, tab.roomId, id).then(() => setGoTo({ tab: keyOf(tab), id }));
       return;
     }
+    const land = (message: Message) => {
+      const post = postOf(message);
+      if (post === null || message.room_id !== tab.roomId) return;
+      // Opened around the message before the post shows, always, so the
+      // post's own opening waits for this one rather than starting over
+      // around your place in it (`usePostLanding`).
+      void openAround(api, { board: tab.roomId, post }, id).then(() => setGoTo({ tab: keyOf(tab), id }));
+      openIn(keyOf(tab), post);
+    };
+    // Held, it lands at once, as its tab opens (the tab may not be drawn yet).
     const held = Object.values(state.streams).flatMap((stream) => stream.messages).find((one) => one.id === id);
-    const found = held ? Promise.resolve(held) : api.message(id, true);
-    void found.then(
+    if (held) {
+      land(held);
+      return;
+    }
+    void api.message(id, true).then(
       (message) => {
-        const post = postOf(message);
-        if (post === null || message.room_id !== tab.roomId) return;
-        // Opened around the message before the post shows, always, so the
-        // post's own opening waits for this one rather than starting over
-        // around your place in it (`usePostLanding`).
-        void openAround(api, { board: tab.roomId, post }, id).then(() => setGoTo({ tab: keyOf(tab), id }));
-        openIn(keyOf(tab), post);
+        if (isOpen(keyOf(tab))) land(message);
       },
       // Gone, or not one this person can see: the board's list, as it is.
       () => openIn(keyOf(tab), null),

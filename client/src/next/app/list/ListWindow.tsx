@@ -654,7 +654,8 @@ function Servers({
   // can't tell a board from a room, and a reply on a board opens in its
   // post, at the reply, which is found from the message (#992). Asked as the
   // app starts, for a tap that started it, and whenever the phone says
-  // another was tapped.
+  // another was tapped. A tap still waiting is let go once the person opens
+  // or closes anything (below), so it never opens over what they turned to.
   const tapped = useRef<PushTarget | null>(null);
   const openTapped = useCallback(() => {
     const target = tapped.current;
@@ -859,6 +860,14 @@ function Servers({
   const [phoneSettings, setPhoneSettings] = useState<{ section?: SettingsKey; server?: string } | null>(null);
   const phoneSettingsOpen = useRef(false);
   phoneSettingsOpen.current = phoneSettings !== null;
+  // The screen moved on from where it was when a notification was tapped
+  // (a conversation, Media, Search or Settings opened or closed): a tap
+  // still waiting for its server is let go (#992 review). The tap's own
+  // opening comes after it's been taken, so it lets go of nothing.
+  const settingsShown = phoneSettings !== null;
+  useEffect(() => {
+    tapped.current = null;
+  }, [tabs, settingsShown]);
   // On the phone, Back takes the top screen off: a conversation, Media or
   // Search, and the last one off is the list again (SPEC §4.15). A post on
   // a board goes back to the board's posts first (#992). Settings, drawn

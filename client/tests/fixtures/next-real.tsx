@@ -23,7 +23,9 @@
  *   plugin hands it over (`window.real.back()`), and a tapped notification
  *   as `push_opened` answers it (#830): `?tap=<room>,<message>` is one
  *   tapped before Linger started, and `window.real.tap` one tapped while
- *   it's open, which Android says with `linger:push-opened`.
+ *   it's open, which Android says with `linger:push-opened`. `?holdready`
+ *   keeps the server's `ready`, and every frame after it, from the page
+ *   until `window.real.ready()`: a phone signed in, not yet connected.
  *
  * The window's size is faked as `next-list-window.tsx` fakes it; the page is
  * the size a spec gives it. What the window asked the shell for is written
@@ -75,6 +77,8 @@ interface Line {
   beat: number | null;
 }
 const lines = new Map<string, Line>();
+/** With `?holdready`, frames from `ready` on, waiting for `window.real.ready()`. */
+let heldFrames: (() => void)[] | null = query.has("holdready") ? [] : null;
 
 function hangUp(server: string) {
   const line = lines.get(server);
@@ -105,10 +109,14 @@ function connect(server: string, token: string) {
     }
     if (frame.op === "heartbeat_ack") return;
     if (typeof frame.s === "number") line.seq = frame.s;
-    if (frame.op === "ready") deliver("gateway:status", { server, status: { kind: "ready", latency_ms: 5 } });
-    deliver("gateway:frame", { server, frame });
-    if (frame.op === "ready") note(`ready ${server}`);
-    else note(`frame ${frame.op}`);
+    const hand = () => {
+      if (frame.op === "ready") deliver("gateway:status", { server, status: { kind: "ready", latency_ms: 5 } });
+      deliver("gateway:frame", { server, frame });
+      if (frame.op === "ready") note(`ready ${server}`);
+      else note(`frame ${frame.op}`);
+    };
+    if (heldFrames) heldFrames.push(hand);
+    else hand();
   });
   socket.addEventListener("close", (event) => {
     if (!mine()) return;
@@ -143,6 +151,8 @@ declare global {
       back: () => boolean;
       /** A notification tapped while Linger is open, about `room` at `message`. */
       tap: (room: string, message: string | null) => void;
+      /** With `?holdready`, the server's `ready` and what came after it reach the page. */
+      ready: () => void;
     };
   }
 }
@@ -157,6 +167,11 @@ window.real = {
   tap: (room, message) => {
     tapped = { server: SERVER, room, message };
     window.dispatchEvent(new Event("linger:push-opened"));
+  },
+  ready: () => {
+    const waiting = heldFrames ?? [];
+    heldFrames = null;
+    for (const hand of waiting) hand();
   },
 };
 

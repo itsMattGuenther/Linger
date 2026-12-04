@@ -578,7 +578,7 @@ function ChoiceFailed({ room, problem, onAgain, onClose }: { room: string; probl
   }, []);
   return (
     <div ref={box} className="nx-report" role="group" aria-label={`Notifications from ${room}`}>
-      <h3 className="nx-report-title">{`${room}'s notifications didn't change`}</h3>
+      <h3 className="nx-report-title">{`Notifications from ${room} didn't change`}</h3>
       <p className="nx-report-problem" role="alert">
         {problem}
       </p>

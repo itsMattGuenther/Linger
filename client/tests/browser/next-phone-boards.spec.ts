@@ -60,12 +60,12 @@ async function phone(page: Page, real: Real, who: Person, query = "") {
  * phone's window, which opens on that conversation rather than the list,
  * so nothing waits for the list to show (`openReal` does).
  */
-async function tappedOpen(page: Page, real: Real, who: Person, room: string, message: string) {
+async function tappedOpen(page: Page, real: Real, who: Person, room: string, message: string, query = "") {
   await page.route("**/api/v1/**", async (route) => {
     const asked = new URL(route.request().url());
     await route.fulfill({ response: await route.fetch({ url: `http://127.0.0.1:${real.port}${asked.pathname}${asked.search}` }) });
   });
-  await page.goto(`/tests/fixtures/next-real.html?ws=${real.port}&refresh=${encodeURIComponent(who.refresh)}&shell=phone&tap=${room},${message}`);
+  await page.goto(`/tests/fixtures/next-real.html?ws=${real.port}&refresh=${encodeURIComponent(who.refresh)}&shell=phone&tap=${room},${message}${query}`);
 }
 
 const list = (page: Page) => page.locator("[data-screen='list']");
@@ -168,6 +168,22 @@ test("Android's Back goes from a post to the board's posts, then to the list, th
   expect(await page.evaluate(() => window.real?.back())).toBe(false);
 });
 
+test("two Backs at once from a post go to the board's posts and then the list, not the posts twice", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Quick");
+  const id = await board(real, name);
+  await posts(real, real.sam, id, "Twice", "Back, back.");
+  await phone(page, real, you);
+
+  await openBoard(page, name);
+  await postRow(page, name, "Twice").click();
+  await expect(screen(page).getByRole("heading", { name: "Twice" })).toBeVisible();
+  // Both before the window is drawn again: the second asks what the first left.
+  expect(await page.evaluate(() => [window.real?.back(), window.real?.back()])).toEqual([true, true]);
+  await expect(list(page)).toBeVisible();
+  await expect(screen(page)).toHaveCount(0);
+});
+
 test("New post asks for a title and the first message, opens the post, and Back is the board's posts", async ({ page, real }) => {
   const you = await real.join("Robin");
   const name = ownName("Recipes");
@@ -246,6 +262,69 @@ test("a notification tapped before Linger started opens the post at the reply, a
   await expect(postList(page, name)).toBeVisible();
   await back(page).click();
   await expect(list(page)).toBeVisible();
+});
+
+test("a tap still waiting for the server is let go once you open something else, and never opens over it", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Tales");
+  const { id, zeppelin } = await longPost(real, you, name);
+  // Started by the tap, signed in, and the server hasn't answered yet.
+  await tappedOpen(page, real, you, id, zeppelin, "&holdready");
+  await expect(list(page)).toBeVisible();
+
+  // You open Search meanwhile; then the server answers.
+  await list(page).getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "Search", exact: true });
+  await expect(search).toBeVisible();
+  await page.evaluate(() => window.real?.ready());
+  // The list under Search has the board: what came with `ready` is drawn, and
+  // whatever it set off has had its turn.
+  await expect(list(page)).toContainText(name);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+  await expect(search).toBeVisible();
+  await expect(screen(page).getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  await back(page).click();
+  await expect(list(page)).toBeVisible();
+});
+
+test("Back while a link is still finding its post leaves the board on its posts for the next time", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Letters");
+  const { id, zeppelin } = await longPost(real, you, name);
+  await phone(page, real, you);
+  const general = ((await real.ask(real.host, "GET", "/rooms")) as { id: string; slug: string }[]).find((one) => one.slug === "general")?.id ?? "";
+  const link = `${new URL(page.url()).origin}/message/${zeppelin}`;
+  await real.ask(real.sam, "POST", `/rooms/${general}/messages`, { body: link });
+  await openGeneral(page);
+  const card = page.getByRole("log", { name: /#general$/ }).locator(`.nx-linkcard[title="${link}"]`);
+  await expect(card).toContainText(`“Long story” on ${name}`);
+
+  // The reply, asked for to find its post, waits until the test lets it go.
+  const waiting: (() => void)[] = [];
+  await page.route(`**/api/v1/messages/${zeppelin}*`, async (route) => {
+    await new Promise<void>((go) => waiting.push(go));
+    const asked = new URL(route.request().url());
+    await route.fulfill({ response: await route.fetch({ url: `http://127.0.0.1:${real.port}${asked.pathname}${asked.search}` }) });
+  });
+  await card.click();
+  await expect(postList(page, name)).toBeVisible();
+  await expect.poll(() => waiting.length).toBeGreaterThan(0);
+  // Back before it's found: #general again. Then the answer comes.
+  await back(page).click();
+  await expect(title(page)).toContainText("general");
+  const answered = page.waitForResponse((response) => response.url().includes(`/messages/${zeppelin}`));
+  for (const go of waiting.splice(0)) go();
+  await answered;
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+  // Opened again over #general (a notification about the board, with no
+  // message), it shows its posts, as a board closed on its posts does.
+  await page.evaluate((board) => window.real?.tap(board, null), id);
+  await expect(postList(page, name)).toBeVisible();
+  await expect(screen(page).getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  await back(page).click();
+  await expect(title(page)).toContainText("general");
 });
 
 test("a notification tapped while Linger is open opens the post at the reply, over what was showing", async ({ page, real }) => {

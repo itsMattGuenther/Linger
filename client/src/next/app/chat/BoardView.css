@@ -272,10 +272,15 @@
   row-gap: var(--space-0-5);
 }
 
-/* A long title gives way with "…" before its pin and the menu do, so the
-   two stay on its line rather than dropping to one of their own. */
+/* A long title gives way with "…" before the menu does, and before its pin
+   when it's pinned, so they stay on its line rather than dropping to one of
+   their own. Room is kept for the pin only when there is one. */
 .nx-chat[data-stack] .nx-post-headtitle {
-  max-width: calc(100% - var(--control-sm) * 2 - var(--space-2) * 2);
+  max-width: calc(100% - var(--control-sm) - var(--space-2));
+}
+
+.nx-chat[data-stack] .nx-post-headline:has(> .nx-post-headpin) .nx-post-headtitle {
+  max-width: calc(100% - var(--control-sm) - var(--icon-sm) - var(--space-2) * 2);
 }
 
 .nx-chat[data-stack] .nx-post-more {
