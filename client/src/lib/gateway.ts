@@ -2180,12 +2180,21 @@ let asks = 0;
  *
  * A reply on a board brings its post's opening along (#991): its card names
  * the post, whose title only the opening has. It's asked for once the reply
- * is held, the same way, and the same frames keep it fresh.
+ * is held, the same way, and the same frames keep it fresh. One step only:
+ * the opening's own `post_id` isn't followed, and one naming the message
+ * itself is no post to ask for, so a server that answers wrongly can't send
+ * the asks round and round.
  */
-export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void> {
+export function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void> {
+  return lookUp(api, id, true);
+}
+
+/** `lookUpLinked`, and for a reply, its post's opening too when `withOpening`. */
+async function lookUp(api: AuthedApi, id: MessageId, withOpening: boolean): Promise<void> {
+  const opening = (linked: Linked | undefined) => (withOpening ? lookUpOpening(api, id, linked) : Promise.resolve());
   const before = stateOf(api.baseUrl);
   if (linkFor(api) === null) return;
-  if (before.linked[id] !== undefined) return lookUpOpening(api, before.linked[id]);
+  if (before.linked[id] !== undefined) return opening(before.linked[id]);
   if (before.linkedAsking[id] !== undefined) return;
   asks += 1;
   const ask = asks;
@@ -2202,17 +2211,17 @@ export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void>
   if (current.linkedAsking[id] !== ask) {
     if (current.linked[id] === undefined && current.linkedAsking[id] === undefined) publish(api.baseUrl, { ...current, linkedEpoch: current.linkedEpoch + 1 });
     // An edit's frame answered it meanwhile: that's the message now.
-    return lookUpOpening(api, current.linked[id]);
+    return opening(current.linked[id]);
   }
   const linkedAsking = withoutKey(current.linkedAsking, id);
   publish(api.baseUrl, found === null ? { ...current, linkedAsking } : { ...current, linkedAsking, linked: { ...current.linked, [id]: found } });
-  return lookUpOpening(api, found ?? undefined);
+  return opening(found ?? undefined);
 }
 
-/** A linked reply's post's opening, for the reply's card (#991), asked about as any linked message is. Nothing for anything else. */
-function lookUpOpening(api: AuthedApi, linked: Linked | undefined): Promise<void> {
+/** A linked reply's post's opening, for the reply's card (#991), asked about as any linked message is, without following it further. Nothing for anything else. */
+function lookUpOpening(api: AuthedApi, id: MessageId, linked: Linked | undefined): Promise<void> {
   const post = linked?.kind === "message" ? linked.message.post_id : undefined;
-  return post === undefined ? Promise.resolve() : lookUpLinked(api, post);
+  return post === undefined || post === id ? Promise.resolve() : lookUp(api, post, false);
 }
 
 /**

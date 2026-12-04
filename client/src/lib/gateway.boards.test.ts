@@ -580,20 +580,34 @@ describe("a link to a post or a reply (#991)", () => {
 
   it("a reply held whose post's opening wasn't answered asks for it when its card is drawn again, and not before", async () => {
     vi.useFakeTimers();
-    let reachable = false;
-    const { api, asked } = await signedIn((one) => {
-      if (one.path.startsWith(`/messages/${id(1)}`) && !reachable) throw new ApiError(503, { code: "INTERNAL", message: "The server is busy.", retry_after_ms: null });
-      return answering([onBoard(1), onBoard(2, 1)])(one);
-    });
-    await lookUpLinked(api, id(2));
-    expect(serverState(HOME).linked[id(1)]).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(linkAsks(asked)).toHaveLength(2);
-    reachable = true;
-    await lookUpLinked(api, id(2));
-    expect(linkAsks(asked)).toEqual([`/messages/${id(2)}?boards=true`, `/messages/${id(1)}?boards=true`, `/messages/${id(1)}?boards=true`]);
-    expect(serverState(HOME).linked[id(1)]).toEqual({ kind: "message", message: onBoard(1) });
-    vi.useRealTimers();
+    try {
+      let reachable = false;
+      const { api, asked } = await signedIn((one) => {
+        if (one.path.startsWith(`/messages/${id(1)}`) && !reachable) throw new ApiError(503, { code: "INTERNAL", message: "The server is busy.", retry_after_ms: null });
+        return answering([onBoard(1), onBoard(2, 1)])(one);
+      });
+      await lookUpLinked(api, id(2));
+      expect(serverState(HOME).linked[id(1)]).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(linkAsks(asked)).toHaveLength(2);
+      reachable = true;
+      await lookUpLinked(api, id(2));
+      expect(linkAsks(asked)).toEqual([`/messages/${id(2)}?boards=true`, `/messages/${id(1)}?boards=true`, `/messages/${id(1)}?boards=true`]);
+      expect(serverState(HOME).linked[id(1)]).toEqual({ kind: "message", message: onBoard(1) });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("follows a post_id one step only: a message naming itself as its post, or two naming each other, are asked about once each", async () => {
+    const { api, asked } = await signedIn(answering([onBoard(3, 3), onBoard(4, 5), onBoard(5, 4)]));
+    await lookUpLinked(api, id(3));
+    await lookUpLinked(api, id(3));
+    expect(linkAsks(asked)).toEqual([`/messages/${id(3)}?boards=true`]);
+    await lookUpLinked(api, id(4));
+    await lookUpLinked(api, id(5));
+    await lookUpLinked(api, id(4));
+    expect(linkAsks(asked)).toEqual([`/messages/${id(3)}?boards=true`, `/messages/${id(4)}?boards=true`, `/messages/${id(5)}?boards=true`]);
   });
 
   it("keeps a post's new title, and a post deleted whole leaves its post and its replies deleted", async () => {
