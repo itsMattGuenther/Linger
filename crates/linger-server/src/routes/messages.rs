@@ -516,17 +516,19 @@ async fn edit(
         None => None,
     };
 
-    // One statement, so a title and a body changed together are one edit.
-    sqlx::query(
-        "UPDATE messages SET body = COALESCE(?, body), title = COALESCE(?, title), edited_at = ?
-         WHERE id = ?",
+    // Deleted since it was read above: answered as a deleted message is, and
+    // nothing written into its tombstone.
+    if !repo::messages::edit(
+        &state.db.write,
+        id,
+        body.as_deref(),
+        title.as_deref(),
+        now_ms(),
     )
-    .bind(&body)
-    .bind(&title)
-    .bind(now_ms())
-    .bind(id.to_vec())
-    .execute(&state.db.write)
-    .await?;
+    .await?
+    {
+        return Err(ApiError::not_found("That message is gone."));
+    }
 
     // An edit that takes a link out takes its card out of the collection too.
     // The archive follows what the message says now, not what it once said.

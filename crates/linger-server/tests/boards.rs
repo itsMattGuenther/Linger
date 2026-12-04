@@ -694,6 +694,113 @@ async fn pinned_posts_are_paged_like_the_rest() {
     );
 }
 
+/// A post is read through its own messages (#987): paged back a few at a
+/// time, and in a window around one of them, it is its opening and its
+/// replies, a deleted reply as a tombstone, and nothing from another post
+/// written between them.
+#[tokio::test]
+async fn a_post_pages_through_its_own_messages_only() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let sam = common::join_member(&server, &host.access_token, "sam").await;
+    let board = make_board(&server, &host.access_token, "guides").await;
+    let post = start(&server, &host.access_token, &board, "Raids", "nights").await;
+    let other = start(&server, &sam.access_token, &board, "Other", "o").await;
+    let mut mine = vec![post.id];
+    for i in 0..4 {
+        let who = if i % 2 == 0 { &sam } else { &host };
+        mine.push(
+            reply(
+                &server,
+                &who.access_token,
+                &board,
+                post.id,
+                &format!("r{i}"),
+            )
+            .await
+            .id,
+        );
+        reply(
+            &server,
+            &sam.access_token,
+            &board,
+            other.id,
+            &format!("o{i}"),
+        )
+        .await;
+    }
+    delete_message(&server, &host.access_token, mine[2]).await;
+    let newest_first: Vec<MessageId> = mine.iter().rev().copied().collect();
+
+    let ids = |body: Value| -> Vec<MessageId> {
+        let messages: Vec<Message> = serde_json::from_value(body).unwrap();
+        messages.iter().map(|m| m.id).collect()
+    };
+    let mut seen = Vec::new();
+    let mut query = format!("/rooms/{}/messages?post={}&limit=2", board.id, post.id);
+    loop {
+        let (status, body) = get(&server, &sam.access_token, &query).await;
+        assert_eq!(status, 200, "{body}");
+        let page = ids(body);
+        let Some(last) = page.last() else { break };
+        query = format!(
+            "/rooms/{}/messages?post={}&limit=2&before={last}",
+            board.id, post.id
+        );
+        seen.extend(page);
+    }
+    assert_eq!(
+        seen, newest_first,
+        "the post, newest first, a page at a time"
+    );
+
+    let (status, body) = get(
+        &server,
+        &sam.access_token,
+        &format!(
+            "/rooms/{}/messages?post={}&around={}&limit=3",
+            board.id, post.id, mine[2]
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(ids(body), [mine[3], mine[2], mine[1]]);
+}
+
+/// An edit read just before a delete commits writes nothing into the
+/// tombstone (#987): run in that order here, the edit's statement finds the
+/// message deleted and changes nothing, so a deleted post keeps its empty
+/// title and a deleted message its empty body. Over HTTP the edit can't be
+/// held between its read and its write, so the statement is driven itself.
+#[tokio::test]
+async fn an_edit_that_lands_after_a_delete_writes_nothing() {
+    let (server, host, room) = common::server_with_room("garage").await;
+    let board = make_board(&server, &host.access_token, "guides").await;
+    let post = start(&server, &host.access_token, &board, "Raids", "nights").await;
+    let said = say(&server, &host.access_token, &room, "words").await;
+    delete_message(&server, &host.access_token, post.id).await;
+    delete_message(&server, &host.access_token, said.id).await;
+
+    let db = &server.state.db.write;
+    let late = |id, body, title| linger_server::repo::messages::edit(db, id, body, title, 1);
+    assert!(!late(post.id, Some("back"), Some("Back again"))
+        .await
+        .unwrap());
+    assert!(!late(said.id, Some("back"), None).await.unwrap());
+
+    for (id, title) in [(post.id, Some("")), (said.id, None)] {
+        let (status, read) = get(
+            &server,
+            &host.access_token,
+            &format!("/messages/{id}?boards=true"),
+        )
+        .await;
+        assert_eq!(status, 200, "{read}");
+        assert_eq!(read["body"], "", "{read}");
+        assert_eq!(read["title"].as_str(), title, "{read}");
+        assert!(read["edited_at"].is_null(), "{read}");
+    }
+}
+
 /// A title is one line (PROTOCOL §4): a line break in one is refused when a
 /// post starts and when its title is edited, so no title can put a row of
 /// its own into the board's list or a line of its own into the export's

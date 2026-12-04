@@ -138,6 +138,32 @@ pub async fn expect(db: &SqlitePool, config: &Config, id: MessageId) -> Result<M
         .ok_or_else(|| ApiError::not_found(NO_SUCH_MESSAGE))
 }
 
+/// Write an edit: a new body, a new title, or both as one edit (#987). Only
+/// while the message is still there, checked in the same statement on the
+/// one writer: an edit read a moment before a delete commits would
+/// otherwise write its words back into the tombstone, and a deleted post
+/// would read with its old title again. False when it changed nothing for
+/// that reason.
+pub async fn edit<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    id: MessageId,
+    body: Option<&str>,
+    title: Option<&str>,
+    now: i64,
+) -> Result<bool, ApiError> {
+    let done = sqlx::query(
+        "UPDATE messages SET body = COALESCE(?, body), title = COALESCE(?, title), edited_at = ?
+         WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(body)
+    .bind(title)
+    .bind(now)
+    .bind(id.to_vec())
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// What deleting a message sets, as SQL for an `UPDATE messages SET`, with
 /// one bind for when (PROTOCOL §4): its words go, a post's title with them
 /// (#987), and it stops being pinned. A deleted opening keeps its title as
@@ -174,6 +200,59 @@ pub async fn seen_by(
     }
 }
 
+/// One post's messages on a board (#987), in a range, newest or oldest
+/// first, at most `?3` of them: its opening found by its id, and its replies
+/// walked through `idx_messages_post` from the range's edge, never the
+/// board's whole history tested message by message (`repo::plans` checks).
+/// `?1` is the post, `?2` the board, then one parameter per bound in
+/// `bounds` ("id < ", "id <= " or "id > "), from `?4`, in that order.
+///
+/// The replies are held to the board through their opening, asked once,
+/// rather than each reply's `room_id`: a filter on that column has SQLite
+/// sort a post's replies before taking a page of them when no bound is
+/// given. A reply is always on its opening's board.
+pub(crate) fn in_post_sql(bounds: &[&str], newest_first: bool) -> String {
+    let range: String = bounds
+        .iter()
+        .enumerate()
+        .map(|(at, bound)| format!(" AND {bound}?{}", at + 4))
+        .collect();
+    let order = if newest_first { "DESC" } else { "ASC" };
+    format!(
+        "SELECT * FROM (
+           SELECT * FROM messages WHERE id = ?1 AND room_id = ?2{range}
+           UNION ALL
+           SELECT * FROM (
+             SELECT * FROM messages WHERE post_id = ?1{range}
+               AND EXISTS (SELECT 1 FROM messages o WHERE o.id = ?1 AND o.room_id = ?2)
+             ORDER BY id {order} LIMIT ?3
+           )
+         )
+         ORDER BY id {order} LIMIT ?3"
+    )
+}
+
+/// The rows of [`in_post_sql`], bound in its order.
+async fn in_post(
+    db: &SqlitePool,
+    room_id: RoomId,
+    post: MessageId,
+    bounds: &[(&str, MessageId)],
+    newest_first: bool,
+    limit: u32,
+) -> Result<Vec<SqliteRow>, ApiError> {
+    let ops: Vec<&str> = bounds.iter().map(|(op, _)| *op).collect();
+    let sql = in_post_sql(&ops, newest_first);
+    let mut query = sqlx::query(&sql)
+        .bind(post.to_vec())
+        .bind(room_id.to_vec())
+        .bind(i64::from(limit));
+    for (_, id) in bounds {
+        query = query.bind(id.to_vec());
+    }
+    Ok(query.fetch_all(db).await?)
+}
+
 /// A page of messages, newest-first (PROTOCOL §4). `before`/`after` are ids;
 /// UUIDv7 blobs compare chronologically so this is a pure range scan.
 ///
@@ -188,31 +267,33 @@ pub async fn page(
     after: Option<MessageId>,
     limit: u32,
 ) -> Result<Vec<Message>, ApiError> {
-    let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
-    if post.is_some() {
-        sql.push_str(" AND (id = ? OR post_id = ?)");
-    }
-    if before.is_some() {
-        sql.push_str(" AND id < ?");
-    }
-    if after.is_some() {
-        sql.push_str(" AND id > ?");
-    }
-    sql.push_str(" ORDER BY id DESC LIMIT ?");
+    let rows = if let Some(post) = post {
+        let bounds: Vec<(&str, MessageId)> = before
+            .map(|b| ("id < ", b))
+            .into_iter()
+            .chain(after.map(|a| ("id > ", a)))
+            .collect();
+        in_post(db, room_id, post, &bounds, true, limit).await?
+    } else {
+        let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
+        if before.is_some() {
+            sql.push_str(" AND id < ?");
+        }
+        if after.is_some() {
+            sql.push_str(" AND id > ?");
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
 
-    let mut query = sqlx::query(&sql).bind(room_id.to_vec());
-    if let Some(post) = post {
-        query = query.bind(post.to_vec()).bind(post.to_vec());
-    }
-    if let Some(b) = before {
-        query = query.bind(b.to_vec());
-    }
-    if let Some(a) = after {
-        query = query.bind(a.to_vec());
-    }
-    query = query.bind(i64::from(limit));
-
-    let rows = query.fetch_all(db).await?;
+        let mut query = sqlx::query(&sql).bind(room_id.to_vec());
+        if let Some(b) = before {
+            query = query.bind(b.to_vec());
+        }
+        if let Some(a) = after {
+            query = query.bind(a.to_vec());
+        }
+        query = query.bind(i64::from(limit));
+        query.fetch_all(db).await?
+    };
     let mut messages = rows
         .iter()
         .map(row_to_message)
@@ -253,29 +334,32 @@ pub async fn window(
     let newer = limit / 2;
     let older = limit - newer;
 
-    // `?5` is the post, or NULL for the whole room: the same statement both
-    // ways, so one shape is all there is to get right.
-    let sql = "SELECT * FROM (
-                 SELECT * FROM messages WHERE room_id = ?1 AND id <= ?2
-                   AND (?5 IS NULL OR id = ?5 OR post_id = ?5)
-                 ORDER BY id DESC LIMIT ?3
-               )
-               UNION ALL
-               SELECT * FROM (
-                 SELECT * FROM messages WHERE room_id = ?1 AND id > ?2
-                   AND (?5 IS NULL OR id = ?5 OR post_id = ?5)
-                 ORDER BY id ASC LIMIT ?4
-               )
-               ORDER BY id DESC";
-
-    let rows = sqlx::query(sql)
-        .bind(room_id.to_vec())
-        .bind(around.to_vec())
-        .bind(i64::from(older))
-        .bind(i64::from(newer))
-        .bind(post.map(|post| post.to_vec()))
-        .fetch_all(db)
-        .await?;
+    let rows = if let Some(post) = post {
+        // A post's own two halves, each through its index (#987), then
+        // newest first as the room's are.
+        let mut rows = in_post(db, room_id, post, &[("id > ", around)], false, newer).await?;
+        rows.reverse();
+        rows.extend(in_post(db, room_id, post, &[("id <= ", around)], true, older).await?);
+        rows
+    } else {
+        let sql = "SELECT * FROM (
+                     SELECT * FROM messages WHERE room_id = ?1 AND id <= ?2
+                     ORDER BY id DESC LIMIT ?3
+                   )
+                   UNION ALL
+                   SELECT * FROM (
+                     SELECT * FROM messages WHERE room_id = ?1 AND id > ?2
+                     ORDER BY id ASC LIMIT ?4
+                   )
+                   ORDER BY id DESC";
+        sqlx::query(sql)
+            .bind(room_id.to_vec())
+            .bind(around.to_vec())
+            .bind(i64::from(older))
+            .bind(i64::from(newer))
+            .fetch_all(db)
+            .await?
+    };
 
     let mut messages = rows
         .iter()
@@ -305,25 +389,23 @@ pub async fn batch_ascending(
     after: Option<MessageId>,
     limit: u32,
 ) -> Result<Vec<Message>, ApiError> {
-    let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
-    if post.is_some() {
-        sql.push_str(" AND (id = ? OR post_id = ?)");
-    }
-    if after.is_some() {
-        sql.push_str(" AND id > ?");
-    }
-    sql.push_str(" ORDER BY id ASC LIMIT ?");
+    let rows = if let Some(post) = post {
+        let bounds: Vec<(&str, MessageId)> = after.map(|a| ("id > ", a)).into_iter().collect();
+        in_post(db, room_id, post, &bounds, false, limit).await?
+    } else {
+        let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
+        if after.is_some() {
+            sql.push_str(" AND id > ?");
+        }
+        sql.push_str(" ORDER BY id ASC LIMIT ?");
 
-    let mut query = sqlx::query(&sql).bind(room_id.to_vec());
-    if let Some(post) = post {
-        query = query.bind(post.to_vec()).bind(post.to_vec());
-    }
-    if let Some(a) = after {
-        query = query.bind(a.to_vec());
-    }
-    query = query.bind(i64::from(limit));
-
-    let rows = query.fetch_all(db).await?;
+        let mut query = sqlx::query(&sql).bind(room_id.to_vec());
+        if let Some(a) = after {
+            query = query.bind(a.to_vec());
+        }
+        query = query.bind(i64::from(limit));
+        query.fetch_all(db).await?
+    };
     let mut messages = rows
         .iter()
         .map(row_to_message)

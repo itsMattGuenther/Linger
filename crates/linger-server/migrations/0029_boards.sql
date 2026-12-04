@@ -13,8 +13,13 @@
 ALTER TABLE messages ADD COLUMN title TEXT;
 ALTER TABLE messages ADD COLUMN post_id BLOB REFERENCES messages(id);
 
--- A post's replies, oldest first, and its newest one still there.
+-- A post's replies, oldest first, deleted ones included, for reading it.
 CREATE INDEX idx_messages_post ON messages(post_id, id) WHERE post_id IS NOT NULL;
+-- Its replies still there, for the triggers below: the newest of them is
+-- found at the end of this one without walking past the deleted replies
+-- that collect at the end of the one above.
+CREATE INDEX idx_messages_post_live ON messages(post_id, id)
+  WHERE post_id IS NOT NULL AND deleted_at IS NULL;
 
 -- One row per post, for the board's list: pinned posts first, then the
 -- rest, each part newest activity first by `newest_id`, its newest message

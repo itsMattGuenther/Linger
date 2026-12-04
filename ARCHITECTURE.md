@@ -430,6 +430,8 @@ CREATE TABLE messages (
 );
 CREATE INDEX idx_messages_room ON messages(room_id, id DESC);
 CREATE INDEX idx_messages_post ON messages(post_id, id) WHERE post_id IS NOT NULL;
+CREATE INDEX idx_messages_post_live ON messages(post_id, id)   -- a post's newest reply
+  WHERE post_id IS NOT NULL AND deleted_at IS NULL;            -- still there, for `posts`
 CREATE INDEX idx_messages_pinned ON messages(room_id, pinned_at) WHERE pinned_at IS NOT NULL;
 CREATE INDEX idx_messages_voice_join ON messages(room_id, author_id, created_at) WHERE voice_join = 1;
 CREATE INDEX idx_messages_screen_share ON messages(room_id, author_id, created_at) WHERE screen_share = 1;

@@ -73,7 +73,7 @@ async fn grown_server() -> (TempDir, Db) {
 
 /// A board on the grown server (#987): 3,000 posts, every fiftieth pinned,
 /// and 3,000 replies spread over them, so the posts' newest messages are
-/// out of the order they were started in.
+/// out of the order they were started in, every third reply deleted.
 const BOARD: &str = "
 INSERT INTO rooms (id, slug, name, position, created_at, kind)
 VALUES (unhex(printf('%032X', 14)), 'board', 'Board', 14, 0, 'board');
@@ -98,6 +98,9 @@ SELECT unhex(printf('%012X7000%016X', 1900000000000 + i * 1000, 100000 + i)),
                     (i * 7) % 3000 + 1)),
        1900000000000 + i * 1000
 FROM n;
+
+UPDATE messages SET body = '', deleted_at = created_at
+WHERE post_id IS NOT NULL AND rowid % 3 = 0;
 ";
 
 /// The grown server with its board, restarted as [`grown_server`] is.
@@ -352,4 +355,70 @@ async fn a_boards_list_walks_its_index_and_sorts_nothing() {
             "below {below}: something reads a whole table: {plan}"
         );
     }
+}
+
+/// Reading one post (#987), every shape of it: a page, a page before or
+/// after a message or between two, and each half of a window. Its replies
+/// come through `idx_messages_post`, never by testing the board's whole
+/// history for the post, which a link into a small post on a big board did.
+#[tokio::test]
+async fn a_post_is_read_through_its_own_index() {
+    let (_dir, db) = grown_server_with_a_board().await;
+    let shapes: [(&[&str], bool); 6] = [
+        (&[], true),
+        (&["id < "], true),
+        (&["id > "], true),
+        (&["id < ", "id > "], true),
+        (&["id <= "], true),
+        (&["id > "], false),
+    ];
+    for (bounds, newest_first) in shapes {
+        let sql = crate::repo::messages::in_post_sql(bounds, newest_first);
+        let plan = plan(&db.read, &sql).await;
+        assert!(
+            plan.contains("INDEX idx_messages_post (post_id=?"),
+            "{bounds:?}: a post's replies aren't read by their index: {plan}"
+        );
+        assert!(
+            !plan.contains("SCAN messages"),
+            "{bounds:?}: reading a post reads the board: {plan}"
+        );
+        // One sort, of the page's own few rows at the end, never of the
+        // post's replies before the page is taken from them.
+        let sorts = plan.matches("TEMP B-TREE").count();
+        let merged = plan.rfind("SCAN (subquery").unwrap_or(usize::MAX);
+        assert!(
+            sorts <= 1 && plan.find("TEMP B-TREE").is_none_or(|at| at > merged),
+            "{bounds:?}: a post's replies are sorted before the page is taken: {plan}"
+        );
+    }
+}
+
+/// Where a post stands (#987): the triggers that keep `posts.newest_id` ask
+/// for its newest reply still there, and find it in `idx_messages_post_live`
+/// without walking past the deleted replies at the end of the post.
+#[tokio::test]
+async fn a_posts_newest_reply_is_found_past_its_deleted_ones() {
+    const NEWEST: &str =
+        "SELECT MAX(r.id) FROM messages r WHERE r.post_id = posts.id AND r.deleted_at IS NULL";
+    let (_dir, db) = grown_server_with_a_board().await;
+    let triggers: Vec<String> = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master
+         WHERE type = 'trigger' AND name IN ('posts_replied', 'posts_reply_deleted')",
+    )
+    .fetch_all(&db.read)
+    .await
+    .unwrap();
+    assert_eq!(triggers.len(), 2);
+    for trigger in &triggers {
+        assert!(
+            trigger.contains(NEWEST),
+            "the trigger asks something else now: {trigger}"
+        );
+    }
+    let plan = plan(&db.read, &NEWEST.replace("posts.id", "?")).await;
+    assert!(
+        plan.contains("idx_messages_post_live"),
+        "the newest reply walks past deleted ones: {plan}"
+    );
 }
