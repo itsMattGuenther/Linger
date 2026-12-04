@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { openReal as open, type Real, test } from "./real-server";
+import { openReal as open, type Person, type Real, test } from "./real-server";
 
 // Boards on a computer (#990, SPEC §4.21), in the real list window on a real
 // Linger server (real-server.ts): the server's own posts, places, pins and
@@ -31,6 +31,24 @@ async function samReplies(real: Real, boardId: string, post: string, body: strin
 
 const rooms = (page: Page) => page.getByRole("list", { name: "Rooms" });
 const boardRow = (page: Page, name: string) => rooms(page).getByRole("button", { name: new RegExp(`^${name}, a board`) });
+
+/**
+ * Open #general from the list. A worker's server is shared by its tests, and
+ * once it has more than eight boards with something new in them, #general,
+ * quiet, folds under More rooms, as any quiet room past eight does: then
+ * it's opened from there.
+ */
+async function openGeneral(page: Page) {
+  const row = /^#general\b/;
+  const more = page.getByRole("button", { name: /^More rooms/ });
+  await expect(rooms(page).getByRole("button", { name: row }).or(more).first()).toBeVisible();
+  if ((await rooms(page).getByRole("button", { name: row }).count()) > 0) {
+    await rooms(page).getByRole("button", { name: row }).click();
+    return;
+  }
+  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+  await page.getByRole("list", { name: "More rooms" }).getByRole("button", { name: row }).click();
+}
 /** The board's row in the list, whose weight says whether anything on it is new. */
 const boardItem = (page: Page, name: string) => rooms(page).locator("li").filter({ has: page.getByRole("button", { name: new RegExp(`^${name}, a board`) }) });
 const posts = (page: Page, name: string) => page.getByRole("region", { name: `Posts in ${name}` });
@@ -125,7 +143,7 @@ test("a post with something new is bold until it's opened, and the board's row g
 
   // Sam replies to the one you opened: bold again, and the board's row too
   // once you've left its list.
-  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await openGeneral(page);
   await samReplies(real, id, busy, "Anyone around?");
   await expect(boardItem(page, "Raids")).toHaveAttribute("data-fresh", "yes");
 });
@@ -143,7 +161,7 @@ test("your own reply doesn't make the board bold for you, not even after Linger 
   await page.keyboard.press("Enter");
   await expect(page.getByText("Mine's a bow build.")).toBeVisible();
   // Off the board, to a room, so its row can show it.
-  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await openGeneral(page);
   await expect(boardItem(page, "Recipes")).not.toHaveAttribute("data-fresh", "yes");
 
   // The board's own place moves to your reply too, as nothing else on it was
@@ -328,7 +346,7 @@ test("a board's tab back from its own window opens its post, and the draft is th
   await open(page, real, you);
 
   // A room beside it, so the side stays open once the board's tab closes.
-  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await openGeneral(page);
   await boardRow(page, "Weekend").click();
   await postRow(page, "Weekend", "Sunday").click();
   await expect(page.getByRole("heading", { name: "Sunday" })).toBeVisible();
@@ -357,7 +375,7 @@ test("carried words, once sent, don't come back when their post opens again", as
   const id = await board(real, "Errands");
   const post = await samPosts(real, id, "Groceries", "Milk?");
   await open(page, real, you);
-  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await openGeneral(page);
 
   await handBack(page, id, { text: "and eggs", post });
   await boardRow(page, "Errands").click();
@@ -370,7 +388,7 @@ test("carried words, once sent, don't come back when their post opens again", as
   await expect(box(page)).toHaveValue("");
 
   // The box is drawn again: after another tab, and when the post opens again. Still empty, here and on this computer.
-  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await openGeneral(page);
   await expect(page.getByRole("heading", { name: "Groceries" })).toHaveCount(0);
   await boardRow(page, "Errands").click();
   await expect(log.getByText("and eggs")).toBeVisible();
@@ -412,7 +430,7 @@ test("New post stays in its window when its board's tab pops out, and the tab fo
   await open(page, real, you);
 
   // A room beside it, so the side stays open once the board's tab is gone.
-  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await openGeneral(page);
   await boardRow(page, "Ideas").click();
   await page.getByRole("button", { name: "New post" }).click();
   await page.getByRole("textbox", { name: "Title" }).fill("Half a title");
@@ -508,4 +526,200 @@ test("an archived board's post opens from a search hit, to be read, with no box"
   await page.getByRole("button", { name: "More for Old raid notes" }).click();
   await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Pin post" })).toHaveCount(0);
+});
+
+// A post's link and a reply's (#991, SPEC §4.21): a message's link (#993),
+// pasted in a room or a DM on the same server, drawn as a card naming the
+// board and the post, and opening the board at that post, at that reply.
+// A worker's server is shared by its tests, and these run ten times each
+// before they land: so each board's name is its own, and a card is found by
+// the link it's for (its `title`), never by where it sits in #general.
+
+/** What Copy link puts on the clipboard, written down on the page. */
+async function clipboardKept(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+}
+
+let named = 0;
+/** A board name no other test on this server has. */
+const ownName = (name: string) => `${name} ${(named += 1)}`;
+
+/** A message's link, as Copy link makes it: on the address the app signed in with, which is the page's. */
+const linkTo = (page: Page, id: string) => `${new URL(page.url()).origin}/message/${id}`;
+
+/** #general's messages, and in them the card for one link. */
+const general = (page: Page) => page.getByRole("log", { name: /#general$/ });
+const cardFor = (page: Page, link: string) => general(page).locator(`.nx-linkcard[title="${link}"]`);
+
+/** #general's id, which every test's server has. */
+async function generalId(real: Real): Promise<string> {
+  const held = (await real.ask(real.host, "GET", "/rooms")) as { id: string; slug: string }[];
+  const found = held.find((one) => one.slug === "general")?.id;
+  if (found === undefined) throw new Error("no #general on the test's server");
+  return found;
+}
+
+/** A long post on a board of its own, its fourteenth reply the one to find, read up to its second on another computer. */
+async function longPost(real: Real, you: Person, name: string) {
+  const id = await board(real, name);
+  const post = await samPosts(real, id, "Long story", "Chapter one.");
+  const other = await real.join(`${name} writer`);
+  const long = "It went on, and on, past the river and the old mill and the bridge that washed out, and nobody minded. ".repeat(4);
+  const lines: string[] = [];
+  for (let line = 1; line <= 16; line++) {
+    const body = line === 14 ? "And then the zeppelin arrived." : `Line ${line} of the story. ${long}`;
+    const said = (await real.ask(line % 2 === 0 ? other : real.sam, "POST", `/rooms/${id}/messages`, { post_id: post, body })) as { id: string };
+    lines.push(said.id);
+  }
+  await real.ask(you, "PUT", `/rooms/${id}/posts/${post}/read`, { last_read_id: lines[1] });
+  return { id, post, zeppelin: lines[13] ?? "", writer: other.name };
+}
+
+/** The board open at the post, from the link, scrolled to the reply and marking it, past "you left off here" and the post's top. */
+async function landsOnZeppelin(page: Page, zeppelin: string) {
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  const log = page.getByRole("log", { name: "Messages in “Long story”" });
+  await expect(log.locator(`[data-message="${zeppelin}"]`)).toHaveAttribute("data-flash", "yes");
+  await expect(log.getByText("And then the zeppelin arrived.")).toBeInViewport();
+  await expect(log.getByText("Chapter one.")).not.toBeInViewport();
+}
+
+test("a reply's link, copied in its post and pasted in a room, is a card naming the board and the post, and opens the post at the reply", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const lore = ownName("Lore");
+  const { zeppelin, writer } = await longPost(real, you, lore);
+  await clipboardKept(page);
+  await open(page, real, you);
+
+  // Copy link, from the reply's own menu inside the post.
+  await boardRow(page, lore).click();
+  await postRow(page, lore, "Long story").click();
+  const row = page.locator(`[data-message="${zeppelin}"]`);
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(linkTo(page, zeppelin));
+  const copied = (await page.evaluate(() => document.body.dataset.copied)) ?? "";
+
+  // Pasted in #general: a card with the reply's words, who wrote it, the post and the board.
+  await openGeneral(page);
+  await box(page).click();
+  await page.keyboard.insertText(copied);
+  await page.keyboard.press("Enter");
+  const card = cardFor(page, copied);
+  await expect(card).toContainText("And then the zeppelin arrived.");
+  await expect(card).toContainText(`${writer} in “Long story” on ${lore}`);
+  await expect(card).toHaveAccessibleName(`A reply by ${writer}: And then the zeppelin arrived., in “Long story” on ${lore}. Go to it.`);
+
+  // Clicked, it opens the board at the post, at the reply.
+  await card.click();
+  await expect(page.getByRole("tab", { name: new RegExp(`^${lore}\\b`), selected: true })).toBeVisible();
+  await landsOnZeppelin(page, zeppelin);
+});
+
+test("a reply's link sent in a DM opens the board at the post, at the reply, and a post's link at its post", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const sagas = ownName("Sagas");
+  const { post, zeppelin, writer } = await longPost(real, you, sagas);
+  await open(page, real, you);
+  // Sam sends both, in a DM, from another computer.
+  const dm = (await real.ask(real.sam, "POST", "/dms", { user_ids: [you.id] })) as { id: string };
+  await real.ask(real.sam, "POST", `/rooms/${dm.id}/messages`, { body: `Look: ${linkTo(page, zeppelin)}` });
+  await real.ask(real.sam, "POST", `/rooms/${dm.id}/messages`, { body: linkTo(page, post) });
+
+  // Sam's row in the list, lit, opens the DM with him.
+  await page.getByRole("list", { name: "Offline" }).getByRole("button", { name: /^Sam, offline, wrote to you/ }).click();
+  const log = page.getByRole("log", { name: "Messages with Sam" });
+  const toReply = log.locator(`.nx-linkcard[title="${linkTo(page, zeppelin)}"]`);
+  const toPost = log.locator(`.nx-linkcard[title="${linkTo(page, post)}"]`);
+  await expect(toReply).toContainText(`${writer} in “Long story” on ${sagas}`);
+  await expect(toPost).toContainText("Long story");
+  await expect(toPost).toContainText(`Sam in ${sagas}`);
+
+  await toReply.click();
+  await expect(page.getByRole("tab", { name: new RegExp(`^${sagas}\\b`), selected: true })).toBeVisible();
+  await landsOnZeppelin(page, zeppelin);
+
+  // Back in the DM, the post's own link opens the post at its top.
+  await page.getByRole("tab", { name: /^DM with Sam/ }).click();
+  await toPost.click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  const story = page.getByRole("log", { name: "Messages in “Long story”" });
+  await expect(story.locator(`[data-message="${post}"]`)).toHaveAttribute("data-flash", "yes");
+  await expect(story.getByText("Chapter one.")).toBeInViewport();
+});
+
+test("a link to a deleted post, or to a deleted reply, says so plainly", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const notes = ownName("Notes");
+  const id = await board(real, notes);
+  const doomed = await samPosts(real, id, "Doomed", "Soon gone.");
+  const inDoomed = await samReplies(real, id, doomed, "Me too.");
+  const kept = await samPosts(real, id, "Keeper", "Here to stay.");
+  const taken = await samReplies(real, id, kept, "Said too soon.");
+  const stays = await samReplies(real, id, kept, "Still here.");
+  await open(page, real, you);
+  await openGeneral(page);
+  const here = await generalId(real);
+  for (const one of [doomed, inDoomed, taken, stays]) await real.ask(real.sam, "POST", `/rooms/${here}/messages`, { body: linkTo(page, one) });
+  const toDoomed = cardFor(page, linkTo(page, doomed));
+  const toInDoomed = cardFor(page, linkTo(page, inDoomed));
+  const toTaken = cardFor(page, linkTo(page, taken));
+  const toStays = cardFor(page, linkTo(page, stays));
+  await expect(toDoomed).toContainText("Doomed");
+
+  // The host deletes one post whole, and Sam one reply in the other, while the cards are on screen.
+  await real.ask(real.host, "DELETE", `/rooms/${id}/posts/${doomed}`);
+  await real.ask(real.sam, "DELETE", `/messages/${taken}`);
+  const deleted = async () => {
+    await expect(toDoomed).toHaveText(new RegExp(`This post was deleted\\s*in ${notes}$`));
+    await expect(toInDoomed).toHaveText(new RegExp(`This reply was deleted\\s*in a deleted post on ${notes}$`));
+    await expect(toTaken).toHaveText(new RegExp(`This reply was deleted\\s*in “Keeper” on ${notes}$`));
+  };
+  await deleted();
+  await expect(toStays).toHaveText(new RegExp(`Still here\\.\\s*Sam in “Keeper” on ${notes}$`));
+  await expect(general(page)).not.toContainText("Soon gone.");
+
+  // The same, drawn afresh from the server: Linger started again.
+  await page.reload();
+  await expect.poll(async () => (await page.evaluate(() => document.body.dataset.did ?? "")).includes("ready "), { timeout: 15_000 }).toBe(true);
+  await openGeneral(page);
+  await deleted();
+
+  // Clicked, a deleted post's link opens the board at it, which says it's deleted.
+  await toDoomed.click();
+  await expect(page.getByRole("heading", { name: "Deleted post" })).toBeVisible();
+});
+
+test("a post whose author deleted its opening says so, and a reply that stays still opens, under Deleted post", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const swaps = ownName("Swaps");
+  const id = await board(real, swaps);
+  const post = await samPosts(real, id, "Selling my old mount", "Ask me.");
+  const other = await real.join("Swaps buyer");
+  const reply = ((await real.ask(other, "POST", `/rooms/${id}/messages`, { post_id: post, body: "Still useful, thanks." })) as { id: string }).id;
+  // Sam takes his own post back; the reply stays (SPEC §4.21).
+  await real.ask(real.sam, "DELETE", `/messages/${post}`);
+  await open(page, real, you);
+  await openGeneral(page);
+  const here = await generalId(real);
+  for (const one of [post, reply]) await real.ask(real.sam, "POST", `/rooms/${here}/messages`, { body: linkTo(page, one) });
+  await expect(cardFor(page, linkTo(page, post))).toHaveText(new RegExp(`This post was deleted\\s*in ${swaps}$`));
+  const toReply = cardFor(page, linkTo(page, reply));
+  await expect(toReply).toHaveText(new RegExp(`Still useful, thanks\\.\\s*${other.name} in a deleted post on ${swaps}$`));
+  await expect(general(page)).not.toContainText("Selling my old mount");
+
+  await toReply.click();
+  await expect(page.getByRole("heading", { name: "Deleted post" })).toBeVisible();
+  await expect(page.getByRole("log", { name: "Messages in a deleted post" }).locator(`[data-message="${reply}"]`)).toHaveAttribute("data-flash", "yes");
 });

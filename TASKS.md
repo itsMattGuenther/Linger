@@ -48,6 +48,11 @@ empties the list (`docs/releasing.md`).
   you left off. Search and Media lead into a post at the message. Hosts: the
   server needs this release; an app from before boards doesn't show them,
   and phones get them in #992.
+- **Links to posts and replies** (#991, SPEC §4.21). Copy link on a post or
+  a reply, paste it in any room or DM on the server, and it's a small card
+  naming the post and the board, with the picture in it if it has one.
+  Clicking it opens the board at that post, at the reply. A deleted one says
+  so. On a phone, until #992, it's a link that can't be opened there.
 
 ## Written down, not planned
 

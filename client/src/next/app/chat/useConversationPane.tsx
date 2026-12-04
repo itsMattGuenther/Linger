@@ -878,10 +878,12 @@ function goingTo(
  */
 function cardsOf(server: string, linked: Readonly<Record<MessageId, Linked>>, place: Parameters<typeof linkedCardWords>[1]): MessageCards {
   const here = originOf(server);
+  // A reply's card names its post from the post's opening, held here too (#991).
+  const withOpenings = { ...place, linked };
   return (url) => {
     const link = readMessageLink(url);
     if (link === null || link.origin !== here) return undefined;
-    return linkedCardWords(linked[link.id], place, linkHostOf(url));
+    return linkedCardWords(linked[link.id], withOpenings, linkHostOf(url));
   };
 }
 

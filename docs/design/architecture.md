@@ -820,6 +820,23 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   each message of the day; folding it clears its line, and a click on the
   folded line that fails unfolds it. Opening sends the owner the same
   `open` intent a search hit does.
+- **A post's link or a reply's** (#991) is a message's link, drawn and
+  followed the same way, with the board's words (`linkedCardWords` in
+  `core/chat/linkedCard.ts`). A reply's card names its post, whose title
+  only the post's opening has, so a reply held in `linked` brings its
+  opening along: `lookUpLinked` asks about it as about any linked message,
+  once the reply is held, and again only when the reply's card asks again
+  and the opening isn't held. One step only: the opening's own `post_id`
+  isn't followed, nor one naming the reply itself, so a server answering
+  wrongly (a reply naming itself as its post, or two naming each other)
+  can't make the lookup call itself without end. The same frames keep it
+  fresh: a new
+  title is the opening's `message.update`, and a post deleted whole leaves both
+  deleted (`post.delete`). The board's own list (`posts`, `postHeld`) isn't
+  used for it, so a card never moves a place in a post or marks a post
+  gone. Clicking one is a search hit's `open` with the message, whose board
+  branch (`goingTo` in `useConversationPane`) finds the post from the
+  message and opens it around it.
 
 ## A page nobody can see
 

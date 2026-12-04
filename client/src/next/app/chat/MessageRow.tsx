@@ -194,7 +194,7 @@ export const MessageRow = memo(function MessageRow({
       {links.map((url) => {
         const card = cardOf(url);
         return card ? (
-          <MessageLinkCard key={url} url={url} words={card} onOpen={openLink} />
+          <MessageLinkCard key={url} url={url} words={card} picture={card.picture === undefined ? undefined : mediaUrl(card.picture)} onOpen={openLink} />
         ) : (
           <LinkCard key={url} url={url} preview={card === null ? undefined : previews[url]} onOpen={openLink} />
         );

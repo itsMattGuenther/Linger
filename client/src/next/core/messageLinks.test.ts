@@ -63,6 +63,20 @@ describe("a click on a server that hasn't said whether it answers message links 
   });
 });
 
+describe("a click on a post's or a reply's link (#991)", () => {
+  it("opens the board, as a room, at the reply itself: the board's tab finds the post from it, as for a search hit", async () => {
+    opened.length = 0;
+    const REPLY = "0193f5a1b2c37d4e8f90a1b2c3d4e5f7";
+    answer.now = { kind: "message", message: { id: REPLY, room_id: "b-guides", post_id: ID } };
+    const went: [string, string, string][] = [];
+    await followLink(`https://linger.example/message/${REPLY}`, at("https://linger.example", true), (roomId, id, conversation) => {
+      went.push([roomId, id, conversation]);
+    });
+    expect(went).toEqual([["b-guides", REPLY, "room"]]);
+    expect(opened).toEqual([]);
+  });
+});
+
 describe("a click the app can't open the message for (#993 review, round 4)", () => {
   const href = `https://linger.example/message/${ID}`;
   const nowhere = () => {

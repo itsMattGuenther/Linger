@@ -1789,10 +1789,20 @@ don't change: nothing branches off a message said in a room (§2).
   people wrote, and a hit says which post it's in. The export (§4.11) has a page for
   each board, its posts listed pinned first and then by newest activity, and one for
   each post with its replies, in the same three forms as a room.
-- **Copy link** is on every post and every reply, and builds on a message's link
-  (#993), which settles its shape. Pasted in a room or DM on the same server it draws as
-  a small card: the board, the post, and the reply when it's one. Clicking it opens the
-  board at that post, scrolled to the reply. Like a message's, it's for moving around
+- **Copy link** is on every post and every reply (a post's in its header's menu, a
+  reply's in its own, as any message's), and builds on a message's link (#993), which
+  settles its shape. Pasted in a room or DM on the same server it draws as a small card,
+  the size of a message's (#991), with the board's open book where a message's card has
+  its mark, or the first picture in the post or reply when there is one. A post's card
+  says its title and who started it where ("Sam in WoW guides"); a reply's says its
+  first line, who wrote it, the post and the board ("Sam in “Dungeon guides” on WoW
+  guides"), and only the board until the app has heard which post it is. Clicking it
+  opens the board at that post, scrolled to the reply and marked for a moment, as a
+  search hit does. A deleted one says so plainly, "This post was deleted" or "This reply
+  was deleted", with where it was, and a reply whose post's opening was deleted is "in a
+  deleted post on WoW guides". Somebody you blocked keeps their title, words and picture
+  to themselves, as on a message's card: a reply in a post they started names only the
+  board. Like a message's, it's for moving around
   the server from inside it, and only people on that server can see what's behind it.
 - **The phone has boards too** (#992): a board's posts, then a post, by the same rules.
 - **An app from before boards doesn't show them** (PROTOCOL §9). It can't draw a kind of
