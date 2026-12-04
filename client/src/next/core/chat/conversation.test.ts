@@ -70,7 +70,9 @@ describe("what the chat window shows about a conversation", () => {
     // A board is its name, with its book, and says it's a board (SPEC §4.21).
     const boards = evening({ boards: [room("b-guides", "WoW guides", { kind: "board" }), room("b-old", "Old", { kind: "board", archived_at: 1 })] });
     expect(conversationIn(boards, "b-guides")?.kind).toBe("board");
-    expect(conversationIn(boards, "b-old")).toBeNull();
+    // An archived board can still be read (SPEC §4.21): a hit or a link opens it. An archived room can't.
+    expect(conversationIn(boards, "b-old")?.archived_at).toBe(1);
+    expect(conversationIn(evening({ rooms: [room("r-attic", "attic", { archived_at: 1 })] }), "r-attic")).toBeNull();
     expect(tabModel(tab("b-guides"), boards, true, new Set())).toMatchObject({ title: "WoW guides", label: "WoW guides, a board", lead: { kind: "board" } });
     expect(tabModel(tab("r-missing"), state, true, new Set())).toBeNull();
   });

@@ -21,8 +21,8 @@
  *
  * The window's size is faked as `next-list-window.tsx` fakes it; the page is
  * the size a spec gives it. What the window asked the shell for is written
- * to `body[data-did]`, `|`-separated: `connect`, `ready`, `send` and `frame
- * <op>` lines.
+ * to `body[data-did]`, `|`-separated: `connect`, `ready`, `send`, `frame
+ * <op>` and `next_open_conversation:<its arguments>` lines.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -170,6 +170,10 @@ mockIPC((cmd, args) => {
       line.socket.send(JSON.stringify(a.frame));
       return true;
     }
+    case "next_open_conversation":
+      // A window of its own: what the list asked the shell to open.
+      note(`next_open_conversation:${JSON.stringify(a)}`);
+      return null;
     case "plugin:window|is_visible":
       return true;
     case "plugin:window|is_maximized":

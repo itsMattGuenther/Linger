@@ -163,9 +163,9 @@ function OwnWindow({ following }: { following: Following }) {
     const store = draftStore();
     if (!tab) return;
     if (store) leaveDraft(store, keyOf(tab), draftOf(keyOf(tab)), Date.now());
-    void intend({ kind: "tabs", server: tab.server, roomId: tab.roomId }).catch(() => undefined);
+    void intend({ kind: "tabs", server: tab.server, roomId: tab.roomId, ...(postShown === null ? {} : { messageId: postShown }) }).catch(() => undefined);
     setGone(true);
-  }, [tab, intend, draftOf]);
+  }, [tab, intend, draftOf, postShown]);
 
   // Settings changed how conversations open to beside the list: this one goes back there.
   const rearrange = useRef<(mode: ModeMessage["mode"]) => void>(() => undefined);

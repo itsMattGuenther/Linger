@@ -1396,7 +1396,13 @@ bold, as a room's is, until its list of posts has been on screen.
   the SPEC's words, the way Report… does. Under it is a conversation like a
   room's, oldest first, with "you left off here" and quotes, and the box says
   "Add to “Raid comps”". A post that was deleted says so where the box would
-  be, in `--text-muted`.
+  be, in `--text-muted`. Until the post itself has come (opened from a
+  search hit or a link, its row not loaded), the title is "A post" in
+  `--text-muted`, never "Deleted post", and the box says "Add a reply".
+- **An archived board** is out of the list, but a search hit, a Media item
+  or a link still opens it, to be read: no New post, no Pin post or Edit
+  title, and in place of the box "WoW guides is archived. Its posts can be
+  read, and it takes no new ones or replies.", as a deleted post's line.
 - **New post** puts a one-line title field at the top (`TextField`, large,
   up to 120 characters, with the way back above it and one line of help
   under it) and the room's box at the bottom for the opening message, which

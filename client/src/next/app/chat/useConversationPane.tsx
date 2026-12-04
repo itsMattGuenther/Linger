@@ -63,7 +63,7 @@ import { knockOfflineLine, knockOn } from "../../core/knock";
 import { cardSafety, hostName, reportsReachCohosts, said } from "../../core/safety";
 import { personRow, talkingFirstIds } from "../../core/list";
 import type { Intent, VoiceControlQuestion } from "../../core/share";
-import { keyOf, type TabKey, talkIdOf, talkOf } from "../../core/tabs";
+import { keyOf, type TabKey, tabOfTalk, talkIdOf, talkOf } from "../../core/tabs";
 import { postHead, postRows, quotedTitle } from "../../core/chat/board";
 import { talkingNow, voiceWhere } from "../../core/voice";
 import { pressVoiceControl } from "../../core/voiceControl";
@@ -184,8 +184,10 @@ export interface ConversationPane {
   askFocus: () => void;
   /** A draft that came with a conversation from another window, for its box. */
   seedDraft: (conversation: string, text: string) => void;
-  /** What a conversation's box holds right now, so it can go along to another window. */
+  /** What a conversation's box holds right now, so it can go along to another window: for a board's tab, the box of the post open in it. */
   draftOf: (conversation: string) => string;
+  /** On a board, the post open in a tab (by the tab's id), or null: it goes along with the tab to another window. */
+  postOf: (tab: string) => MessageId | null;
   /** On a board, the post open in the showing tab, or null (SPEC §4.21). */
   postShown: MessageId | null;
 }
@@ -216,15 +218,29 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const askFocus = useCallback(() => setFocusAsk((ask) => ask + 1), []);
   // Each person's knock from a DM's header, by user id, until it has nothing left to say.
   const [knocks, setKnocks] = useState<ReadonlyMap<string, HeaderKnockNow>>(new Map());
-  // What each conversation's box holds, so a draft can go with it to another window.
+  // What each conversation's box holds, so a draft can go with it to another
+  // window. On a board, the box is a post's, by its talk id (`talkIdOf`).
   const typed = useRef(new Map<string, string>());
   const typedNow = useRef(onTyped);
   typedNow.current = onTyped;
+  // Which post each board's tab has open (`opened`, below), for the handlers here.
+  const openedNow = useRef<ReadonlyMap<string, MessageId | "new">>(new Map());
   const onDraft = useCallback((conversation: string, text: string) => {
     typed.current.set(conversation, text);
-    if (text.trim() !== "") typedNow.current?.(conversation);
+    // Typing keeps a preview tab: the tab, whichever post on it is typed in.
+    if (text.trim() !== "") typedNow.current?.(tabOfTalk(conversation));
   }, []);
-  const draftOf = useCallback((conversation: string) => typed.current.get(conversation) ?? "", []);
+  const postOf = useCallback((tab: string) => {
+    const post = openedNow.current.get(tab);
+    return post === undefined || post === "new" ? null : post;
+  }, []);
+  const draftOf = useCallback(
+    (conversation: string) => {
+      const post = postOf(conversation);
+      return typed.current.get(post === null ? conversation : `${conversation}>${post}`) ?? "";
+    },
+    [postOf],
+  );
   // Half-typed lines outlast their tab and a restart (decision 11).
   const keep = useMemo(() => {
     const store = draftStore();
@@ -250,6 +266,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   // the tab's id. A board's tab is the board; which post shows in it is the
   // tab's own, and isn't kept between runs.
   const [opened, setOpened] = useState<ReadonlyMap<string, MessageId | "new">>(new Map());
+  openedNow.current = opened;
   const openIn = useCallback(
     (tab: string, post: MessageId | "new" | null) =>
       setOpened((held) => {
@@ -298,6 +315,14 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const postId = open !== null && open !== "new" ? open : null;
   // What's talked in: the tab, or on a board the post open in it.
   const talkId = active ? talkIdOf(active, open) : null;
+  // A draft carried in for a board's tab is the post's that opens in it: the
+  // post it was written in, which came along by its id. Kept for that post
+  // alone, so another opened later doesn't take it too.
+  useEffect(() => {
+    if (seed && board && postId !== null && talkId !== null && seed.conversation === paneId) setSeed({ conversation: talkId, text: seed.text });
+  }, [seed, board, postId, paneId, talkId]);
+  // The box never takes a board tab's draft itself: it waits for its post.
+  const boxSeed = seed && board && seed.conversation === paneId ? null : seed;
   const newTitle = paneId !== null ? (newTitles.get(paneId) ?? "") : "";
   // Screens shared in its voice (#360): the one shown above it, Watch, Share.
   const screen = usePaneScreen({
@@ -460,9 +485,18 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   titleNow.current = newTitle;
   const starting = open === "new";
   const onSend = useMemo(() => (starting ? (submission: Submission) => sendNow({ ...submission, title: titleNow.current }) : sendNow), [starting, sendNow]);
-  const postTitle = board && postId !== null && state ? (postHead(state, board.id, postId, now)?.title ?? null) : null;
+  // The post's title, null once its opening is deleted, or undefined while
+  // the post itself hasn't come: then the box says nothing about it.
+  const postTitle = board && postId !== null && state ? postHead(state, board.id, postId, now)?.title : undefined;
   const prompt = useMemo(
-    () => (!board ? undefined : starting ? { whole: "Write the first message of the post", short: "First message" } : { whole: `Add to ${quotedTitle(postTitle)}`, short: "Add a reply" }),
+    () =>
+      !board
+        ? undefined
+        : starting
+          ? { whole: "Write the first message of the post", short: "First message" }
+          : postTitle === undefined
+            ? { whole: "Add a reply", short: "Add a reply" }
+            : { whole: `Add to ${quotedTitle(postTitle)}`, short: "Add a reply" },
     [board, starting, postTitle],
   );
   const composer = useMemo(
@@ -478,7 +512,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
       onSend,
       onTyping,
       focusRequest: onPhone() ? undefined : focusAsk,
-      seed,
+      seed: boxSeed,
       onDraft,
       keep,
       clipboardImage: clipboardImageReader(),
@@ -487,7 +521,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
       poll: pollBox,
       prompt,
     }),
-    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, seed, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
+    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, boxSeed, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
   );
 
   // A board's list of posts, asked for when it shows and this window
@@ -537,6 +571,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
     if (board) {
       const head = postId === null ? null : postHead(state, board.id, postId, now);
       const deletedWhole = postId !== null && state.postsGone[postId] === true;
+      const archived = board.archived_at !== null;
       // The host and the co-hosts delete a post with every reply in it (SPEC §4.21).
       const view: NonNullable<ChatPane["board"]> =
         open === null
@@ -551,7 +586,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
                 onMore: onBoard.onMore,
                 onRetry: onBoard.onRetry,
                 onOpen: onBoard.onOpen,
-                onNew: board.archived_at === null ? onBoard.onNew : undefined,
+                onNew: archived ? undefined : onBoard.onNew,
               },
             }
           : open === "new"
@@ -563,8 +598,9 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
                   post: head,
                   gone: deletedWhole,
                   onBack: onBoard.onBack,
-                  onPin: onBoard.pin(open),
-                  onRetitle: onBoard.retitle(open),
+                  // An archived board is read, not changed (SPEC §4.21).
+                  onPin: archived ? undefined : onBoard.pin(open),
+                  onRetitle: archived ? undefined : onBoard.retitle(open),
                   onCopyLink: onBoard.copyLink(open),
                   onDeleteAll: mayHost ? onBoard.deleteAll(open) : undefined,
                 },
@@ -572,12 +608,14 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
                   ? "This post was deleted, with every reply in it."
                   : head !== null && head.title === null
                     ? "This post was deleted. Its replies stay, and it takes no new ones."
-                    : null,
+                    : archived
+                      ? `${board.name} is archived. Its posts can be read, and it takes no new ones or replies.`
+                      : null,
               };
       return {
         id: paneId,
         talk: talkId ?? undefined,
-        title: open === "new" ? `a new post on ${board.name}` : open === null ? board.name : quotedTitle(head?.title ?? null),
+        title: open === "new" ? `a new post on ${board.name}` : open === null ? board.name : head === null ? `a post on ${board.name}` : quotedTitle(head.title),
         header: {
           kind: "board",
           name: board.name,
@@ -585,7 +623,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
           people: peopleInRoom(state, board.id),
           server: several ? serverTag(active.server) : undefined,
           // Only on the list: inside a post, its header has the way back.
-          onNewPost: open === null && board.archived_at === null ? onBoard.onNew : undefined,
+          onNewPost: open === null && !archived ? onBoard.onNew : undefined,
         },
         motd: null,
         // Boards have no voice: no Join, no strip, no line (SPEC §4.21).
@@ -732,7 +770,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
 
   // On a board, the post open in the showing tab: what the window reports
   // it shows, so a message there stays quiet and one elsewhere doesn't.
-  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, draftOf, postShown: postId };
+  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, draftOf, postOf, postShown: postId };
 }
 
 // The pane's functions are made by the functions below, never inside the

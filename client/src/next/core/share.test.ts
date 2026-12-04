@@ -462,8 +462,8 @@ describe("a viewer window sharing the owner's connection", () => {
     const opened: string[] = [];
     const sharing = await owner.share.shareAsOwner(owner.bus, () => new Map([[HOME, api as never]]), {
       opener: {
-        side: (server, roomId) => opened.push(`side ${server} ${roomId}`),
-        conversation: (server, roomId, kind) => opened.push(`own ${server} ${roomId} ${kind}`),
+        side: (server, roomId, messageId) => opened.push(`side ${server} ${roomId}${messageId === undefined ? "" : ` at ${messageId}`}`),
+        conversation: (server, roomId, kind, messageId) => opened.push(`own ${server} ${roomId} ${kind}${messageId === undefined ? "" : ` at ${messageId}`}`),
         settings: (section) => opened.push(`settings ${section ?? ""}`),
         tool: () => undefined,
       },
@@ -486,6 +486,11 @@ describe("a viewer window sharing the owner's connection", () => {
 
     await follower.intend({ kind: "tabs", server: HOME, roomId: "r-general" });
     await vi.waitFor(() => expect(opened.at(-1)).toBe(`side ${HOME} r-general`));
+    // On a board, the post open in it goes along, both ways, for its draft (#990).
+    await follower.intend({ kind: "popout", server: HOME, roomId: "r-general", messageId: "m-post" });
+    await vi.waitFor(() => expect(opened.at(-1)).toBe(`own ${HOME} r-general room at m-post`));
+    await follower.intend({ kind: "tabs", server: HOME, roomId: "r-general", messageId: "m-post" });
+    await vi.waitFor(() => expect(opened.at(-1)).toBe(`side ${HOME} r-general at m-post`));
     // Nobody can pop out a conversation on a server the owner isn't signed in to, or one that doesn't exist.
     const before = opened.length;
     await follower.intend({ kind: "popout", server: "https://elsewhere.example", roomId: "r-general" });

@@ -43,6 +43,7 @@ const {
   loadOlder,
   lookUpPost,
   markPostRead,
+  notePostRead,
   openAround,
   openPosts,
   openRoom,
@@ -413,6 +414,27 @@ describe("a board's list of posts", () => {
     await openPosts(api, BOARD);
     expect(serverState(HOME).posts[BOARD]?.failed).toBe(true);
   });
+
+  it("asks again for a later page that didn't come, keeping the pages held (Try again)", async () => {
+    const first = Array.from({ length: 50 }, (_, at) => post(200 - at));
+    let offline = true;
+    const { api, asked } = await signedIn((one) => {
+      const url = new URL(`https://x${one.path}`);
+      if (url.searchParams.get("before") === null) return first;
+      if (offline) throw new Error("offline");
+      return [post(10)];
+    });
+    await openPosts(api, BOARD);
+    await loadMorePosts(api, BOARD);
+    expect(serverState(HOME).posts[BOARD]?.failed).toBe(true);
+    offline = false;
+    // Try again is openPosts, as the list's button calls it.
+    await openPosts(api, BOARD);
+    expect(asked.map((one) => one.path)).toEqual([`/rooms/${BOARD}/posts?limit=50`, `/rooms/${BOARD}/posts?limit=50&before=c151`, `/rooms/${BOARD}/posts?limit=50&before=c151`]);
+    const list = serverState(HOME).posts[BOARD];
+    expect(list?.failed).toBe(false);
+    expect(list?.rows).toHaveLength(51);
+  });
 });
 
 describe("a post deleted whole", () => {
@@ -493,6 +515,31 @@ describe("your place in a post", () => {
       // Already told, nothing new: nothing sent.
       vi.advanceTimersByTime(5_000);
       markPostRead(api, BOARD, id(1), id(5));
+      expect(puts()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("is told to the server again as the window reading the post reads further", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    try {
+      const { api, asked } = await signedIn(() => undefined);
+      const puts = () => asked.filter((one) => one.method === "PUT").map((one) => one.body);
+      // As the list window's own pane reads: its place moves first, then the
+      // owner is asked to tell the server, in the same window.
+      notePostRead(HOME, id(1), id(3));
+      markPostRead(api, BOARD, id(1), id(3));
+      expect(puts()).toEqual([{ last_read_id: id(3) }]);
+      vi.advanceTimersByTime(5_000);
+      notePostRead(HOME, id(1), id(6));
+      markPostRead(api, BOARD, id(1), id(6));
+      expect(puts()).toEqual([{ last_read_id: id(3) }, { last_read_id: id(6) }]);
+      // The same place again: the server has it.
+      vi.advanceTimersByTime(5_000);
+      markPostRead(api, BOARD, id(1), id(6));
       expect(puts()).toHaveLength(2);
     } finally {
       vi.useRealTimers();

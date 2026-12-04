@@ -1338,6 +1338,12 @@ interface Link {
   readTimers: Record<string, number>;
   /** A post's id → when we last wrote your place in it, and a write waiting, with its board (PROTOCOL §4). */
   placeSentAt: Record<string, number>;
+  /**
+   * A post's id → the place last written to the server. Reading moves this
+   * window's place first (`notePostRead`), so whether there's anything to
+   * tell is asked of this, never of the window's copy.
+   */
+  placeSent: Record<string, MessageId>;
   placeTimers: Record<string, { timer: number; board: RoomId }>;
   /** Room id, or a post's id, → when we last said we were typing in it. */
   typingSentAt: Record<string, number>;
@@ -1424,6 +1430,7 @@ export function follow(api: AuthedApi): void {
     readSentAt: {},
     readTimers: {},
     placeSentAt: {},
+    placeSent: {},
     placeTimers: {},
     typingSentAt: {},
   });
@@ -1758,6 +1765,7 @@ async function open(api: AuthedApi): Promise<void> {
     readSentAt: {},
     readTimers: {},
     placeSentAt: {},
+    placeSent: {},
     placeTimers: {},
     typingSentAt: {},
   };
@@ -2811,12 +2819,15 @@ async function fetchPosts(api: AuthedApi, board: RoomId, opened: number, before:
 /**
  * Show a board's list of posts: its first page, unless this window holds
  * it already, which frames have kept up. A list whose first page failed,
- * or that a fresh `ready` let go of, starts again.
+ * or that a fresh `ready` let go of, starts again; one whose later page
+ * failed asks for that page again (Try again).
  */
 export async function openPosts(api: AuthedApi, board: RoomId): Promise<void> {
   if (linkFor(api) === null) return;
   const held = stateOf(api.baseUrl).posts[board];
   if (held !== undefined && (held.loaded || held.loading) && !held.failed) return;
+  // A later page that failed is asked for again; the pages held stay.
+  if (held !== undefined && held.failed && held.loaded && !held.end && held.next !== null) return loadMorePosts(api, board);
   const opened = ++listOpenings;
   const current = stateOf(api.baseUrl);
   publish(api.baseUrl, { ...current, posts: { ...current.posts, [board]: freshList(opened) } });
@@ -2898,6 +2909,7 @@ function flushPlace(api: AuthedApi, board: RoomId, id: MessageId): void {
   const last_read_id = stateOf(api.baseUrl).postRead[id];
   if (link === null || last_read_id === undefined || last_read_id === null) return;
   link.placeSentAt[id] = Date.now();
+  link.placeSent[id] = last_read_id;
   const body: UpdateReadMarkerRequest = { last_read_id };
   // As a room's marker: nothing shows a failure, and the next page of posts is the truth.
   void api.put(`/rooms/${encodeURIComponent(board)}/posts/${encodeURIComponent(id)}/read`, body).catch(() => undefined);
@@ -2911,11 +2923,12 @@ function flushPlace(api: AuthedApi, board: RoomId, id: MessageId): void {
 export function markPostRead(api: AuthedApi, board: RoomId, id: MessageId, messageId: MessageId): void {
   const link = linkFor(api);
   if (link === null) return;
-  const before = stateOf(api.baseUrl).postRead[id];
   notePostRead(api.baseUrl, id, messageId);
-  const after = stateOf(api.baseUrl).postRead[id];
-  // Nothing moved, and the server has been told about this place already.
-  if (after === before && link.placeSentAt[id] !== undefined) return;
+  const place = stateOf(api.baseUrl).postRead[id];
+  // The server has this place already. Compared with what was sent, not
+  // with this window's copy: the window reading the post moved that first.
+  const sent = link.placeSent[id];
+  if (place === undefined || place === null || (sent !== undefined && sent >= place)) return;
   if (link.placeTimers[id] !== undefined) return;
   const since = Date.now() - (link.placeSentAt[id] ?? 0);
   if (since >= READ_DEBOUNCE_MS) {

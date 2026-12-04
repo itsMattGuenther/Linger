@@ -28,6 +28,8 @@ export interface SideOpen {
 export interface SideHandle {
   open: (opening: SideOpen) => void;
   draftOf: (conversation: string) => string;
+  /** On a board, the post open in a tab, which goes along with it (SPEC §4.21). */
+  postOf: (tab: string) => MessageId | null;
 }
 
 export interface SidePaneProps {
@@ -113,7 +115,7 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   const tabServers = tabs.open.flatMap((tab) => (isTool(tab) ? [] : [tab.server])).join(" ");
   const among = useMemo(() => (tabServers === "" ? [] : [...new Set(tabServers.split(" "))]), [tabServers]);
   const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstMessage, firstWatch, voiceControl, onTyped, among });
-  const { goToMessage, watchShare, askFocus, seedDraft, draftOf, tabItem, postShown } = view;
+  const { goToMessage, watchShare, askFocus, seedDraft, draftOf, postOf, tabItem, postShown } = view;
 
   // A conversation opened while the side is out: to the message first, so
   // the room opens once, around it (#266), then its tab, and the cursor.
@@ -130,7 +132,7 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     },
     [goToMessage, watchShare, setTabs, askFocus, seedDraft],
   );
-  useEffect(() => bind({ open: opened, draftOf }), [bind, opened, draftOf]);
+  useEffect(() => bind({ open: opened, draftOf, postOf }), [bind, opened, draftOf, postOf]);
 
   // Presence: the list window's focus, the person moving in it, and the
   // conversation on show here, reported as the side (core/report.ts). Folded
@@ -161,11 +163,12 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
       else {
         const store = draftStore();
         if (store) leaveDraft(store, id, draftOf(id), Date.now());
-        void intend({ kind: "popout", server: tab.server, roomId: tab.roomId }).catch(() => undefined);
+        const post = postOf(id);
+        void intend({ kind: "popout", server: tab.server, roomId: tab.roomId, ...(post === null ? {} : { messageId: post }) }).catch(() => undefined);
       }
       setTabs((held) => closeTab(held, tab));
     },
-    [findTab, intend, draftOf, setTabs, onPopOutTool],
+    [findTab, intend, draftOf, postOf, setTabs, onPopOutTool],
   );
   // A search hit or a media tile: its conversation, at the message, where conversations open.
   const onFound = useCallback<OpenFound>((server, roomId, messageId) => show(server, roomId, messageId), [show]);

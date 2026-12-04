@@ -199,6 +199,12 @@
   font-weight: 400;
 }
 
+/* The post itself not here yet: a quiet stand-in, never "deleted". */
+.nx-post-headtitle[data-pending="yes"] {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .nx-post-headpin {
   display: inline-flex;
   flex: none;

@@ -163,7 +163,9 @@ export interface PostHeaderProps {
  * shape; here it's the computer's.
  */
 export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopyLink, onDeleteAll }: PostHeaderProps) {
-  const title = gone ? "Deleted post" : post === null ? "" : (post.title ?? "Deleted post");
+  // Until the post itself comes (opened from a search hit or a link), a
+  // neutral title: never "Deleted post", which it may well not be.
+  const title = gone ? "Deleted post" : post === null ? "A post" : (post.title ?? "Deleted post");
   const more = useRef<HTMLSpanElement | null>(null);
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [form, setForm] = useState<{ kind: "retitle" | "delete"; anchor: MenuAnchor } | null>(null);
@@ -178,7 +180,7 @@ export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopy
   if (post && !gone && post.title !== null && post.mine && onRetitle) items.push({ id: "retitle", label: "Edit title", icon: "pencil", onSelect: () => (setForm(menu ? { kind: "retitle", anchor: menu } : null), setMenu(null)) });
   if (post && !gone && onCopyLink) items.push({ id: "link", label: "Copy link", icon: "link", onSelect: () => (setMenu(null), run(onCopyLink())) });
   if (post && !gone && onDeleteAll) items.push({ id: "delete", label: "Delete post and replies…", icon: "close", tone: "danger", onSelect: () => (setForm(menu ? { kind: "delete", anchor: menu } : null), setMenu(null)) });
-  const label = `More for ${title === "" ? "this post" : title}`;
+  const label = `More for ${post === null ? "this post" : title}`;
 
   return (
     <header className="nx-post-head">
@@ -187,7 +189,7 @@ export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopy
         <span>{board}</span>
       </button>
       <div className="nx-post-headline">
-        <h2 className="nx-post-headtitle" data-deleted={gone || post?.title === null ? "yes" : undefined}>
+        <h2 className="nx-post-headtitle" data-deleted={gone || post?.title === null ? "yes" : undefined} data-pending={!gone && post === null ? "yes" : undefined}>
           {title}
         </h2>
         {post?.pinned && !gone ? (

@@ -13,15 +13,15 @@ import { dmLabel, peopleIn } from "../../../lib/dm";
 import { type GatewayState, hasNewActivity, typistsIn, voicePeersIn } from "../../../lib/gateway";
 import { occupantsOf } from "../../../lib/occupancy";
 import { keyOf, type TabKey } from "../tabs";
+import { boardIn } from "./board";
 
-/** A room, a board or a DM you can see on this server, or null if there's none by that id. */
+/**
+ * A room, a board or a DM you can see on this server, or null if there's
+ * none by that id. An archived board too: it can still be read, and a hit
+ * or a link leads into it (SPEC §4.21). An archived room can't.
+ */
 export function conversationIn(state: GatewayState, roomId: RoomId): Room | null {
-  return (
-    state.rooms.find((room) => room.id === roomId && room.archived_at === null) ??
-    state.boards.find((board) => board.id === roomId && board.archived_at === null) ??
-    state.dms.find((dm) => dm.id === roomId) ??
-    null
-  );
+  return state.rooms.find((room) => room.id === roomId && room.archived_at === null) ?? boardIn(state, roomId) ?? state.dms.find((dm) => dm.id === roomId) ?? null;
 }
 
 /** Where somebody is, as the list shows it: no entry means not connected. */

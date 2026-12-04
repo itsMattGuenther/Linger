@@ -102,6 +102,14 @@ describe("a hit", () => {
     expect(roomChoices(here).map((choice) => choice.label)).toEqual(["Anywhere", "#general", "WoW guides", "#weekend-plans", "Eli", "Jules"]);
   });
 
+  it("still names an archived board, which can be read, so its hits open; an archived room's don't (SPEC §4.21)", () => {
+    const board: Room = { ...room("b-old", "old-guides", 1, true), name: "Old guides", kind: "board" };
+    const here = { ...place, rooms: [...place.rooms, board, room("r-attic", "attic", 2, true)] };
+    expect(hitLine(hit({ room_id: "b-old", post_id: "m0", post_title: "Raid comps" }), directory(here), null, NOW).where).toBe("“Raid comps”");
+    expect(hitLine(hit({ room_id: "b-old", post_id: "m0" }), directory(here), null, NOW).where).toBe("Old guides");
+    expect(hitLine(hit({ room_id: "r-attic" }), directory(here), null, NOW).where).toBeUndefined();
+  });
+
   it("names a DM by who's in it, never by its id", () => {
     const line = hitLine(hit({ room_id: "d-jules", author_id: "u-jules" }), names, null, NOW);
     expect(line.where).toBe("Jules");

@@ -36,7 +36,8 @@ export interface Directory {
 export function directory(place: Pick<ViewServer, "me" | "users" | "rooms" | "gone">): Directory {
   const users = [...place.users];
   const people = new Map(users.map((user) => [user.id, user]));
-  const rooms = new Map(place.rooms.filter((room) => room.archived_at === null).map((room) => [room.id, room]));
+  // An archived board can still be read (SPEC §4.21): its hits name it and open.
+  const rooms = new Map(place.rooms.filter((room) => room.archived_at === null || room.kind === "board").map((room) => [room.id, room]));
   const named = new Map<string, string | undefined>();
   return {
     person: (id) => people.get(id),

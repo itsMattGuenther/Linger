@@ -253,3 +253,72 @@ test("a search hit in a post opens the post at that message, not where you left 
   await expect(log.getByText("And then the zeppelin arrived.")).toBeInViewport();
   await expect(log.getByText(/^Line 3 of the story/)).not.toBeInViewport();
 });
+
+const search = async (page: Page, words: string) => {
+  await page.getByRole("navigation", { name: "Media and search" }).getByRole("button", { name: "Search" }).click();
+  await page.getByRole("textbox", { name: "Search", exact: true }).fill(words);
+  return page.getByRole("tabpanel", { name: "Search" }).getByRole("button", { name: new RegExp(words) });
+};
+
+test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Builds");
+  const post = await samPosts(real, id, "Frost mage", "Start with the talents.");
+  await samReplies(real, id, post, "The blizzard rotation works.");
+  // Fifty newer posts, so the board's first page of posts doesn't hold this
+  // one's row: its header comes from the post itself. Five people post them,
+  // since each may send ten messages in ten seconds.
+  const posters = [real.host, await real.join("Ana"), await real.join("Bo"), await real.join("Cy"), await real.join("Di")];
+  await Promise.all(
+    posters.map(async (who, at) => {
+      for (let one = 0; one < 10; one++) await real.ask(who, "POST", `/rooms/${id}/messages`, { title: `Build ${at * 10 + one}`, body: "Later." });
+    }),
+  );
+  await open(page, real, you);
+
+  await (await search(page, "blizzard")).click();
+  await expect(page.getByRole("heading", { name: "Frost mage" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "More for Frost mage" })).toBeVisible();
+  await expect(box(page)).toHaveAccessibleName("Message in “Frost mage”");
+  await expect(page.getByText(/deleted post/i)).toHaveCount(0);
+});
+
+test("a post's draft goes along when its board's tab pops out, and the window opens at that post", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Plans");
+  const post = await samPosts(real, id, "Saturday", "Who's in?");
+  await open(page, real, you);
+
+  await boardRow(page, "Plans").click();
+  await postRow(page, "Plans", "Saturday").click();
+  await box(page).click();
+  await page.keyboard.type("half a thought");
+  await page.getByRole("button", { name: "Open in its own window" }).click();
+  await expect
+    .poll(async () => ((await page.evaluate(() => document.body.dataset.did ?? "")).split("|")).filter((line) => line.startsWith("next_open_conversation")))
+    .toEqual([`next_open_conversation:${JSON.stringify({ server: new URL(page.url()).origin, room: id, kind: "room", message: post, watch: null })}`]);
+  const left = await page.evaluate((key) => window.localStorage.getItem(key), `linger.next.handoff.${new URL(page.url()).origin}#${id}`);
+  expect(JSON.parse(left ?? "{}")).toMatchObject({ text: "half a thought" });
+});
+
+test("an archived board's post opens from a search hit, to be read, with no box", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Archive");
+  const post = await samPosts(real, id, "Old raid notes", "Bring potions.");
+  await samReplies(real, id, post, "The gryphon fight needs fire resistance.");
+  await real.ask(real.host, "POST", `/rooms/${id}/archive`);
+  await open(page, real, you);
+
+  // Not in the list, but a hit still opens it.
+  await expect(boardRow(page, "Archive")).toHaveCount(0);
+  const hit = await search(page, "gryphon");
+  await expect(hit).toHaveAccessibleName(/in “Old raid notes”/);
+  await hit.click();
+  await expect(page.getByRole("heading", { name: "Old raid notes" })).toBeVisible();
+  await expect(page.getByRole("log", { name: "Messages in “Old raid notes”" }).getByText("The gryphon fight needs fire resistance.")).toBeVisible();
+  await expect(page.getByText("Archive is archived. Its posts can be read, and it takes no new ones or replies.")).toBeVisible();
+  await expect(box(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "More for Old raid notes" }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Pin post" })).toHaveCount(0);
+});

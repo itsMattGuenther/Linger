@@ -48,6 +48,12 @@ export function talkOf(id: string, find: (tab: string) => TabKey | undefined): T
   return tab ? { ...tab, post: id.slice(at + 1) } : undefined;
 }
 
+/** The tab a `talkIdOf` string talks in: a board's tab for a post in it, the id itself for anything else. */
+export function tabOfTalk(id: string): string {
+  const at = id.lastIndexOf(">");
+  return at < 0 ? id : id.slice(0, at);
+}
+
 /** Media or Search, as a tab beside the list (#337): one of each, across every server. */
 export interface ToolTab {
   tool: "media" | "search";

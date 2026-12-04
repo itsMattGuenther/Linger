@@ -108,6 +108,9 @@ export function usePostLanding(
     releaseOtherRooms(server, post);
     const held = serverState(server).streams[post];
     if (held && held.loading && held.messages.length === 0) {
+      // Its header still needs the post itself: opened from a search hit, a
+      // Media item, a banner or a link, the board's list may not hold its row.
+      void lookUpPost(api, board, post);
       stopWaiting = whenOpened(server, post, () => {
         if (alive) setLand({ key: here, ready: true, at: "start" });
       });

@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { backTab, closeTab, isPreview, isTool, keepOnly, keepTab, keyOf, loadTabs, moveTab, NO_TABS, openTab, previewTab, pushTab, same, type SideTab, saveTabs, selectTab, stepTab, type TabKey, type Tabs } from "./tabs";
+import {
+  backTab,
+  closeTab,
+  isPreview,
+  isTool,
+  keepOnly,
+  keepTab,
+  keyOf,
+  loadTabs,
+  moveTab,
+  NO_TABS,
+  openTab,
+  previewTab,
+  pushTab,
+  same,
+  type SideTab,
+  saveTabs,
+  selectTab,
+  stepTab,
+  type TabKey,
+  type Tabs,
+  tabOfTalk,
+  talkIdOf,
+  talkOf,
+} from "./tabs";
 
 const HOME = "https://home.example";
 const WORK = "https://work.example";
@@ -186,5 +210,24 @@ describe("on a phone, one screen over another (SPEC §4.15)", () => {
     const tabs = pushTab(previewTab(opened(general), jules) as Tabs<SideTab>, listening);
     expect(tabs.preview ?? null).toBeNull();
     expect(tabs.active).toEqual(listening);
+  });
+});
+
+describe("what's talked in, and its tab (#990)", () => {
+  const guides: TabKey = { server: HOME, roomId: "b-guides" };
+  const find = (id: string) => [general, guides].find((tab) => keyOf(tab) === id);
+
+  it("is a board's post in that board's tab, and goes back to the tab", () => {
+    const talk = talkIdOf(guides, "m-raid");
+    expect(talk).toBe(`${HOME}#b-guides>m-raid`);
+    expect(tabOfTalk(talk)).toBe(keyOf(guides));
+    expect(talkOf(talk, find)).toEqual({ ...guides, post: "m-raid" });
+    expect(tabOfTalk(talkIdOf(guides, "new"))).toBe(keyOf(guides));
+  });
+
+  it("is the tab itself for a room or a DM", () => {
+    expect(talkIdOf(general, null)).toBe(keyOf(general));
+    expect(tabOfTalk(keyOf(general))).toBe(keyOf(general));
+    expect(tabOfTalk(keyOf(jules))).toBe(keyOf(jules));
   });
 });
