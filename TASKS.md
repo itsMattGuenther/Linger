@@ -61,7 +61,9 @@ empties the list (`docs/releasing.md`).
 - **A post from somebody you blocked is one grey line** (#987, SPEC §4.21).
   On a board it reads "A post from Sam, who you blocked", with no title, and
   it's never bold. It still opens, and its first message is behind Show, as
-  any message of theirs.
+  any message of theirs. A notification of a reply in it, on a computer or a
+  phone, names the board instead of the post's title, and so does a search
+  hit in it (#1002).
 - **The space after an arrow shows** (#986). An arrow typed as `-->`, `->`,
   `<--`, `<->` or `<-`, drawn as one long arrow, no longer runs into a link,
   a mention, bold words or a search's marked word right after it. It

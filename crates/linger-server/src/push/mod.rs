@@ -247,23 +247,37 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
         return Ok(());
     }
     let now = now_ms();
-    let Some((slug, kind)) = room(state, message.room_id).await? else {
+    let Some(place) = room(state, message.room_id).await? else {
         return Ok(());
     };
-    let dm = kind == "dm";
+    let dm = place.kind == "dm";
     // A board counts as a room in every rule (#987, PROTOCOL §5), and only
     // phones whose app said it knows boards hear about one.
-    let board = kind == "board";
+    let board = place.kind == "board";
     let post = repo::messages::post_of(message);
     if board && post.is_none() {
         return Ok(());
     }
+    // On a board, the post's title and who started it.
+    let opened = match post.filter(|_| board) {
+        Some(post) => Some(opening(state, message, post).await?),
+        None => None,
+    };
+    // A post somebody you blocked started is named by its board, never its
+    // title (PROTOCOL §4 and §5, "Block"): its title is their words. Each
+    // phone's own row says whether its owner blocked them. A deleted post
+    // says so whoever started it, as on the board, and nobody who blocked
+    // this message's own author hears about it at all.
+    let starter = opened.as_ref().and_then(|(title, starter)| {
+        starter.filter(|starter| !title.is_empty() && *starter != message.author_id)
+    });
     let phones = repo::push::for_message(
         &state.db.read,
         message.author_id,
         message.room_id,
         dm,
         board,
+        starter,
         now,
     )
     .await?;
@@ -277,12 +291,13 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
             .await?
             .is_none_or(|before| message.created_at - before >= PUSH_WAKE_AFTER_MS);
     let name = display_name(state, message.author_id).await?;
+    let by_board = format!("{name} in {}", place.name);
     let title = if dm {
         name
-    } else if let Some(post) = post.filter(|_| board) {
-        in_post(&name, &post_title(state, message, post).await?)
+    } else if let Some((title, _)) = &opened {
+        in_post(&name, title)
     } else {
-        format!("{name} in #{slug}")
+        format!("{name} in #{}", place.slug)
     };
     let body = excerpt(&words(message));
 
@@ -310,6 +325,11 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
         {
             continue;
         }
+        let title = if phone.blocked_starter {
+            &by_board
+        } else {
+            &title
+        };
         let payload = PushPayload {
             v: 1,
             kind,
@@ -369,10 +389,19 @@ async fn for_knock(
     Ok(())
 }
 
-/// A room's slug, and its kind as the table says it: `room`, `dm` or
-/// `board`.
-async fn room(state: &AppState, room_id: RoomId) -> Result<Option<(String, String)>, ApiError> {
-    let row: Option<(String, String)> = sqlx::query_as("SELECT slug, kind FROM rooms WHERE id = ?")
+/// A room as a notification names it.
+#[derive(sqlx::FromRow)]
+struct Place {
+    /// A room's `#slug`.
+    slug: String,
+    /// A board's name, which is how words name a board (SPEC §4.21).
+    name: String,
+    /// As the table says it: `room`, `dm` or `board`.
+    kind: String,
+}
+
+async fn room(state: &AppState, room_id: RoomId) -> Result<Option<Place>, ApiError> {
+    let row: Option<Place> = sqlx::query_as("SELECT slug, name, kind FROM rooms WHERE id = ?")
         .bind(room_id.to_vec())
         .fetch_optional(&state.db.read)
         .await?;
@@ -391,22 +420,27 @@ fn in_post(name: &str, title: &str) -> String {
     }
 }
 
-/// The title of the post a message on a board is in (#987): its own, when
-/// it opens the post, or its opening's as it is now, `""` once deleted.
-async fn post_title(
+/// The title of the post a message on a board is in (#987), and who started
+/// it (#1002): its own, when it opens the post, or its opening's as it is
+/// now. The title is `""` once deleted.
+async fn opening(
     state: &AppState,
     message: &Message,
     post: linger_core::MessageId,
-) -> Result<String, ApiError> {
+) -> Result<(String, Option<UserId>), ApiError> {
     if let Some(title) = &message.title {
-        return Ok(title.clone());
+        return Ok((title.clone(), Some(message.author_id)));
     }
-    let title: Option<Option<String>> =
-        sqlx::query_scalar("SELECT title FROM messages WHERE id = ?")
+    let row: Option<(Option<String>, Vec<u8>)> =
+        sqlx::query_as("SELECT title, author_id FROM messages WHERE id = ?")
             .bind(post.to_vec())
             .fetch_optional(&state.db.read)
             .await?;
-    Ok(title.flatten().unwrap_or_default())
+    let Some((title, starter)) = row else {
+        return Ok((String::new(), None));
+    };
+    let starter = UserId::from_slice(&starter).map_err(anyhow::Error::from)?;
+    Ok((title.unwrap_or_default(), Some(starter)))
 }
 
 async fn display_name(state: &AppState, user_id: UserId) -> Result<String, ApiError> {
@@ -582,6 +616,7 @@ mod tests {
             follows: true,
             follows_author: false,
             room: None,
+            blocked_starter: false,
         }
     }
 

@@ -938,7 +938,10 @@ with `read_id`, the asker's place in the post (below), to make a row bold.
 **Block** (§5, "Report and block") stays the client's on a board. A post's place in the
 list is the same for everybody, so a reply from somebody you blocked still moves it; your
 app draws their post or reply as a single grey line, doesn't make anything bold for it,
-and doesn't name them as a row's last reply.
+and doesn't name them as a row's last reply. A post they started is named by its board,
+never its title, wherever a reply in it is named: a search hit carries who started its
+post for that (`post_author_id`, §6), and the server words a phone's notification itself
+(§5, "Phone notifications").
 
 **Links to posts and replies** (SPEC §4.21, #991). A post's link is the link to the message
 that opens it, and a reply's is its own, in the shape every message's link has
@@ -1635,7 +1638,9 @@ posts and replies as about a room's messages, and only a new post or reply does.
 to somebody's post is not a reason of its own: it notifies them only as anything else
 would, and a mention is read from the message's words, never from a post's title.
 `title` names the post, "Sam in “WoW dungeon guides”", or "Sam in a deleted post" when
-its opening was deleted before the notification went out; `room_id` is the board, and
+its opening was deleted before the notification went out. A post started by somebody the
+phone's owner blocked is named by its board instead, "Sam in WoW guides" (#1002): its
+title is their words, so this one `title` differs by phone. `room_id` is the board, and
 `post_id` is the post, so a tap opens the post at that message. A board chosen as
 `every` goes quiet after one as a room does, until its owner's place in the post they were
 told about reaches that message (§4, "Read markers"), or 15 minutes pass.
@@ -2025,6 +2030,7 @@ type SearchHit = {
   matched_filenames: string[];       // set when the match was a file's name
   post_id?: string;                  // on a board: the post it's in (#987)
   post_title?: string;               // that post's title, "" once it's deleted
+  post_author_id?: string;           // who started that post (#1002)
 }
 ```
 
@@ -2047,11 +2053,14 @@ the export follows (§7).
 (§3.2), posts and replies are searched like any message, and `room_id` may name a board.
 A post's title is searched with its opening message's words, as if it were their first
 line, so it can be what a snippet shows, and a deleted post's title goes with it. Each hit
-on a board says which post it's in (`post_id`, `post_title`), and the app opens that post
-at that message. Without `boards=true` nothing on a board is a hit, and a `room_id` that
-names a board is `NOT_FOUND` as a room that isn't there is, which is what an app
-from before boards asks: it would call each one "in an archived room" (§9). A server from
-before boards ignores the parameter.
+on a board says which post it's in (`post_id`, `post_title`) and who started it
+(`post_author_id`), and the app opens that post at that message. A post somebody you
+blocked started is named by its board, not its title (§4, "A board's posts"): the server
+sends the same hit to everybody, and the app holds the list of who you blocked. Without
+`boards=true` nothing on a board is a hit, and a `room_id` that names a board is
+`NOT_FOUND` as a room that isn't there is, which is what an app from before boards asks:
+it would call each one "in an archived room" (§9). A server from before boards ignores
+the parameter.
 
 ---
 

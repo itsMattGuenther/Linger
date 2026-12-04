@@ -102,6 +102,18 @@ describe("a hit", () => {
     expect(roomChoices(here).map((choice) => choice.label)).toEqual(["Anywhere", "#general", "WoW guides", "#weekend-plans", "Eli", "Jules"]);
   });
 
+  it("names a post somebody you blocked started by its board, never its title (PROTOCOL §5, Block, #1002)", () => {
+    const board: Room = { ...room("b-guides", "wow-guides", 1), name: "WoW guides", kind: "board" };
+    const here = { ...place, rooms: [...place.rooms, board], blocked: new Set(["u-sam"]) };
+    // Eli's reply in Sam's post.
+    const reply = hit({ room_id: "b-guides", post_id: "m0", post_title: "Cheap gold here", post_author_id: "u-sam" });
+    const line = hitLine(reply, directory(here), null, NOW);
+    expect(line.where).toBe("WoW guides");
+    expect(line.label).toBe(`Eli in WoW guides, ${full}: the one with the rain sounds`);
+    // Not blocked, the same hit names the post.
+    expect(hitLine(reply, directory({ ...here, blocked: new Set<string>() }), null, NOW).where).toBe("“Cheap gold here”");
+  });
+
   it("still names an archived board, which can be read, so its hits open; an archived room's don't (SPEC §4.21)", () => {
     const board: Room = { ...room("b-old", "old-guides", 1, true), name: "Old guides", kind: "board" };
     const here = { ...place, rooms: [...place.rooms, board, room("r-attic", "attic", 2, true)] };

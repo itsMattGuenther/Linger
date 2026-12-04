@@ -37,4 +37,10 @@ post_id?: MessageId,
 /**
  * That post's title, `""` once it's deleted. Left out elsewhere.
  */
-post_title?: string, };
+post_title?: string, 
+/**
+ * Who started that post (#1002). Left out elsewhere. A post somebody
+ * you blocked started is named by its board, never its title, and
+ * the app keeps the list of who you blocked (PROTOCOL §5, "Block").
+ */
+post_author_id?: UserId, };

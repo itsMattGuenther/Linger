@@ -164,7 +164,11 @@ pub(crate) fn page_sql(query: &Query) -> String {
                 CASE WHEN m.title IS NOT NULL THEN m.title
                      WHEN m.post_id IS NOT NULL
                        THEN (SELECT o.title FROM messages o WHERE o.id = m.post_id)
-                END AS post_title
+                END AS post_title,
+                CASE WHEN m.title IS NOT NULL THEN m.author_id
+                     WHEN m.post_id IS NOT NULL
+                       THEN (SELECT o.author_id FROM messages o WHERE o.id = m.post_id)
+                END AS post_author_id
          FROM message_fts
          JOIN messages m ON m.rowid = message_fts.rowid
          WHERE message_fts MATCH ?
@@ -245,6 +249,11 @@ pub async fn page(db: &SqlitePool, query: &Query) -> Result<Vec<SearchHit>, ApiE
                     .transpose()
                     .map_err(anyhow::Error::from)?,
                 post_title: row.get("post_title"),
+                post_author_id: row
+                    .get::<Option<Vec<u8>>, _>("post_author_id")
+                    .map(|bytes| UserId::from_slice(&bytes))
+                    .transpose()
+                    .map_err(anyhow::Error::from)?,
             })
         })
         .collect()

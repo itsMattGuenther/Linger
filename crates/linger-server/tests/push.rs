@@ -1471,6 +1471,71 @@ async fn a_board_reaches_only_a_phone_that_knows_boards_and_names_the_post() {
     assert!(relay.take_sent().is_empty());
 }
 
+/// A reply in a post somebody you blocked started names the board, never
+/// the post's title (#1002, PROTOCOL §5): its title is their words. The
+/// wording is each phone's own, so everybody else still sees the title.
+#[tokio::test]
+async fn a_post_somebody_you_blocked_started_is_named_by_its_board() {
+    let (server, relay, host, _room) = server().await;
+    let jo = phone(
+        &server,
+        common::join_member(&server, &host.access_token, "jo").await,
+        defaults(),
+    )
+    .await;
+    let kim = phone(
+        &server,
+        common::join_member(&server, &host.access_token, "kim").await,
+        defaults(),
+    )
+    .await;
+    let sam = common::join_member(&server, &host.access_token, "sam").await;
+    knows_boards(&server, &jo, true).await;
+    knows_boards(&server, &kim, true).await;
+    let guides = board(&server, &host.access_token).await;
+    let resp = http()
+        .put(server.url(&format!("/me/blocks/{}", sam.user.id)))
+        .bearer_auth(&jo.auth.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    let post = on_board(
+        &server,
+        &sam.access_token,
+        guides.id,
+        json!({ "title": "Cheap gold here", "body": "dm me" }),
+    )
+    .await;
+    relay.take_sent();
+    on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "post_id": post.id, "body": "@jo @kim don't buy it" }),
+    )
+    .await;
+    let mut got = opened(&relay, &[&jo, &kim]);
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let titles: Vec<(&str, &str)> = got
+        .iter()
+        .map(|(whose, payload)| (whose.as_str(), payload.title.as_str()))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            ("jo", "Matt in WoW guides"),
+            ("kim", "Matt in “Cheap gold here”"),
+        ]
+    );
+    assert!(
+        got.iter()
+            .all(|(_, payload)| payload.post_id == Some(post.id)),
+        "a tap still opens the post"
+    );
+}
+
 /// A board chosen as Every message goes quiet after one, as a room does,
 /// until its owner's place in the post they were told about reaches it
 /// (PROTOCOL §5): reading the board's list doesn't count.
