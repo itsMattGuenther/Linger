@@ -105,8 +105,26 @@ export function BoardPosts({ list }: { list: BoardList }) {
   );
 }
 
-/** One post's row: its title, who started it, who replied last and when. Bold while something in it is new. */
+/**
+ * One post's row: its title, who started it, who replied last and when. Bold
+ * while something in it is new. A post somebody you blocked started is one
+ * grey line in its place, with the block mark in the pin's slot, never bold,
+ * and opens as any post does (PROTOCOL §4, "Block").
+ */
 const PostItem = memo(function PostItem({ row, onOpen }: { row: PostRow; onOpen: (post: MessageId) => void }) {
+  if (row.blocked !== null) {
+    return (
+      <button type="button" className="nx-post-row" data-blocked="yes" aria-label={[row.blocked, row.pinned ? "pinned" : null, row.when].filter((part) => part !== null).join(", ")} onClick={() => onOpen(row.id)}>
+        <span className="nx-post-pin">
+          <Icon name="block" size="sm" />
+        </span>
+        <span className="nx-post-text">
+          <span className="nx-post-title">{row.blocked}</span>
+        </span>
+        <span className="nx-post-when">{row.when}</span>
+      </button>
+    );
+  }
   const title = row.title ?? "Deleted post";
   const label = [
     row.pinned ? `${title}, pinned` : title,
@@ -118,7 +136,7 @@ const PostItem = memo(function PostItem({ row, onOpen }: { row: PostRow; onOpen:
     .filter((part) => part !== null)
     .join(", ");
   return (
-    <button type="button" className="nx-post-row" data-fresh={row.fresh ? "yes" : undefined} data-deleted={row.title === null ? "yes" : undefined} aria-label={label} onClick={() => onOpen(row.id)}>
+    <button type="button" className="nx-post-row" data-fresh={row.fresh ? "yes" : undefined} data-deleted={row.deleted ? "yes" : undefined} aria-label={label} onClick={() => onOpen(row.id)}>
       <span className="nx-post-pin">{row.pinned ? <Icon name="pin" size="sm" /> : null}</span>
       <span className="nx-post-text">
         <span className="nx-post-title">{title}</span>
@@ -172,8 +190,10 @@ export interface PostHeaderProps {
  */
 export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopyLink, onDeleteAll }: PostHeaderProps) {
   // Until the post itself comes (opened from a search hit or a link), a
-  // neutral title: never "Deleted post", which it may well not be.
-  const title = gone ? "Deleted post" : post === null ? "A post" : (post.title ?? "Deleted post");
+  // neutral title: never "Deleted post", which it may well not be. One
+  // somebody you blocked started says so in its title's place, as its row does.
+  const title = gone ? "Deleted post" : post === null ? "A post" : (post.blocked ?? post.title ?? "Deleted post");
+  const blocked = !gone && post !== null && post.blocked !== null;
   const more = useRef<HTMLSpanElement | null>(null);
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [form, setForm] = useState<{ kind: "retitle" | "delete"; anchor: MenuAnchor } | null>(null);
@@ -197,7 +217,17 @@ export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopy
         <span>{board}</span>
       </button>
       <div className="nx-post-headline">
-        <h2 className="nx-post-headtitle" data-deleted={gone || post?.title === null ? "yes" : undefined} data-pending={!gone && post === null ? "yes" : undefined}>
+        {blocked ? (
+          <span className="nx-post-headblock">
+            <Icon name="block" size="sm" />
+          </span>
+        ) : null}
+        <h2
+          className="nx-post-headtitle"
+          data-deleted={gone || post?.deleted === true ? "yes" : undefined}
+          data-blocked={blocked ? "yes" : undefined}
+          data-pending={!gone && post === null ? "yes" : undefined}
+        >
           {title}
         </h2>
         {post?.pinned && !gone ? (
@@ -208,7 +238,8 @@ export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopy
         ) : null}
         {post && !gone ? (
           <span className="nx-post-started">
-            started by {post.starter ? post.starter.display_name : "a deleted account"}, {post.started}
+            {/* Their grey line names them already: only when it was started. */}
+            {blocked ? `started ${post.started}` : `started by ${post.starter ? post.starter.display_name : "a deleted account"}, ${post.started}`}
           </span>
         ) : (
           <span className="nx-pane-fill" />

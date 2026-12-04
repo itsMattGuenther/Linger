@@ -1390,6 +1390,10 @@ bold, as a room's is, until its list of posts has been on screen.
   is; nothing else marks it, and nothing counts. Rows are separated by a
   hairline and are as tall as their two lines. The list is virtualized and
   asks for the next page near its end.
+- **A post somebody you blocked started** (PROTOCOL §4, "Block") is one line
+  in its row: "A post from Sam, who you blocked" in `--text-muted` at weight
+  400, the `block` mark in the pin's slot, and the day at the end, with no
+  title and no second line. It's never bold. It opens as any row does.
 - **Quiet and empty.** A board with nothing new on it ends its list with one
   line in `--text-muted`: "Everything here stays put. There's nothing to
   catch up on." A board nobody has posted on says "Nothing's been posted on
@@ -1405,6 +1409,12 @@ bold, as a room's is, until its list of posts has been on screen.
   be, in `--text-muted`. Until the post itself has come (opened from a
   search hit or a link, its row not loaded), the title is "A post" in
   `--text-muted`, never "Deleted post", and the box says "Add a reply".
+  Inside a post somebody you blocked started, the title's place has the
+  `block` mark and their line, "A post from Sam, who you blocked", in
+  `--text-muted` at body size and weight 400, so it's whole on a phone; then
+  "started Monday", with no name, since the line says it. The box says "Add a
+  reply", and the opening is their grey line with Show, as any message of
+  theirs.
 - **An archived board** is out of the list, but a search hit, a Media item
   or a link still opens it, to be read: no New post, no Pin post or Edit
   title, and in place of the box "WoW guides is archived. Its posts can be

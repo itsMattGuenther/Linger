@@ -58,6 +58,10 @@ empties the list (`docs/releasing.md`).
   can send phone notifications as a room can: choose it in Settings ›
   Notifications or hold its row. Tapping one, or a link to a post or a reply,
   opens the post at that message.
+- **A post from somebody you blocked is one grey line** (#987, SPEC §4.21).
+  On a board it reads "A post from Sam, who you blocked", with no title, and
+  it's never bold. It still opens, and its first message is behind Show, as
+  any message of theirs.
 
 ## Written down, not planned
 

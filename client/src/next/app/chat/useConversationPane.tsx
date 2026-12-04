@@ -587,8 +587,10 @@ export function useConversationPane({
   const starting = open === "new";
   const onSend = useMemo(() => (starting ? (submission: Submission) => sendNow({ ...submission, title: titleNow.current }) : sendNow), [starting, sendNow]);
   // The post's title, null once its opening is deleted, or undefined while
-  // the post itself hasn't come: then the box says nothing about it.
-  const postTitle = board && postId !== null && state ? postHead(state, board.id, postId, now)?.title : undefined;
+  // the post itself hasn't come, or when somebody you blocked started it:
+  // then the box says nothing about it.
+  const postNow = board && postId !== null && state ? postHead(state, board.id, postId, now) : null;
+  const postTitle = postNow === null || postNow.blocked !== null ? undefined : postNow.title;
   const prompt = useMemo(
     () =>
       !board
@@ -635,7 +637,7 @@ export function useConversationPane({
   useEffect(() => {
     if (api && boardId !== null && showingList && !listHeld) void openPosts(api, boardId);
   }, [api, boardId, showingList, listHeld]);
-  const rows = useMemo(() => (list && state ? postRows(list.rows, state, now) : []), [list?.rows, state?.postRead, state?.blocked, state?.users, now]);
+  const rows = useMemo(() => (list && state ? postRows(list.rows, state, now) : []), [list?.rows, state?.postRead, state?.blocked, state?.users, state?.deletedUsers, now]);
   // Looking at the list is what puts the board's row back to normal (SPEC §4.21).
   useBoardSeen(intend, active, showingList && list?.loaded === true, state);
   const onBoard = useMemo(() => boardCalls(api, boardId, paneId, moveTo, setNewTitles, messageLinks), [api, boardId, paneId, moveTo, messageLinks]);
@@ -709,7 +711,7 @@ export function useConversationPane({
                 },
                 closed: deletedWhole
                   ? "This post was deleted, with every reply in it."
-                  : head !== null && head.title === null
+                  : head !== null && head.deleted
                     ? "This post was deleted. Its replies stay, and it takes no new ones."
                     : archived
                       ? archivedLine(board.name)
@@ -718,7 +720,9 @@ export function useConversationPane({
       return {
         id: paneId,
         talk: talkId ?? undefined,
-        // Deleted whole reads as deleted, as its header does, before anything held of it.
+        // Deleted whole reads as deleted, as its header does, before anything
+        // held of it. A post somebody you blocked started is never named by
+        // its title, here or in the box and its panels.
         title:
           open === "new"
             ? `a new post on ${board.name}`
@@ -726,7 +730,7 @@ export function useConversationPane({
               ? board.name
               : deletedWhole
                 ? quotedTitle(null)
-                : head === null
+                : head === null || head.blocked !== null
                   ? `a post on ${board.name}`
                   : quotedTitle(head.title),
         header: {

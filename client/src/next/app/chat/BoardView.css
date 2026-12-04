@@ -120,6 +120,12 @@
   font-style: italic;
 }
 
+/* A post somebody you blocked started (PROTOCOL §4, "Block"): one grey line
+   in its title's place, the block mark in the pin's slot, and never bold. */
+.nx-post-row[data-blocked="yes"] .nx-post-title {
+  color: var(--text-muted);
+}
+
 .nx-post-who {
   display: flex;
   align-items: baseline;
@@ -205,7 +211,16 @@
   font-weight: 400;
 }
 
-.nx-post-headpin {
+/* Somebody you blocked started it: their grey line, after the block mark, at
+   the size of a row's line rather than a title's, so it's whole on a phone. */
+.nx-post-headtitle[data-blocked="yes"] {
+  color: var(--text-muted);
+  font-size: var(--text-body);
+  font-weight: 400;
+}
+
+.nx-post-headpin,
+.nx-post-headblock {
   display: inline-flex;
   flex: none;
   color: var(--icon-faint);
@@ -279,8 +294,14 @@
   max-width: calc(100% - var(--control-sm) - var(--space-2));
 }
 
-.nx-chat[data-stack] .nx-post-headline:has(> .nx-post-headpin) .nx-post-headtitle {
+.nx-chat[data-stack] .nx-post-headline:has(> .nx-post-headpin) .nx-post-headtitle,
+.nx-chat[data-stack] .nx-post-headline:has(> .nx-post-headblock) .nx-post-headtitle {
   max-width: calc(100% - var(--control-sm) - var(--icon-sm) - var(--space-2) * 2);
+}
+
+/* A post somebody you blocked started, pinned: its block mark and its pin. */
+.nx-chat[data-stack] .nx-post-headline:has(> .nx-post-headblock):has(> .nx-post-headpin) .nx-post-headtitle {
+  max-width: calc(100% - var(--control-sm) - var(--icon-sm) * 2 - var(--space-2) * 3);
 }
 
 .nx-chat[data-stack] .nx-post-more {
