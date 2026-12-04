@@ -308,7 +308,8 @@ export function WrittenTimes({ text, writtenAt, still = false }: { text: string;
 /**
  * Words with each typed arrow (`-->`, `<-`) in a box of its own (#986), so
  * the space typed after one shows on every engine (`lib/typedArrows.ts`).
- * Also for a status field's words, which sit beside links the same way.
+ * Also for a status field's words, which sit beside links the same way, and
+ * a search hit's, beside the marked words.
  */
 export function Words({ text }: { text: string }) {
   const parts = arrowParts(text);

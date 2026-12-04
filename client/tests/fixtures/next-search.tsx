@@ -19,7 +19,8 @@
  *   `?servers`, `?failguild` has only the guild refuse; `?failsecond`
  *   answers the first search and refuses the rest.
  * - `?many`: sixty more messages about the porch, for paging.
- * - `?arrow`: one more message, with a typed arrow before "changelog" (#986).
+ * - `?arrow`: two more messages with "changelog" and a typed arrow (#986):
+ *   one with the arrow right before it, one with plain words after the arrow.
  * - `?long`: a name and a room far too long for their places.
  * - `?archived`: #weekend-plans has been archived, so its hits ("trailhead")
  *   show but can't open.
@@ -82,23 +83,21 @@ const many: Message[] = query.has("many")
     }))
   : [];
 
-/** A typed arrow right before a word a search marks (#986). */
+/** A typed arrow right before a word a search marks, and before plain words (#986). */
 const arrow: Message[] = query.has("arrow")
-  ? [
-      {
-        id: "m7arrow",
-        room_id: "r-general",
-        author_id: people.callie.id,
-        body: "release notes --> changelog",
-        reply_to: null,
-        attachments: [],
-        reactions: [],
-        pinned_at: null,
-        edited_at: null,
-        deleted_at: null,
-        created_at: NOW - 3_600_000,
-      },
-    ]
+  ? ["release notes --> changelog", "changelog notes --> changes"].map((body, index) => ({
+      id: `m7arrow${index}`,
+      room_id: "r-general",
+      author_id: people.callie.id,
+      body,
+      reply_to: null,
+      attachments: [],
+      reactions: [],
+      pinned_at: null,
+      edited_at: null,
+      deleted_at: null,
+      created_at: NOW - (index + 1) * 3_600_000,
+    }))
   : [];
 
 let asked = 0;
