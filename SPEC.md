@@ -1172,11 +1172,11 @@ phone's details.
   Notifications, with the server picker Settings already has): **mentions**,
   somebody names you; **DMs**, somebody writes to you; **knocks** (§4.9); and
   **people you follow** ("always notify me when [person] posts", §4.2). Each is on
-  once the person says yes. **Rooms** are off unless chosen, one by one: **When it
-  wakes up**, the room's first message after an hour with none, or **Every
-  message**, once a burst: a second notification from the room replaces the first,
-  and the room stays quiet until it's read or 15 minutes pass. A person's next knock
-  replaces their last. **Only when somebody
+  once the person says yes. **Rooms** (and boards, §4.21) are off unless chosen,
+  one by one: **When it wakes up**, the room's first message after an hour with
+  none, or **Every message**, once a burst: a second notification from the room
+  replaces the first, and the room stays quiet until it's read or 15 minutes pass.
+  A person's next knock replaces their last. **Only when somebody
   mentions me** and **Nothing** are one tap each, and Nothing makes the server
   forget the phone.
 - **What one says:** who, where, and the start of the message ("Sam in #general:
@@ -1804,7 +1804,13 @@ don't change: nothing branches off a message said in a room (§2).
   to themselves, as on a message's card: a reply in a post they started names only the
   board. Like a message's, it's for moving around
   the server from inside it, and only people on that server can see what's behind it.
-- **The phone has boards too** (#992): a board's posts, then a post, by the same rules.
+- **The phone has boards too** (#992): a board's posts as a screen, and a post over
+  them, by the same rules. Back, and an iPhone's swipe in from the left edge, goes from
+  a post (or New post) to the board's posts, then to whatever was under the board, so a
+  post opened from a link, a search hit or a notification goes back to its board's
+  posts first. The bar's Back is the way to the board's posts there, so a post has no
+  "← board" of its own. A phone chooses a board's notifications where it chooses a
+  room's, in Settings › Notifications and by holding its row on the list.
 - **An app from before boards doesn't show them** (PROTOCOL §9). It can't draw a kind of
   room it doesn't know, so the server leaves boards out for it, and it works as it did:
   somebody in a board shows to it as around.

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { finger, hoverOnly, iPhoneTaps, middle, noLongPress, spread } from "./finger";
+import { cutOff, sticksOut } from "./phone-edges";
 import { still } from "./still";
 
 // The phone app (SPEC §4.15): the same list window, opened as the phone's one
@@ -65,50 +66,6 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
 
 /** How far right of its place something is drawn, by its transform: an iPhone's swipe back moves the screen (#697). */
 const over = (of: Locator) => of.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).m41);
-
-/**
- * What reaches past the right edge of the screen: a page that scrolls
- * sideways, or anything drawn wider than the phone, words cut off at the
- * edge included. A line that ends in "…" is fine as long as the line itself
- * fits: its words run on inside it, but the "…" shows. Things parked off the
- * screen on purpose sit wholly past the edge, and anything inside them is
- * theirs.
- */
-async function sticksOut(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const edge = document.documentElement.clientWidth;
-    const out: string[] = [];
-    const root = document.scrollingElement ?? document.documentElement;
-    if (root.scrollWidth > edge) out.push(`the page scrolls sideways: ${root.scrollWidth} is wider than ${edge}`);
-    for (const element of document.body.querySelectorAll("*")) {
-      const box = element.getBoundingClientRect();
-      if (box.width === 0 || box.height === 0 || box.right <= edge + 0.5) continue;
-      if (getComputedStyle(element).visibility === "hidden") continue;
-      let parked = box.left >= edge;
-      let ellipsis = false;
-      for (let up = element.parentElement; up && !parked && !ellipsis; up = up.parentElement) {
-        const around = up.getBoundingClientRect();
-        const style = getComputedStyle(up);
-        parked = around.left >= edge;
-        // Cut with a "…" by a line that fits: the "…" is on the screen.
-        ellipsis = style.overflowX !== "visible" && style.textOverflow === "ellipsis" && around.right <= edge + 0.5;
-      }
-      if (parked || ellipsis) continue;
-      const name = [element.tagName.toLowerCase(), ...element.classList].join(".");
-      out.push(`${name} ends at ${Math.round(box.right)}, past ${edge}: "${(element.textContent ?? "").trim().slice(0, 40)}"`);
-    }
-    // A box that scrolls sideways inside the screen is a conversation that
-    // drags sideways too (#688), though nothing in it passes the edge.
-    for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
-      const style = getComputedStyle(element);
-      if (style.overflowX !== "auto" && style.overflowX !== "scroll") continue;
-      if (element.scrollWidth <= element.clientWidth + 1) continue;
-      const name = [element.tagName.toLowerCase(), ...element.classList].join(".");
-      out.push(`${name} scrolls sideways: ${element.scrollWidth} is wider than ${element.clientWidth}`);
-    }
-    return out;
-  });
-}
 
 test("has no close button of its own: a phone's app is closed the phone's way", async ({ page }) => {
   await open(page, "");
@@ -370,32 +327,6 @@ test("This Phone opens the privacy page and where to report a problem, in the br
   // Settings stays open: the pages went to the browser, not over the app.
   await expect(settings.locator(".nx-set-title")).toHaveText("Account & App");
 });
-
-/**
- * Words cut off top or bottom: a box that hides what doesn't fit, holding
- * words of its own, with more of them than it shows. That was a name at
- * twice the size in a row drawn for the usual one, showing 20px of 40
- * (2026-10-03). Boxes that scroll are left out; scrolling is how they show
- * the rest.
- */
-async function cutOff(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const out: string[] = [];
-    for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
-      const style = getComputedStyle(element);
-      if (style.overflowY !== "hidden" && style.overflowY !== "clip") continue;
-      // Labels only a screen reader reads are 1px boxes on purpose.
-      if (style.visibility === "hidden" || element.clientHeight <= 1) continue;
-      const words = [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "");
-      // A font's padding above and below its letters can poke a few pixels
-      // past a line drawn as tall as the letters, which shows nothing; a fifth
-      // more than the box is words cut off.
-      if (!words || element.scrollHeight <= element.clientHeight * 1.2 + 1) continue;
-      out.push(`${[element.tagName.toLowerCase(), ...element.classList].join(".")} shows ${element.clientHeight}px of ${element.scrollHeight}: "${(element.textContent ?? "").trim().slice(0, 40)}"`);
-    }
-    return out;
-  });
-}
 
 test("a room opens as the whole screen, with Back to the list and no tabs", async ({ page }) => {
   await phone(page);
@@ -1490,6 +1421,34 @@ test.describe("phone notifications, from a server that sends them (#830)", () =>
     await expect.poll(async () => (await pushes(page)).at(-1)).toMatch(/^push change https:\/\/good-company\.example device-1 .*"choice":"every"/);
     await hold(page, "general");
     await expect(sheet(page).getByRole("menuitemcheckbox", { name: "Every message" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("a board is chosen as a room is, held on the list and in Settings beside the rooms, and named without a # (#992)", async ({ page }) => {
+    await turnedOn(page, "&board");
+    // In Settings, the board is among the rooms, by its name alone.
+    const choices = settings(page).getByRole("list", { name: "Rooms and boards on this phone" });
+    await expect(settings(page).getByRole("heading", { name: "Rooms and Boards on This Phone" })).toBeVisible();
+    await expect(choices.getByRole("combobox", { name: "Notifications from #general" })).toBeVisible();
+    const fromBoard = choices.getByRole("combobox", { name: "Notifications from WoW guides" });
+    await expect(fromBoard).toHaveValue("off");
+    await expect(choices).not.toContainText("#WoW guides");
+    expect(await sticksOut(page), "Notifications, with a board").toEqual([]);
+
+    // Held on the list, its row offers the same choices, and Every message reaches the server.
+    await settings(page).getByRole("button", { name: "Back to Settings" }).click();
+    await settings(page).getByRole("button", { name: "Back", exact: true }).click();
+    const row = page.getByRole("list", { name: "Rooms" }).getByRole("button", { name: /^WoW guides, a board/ });
+    await still(row);
+    const touch = await finger(page);
+    await touch.down(await middle(row));
+    await expect(sheet(page)).toBeVisible();
+    await touch.up();
+    await page.waitForTimeout(300);
+    await expect(sheet(page)).toHaveAccessibleName("Notifications from WoW guides");
+    await expect(items(page)).toHaveText(["No notifications", "When it wakes up", "Every message", "Notification settings"]);
+    expect(await sticksOut(page), "the board's sheet").toEqual([]);
+    await sheet(page).getByRole("menuitemcheckbox", { name: "Every message" }).tap();
+    await expect.poll(async () => (await pushes(page)).at(-1)).toMatch(/^push change https:\/\/good-company\.example device-1 .*"rooms":\[\{"room_id":"b-wow","choice":"every"\}\]/);
   });
 
   test("a phone that said no: the switch stays off, and says where to change it", async ({ page }) => {

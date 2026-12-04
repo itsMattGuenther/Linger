@@ -30,6 +30,12 @@ export interface SideHandle {
   draftOf: (conversation: string) => string;
   /** On a board, the post open in a tab, which goes along with it (SPEC §4.21). */
   postOf: (tab: string) => MessageId | null;
+  /**
+   * The phone's Back, inside the showing screen first: a post, or New post,
+   * goes back to its board's posts (#992). Answers whether it went
+   * anywhere; when it didn't, the screen itself comes off.
+   */
+  back: () => boolean;
 }
 
 export interface SidePaneProps {
@@ -117,7 +123,7 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   const tabServers = tabs.open.flatMap((tab) => (isTool(tab) ? [] : [tab.server])).join(" ");
   const among = useMemo(() => (tabServers === "" ? [] : [...new Set(tabServers.split(" "))]), [tabServers]);
   const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstPost, firstMessage, firstWatch, voiceControl, onTyped, among });
-  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, tabItem, postShown } = view;
+  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, tabItem, postShown, backIn } = view;
 
   // A board's tab that closes, or moves to a window of its own, forgets the
   // post it had open: opened again here, it's the board's list (SPEC §4.21).
@@ -147,7 +153,11 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     },
     [goToMessage, watchShare, setTabs, askFocus, seedDraft, showPost],
   );
-  useEffect(() => bind({ open: opened, draftOf, postOf }), [bind, opened, draftOf, postOf]);
+  const back = useCallback(() => {
+    const showing = tabsNow.current.active;
+    return showing !== null && !isTool(showing) && backIn(keyOf(showing));
+  }, [backIn]);
+  useEffect(() => bind({ open: opened, draftOf, postOf, back }), [bind, opened, draftOf, postOf, back]);
 
   // Presence: the list window's focus, the person moving in it, and the
   // conversation on show here, reported as the side (core/report.ts). Folded
@@ -226,8 +236,12 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     [tabs, tabItem],
   );
 
+  // Inside a post, or New post, on the phone: Back goes to the board's
+  // posts, which an iPhone's swipe back can't show under it, so the list
+  // isn't drawn there either (ListWindow.css, #992).
+  const inside = view.pane?.board !== undefined && view.pane.board.view !== "list";
   return (
-    <div className="nx-side" data-screen="side">
+    <div className="nx-side" data-screen="side" data-inside={onPhone() && inside ? "post" : undefined}>
       <ChatView
         tabs={items}
         activeId={active ? keyOf(active) : null}

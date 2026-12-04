@@ -196,6 +196,12 @@ export interface ConversationPane {
   postOf: (tab: string) => MessageId | null;
   /** On a board, the post open in the showing tab, or null (SPEC §4.21). */
   postShown: MessageId | null;
+  /**
+   * The phone's Back in a tab (by its id): on a board with a post or New
+   * post open, back to the board's posts (#992). Answers whether it went
+   * anywhere; when it didn't, Back is the phone's own, off the tab.
+   */
+  backIn: (tab: string) => boolean;
 }
 
 /**
@@ -302,6 +308,16 @@ export function useConversationPane({
   );
   const showPost = useCallback((tab: TabKey, post: MessageId) => openIn(keyOf(tab), post), [openIn]);
   const forgetPost = useCallback((tab: string) => openIn(tab, null), [openIn]);
+  // The phone's Back (SPEC §4.15): from a post, or New post, it's the
+  // board's posts, before it's whatever is under the board (#992).
+  const backIn = useCallback(
+    (tab: string): boolean => {
+      if (!openedNow.current.has(tab)) return false;
+      openIn(tab, null);
+      return true;
+    },
+    [openIn],
+  );
   // A new post's title, by its board's tab, until it's started.
   const [newTitles, setNewTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn), [apis, openIn]);
@@ -819,7 +835,7 @@ export function useConversationPane({
 
   // On a board, the post open in the showing tab: what the window reports
   // it shows, so a message there stays quiet and one elsewhere doesn't.
-  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, postShown: postId };
+  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, postShown: postId, backIn };
 }
 
 // The pane's functions are made by the functions below, never inside the

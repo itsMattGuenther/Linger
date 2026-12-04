@@ -1416,6 +1416,14 @@ bold, as a room's is, until its list of posts has been on screen.
   under it) and the room's box at the bottom for the opening message, which
   says "Write the first message of the post". The two go as one; the post
   opens once it's started.
+- **On the phone** (#992) the board's posts are a screen, with the header in
+  the title bar after ← Back, and a post or New post is a screen over them.
+  The title bar's Back is the way back, so a post and New post drop their
+  own. "started by Sam, Monday" goes on its own line under the title, and a
+  long title gives way with "…" before its pin and ⋯, which stay on its
+  line. When the bar is too narrow for the board's name and New post's word
+  (under 16em of the bar's own text, so a phone with its text turned up),
+  New post keeps only its `plus`, the word left to screen readers.
 
 ## Settings
 

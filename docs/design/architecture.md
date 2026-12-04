@@ -541,10 +541,18 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   Underneath, they're still the side's tabs, kept as a stack: what opens
   goes on top (`pushTab` in `core/tabs.ts`), Back takes the top off
   (`backTab`), and the last one off folds back to the list. So a search hit
-  opens over Search, and Back from it is Search again. Rows and the title bar
+  opens over Search, and Back from it is Search again. A board is one tab
+  with two screens (#992): its posts, and a post or New post over them
+  (`opened` in `useConversationPane`). Back asks the side first
+  (`SideHandle.back`), which goes from a post to its board's posts, and only
+  then does the tab come off, however the post was opened. Rows and the title bar
   are taller on the phone (`--row-1`, `--titlebar` in `tokens.css`), so a
   thumb can hit them, and nothing may reach past the screen's right edge
   (`next-phone.spec.ts` checks every screen).
+- **A tapped notification** opens its conversation at the message
+  (`openTapped` in `ListWindow.tsx`), once its server has said `ready`: until
+  then the app can't tell a board from a room, and a reply's post is found
+  from the message, so a tap that came while Linger was starting waits for it.
 - **Nothing opens a window.** The phone's capability (`capabilities/phone.json`)
   grants none of the window commands. Settings, a window of its own on a
   computer, is drawn over the list (`.nx-phone-over` in `ListWindow.tsx`):
@@ -575,7 +583,8 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   straight over the list slides off with the list drawn under it (the list
   is only hidden there, `data-under`); one over another screen, and a
   Settings section, slide off over the plain window, since the screen
-  under them isn't drawn while they show; Settings' sections slide off
+  under them isn't drawn while they show, and so does a post or New post
+  over its board's posts (`data-inside` on the side); Settings' sections slide off
   over whatever they cover; the photo viewer slides off over the
   conversation. A card or a sheet doesn't move, and goes back when let go
   far enough over. Let go past a third of the screen's width, or flicked,

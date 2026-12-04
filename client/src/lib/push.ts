@@ -25,6 +25,7 @@ import type { PushSettings } from "../generated/PushSettings";
 import type { RegisterPushDeviceRequest } from "../generated/RegisterPushDeviceRequest";
 import type { RoomId } from "../generated/RoomId";
 import type { ServerInfo } from "../generated/ServerInfo";
+import type { UpdatePushDeviceRequest } from "../generated/UpdatePushDeviceRequest";
 import { ApiError, type AuthedApi } from "./api";
 import { sealAddress } from "./pushRelay";
 
@@ -249,6 +250,15 @@ function words(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+/**
+ * This app draws boards (SPEC §4.21, #992), so its phone hears about them
+ * (PROTOCOL §5): said on every registration and every change, whatever the
+ * server is. It's what the app is, not what the session was told, which may
+ * not have come yet when the phone registers as it starts. A server from
+ * before boards reads nothing into it.
+ */
+const KNOWS_BOARDS = true;
+
 const DENIED =
   "Your phone isn't letting Linger show notifications. Turn them on for Linger in the phone's own settings, then here.";
 
@@ -275,6 +285,7 @@ async function register(
         public_key: keys.public_key,
         auth_secret: keys.auth_secret,
         settings,
+        boards: KNOWS_BOARDS,
       };
       return api.post<PushDevice>("/push/devices", request);
     };
@@ -350,7 +361,8 @@ async function changeNow(
   }
   if (now.device !== null) {
     try {
-      const device = await api.patch<PushDevice>(`/push/devices/${now.device}`, { settings });
+      const request: UpdatePushDeviceRequest = { settings, boards: KNOWS_BOARDS };
+      const device = await api.patch<PushDevice>(`/push/devices/${now.device}`, request);
       keep(server, { on: true, settings: device.settings, device: device.id });
       return null;
     } catch (error) {

@@ -46,13 +46,18 @@ empties the list (`docs/releasing.md`).
   and their own flat replies, newest activity first and pinned ones on top;
   a post with something new is bold until you open it, and you land where
   you left off. Search and Media lead into a post at the message. Hosts: the
-  server needs this release; an app from before boards doesn't show them,
-  and phones get them in #992.
+  server needs this release; an app from before boards doesn't show them.
 - **Links to posts and replies** (#991, SPEC §4.21). Copy link on a post or
   a reply, paste it in any room or DM on the server, and it's a small card
   naming the post and the board, with the picture in it if it has one.
   Clicking it opens the board at that post, at the reply. A deleted one says
-  so. On a phone, until #992, it's a link that can't be opened there.
+  so.
+- **Boards, on phones** (#992, SPEC §4.21). Android and iPhone show boards
+  too: a board's posts, and a post over them, with Back (or an iPhone's swipe
+  from the left edge) going to the board's posts and then the list. A board
+  can send phone notifications as a room can: choose it in Settings ›
+  Notifications or hold its row. Tapping one, or a link to a post or a reply,
+  opens the post at that message.
 
 ## Written down, not planned
 

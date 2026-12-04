@@ -286,8 +286,8 @@ export function ServerBody({
       selected={room.id === showing}
       talking={room.people.some(talking)}
       onOpen={onOpenRoom ? openRoom : undefined}
-      // A board's phone notifications come with the phone's boards (#992).
-      push={phone && !room.board ? roomPush : undefined}
+      // Held on the phone, a room or a board raises its notifications (#830, #992).
+      push={phone ? roomPush : undefined}
     />
   );
   // The + on Rooms: a new group, from the people here.
@@ -569,7 +569,7 @@ const PersonItem = memo(function PersonItem({
 });
 
 /** A room, on its row (#533). */
-/** A room's notification choice the server didn't take: what it said, and Try again. */
+/** A room's notification choice the server didn't take: what it said, and Try again. `room` is in words: "#general", or a board's name. */
 function ChoiceFailed({ room, problem, onAgain, onClose }: { room: string; problem: string; onAgain: () => Promise<void>; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
@@ -577,8 +577,8 @@ function ChoiceFailed({ room, problem, onAgain, onClose }: { room: string; probl
     box.current?.querySelector("button")?.focus();
   }, []);
   return (
-    <div ref={box} className="nx-report" role="group" aria-label={`Notifications from #${room}`}>
-      <h3 className="nx-report-title">{`#${room}'s notifications didn't change`}</h3>
+    <div ref={box} className="nx-report" role="group" aria-label={`Notifications from ${room}`}>
+      <h3 className="nx-report-title">{`${room}'s notifications didn't change`}</h3>
       <p className="nx-report-problem" role="alert">
         {problem}
       </p>
@@ -621,6 +621,8 @@ const RoomItem = memo(function RoomItem({
   // A choice the server didn't take, said where it was made (#894 review).
   const [failed, setFailed] = useState<{ choice: PushRoomChoice | null; problem: string; anchor: MenuAnchor } | null>(null);
   const choice = push?.on ? push.choice(room.id) : null;
+  // In words, a board is its name, with no # (SPEC §4.21).
+  const where = room.board ? room.name : `#${room.name}`;
   const choose = async (to: PushRoomChoice | null, anchor: MenuAnchor): Promise<void> => {
     const problem = (await push?.set(room.id, to)) ?? null;
     setFailed(problem === null ? null : { choice: to, problem, anchor });
@@ -653,8 +655,8 @@ const RoomItem = memo(function RoomItem({
               onHold: setHeld,
               raised: held ? (
                 <HeldSheet
-                  label={`Notifications from #${room.name}`}
-                  head={`#${room.name}`}
+                  label={`Notifications from ${where}`}
+                  head={where}
                   anchor={boxOf(held)}
                   items={items}
                   onClose={(reason) => {
@@ -663,9 +665,9 @@ const RoomItem = memo(function RoomItem({
                   }}
                 />
               ) : failed ? (
-                <FloatingForm anchor={failed.anchor} label={`Notifications from #${room.name}`} onClose={() => setFailed(null)}>
+                <FloatingForm anchor={failed.anchor} label={`Notifications from ${where}`} onClose={() => setFailed(null)}>
                   <ChoiceFailed
-                    room={room.name}
+                    room={where}
                     problem={failed.problem}
                     onAgain={() => choose(failed.choice, failed.anchor)}
                     onClose={() => setFailed(null)}

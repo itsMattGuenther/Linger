@@ -153,6 +153,7 @@ export const HEADINGS = {
   chimes: "A Familiar Little Sound",
   phonePush: "Phone Notifications",
   phoneRooms: "Rooms on This Phone",
+  phonePlaces: "Rooms and Boards on This Phone",
   follows: "People You Follow",
   voice: "Voice",
   banners: "Desktop Notifications",

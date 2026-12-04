@@ -19,6 +19,12 @@
  *   sessionStorage, so the page loaded again is Linger started again,
  *   signed in.
  *
+ * - The phone (`?shell=phone`, #992): Android's Back as the shell's app
+ *   plugin hands it over (`window.real.back()`), and a tapped notification
+ *   as `push_opened` answers it (#830): `?tap=<room>,<message>` is one
+ *   tapped before Linger started, and `window.real.tap` one tapped while
+ *   it's open, which Android says with `linger:push-opened`.
+ *
  * The window's size is faked as `next-list-window.tsx` fakes it; the page is
  * the size a spec gives it. What the window asked the shell for is written
  * to `body[data-did]`, `|`-separated: `connect`, `ready`, `send`, `frame
@@ -29,7 +35,8 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ListWindow } from "../../src/next/app/list/ListWindow";
-import { onAppearance } from "../../src/next/core/appearance";
+import { loadTextSize, onAppearance } from "../../src/next/core/appearance";
+import { followTextSize } from "../../src/next/core/phone";
 import { followThemeInShell } from "../../src/next/core/theme";
 import "../../src/next/styles/app.css";
 
@@ -121,6 +128,38 @@ function logical(value: unknown): { width: number; height: number } | null {
   return typeof width === "number" && typeof height === "number" ? { width, height } : null;
 }
 
+/** Android's Back, as the shell's app plugin hands it to the page (`onBackButtonPress`): the channel listening, and how many it has been sent. */
+let backListener: { id: number; sent: number } | null = null;
+/** The conversation a tapped notification is about, until the page asks (`push_opened`): `?tap` is one that started Linger. */
+const tappedFirst = query.get("tap")?.split(",") ?? [];
+let tapped: { server: string; room: string; message: string | null } | null =
+  tappedFirst[0] ? { server: SERVER, room: tappedFirst[0], message: tappedFirst[1] ?? null } : null;
+
+declare global {
+  interface Window {
+    /** What a spec does as the phone would (#992). */
+    real?: {
+      /** Android's Back: false when nothing in the page listens for it. */
+      back: () => boolean;
+      /** A notification tapped while Linger is open, about `room` at `message`. */
+      tap: (room: string, message: string | null) => void;
+    };
+  }
+}
+window.real = {
+  back: () => {
+    if (backListener === null) return false;
+    const internals = (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    internals.runCallback(backListener.id, { index: backListener.sent, message: null });
+    backListener.sent += 1;
+    return true;
+  },
+  tap: (room, message) => {
+    tapped = { server: SERVER, room, message };
+    window.dispatchEvent(new Event("linger:push-opened"));
+  },
+};
+
 (window as unknown as { isTauri: boolean }).isTauri = true;
 mockWindows("main");
 mockIPC((cmd, args) => {
@@ -170,6 +209,18 @@ mockIPC((cmd, args) => {
       line.socket.send(JSON.stringify(a.frame));
       return true;
     }
+    case "plugin:app|register_listener":
+      if (a.event === "back-button") backListener = { id: Number((a.handler as { id?: unknown }).id), sent: 0 };
+      return null;
+    case "plugin:app|remove_listener":
+      if (a.event === "back-button" && backListener?.id === Number(a.channelId)) backListener = null;
+      return null;
+    case "push_opened": {
+      // Once: asking again answers nothing until another is tapped (src-tauri/src/phone_push.rs).
+      const target = tapped;
+      tapped = null;
+      return target;
+    }
     case "next_open_conversation":
       // A window of its own: what the list asked the shell to open.
       note(`next_open_conversation:${JSON.stringify(a)}`);
@@ -199,6 +250,13 @@ mockIPC((cmd, args) => {
 });
 
 followThemeInShell(onAppearance, (command, args) => invoke(command, args));
+
+// The phone marks its page the way main.tsx does, so its styles apply here
+// too, and sizes its text the same way (#992, as next-list-window.tsx does).
+if (query.get("shell") === "phone") {
+  document.documentElement.dataset.shell = "phone";
+  followTextSize(document, () => Promise.resolve(1), loadTextSize, onAppearance);
+}
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

@@ -650,12 +650,15 @@ function Servers({
     }
   }, [infos, apis]);
   // A tapped notification opens its conversation, once the server it's from
-  // is signed in. Asked as the app starts, for a tap that started it, and
-  // whenever the phone says another was tapped.
+  // is signed in and its first `ready` has come: before that this window
+  // can't tell a board from a room, and a reply on a board opens in its
+  // post, at the reply, which is found from the message (#992). Asked as the
+  // app starts, for a tap that started it, and whenever the phone says
+  // another was tapped.
   const tapped = useRef<PushTarget | null>(null);
   const openTapped = useCallback(() => {
     const target = tapped.current;
-    if (!target || !apisRef.current.has(target.server)) return;
+    if (!target || !apisRef.current.has(target.server) || serverState(target.server).sessionId === null) return;
     tapped.current = null;
     if (target.room !== null) openChat(target.server, target.room, target.message ?? undefined);
   }, []);
@@ -674,7 +677,7 @@ function Servers({
     window.addEventListener(OPENED_EVENT, take);
     return () => window.removeEventListener(OPENED_EVENT, take);
   }, [openTapped]);
-  useEffect(openTapped, [apis, openTapped]);
+  useEffect(openTapped, [apis, states, openTapped]);
   // "Show my local time" follows this computer's clock (#604, SPEC §4.6):
   // on a server where it's on and the zone the server holds isn't this
   // computer's (travel, or another computer last), it's moved here.
@@ -857,10 +860,14 @@ function Servers({
   const phoneSettingsOpen = useRef(false);
   phoneSettingsOpen.current = phoneSettings !== null;
   // On the phone, Back takes the top screen off: a conversation, Media or
-  // Search, and the last one off is the list again (SPEC §4.15). Settings,
-  // drawn over everything, handles its own. An iPhone's swipe back slides
-  // the top screen off with the finger (#697).
-  const goBack = useCallback(() => setTabs((held) => backTab(held)), []);
+  // Search, and the last one off is the list again (SPEC §4.15). A post on
+  // a board goes back to the board's posts first (#992). Settings, drawn
+  // over everything, handles its own. An iPhone's swipe back slides the top
+  // screen off with the finger (#697).
+  const goBack = useCallback(() => {
+    if (handle.current?.back()) return;
+    setTabs((held) => backTab(held));
+  }, []);
   const app = useRef<HTMLDivElement | null>(null);
   useBackButton(unfolded && phoneSettings === null, goBack, { slide: () => app.current?.querySelector<HTMLElement>(":scope > .nx-side") ?? null });
   const sectionAsked = useRef(new Set<(asked: SettingsAsked) => void>());

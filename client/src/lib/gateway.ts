@@ -204,9 +204,10 @@ export interface GatewayState {
   boards: Room[];
   /**
    * This session was given boards: its `ready` had `boards`, which a server
-   * sends only to an app that said it knows them (PROTOCOL §3.2). A server
-   * from before boards, and the phone until #992 (src-tauri `KNOWS_BOARDS`),
-   * leave it false. Every `boards=true` this app sends follows it.
+   * sends only to an app that said it knows them (PROTOCOL §3.2), as this
+   * one does on a computer and a phone (src-tauri `identify`, #992). A
+   * server from before boards leaves it false. Every `boards=true` this app
+   * sends follows it.
    */
   boardsOn: boolean;
   /**

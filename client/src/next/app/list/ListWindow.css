@@ -71,8 +71,9 @@
    follows the finger with an edge to tell it from what's under it. Under a
    conversation, Media or Search straight over the list is the list, drawn
    while it moves; under one over another screen, which isn't drawn, the
-   window. Under Settings' sections is whatever Settings covers; under one
-   section, the window. */
+   window, and so under a post, over its board's posts (#992). Under
+   Settings' sections is whatever Settings covers; under one section, the
+   window. */
 .nx-side[data-swipe],
 .nx-set[data-swipe] {
   position: relative;
@@ -84,7 +85,7 @@
   position: relative;
 }
 
-.nx-app[data-side="over"][data-under="list"]:has(> .nx-side[data-swipe]) .nx-app-list {
+.nx-app[data-side="over"][data-under="list"]:has(> .nx-side[data-swipe]:not([data-inside])) .nx-app-list {
   display: flex;
   position: absolute;
   inset: 0;
