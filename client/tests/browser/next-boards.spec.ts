@@ -723,3 +723,72 @@ test("a post whose author deleted its opening says so, and a reply that stays st
   await expect(page.getByRole("heading", { name: "Deleted post" })).toBeVisible();
   await expect(page.getByRole("log", { name: "Messages in a deleted post" }).locator(`[data-message="${reply}"]`)).toHaveAttribute("data-flash", "yes");
 });
+
+/**
+ * Asking the server for one message (`GET /messages/:id`, how a link finds
+ * its post) held until the test lets it go: `go()` does, and waits until the
+ * page has the answer and has drawn what it set off.
+ */
+async function holdMessage(page: Page, real: Real, id: string) {
+  const waiting: (() => void)[] = [];
+  await page.route(`**/api/v1/messages/${id}*`, async (route) => {
+    await new Promise<void>((go) => waiting.push(go));
+    const asked = new URL(route.request().url());
+    await route.fulfill({ response: await route.fetch({ url: `http://127.0.0.1:${real.port}${asked.pathname}${asked.search}` }) });
+  });
+  return {
+    asked: () => waiting.length > 0,
+    go: async () => {
+      const answered = page.waitForResponse((response) => response.url().includes(`/messages/${id}`));
+      for (const one of waiting.splice(0)) one();
+      await answered;
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    },
+  };
+}
+
+// A post found for a message lands only if its tab hasn't moved since it
+// was asked for, by the person or by a newer ask (#992 review).
+test("two links into one board clicked one after the other: the newer lands, even when the older's answer comes first", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Chronicle");
+  const { id, zeppelin } = await longPost(real, you, name);
+  const other = await samPosts(real, id, "Other", "Elsewhere.");
+  await open(page, real, you);
+  const general = await generalId(real);
+  for (const to of [zeppelin, other]) await real.ask(real.sam, "POST", `/rooms/${general}/messages`, { body: linkTo(page, to) });
+  await openGeneral(page);
+  await expect(cardFor(page, linkTo(page, zeppelin))).toContainText("Long story");
+  await expect(cardFor(page, linkTo(page, other))).toContainText("Other");
+
+  const older = await holdMessage(page, real, zeppelin);
+  const newer = await holdMessage(page, real, other);
+  await cardFor(page, linkTo(page, zeppelin)).click();
+  await expect.poll(older.asked).toBe(true);
+  await openGeneral(page);
+  await cardFor(page, linkTo(page, other)).click();
+  await expect.poll(newer.asked).toBe(true);
+  await older.go();
+  await newer.go();
+
+  await expect(page.getByRole("heading", { name: "Other" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+});
+
+test("a board's tab back from its own window, opened at a message in another post, lands at the message", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Ledger");
+  const { id, zeppelin } = await longPost(real, you, name);
+  const other = await samPosts(real, id, "Other", "Elsewhere.");
+  await open(page, real, you);
+  const general = await generalId(real);
+  await real.ask(real.sam, "POST", `/rooms/${general}/messages`, { body: linkTo(page, zeppelin) });
+  await openGeneral(page);
+  await expect(cardFor(page, linkTo(page, zeppelin))).toContainText("Long story");
+
+  // The board's tab was in a window of its own with Other open, and comes
+  // back beside the list as the link is clicked.
+  await handBack(page, id, { text: "", post: other });
+  await cardFor(page, linkTo(page, zeppelin)).click();
+  await landsOnZeppelin(page, zeppelin);
+});

@@ -50,8 +50,6 @@
  * (`?tooold=all`: every server says so). `window.core.raise(server)` has a
  * server say so from now on, as one updated while Linger runs would.
  * `?neverup` has Casa da Ribeira's gateway refuse every try, never ready.
- * `?tap=<room>` is a phone notification from Ashen Lanterns about that room,
- * tapped before Linger started (`push_opened`, #992), handed over once.
  *
  * Conversations open beside the list (#337): The Good Company's rooms and
  * DMs answer with the evening's messages, and take new ones. The window's
@@ -535,11 +533,8 @@ mockIPC((cmd, args) => {
     case "push_forget":
       note(`${cmd}:${JSON.stringify(a)}`);
       return null;
-    case "push_opened": {
-      const room = tappedFirst;
-      tappedFirst = null;
-      return room ? { server: GUILD, room, message: null } : null;
-    }
+    case "push_opened":
+      return null;
     case "share_window_list_save": {
       // The iPhone share window's list (#820): the background it was last
       // written with, for its colors following a theme (#964).
@@ -723,8 +718,6 @@ let showSheet: () => void = () => undefined;
 const saving = new Promise<void>((settle) => {
   showSheet = settle;
 });
-/** `?tap=<room>`: Ashen Lanterns' notification that started Linger, until the page asks for it. */
-let tappedFirst = query.get("tap");
 /** `?down` is Ashen Lanterns; `?down=<hostname>` any other. */
 let down: string | null = query.has("down") ? query.get("down") || new URL(GUILD).hostname : null;
 let unstall: () => void = () => undefined;

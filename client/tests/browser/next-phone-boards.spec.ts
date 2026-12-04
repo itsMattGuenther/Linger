@@ -251,11 +251,19 @@ test("a new reply makes its post bold on the board's posts, and the board's row 
   await expect(boardItem(page, name)).toHaveAttribute("data-fresh", "yes");
 });
 
-test("a notification tapped before Linger started opens the post at the reply, and Back is the board's posts", async ({ page, real }) => {
+// A tapped notification opens its conversation at once, as the tap comes,
+// even before the server has said `ready`. On a board the post at the reply
+// opens inside it once the server has, because until then a board can't be
+// told from a room: never after you've left it (#992 review).
+test("a notification tapped before Linger started opens the board at once, then the post at the reply, and Back is the board's posts", async ({ page, real }) => {
   const you = await real.join("Robin");
   const name = ownName("Lore");
   const { id, zeppelin } = await longPost(real, you, name);
-  await tappedOpen(page, real, you, id, zeppelin);
+  await tappedOpen(page, real, you, id, zeppelin, "&holdready");
+  // The server hasn't answered yet, and the tapped conversation is already the screen.
+  await expect(screen(page)).toBeVisible();
+  await expect(list(page)).toBeHidden();
+  await page.evaluate(() => window.real?.ready());
 
   await landsOnZeppelin(page, zeppelin);
   await back(page).click();
@@ -264,28 +272,47 @@ test("a notification tapped before Linger started opens the post at the reply, a
   await expect(list(page)).toBeVisible();
 });
 
-test("a tap still waiting for the server is let go once you open something else, and never opens over it", async ({ page, real }) => {
+test("Back from a tapped board before the server answers: the post doesn't open there later", async ({ page, real }) => {
   const you = await real.join("Robin");
   const name = ownName("Tales");
   const { id, zeppelin } = await longPost(real, you, name);
-  // Started by the tap, signed in, and the server hasn't answered yet.
-  await tappedOpen(page, real, you, id, zeppelin, "&holdready");
-  await expect(list(page)).toBeVisible();
-
-  // You open Search meanwhile; then the server answers.
-  await list(page).getByRole("button", { name: "Search", exact: true }).click();
-  const search = page.getByRole("textbox", { name: "Search", exact: true });
-  await expect(search).toBeVisible();
-  await page.evaluate(() => window.real?.ready());
-  // The list under Search has the board: what came with `ready` is drawn, and
-  // whatever it set off has had its turn.
-  await expect(list(page)).toContainText(name);
+  const general = ((await real.ask(real.host, "GET", "/rooms")) as { id: string; slug: string }[]).find((one) => one.slug === "general")?.id ?? "";
+  let looked = false;
+  page.on("request", (request) => {
+    if (request.url().includes(`/messages/${zeppelin}`)) looked = true;
+  });
+  // A notification about #general started Linger, and one about the board's
+  // reply came straight after: the board is over #general, so the
+  // conversation side stays open under it once Back takes it off.
+  await tappedOpen(page, real, you, general, "", "&holdready");
+  await expect(screen(page)).toBeVisible();
+  await page.evaluate(([room, message]) => window.real?.tap(room ?? "", message ?? null), [id, zeppelin]);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-
-  await expect(search).toBeVisible();
-  await expect(screen(page).getByRole("heading", { name: "Long story" })).toHaveCount(0);
   await back(page).click();
-  await expect(list(page)).toBeVisible();
+  await expect(screen(page)).toBeVisible();
+
+  await page.evaluate(() => window.real?.ready());
+  await expect(title(page)).toContainText("general");
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // The landing was let go, never looked up, and the board opened again is on its posts.
+  expect(looked).toBe(false);
+  await page.evaluate(([room]) => window.real?.tap(room ?? "", null), [id]);
+  await expect(postList(page, name)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+});
+
+test("a notification about a room tapped before Linger started opens the room at once, then lands on the message", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const room = await real.ask(real.host, "GET", "/rooms");
+  const general = (room as { id: string; slug: string }[]).find((one) => one.slug === "general")?.id ?? "";
+  const said = (await real.ask(real.sam, "POST", `/rooms/${general}/messages`, { body: "Tapped from the shade" })) as { id: string };
+  await tappedOpen(page, real, you, general, said.id, "&holdready");
+  await expect(screen(page)).toBeVisible();
+  await expect(list(page)).toBeHidden();
+  await page.evaluate(() => window.real?.ready());
+
+  await expect(title(page)).toContainText("general");
+  await expect(page.locator(`[data-message="${said.id}"]`)).toHaveAttribute("data-flash", "yes");
 });
 
 /**

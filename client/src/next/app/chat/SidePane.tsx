@@ -135,19 +135,20 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     heldIds.current = now;
   }, [tabIds, forgetPost]);
 
-  // A conversation opened while the side is out: to the message first, so
-  // the room opens once, around it (#266), then its tab, and the cursor.
+  // A conversation opened while the side is out: to the message before its
+  // tab, so the room opens once, around it (#266), then the cursor.
   const opened = useCallback(
     ({ tab, message, preview, watch }: SideOpen) => {
+      // Back from a window of its own, perhaps with a draft, and on a board
+      // the post that was open there: it opens where you left off in it.
+      // Before the message, so a message asked for with it lands over it (#992 review).
+      const store = draftStore();
+      const handed = store ? takeHandoff(store, keyOf(tab), Date.now()) : null;
+      if (handed?.post) showPost(tab, handed.post);
       if (message) goToMessage(tab, message);
       if (watch) watchShare(tab, watch);
       setTabs((held) => (onPhone() ? pushTab(held, tab) : preview ? previewTab(held, tab) : openTab(held, tab)));
       askFocus();
-      // Back from a window of its own, perhaps with a draft, and on a board
-      // the post that was open there: it opens where you left off in it.
-      const store = draftStore();
-      const handed = store ? takeHandoff(store, keyOf(tab), Date.now()) : null;
-      if (handed?.post) showPost(tab, handed.post);
       // Only with words: an empty one would let go of another tab's still waiting.
       if (handed && handed.text.trim() !== "") seedDraft({ conversation: keyOf(tab), text: handed.text, post: handed.post });
     },

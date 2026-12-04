@@ -549,16 +549,20 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   are taller on the phone (`--row-1`, `--titlebar` in `tokens.css`), so a
   thumb can hit them, and nothing may reach past the screen's right edge
   (`next-phone.spec.ts` checks every screen).
-- **A tapped notification** opens its conversation at the message
-  (`openTapped` in `ListWindow.tsx`), once its server has said `ready`: until
-  then the app can't tell a board from a room, and a reply's post is found
-  from the message, so a tap that came while Linger was starting waits for it.
-  A tap still waiting is let go once the person opens or closes anything (a
-  conversation, Media, Search or Settings: `movedOn`), so it never opens
-  minutes later over what they turned to. Tabs the app drops by itself, as
-  another server's `ready` comes, don't count. Inside a board, a post found
-  by asking the server (from a link, a search hit or a notification) opens
-  only if nothing has happened in that tab since it was asked for (`goingTo`).
+- **A tapped notification** opens its conversation at once, as the tap
+  comes, once its server is signed in (`openTapped` in `ListWindow.tsx`).
+  Going to the message waits until the server has said `ready`
+  (`goToMessage` in `useConversationPane`): until then the app can't tell
+  a board from a room, and `ready` replaces any history loaded before it.
+  On a board, the post at the reply then opens inside the board's tab.
+- **A post found for a message** (from a link, a search hit or a
+  notification) lands only if its tab hasn't moved since it was asked for
+  (#992): each tab counts the person's moves in it (a post opened, New
+  post, Back, a post started, the tab closed) and each newer ask, and the
+  answer, found or not, does nothing once the count has changed. So only
+  the newest ask lands, and never over the person's own choice. The app's
+  own moves (`openIn`: a post handed back from another window, an answer
+  landing) don't count.
 - **Nothing opens a window.** The phone's capability (`capabilities/phone.json`)
   grants none of the window commands. Settings, a window of its own on a
   computer, is drawn over the list (`.nx-phone-over` in `ListWindow.tsx`):
