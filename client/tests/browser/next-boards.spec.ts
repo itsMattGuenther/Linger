@@ -724,6 +724,41 @@ test("a post whose author deleted its opening says so, and a reply that stays st
   await expect(page.getByRole("log", { name: "Messages in a deleted post" }).locator(`[data-message="${reply}"]`)).toHaveAttribute("data-flash", "yes");
 });
 
+// PROTOCOL §4, "Block": a post somebody you blocked started is their one
+// grey line, in the board's list and in its own header, with no title
+// anywhere, and never bold. It still opens, and takes replies.
+test("a post somebody you blocked started is one grey line in the list and its header, and still opens", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Trades");
+  const id = await board(real, name);
+  const opening = await samPosts(real, id, "Cheap gold here", "Message me for gold.");
+  // The host replies past your place: a post anybody else started would be bold.
+  await real.ask(real.host, "POST", `/rooms/${id}/messages`, { post_id: opening, body: "Please don't sell gold here." });
+  await open(page, real, you);
+
+  await boardRow(page, name).click();
+  await expect(postRow(page, name, "Cheap gold here")).toHaveAttribute("data-fresh", "yes");
+  // Blocked on another of your devices, while the list is on screen here.
+  await real.ask(you, "PUT", `/me/blocks/${real.sam.id}`);
+  const row = posts(page, name).getByRole("button", { name: /^A post from Sam, who you blocked\b/ });
+  await expect(row).toHaveText(/^A post from Sam, who you blocked/);
+  await expect(row).toHaveAttribute("data-blocked", "yes");
+  await expect(row).not.toHaveAttribute("data-fresh", "yes");
+  await expect(page.locator("body")).not.toContainText("Cheap gold");
+
+  await row.click();
+  await expect(page.getByRole("heading", { name: "A post from Sam, who you blocked" })).toBeVisible();
+  const log = page.getByRole("log", { name: `Messages in a post on ${name}` });
+  await expect(log.getByText("Please don't sell gold here.")).toBeVisible();
+  // Nothing on the page holds the title: not the header, the box or a label.
+  expect(await page.locator("body").innerHTML()).not.toContain("Cheap gold");
+  await expect(box(page)).toHaveAttribute("placeholder", "Add a reply");
+
+  // The opening is their grey line too, and Show opens it, as any message of theirs.
+  await log.getByRole("button", { name: "A message from Sam, who you blocked. Show it." }).click();
+  await expect(log.getByText("Message me for gold.")).toBeVisible();
+});
+
 /**
  * Asking the server for one message (`GET /messages/:id`, how a link finds
  * its post) held until the test lets it go: `go()` does, and waits until the

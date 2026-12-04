@@ -53,7 +53,30 @@ describe("a board's rows (SPEC §4.21)", () => {
   it("say a deleted opening as a deleted post, still pinned if it was", () => {
     const [row] = postRows([post("m1", { title: "", deleted_at: NOW, pinned_at: NOW })], state, NOW);
     expect(row?.title).toBeNull();
+    expect(row?.deleted).toBe(true);
+    expect(row?.blocked).toBeNull();
     expect(row?.pinned).toBe(true);
+  });
+
+  it("say a post somebody you blocked started as one grey line, with no title, never bold", () => {
+    const blocked = { ...state, blocked: ["u-troll"] };
+    // Sam replied past your place: a post anybody else started would be bold.
+    const [row] = postRows([post("m1", { author_id: "u-troll", title: "Cheap gold here", newest_id: "m9", newest_author_id: "u-sam", pinned_at: NOW })], blocked, NOW);
+    expect(row?.title).toBeNull();
+    expect(row?.deleted).toBe(false);
+    expect(row?.blocked).toBe("A post from Troll, who you blocked");
+    expect(row?.fresh).toBe(false);
+    expect(JSON.stringify(row)).not.toContain("Cheap gold");
+    // It keeps its place among the pinned ones, and its last reply is named as anybody's.
+    expect(row?.pinned).toBe(true);
+    expect(row?.last).toBe(sam);
+  });
+
+  it("say a blocked person's deleted post as a deleted post, as their deleted message is", () => {
+    const blocked = { ...state, blocked: ["u-troll"] };
+    const [row] = postRows([post("m1", { author_id: "u-troll", title: "", deleted_at: NOW, newest_id: "m9" })], blocked, NOW);
+    expect(row?.deleted).toBe(true);
+    expect(row?.blocked).toBeNull();
   });
 });
 
@@ -64,5 +87,17 @@ describe("a post's header", () => {
     expect(postHead(held, "b-guides", "m1", NOW)).toMatchObject({ title: "Raid comps", mine: true, pinned: false, starter: me });
     expect(quotedTitle("Raid comps")).toBe("“Raid comps”");
     expect(quotedTitle(null)).toBe("a deleted post");
+  });
+
+  it("says the grey line in place of the title of a post somebody you blocked started, and it isn't deleted", () => {
+    const held = { ...state, blocked: ["u-troll"], postHeld: { m1: post("m1", { author_id: "u-troll", title: "Cheap gold here" }) } };
+    const head = postHead(held, "b-guides", "m1", NOW);
+    expect(head).toMatchObject({ title: null, deleted: false, blocked: "A post from Troll, who you blocked", starter: troll, mine: false });
+    expect(JSON.stringify(head)).not.toContain("Cheap gold");
+  });
+
+  it("names a deleted account that you blocked as one", () => {
+    const held = { ...state, blocked: ["u-gone"], deletedUsers: ["u-gone"], postHeld: { m1: post("m1", { author_id: "u-gone" }) } };
+    expect(postHead(held, "b-guides", "m1", NOW)?.blocked).toBe("A post from Deleted account, who you blocked");
   });
 });

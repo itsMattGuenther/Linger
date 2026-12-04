@@ -182,10 +182,14 @@ export function considerFrame(
   const name =
     snapshot.users.find((person) => person.id === message.author_id)?.display_name ?? "someone";
   // On a board it names the post (SPEC §4.21): the opening's own title, or
-  // the post's as this window holds it, or else the board's name.
+  // the post's as this window holds it, or else the board's name. A post
+  // somebody you blocked started is named by its board alone, as a link's
+  // card names it: its title is their words (PROTOCOL §4, "Block").
   const post = inPost;
   const board = post === null ? undefined : snapshot.boards.find((one) => one.id === message.room_id);
-  const title = post === null ? undefined : (message.title ?? snapshot.postHeld[post]?.title ?? snapshot.posts[message.room_id]?.rows.find((row) => row.id === post)?.title);
+  const known = post === null ? undefined : (snapshot.postHeld[post] ?? snapshot.posts[message.room_id]?.rows.find((row) => row.id === post));
+  const theirs = known !== undefined && snapshot.blocked.includes(known.author_id);
+  const title = post === null || theirs ? undefined : (message.title ?? known?.title);
   const place = board === undefined ? undefined : title ? `“${title}”` : board.name;
 
   // A board's batches are each post's, so one banner names one post.

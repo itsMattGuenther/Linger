@@ -1767,6 +1767,14 @@ don't change: nothing branches off a message said in a room (§2).
   you blocked never makes a post or a board bold for you, and a row doesn't name them as
   its last reply (§4.15). No number anywhere: no reply count on a post, nothing like "3
   new" on a board.
+- **A post somebody you blocked started** is one grey line in the board's list, "A post
+  from Sam, who you blocked", with the block mark where a pin goes and no title. It's
+  never bold, whoever replies in it, and a pinned one keeps its place on top. It opens
+  as any post does: its header says the same line and when it was started, its opening
+  is their grey line with Show (§4.15), and everybody else's replies read as usual. Its
+  title isn't shown on the board or inside the post, not in the box's words and not once
+  the opening is shown, and a computer's notification of a reply in it names the board
+  instead ("Hana in WoW guides"). A deleted one says "Deleted post", as anybody's does.
 - **A quiet board reads as kept, not abandoned.** A post never closes, locks or archives
   itself for its age: a guide from last year is as good as new, and its row looks like
   any other. The list doesn't fade with age, though the messages inside a post do, as
