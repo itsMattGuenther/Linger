@@ -337,6 +337,11 @@ pub const RATE_SEARCH: (u32, u64) = (30, 60);
 /// Link previews are cached server-side, so this only bounds the misses.
 pub const RATE_LINK_PREVIEW: (u32, u64) = (60, 60);
 pub const RATE_TYPING_PER_ROOM: (u32, u64) = (1, 4);
+/// Typing on a board is limited per post (`RATE_TYPING_PER_ROOM`), so moving
+/// to reply in another post shows at once, and per board too, per person
+/// (PROTOCOL §8, #987): a few switches in a burst, and not one typing line
+/// for every post on a board in four seconds.
+pub const RATE_TYPING_PER_BOARD: (u32, u64) = (3, 4);
 /// Presence changes from `presence.update` told to everybody, per person
 /// (PROTOCOL §8, #497). Each one goes to everybody connected, so a burst is
 /// told as these few, then as the newest once the limit allows. An app sends

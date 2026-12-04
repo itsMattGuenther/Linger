@@ -671,6 +671,27 @@ async fn pinned_posts_are_paged_like_the_rest() {
         }
         assert_eq!(seen, whole, "limit {limit}");
     }
+
+    // Unpinned, a post goes back among the rest by its newest activity; a
+    // deleted pinned post leaves the pinned part with the list.
+    let (status, _) = call(
+        &server,
+        reqwest::Method::DELETE,
+        &host.access_token,
+        &format!("/messages/{}/pin", opened[2].id),
+        None,
+    )
+    .await;
+    assert!((200..300).contains(&status), "{status}");
+    delete_message(&server, &host.access_token, opened[4].id).await;
+    assert_eq!(
+        titles(&posts(&server, &host.access_token, &board, "?limit=1").await),
+        ["1"]
+    );
+    assert_eq!(
+        titles(&posts(&server, &host.access_token, &board, "").await),
+        ["1", "4", "3", "2"]
+    );
 }
 
 /// A title is one line (PROTOCOL §4): a line break in one is refused when a
@@ -1932,4 +1953,55 @@ async fn a_deleted_account_takes_its_posts_and_replies_and_the_list_moves() {
     let listed = posts(&server, &host.access_token, &board, "").await;
     assert_eq!(titles(&listed), ["Host's"]);
     assert_eq!(listed[0].newest_id, mine.id);
+}
+
+/// Typing on a board is limited per post and per board (PROTOCOL §8): a
+/// quick switch to another post shows (`typing_on_a_board_names_its_post`),
+/// and going through ten posts at once shows only the board's few, so one
+/// person can't put a typing line on every post of a big board.
+#[tokio::test]
+async fn typing_through_every_post_on_a_board_is_capped() {
+    let (server, host, room) = common::server_with_room("garage").await;
+    let sam = common::join_member(&server, &host.access_token, "sam").await;
+    let board = make_board(&server, &host.access_token, "guides").await;
+    let mut opened = Vec::new();
+    for i in 0..10 {
+        let who = if i % 2 == 0 { &host } else { &sam };
+        opened.push(
+            start(
+                &server,
+                &who.access_token,
+                &board,
+                &format!("Post {i}"),
+                "b",
+            )
+            .await,
+        );
+    }
+
+    let (mut watcher, _) = connect(&server, &host.access_token, true).await;
+    let (mut typist, _) = connect(&server, &sam.access_token, true).await;
+    for post in &opened {
+        send_json(
+            &mut typist,
+            json!({ "op": "typing.start", "d": { "room_id": board.id, "post_id": post.id } }),
+        )
+        .await;
+    }
+    // Then typing in a room, limited apart from the board, so the watcher
+    // knows it has heard everything before it.
+    send_json(
+        &mut typist,
+        json!({ "op": "typing.start", "d": { "room_id": room.id } }),
+    )
+    .await;
+    let heard = until(&mut watcher, |frame| {
+        frame["op"] == "typing" && frame["d"]["room_id"] == room.id.to_string()
+    })
+    .await;
+    let on_board = heard
+        .iter()
+        .filter(|frame| frame["op"] == "typing" && frame["d"]["room_id"] == board.id.to_string())
+        .count();
+    assert_eq!(on_board, 3, "three posts' typing lines, not ten: {heard:?}");
 }

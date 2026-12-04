@@ -578,7 +578,7 @@ and takes no new post or reply (`VALIDATION_FAILED`). What a board doesn't have:
 
 | Asked of a board | Answer |
 |---|---|
-| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead.", unless `motd` is empty, which changes nothing, so the rest of the `PATCH` goes through |
+| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead.", unless `motd` is empty once trimmed (its direction controls removed first, as for a room's), which changes nothing, so the rest of the `PATCH` goes through |
 | `POST /rooms/:id/polls` | `422 VALIDATION_FAILED` "Polls are for rooms." |
 | `voice.join` | ignored, as any client frame that breaks a rule (§8); a board never has a `voice.state` |
 | `DELETE /rooms/:id/voice/:user_id` | `404 NOT_FOUND` |
@@ -2276,7 +2276,7 @@ alone (#496).
 |---|---|---|
 | `presence.update` | `{ state, away_message? }` | Where you are, and nothing about what you are doing (SPEC §4.3). `away_message` is held to `PATCH /me`'s rule, 240 characters; told at most `RATE_PRESENCE` times (below) |
 | `room.focus` | `{ room_id \| null }` | fires on focus; `null` = left the room. Told at most `RATE_ROOM_FOCUS` times (below) |
-| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room, and on a board per post; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored, as is one with `post_id` anywhere else (#987) |
+| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room, and on a board to 1 per 4s per post and 3 per 4s per board (`RATE_TYPING_PER_BOARD`), per person; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored, as is one with `post_id` anywhere else (#987) |
 | `voice.join` | `{ room_id, controls?: { muted, deafened }, forwarding: true }` | join or update your own controls; moving leaves the old room. `forwarding` says this client takes voice through the server (#197); a join without it is refused (#306). At most `RATE_VOICE_SEAT` with `voice.leave` (below) |
 | `voice.leave` | `{}` | no room id: you are in at most one |
 | `voice.answer` | `{ sdp }` | the answer to the server's latest `voice.offer` |

@@ -142,6 +142,10 @@ fn row_to_post(row: &SqliteRow, with_place: bool) -> Result<Post, ApiError> {
 /// `limit` of them, pinned or not, in the one order, every pinned post ahead
 /// of the rest and each part newest activity first. A page can end inside
 /// the pinned posts, so `before` says which part the last one ended in.
+///
+/// Two reads, one per part, each walking `idx_posts_order` from where the
+/// last page stopped and stopping at `limit`: one read ordered by both parts
+/// at once sorts the whole board on every page (`repo::plans` checks).
 pub async fn page(
     db: &SqlitePool,
     room_id: RoomId,
@@ -149,29 +153,59 @@ pub async fn page(
     before: Option<Before>,
     limit: u32,
 ) -> Result<Vec<Post>, ApiError> {
-    // `?3`: the part the last page ended in, 1 pinned and 0 not; `?4`: the
-    // newest message of the post it ended on.
-    let (part, newest) = match before {
-        None => (None, None),
-        Some(Before::Pinned(id)) => (Some(1_i64), Some(id)),
-        Some(Before::Newest(id)) => (Some(0_i64), Some(id)),
+    let mut posts = Vec::new();
+    // The pinned part, unless the last page already left it.
+    let pinned_below = match before {
+        None => Some(None),
+        Some(Before::Pinned(id)) => Some(Some(id)),
+        Some(Before::Newest(_)) => None,
     };
-    let rows = sqlx::query(&format!(
+    if let Some(below) = pinned_below {
+        posts = part(db, room_id, viewer, true, below, limit).await?;
+    }
+    // The rest, from its top once the pinned posts run out on this page.
+    let left = limit.saturating_sub(u32::try_from(posts.len()).unwrap_or(u32::MAX));
+    if left > 0 {
+        let below = match before {
+            Some(Before::Newest(id)) => Some(id),
+            Some(Before::Pinned(_)) | None => None,
+        };
+        posts.extend(part(db, room_id, viewer, false, below, left).await?);
+    }
+    Ok(posts)
+}
+
+/// One part of the list: the pinned posts or the rest, newest activity
+/// first, from just below `below` when it's given. `?1` the viewer, `?2` the
+/// board, `?3` the part, `?4` the post the last page ended on, `?5` how
+/// many. Only the statement with `below` names `?4`, so the first page has
+/// no condition that could keep it from walking the index from its top.
+pub(crate) fn part_sql(below: bool) -> String {
+    let below = if below { "AND p.newest_id < ?4" } else { "" };
+    format!(
         "{POST_SELECT}
-         WHERE p.room_id = ?2 AND {LISTED}
-           AND (?3 IS NULL
-                OR (?3 = 1 AND (o.pinned_at IS NULL OR p.newest_id < ?4))
-                OR (?3 = 0 AND o.pinned_at IS NULL AND p.newest_id < ?4))
-         ORDER BY o.pinned_at IS NULL, p.newest_id DESC
+         WHERE p.room_id = ?2 AND p.pinned = ?3 {below} AND {LISTED}
+         ORDER BY p.newest_id DESC
          LIMIT ?5"
-    ))
-    .bind(viewer.to_vec())
-    .bind(room_id.to_vec())
-    .bind(part)
-    .bind(newest.map(|id| id.to_vec()))
-    .bind(i64::from(limit))
-    .fetch_all(db)
-    .await?;
+    )
+}
+
+async fn part(
+    db: &SqlitePool,
+    room_id: RoomId,
+    viewer: UserId,
+    pinned: bool,
+    below: Option<MessageId>,
+    limit: u32,
+) -> Result<Vec<Post>, ApiError> {
+    let rows = sqlx::query(&part_sql(below.is_some()))
+        .bind(viewer.to_vec())
+        .bind(room_id.to_vec())
+        .bind(i64::from(pinned))
+        .bind(below.map(|id| id.to_vec()))
+        .bind(i64::from(limit))
+        .fetch_all(db)
+        .await?;
     rows.iter().map(|row| row_to_post(row, true)).collect()
 }
 

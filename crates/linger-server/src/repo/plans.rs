@@ -71,6 +71,48 @@ async fn grown_server() -> (TempDir, Db) {
     (dir, db)
 }
 
+/// A board on the grown server (#987): 3,000 posts, every fiftieth pinned,
+/// and 3,000 replies spread over them, so the posts' newest messages are
+/// out of the order they were started in.
+const BOARD: &str = "
+INSERT INTO rooms (id, slug, name, position, created_at, kind)
+VALUES (unhex(printf('%032X', 14)), 'board', 'Board', 14, 0, 'board');
+
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+INSERT INTO messages (id, room_id, author_id, body, title, pinned_at, created_at)
+SELECT unhex(printf('%012X7000%016X', 1800000000000 + i * 1000, i)),
+       unhex(printf('%032X', 14)),
+       unhex(printf('%032X', i % 20 + 1)),
+       'opening ' || i, 'Post ' || i,
+       CASE WHEN i % 50 = 0 THEN 1800000000000 + i * 1000 END,
+       1800000000000 + i * 1000
+FROM n;
+
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+INSERT INTO messages (id, room_id, author_id, body, post_id, created_at)
+SELECT unhex(printf('%012X7000%016X', 1900000000000 + i * 1000, 100000 + i)),
+       unhex(printf('%032X', 14)),
+       unhex(printf('%032X', i % 20 + 1)),
+       'reply ' || i,
+       unhex(printf('%012X7000%016X', 1800000000000 + ((i * 7) % 3000 + 1) * 1000,
+                    (i * 7) % 3000 + 1)),
+       1900000000000 + i * 1000
+FROM n;
+";
+
+/// The grown server with its board, restarted as [`grown_server`] is.
+async fn grown_server_with_a_board() -> (TempDir, Db) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("linger.db");
+    let first = db::init(&path).await.unwrap();
+    sqlx::raw_sql(FILL).execute(&first.write).await.unwrap();
+    sqlx::raw_sql(BOARD).execute(&first.write).await.unwrap();
+    first.read.close().await;
+    first.write.close().await;
+    let db = db::init(&path).await.unwrap();
+    (dir, db)
+}
+
 /// How SQLite would run `sql`, one step per `|`. Unbound parameters plan as
 /// NULL, which is fine: nothing here depends on a value.
 async fn plan(pool: &SqlitePool, sql: &str) -> String {
@@ -286,4 +328,28 @@ async fn leaving_soon_adds_up_the_oldest_files_without_sorting_them() {
         !plan.contains("TEMP B-TREE"),
         "leaving soon sorts every file: {plan}"
     );
+}
+
+/// A board's list (#987), its first page and a later one, each part: it
+/// walks `idx_posts_order` from where the last page stopped and stops at the
+/// page's end. Ordered any other way, every page sorts the whole board and
+/// works out everybody's place in every post on it before keeping fifty.
+#[tokio::test]
+async fn a_boards_list_walks_its_index_and_sorts_nothing() {
+    let (_dir, db) = grown_server_with_a_board().await;
+    for below in [false, true] {
+        let plan = plan(&db.read, &crate::repo::posts::part_sql(below)).await;
+        assert!(
+            plan.contains("INDEX idx_posts_order (room_id=? AND pinned=?"),
+            "below {below}: the list doesn't walk its index: {plan}"
+        );
+        assert!(
+            !plan.contains("TEMP B-TREE"),
+            "below {below}: the list sorts the board: {plan}"
+        );
+        assert!(
+            !plan.contains("SCAN "),
+            "below {below}: something reads a whole table: {plan}"
+        );
+    }
 }

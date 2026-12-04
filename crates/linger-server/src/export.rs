@@ -1036,6 +1036,16 @@ async fn write_conversation(
     Ok(())
 }
 
+/// Each item once, where it first came, by `key`: a list read a page at a
+/// time while it moves can hand the same thing out twice.
+fn each_once<T, K: Eq + std::hash::Hash>(items: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| seen.insert(key(item)))
+        .collect()
+}
+
 /// Where [`write_messages`] writes: the markdown and the page when given,
 /// and always the data.
 struct Files<'a> {
@@ -1174,6 +1184,9 @@ async fn write_board(
             break;
         }
     }
+    // The order moves while it's read (a reply, an unpin), so a post can
+    // come on two pages; each is listed and written once.
+    let posts = each_once(posts, |post| post.id);
 
     let mut md = Sink::create(scratch.join(format!("{place}.md"))).await?;
     let mut html = Sink::create(scratch.join(format!("{place}.html"))).await?;
@@ -1863,6 +1876,17 @@ mod tests {
         assert_eq!(
             written,
             "**20:50** — somebody who is gone shared their screen\n\n"
+        );
+    }
+
+    /// A board's posts, read a page at a time while a reply moves one, are
+    /// each listed once, where they first came (#987).
+    #[test]
+    fn a_post_handed_out_twice_is_listed_once() {
+        let read = vec![('b', 1), ('a', 2), ('c', 3), ('a', 4), ('d', 5)];
+        assert_eq!(
+            each_once(read, |post| post.0),
+            [('b', 1), ('a', 2), ('c', 3), ('d', 5)]
         );
     }
 

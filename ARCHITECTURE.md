@@ -573,14 +573,18 @@ CREATE TABLE read_markers (
 -- by triggers on `messages` alone: a post's opening inserts the row, and every
 -- reply posted or deleted works it out again, so no path that deletes messages
 -- (a person, a host, a whole post, a deleted account) can leave it wrong.
+-- `pinned` is a copy of whether the opening is pinned, kept by a trigger the
+-- same way, so the list's pinned part and its unpinned part each walk
+-- `idx_posts_order` in order and stop at a page's end, never sorting the board.
 -- Everything else about a post is its opening's. A post is listed unless its
 -- opening is deleted and `newest_id` is the opening.
 CREATE TABLE posts (
   id              BLOB PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
   room_id         BLOB NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-  newest_id       BLOB NOT NULL
+  newest_id       BLOB NOT NULL,
+  pinned          INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
-CREATE INDEX idx_posts_order ON posts(room_id, newest_id);
+CREATE INDEX idx_posts_order ON posts(room_id, pinned, newest_id);
 
 -- Each person's place in each post they've opened (#987, 0029), forward only.
 -- A post with no row for somebody counts from the newest message in it from

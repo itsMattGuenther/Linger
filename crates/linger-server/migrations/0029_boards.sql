@@ -16,24 +16,36 @@ ALTER TABLE messages ADD COLUMN post_id BLOB REFERENCES messages(id);
 -- A post's replies, oldest first, and its newest one still there.
 CREATE INDEX idx_messages_post ON messages(post_id, id) WHERE post_id IS NOT NULL;
 
--- One row per post, for the board's list: newest activity first, by
--- `newest_id`, its newest message still there (a reply, or its own id while
--- it has none). Everything else about a post is its opening's.
+-- One row per post, for the board's list: pinned posts first, then the
+-- rest, each part newest activity first by `newest_id`, its newest message
+-- still there (a reply, or its own id while it has none). Everything else
+-- about a post is its opening's; `pinned` is a copy of whether the opening
+-- is pinned, so each part of the list walks the index in order and stops
+-- at a page's end rather than sorting the whole board.
 --
--- `newest_id` is kept by the triggers below and by nothing else, as the
--- search index is: every way a reply is posted or deleted (a person, the
--- host, a whole post at once, an account deleted with everything it wrote)
--- moves it, and none of them can forget to.
+-- `newest_id` and `pinned` are kept by the triggers below and by nothing
+-- else, as the search index is: every way a reply is posted or deleted (a
+-- person, the host, a whole post at once, an account deleted with
+-- everything it wrote) moves it, and none of them can forget to.
 CREATE TABLE posts (
   id              BLOB PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
   room_id         BLOB NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-  newest_id       BLOB NOT NULL
+  newest_id       BLOB NOT NULL,
+  pinned          INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
-CREATE INDEX idx_posts_order ON posts(room_id, newest_id);
+CREATE INDEX idx_posts_order ON posts(room_id, pinned, newest_id);
 
 CREATE TRIGGER posts_opened AFTER INSERT ON messages
 WHEN new.title IS NOT NULL BEGIN
-  INSERT INTO posts (id, room_id, newest_id) VALUES (new.id, new.room_id, new.id);
+  INSERT INTO posts (id, room_id, newest_id, pinned)
+  VALUES (new.id, new.room_id, new.id, new.pinned_at IS NOT NULL);
+END;
+
+-- Pinned or unpinned, and unpinned when deleted: the tombstone empties
+-- `pinned_at` and keeps a title ('').
+CREATE TRIGGER posts_pinned AFTER UPDATE OF pinned_at ON messages
+WHEN new.title IS NOT NULL BEGIN
+  UPDATE posts SET pinned = (new.pinned_at IS NOT NULL) WHERE id = new.id;
 END;
 
 -- Worked out again rather than moved to the new reply, so a reply whose id
