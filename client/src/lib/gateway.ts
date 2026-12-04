@@ -2182,9 +2182,9 @@ let asks = 0;
  * the post, whose title only the opening has. It's asked for once the reply
  * is held, the same way, and the same frames keep it fresh. One step only:
  * the opening's own `post_id` isn't followed, and one naming the message
- * itself is no post to ask for. Before that, a server answering wrongly (a
- * reply naming itself as its post, or two naming each other) made this call
- * itself without end, with no request sent, until the page ran out of stack.
+ * itself is no post to ask for, so a server answering wrongly (a reply
+ * naming itself as its post, or two naming each other) can't make this
+ * call itself without end.
  */
 export function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void> {
   return lookUp(api, id, true);
