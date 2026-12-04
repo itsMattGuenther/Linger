@@ -912,6 +912,11 @@ function holderOf(current: GatewayState, roomId: RoomId, id: MessageId): string 
   return null;
 }
 
+/** A message of a post deleted whole, as it's shown from then on: no words, no files, no title. */
+function goneWithPost(held: Message): Message {
+  return { ...held, body: "", attachments: [], deleted_at: held.deleted_at ?? Date.now(), ...(held.title === undefined ? {} : { title: "" }) };
+}
+
 /**
  * A post deleted whole (`post.delete`, PROTOCOL §4): out of its board's
  * list and every page to come, each of its messages held shown as deleted,
@@ -919,14 +924,13 @@ function holderOf(current: GatewayState, roomId: RoomId, id: MessageId): string 
  * linked message still out may hold its words, so none counts now.
  */
 function postDeleted(current: GatewayState, id: MessageId, roomId: RoomId): GatewayState {
-  const gone = (held: Message): Message => ({ ...held, body: "", attachments: [], deleted_at: held.deleted_at ?? Date.now(), ...(held.title === undefined ? {} : { title: "" }) });
-  const next = withStream(current, id, (stream) => ({ ...stream, messages: stream.messages.map(gone), pending: [] }));
+  const next = withStream(current, id, (stream) => ({ ...stream, messages: stream.messages.map(goneWithPost), pending: [] }));
   const list = next.posts[roomId];
   let linked: Record<MessageId, Linked> | null = null;
   for (const [key, one] of Object.entries(next.linked)) {
     if (one.kind !== "message" || postOf(one.message) !== id) continue;
     linked ??= { ...next.linked };
-    linked[key] = { kind: "message", message: gone(one.message) };
+    linked[key] = { kind: "message", message: goneWithPost(one.message) };
   }
   return {
     ...next,
@@ -1285,10 +1289,16 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       const post = frame.d;
       const list = current.posts[post.room_id];
       const keep = current.postHeld[post.id] !== undefined || current.postAsking[post.id] === true;
+      // A post just started, with no place here yet: never read, or read if
+      // you started it, so somebody else's is bold. One from before the
+      // board's newest message isn't new, only changed (pinned, retitled):
+      // its place stays unknown rather than guessed.
+      const started = current.postRead[post.id] === undefined && post.newest_id === post.id && post.id >= (current.newest[post.room_id] ?? post.id);
       return {
         ...current,
         posts: list === undefined ? current.posts : { ...current.posts, [post.room_id]: withPostFrame(list, post) },
         postHeld: keep ? { ...current.postHeld, [post.id]: { ...post, read_id: undefined } } : current.postHeld,
+        postRead: started ? { ...current.postRead, [post.id]: post.author_id === current.me?.id ? post.id : null } : current.postRead,
         newest: current.newest[post.id] === post.newest_id ? current.newest : { ...current.newest, [post.id]: post.newest_id },
       };
     }
@@ -1907,7 +1917,10 @@ function messagesPath(where: Where): string {
 /** Put one room's stream into the snapshot, creating it if it is new. */
 function putStream(server: string, roomId: RoomId, stream: RoomStream): void {
   const current = stateOf(server);
-  publish(server, { ...current, streams: { ...current.streams, [roomId]: inStep(current.streams[roomId], stream) } });
+  // A post deleted whole while a page of it was on the wire: the page's
+  // words stay gone, as `postDeleted` left the ones held.
+  const shown = current.postsGone[roomId] === true ? { ...stream, messages: stream.messages.map(goneWithPost), pending: [] } : stream;
+  publish(server, { ...current, streams: { ...current.streams, [roomId]: inStep(current.streams[roomId], shown) } });
 }
 
 /** Numbers each opening of a room (`RoomStream.opened`). */

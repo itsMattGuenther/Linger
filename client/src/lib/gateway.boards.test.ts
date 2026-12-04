@@ -13,6 +13,7 @@ import type { Room } from "../generated/Room";
 import type { ServerFrame } from "../generated/ServerFrame";
 import type { User } from "../generated/User";
 import { ApiError, type AuthedApi } from "./api";
+import { postIsNew } from "./boards";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
@@ -435,6 +436,30 @@ describe("a board's list of posts", () => {
     expect(list?.failed).toBe(false);
     expect(list?.rows).toHaveLength(51);
   });
+
+  it("makes a post started while the list shows bold, but not your own, and guesses at no older one", async () => {
+    const { api } = await signedIn(pages({ "": [{ ...post(3), read_id: id(3) }] }));
+    await openPosts(api, BOARD);
+    const fresh = (at: number) => {
+      const state = serverState(HOME);
+      const row = state.posts[BOARD]?.rows.find((one) => one.id === id(at));
+      return row !== undefined && postIsNew(row, state.postRead[id(at)], state.blocked);
+    };
+    // Somebody else's new post: never read here, so bold.
+    arrive({ op: "post.update", d: post(20) });
+    expect(serverState(HOME).postRead[id(20)]).toBeNull();
+    expect(fresh(20)).toBe(true);
+    // Your own: read, as you wrote it.
+    arrive({ op: "post.update", d: post(21, 21, { author_id: "u-matt", newest_author_id: "u-matt" }) });
+    expect(serverState(HOME).postRead[id(21)]).toBe(id(21));
+    expect(fresh(21)).toBe(false);
+    // An older post with no replies, pinned: from before the board's newest, so not guessed at.
+    arrive({ op: "post.update", d: post(5, 5, { pinned_at: 50 }) });
+    expect(serverState(HOME).postRead[id(5)]).toBeUndefined();
+    // A place already known is never replaced.
+    arrive({ op: "post.update", d: post(3, 3, { title: "Renamed" }) });
+    expect(serverState(HOME).postRead[id(3)]).toBe(id(3));
+  });
 });
 
 describe("a post deleted whole", () => {
@@ -454,6 +479,18 @@ describe("a post deleted whole", () => {
     await deletePost(api, BOARD, id(1));
     expect(asked[0]).toMatchObject({ method: "DELETE", path: `/rooms/${BOARD}/posts/${id(1)}` });
     expect(serverState(HOME).postsGone[id(1)]).toBe(true);
+  });
+
+  it("keeps a page that was on the wire when it went from bringing its words back", async () => {
+    const page = held<Message[]>();
+    const { api } = await signedIn(() => page.promise);
+    const opening = openRoom(api, { board: BOARD, post: id(1) });
+    arrive({ op: "post.delete", d: { id: id(1), room_id: BOARD } });
+    page.settle([onBoard(2, 1), onBoard(1)]);
+    await opening;
+    const messages = serverState(HOME).streams[id(1)]?.messages ?? [];
+    expect(messages.map((one) => one.id)).toEqual([id(1), id(2)]);
+    expect(messages.every((one) => one.deleted_at !== null && one.body === "" && one.title !== "post 1")).toBe(true);
   });
 
   it("keeps a post looked up after its delete as gone", async () => {
