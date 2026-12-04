@@ -1403,6 +1403,8 @@ bold, as a room's is, until its list of posts has been on screen.
   or a link still opens it, to be read: no New post, no Pin post or Edit
   title, and in place of the box "WoW guides is archived. Its posts can be
   read, and it takes no new ones or replies.", as a deleted post's line.
+  Its list of posts says the same above the posts, and a post being started
+  when the board is archived goes back to the list.
 - **New post** puts a one-line title field at the top (`TextField`, large,
   up to 120 characters, with the way back above it and one line of help
   under it) and the room's box at the bottom for the opening message, which

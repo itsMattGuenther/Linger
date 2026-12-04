@@ -583,9 +583,8 @@ function Servers({
           continue;
         }
         const held = handle.current;
-        if (store && held) leaveDraft(store, keyOf(tab), held.draftOf(keyOf(tab)), Date.now());
-        const post = held?.postOf(keyOf(tab)) ?? null;
-        sharing?.local({ kind: "popout", server: tab.server, roomId: tab.roomId, ...(post === null ? {} : { messageId: post }) });
+        if (store && held) leaveDraft(store, keyOf(tab), held.draftOf(keyOf(tab)), Date.now(), held.postOf(keyOf(tab)));
+        sharing?.local({ kind: "popout", server: tab.server, roomId: tab.roomId });
       }
       setTabs(NO_TABS);
     },

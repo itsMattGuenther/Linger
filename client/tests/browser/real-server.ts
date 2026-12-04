@@ -116,11 +116,19 @@ export const test = base.extend<{ real: Real }, { server: Real | null }>({
         // their own.
         const names = ["Robin", "Alex", "Jo", "Kim", "Noor", "Pat", "Quinn", "Rae", "Tove", "Uma", "Vic", "Wren", "Yara", "Zeb", "Bea", "Cal"];
         let joined = 0;
+        // One invite for everybody: a host may make only ten a day, and a
+        // worker's server lets in more people than that over its tests.
+        let invite: Promise<string> | null = null;
         const join = async (name: string) => {
+          // Its own number, taken before any wait: people are let in at once.
           joined += 1;
-          const shown = name === "Sam" ? name : (names[joined % names.length] ?? name);
-          const { code } = (await call(host.access, "POST", "/invites", { max_uses: 1, expires_in_hours: 24 })) as { code: string };
-          return signedIn(await call(null, "POST", "/auth/register", { invite_code: code, username: `${shown.toLowerCase()}${joined}`, display_name: shown, password: "a long enough password" }), shown);
+          const at = joined;
+          // Past the list, two of its names, so no two newcomers are alike.
+          const first = names[at % names.length] ?? name;
+          const shown = name === "Sam" ? name : at < names.length ? first : `${first} ${names[Math.floor(at / names.length) % names.length] ?? ""}`.trim();
+          invite ??= call(host.access, "POST", "/invites", { max_uses: null, expires_in_hours: 24 }).then((made) => (made as { code: string }).code);
+          const code = await invite;
+          return signedIn(await call(null, "POST", "/auth/register", { invite_code: code, username: `newcomer${at}`, display_name: shown, password: "a long enough password" }), shown);
         };
         const sam = await join("Sam");
         // A room, so the list is never only boards, and an app from before them has somewhere to be.

@@ -31,6 +31,8 @@ export interface BoardList {
   onMore: () => void;
   onRetry: () => void;
   onOpen: (post: MessageId) => void;
+  /** An archived board says so, in place of New post (SPEC §4.21); null for any other. */
+  archived?: string | null;
   /** Start a post: only where the board takes new ones (an archived one doesn't). */
   onNew?: () => void;
 }
@@ -67,6 +69,11 @@ export function BoardPosts({ list }: { list: BoardList }) {
         <span className="nx-board-label">Posts</span>
         {empty ? null : <span className="nx-board-label">Newest activity first</span>}
       </div>
+      {list.archived ? (
+        <p className="nx-board-line" role="status">
+          {list.archived}
+        </p>
+      ) : null}
       <div ref={scroller} className="nx-board-scroll" role="region" aria-label={`Posts in ${list.name}`}>
         {empty ? (
           <p className="nx-board-line">Nothing's been posted on {list.name} yet.</p>

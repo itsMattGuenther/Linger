@@ -9,7 +9,7 @@ import { loadVoicePrefs } from "../../../lib/voice";
 import { isTalkButton, isTalkKey } from "../../core/talkKey";
 import { PROTOCOL, tauriBus } from "../../core/bus";
 import { conversationIn } from "../../core/chat/conversation";
-import { leaveDraft, takeDraft } from "../../core/handoff";
+import { leaveDraft, takeHandoff } from "../../core/handoff";
 import { isSearchKey, isSettingsKey, tabCommand } from "../../core/keys";
 import type { Following } from "../../core/mirror";
 import { type Reporter, startReporting, windowTarget } from "../../core/report";
@@ -75,12 +75,14 @@ function OwnWindow({ following }: { following: Following }) {
   const reporter = useRef<Reporter | null>(null);
   const intendNow = useRef(intend);
   intendNow.current = intend;
-  // A draft that came with the conversation from beside the list.
-  const [firstSeed] = useState(() => {
+  // A draft that came with the conversation from beside the list, and on a
+  // board the post that was open there (core/handoff.ts).
+  const [handed] = useState(() => {
     const store = draftStore();
-    const text = store && tab ? takeDraft(store, keyOf(tab), Date.now()) : null;
-    return tab && text !== null ? { conversation: keyOf(tab), text } : null;
+    return store && tab ? takeHandoff(store, keyOf(tab), Date.now()) : null;
   });
+  const firstSeed = tab && handed ? { conversation: keyOf(tab), text: handed.text, post: handed.post } : null;
+  const firstPost = tab && handed?.post ? { tab, post: handed.post } : null;
   const [firstMessage] = useState(() => (opened && opened.message !== null ? { tab: opened.tab, id: opened.message } : null));
   const [firstWatch] = useState(() => (opened && opened.watch !== null ? { tab: opened.tab, session: opened.watch } : null));
   // A brand new DM reaches this window as its own frame, after the list
@@ -94,7 +96,7 @@ function OwnWindow({ following }: { following: Following }) {
     [intend],
   );
   // A window of its own: no voice bar, so your share from here gets its box here (#360).
-  const view = useConversationPane({ apis, intend, active: gone ? null : tab, find, show, firstSeed, firstMessage, firstWatch, shareBox: true });
+  const view = useConversationPane({ apis, intend, active: gone ? null : tab, find, show, firstSeed, firstPost, firstMessage, firstWatch, shareBox: true });
   const { servers, goToMessage, watchShare, askFocus, draftOf, tabItem, postShown } = view;
 
   const closeWindow = useCallback(() => {
@@ -162,8 +164,8 @@ function OwnWindow({ following }: { following: Following }) {
   const backBeside = useCallback(() => {
     const store = draftStore();
     if (!tab) return;
-    if (store) leaveDraft(store, keyOf(tab), draftOf(keyOf(tab)), Date.now());
-    void intend({ kind: "tabs", server: tab.server, roomId: tab.roomId, ...(postShown === null ? {} : { messageId: postShown }) }).catch(() => undefined);
+    if (store) leaveDraft(store, keyOf(tab), draftOf(keyOf(tab)), Date.now(), postShown);
+    void intend({ kind: "tabs", server: tab.server, roomId: tab.roomId }).catch(() => undefined);
     setGone(true);
   }, [tab, intend, draftOf, postShown]);
 

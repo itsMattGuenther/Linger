@@ -268,7 +268,7 @@ test("a post opened from a search hit has its title, its menu and its box, never
   // Fifty newer posts, so the board's first page of posts doesn't hold this
   // one's row: its header comes from the post itself. Five people post them,
   // since each may send ten messages in ten seconds.
-  const posters = [real.host, await real.join("Ana"), await real.join("Bo"), await real.join("Cy"), await real.join("Di")];
+  const posters = await Promise.all(["Ana", "Bo", "Cy", "Di", "Ed"].map((name) => real.join(name)));
   await Promise.all(
     posters.map(async (who, at) => {
       for (let one = 0; one < 10; one++) await real.ask(who, "POST", `/rooms/${id}/messages`, { title: `Build ${at * 10 + one}`, body: "Later." });
@@ -283,7 +283,7 @@ test("a post opened from a search hit has its title, its menu and its box, never
   await expect(page.getByText(/deleted post/i)).toHaveCount(0);
 });
 
-test("a post's draft goes along when its board's tab pops out, and the window opens at that post", async ({ page, real }) => {
+test("a post's draft goes along when its board's tab pops out, with the post, which the window opens", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Plans");
   const post = await samPosts(real, id, "Saturday", "Who's in?");
@@ -296,9 +296,153 @@ test("a post's draft goes along when its board's tab pops out, and the window op
   await page.getByRole("button", { name: "Open in its own window" }).click();
   await expect
     .poll(async () => ((await page.evaluate(() => document.body.dataset.did ?? "")).split("|")).filter((line) => line.startsWith("next_open_conversation")))
-    .toEqual([`next_open_conversation:${JSON.stringify({ server: new URL(page.url()).origin, room: id, kind: "room", message: post, watch: null })}`]);
+    .toEqual([`next_open_conversation:${JSON.stringify({ server: new URL(page.url()).origin, room: id, kind: "room", message: null, watch: null })}`]);
+  // The post goes as its own field, not as a message to jump to: the window opens it where you left off.
   const left = await page.evaluate((key) => window.localStorage.getItem(key), `linger.next.handoff.${new URL(page.url()).origin}#${id}`);
-  expect(JSON.parse(left ?? "{}")).toMatchObject({ text: "half a thought" });
+  expect(JSON.parse(left ?? "{}")).toMatchObject({ text: "half a thought", post });
+});
+
+/** What a window of its own leaves as a board's tab comes back beside the list (core/handoff.ts). */
+async function handBack(page: Page, boardId: string, handed: { text: string; post: string }) {
+  await page.evaluate(
+    ([key, text, post]) => window.localStorage.setItem(key, JSON.stringify({ text, at: Date.now(), post })),
+    [`linger.next.handoff.${new URL(page.url()).origin}#${boardId}`, handed.text, handed.post] as const,
+  );
+}
+
+test("a board's tab back from its own window opens its post, and the draft is that post's alone", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Weekend");
+  await samPosts(real, id, "Sunday", "Brunch?");
+  const saturday = await samPosts(real, id, "Saturday", "Who's in?");
+  await open(page, real, you);
+
+  // A room beside it, so the side stays open once the board's tab closes.
+  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await boardRow(page, "Weekend").click();
+  await postRow(page, "Weekend", "Sunday").click();
+  await expect(page.getByRole("heading", { name: "Sunday" })).toBeVisible();
+  // Closed, the tab forgets Sunday: opened again, it's the board's list.
+  await page.getByRole("button", { name: "Close Weekend, a board" }).click();
+  await boardRow(page, "Weekend").click();
+  await expect(postRow(page, "Weekend", "Saturday")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sunday" })).toHaveCount(0);
+  // Sunday was the last post open in it, so a draft that went by the tab alone would land there.
+  await postRow(page, "Weekend", "Sunday").click();
+  await expect(page.getByRole("heading", { name: "Sunday" })).toBeVisible();
+  await page.getByRole("button", { name: "Close Weekend, a board" }).click();
+
+  await handBack(page, id, { text: "carried words", post: saturday });
+  await boardRow(page, "Weekend").click();
+  await expect(page.getByRole("heading", { name: "Saturday" })).toBeVisible();
+  await expect(box(page)).toHaveValue("carried words");
+  await page.getByRole("button", { name: "Back to Weekend" }).click();
+  await postRow(page, "Weekend", "Sunday").click();
+  await expect(page.getByRole("heading", { name: "Sunday" })).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+});
+
+test("a draft handed back to a post deleted whole is let go, not kept for it or shown in another", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Leftovers");
+  const doomed = await samPosts(real, id, "Doomed", "Soon gone.");
+  await samPosts(real, id, "Keeper", "Here to stay.");
+  await real.ask(real.host, "DELETE", `/rooms/${id}/posts/${doomed}`);
+  await open(page, real, you);
+
+  await handBack(page, id, { text: "words for nothing", post: doomed });
+  await boardRow(page, "Leftovers").click();
+  await expect(page.getByRole("heading", { name: "Deleted post" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Leftovers" }).click();
+  await postRow(page, "Leftovers", "Keeper").click();
+  await expect(page.getByRole("heading", { name: "Keeper" })).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+  // Not kept on this computer for the deleted post either.
+  const kept = await page.evaluate(() => Object.keys(JSON.parse(window.localStorage.getItem("linger.next.drafts") ?? "{}") as object));
+  expect(kept.filter((conversation) => conversation.endsWith(`>${doomed}`))).toEqual([]);
+});
+
+test("New post stays in its window when its board's tab pops out, and the tab forgets it", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Ideas");
+  await samPosts(real, id, "Old idea", "Still good.");
+  await open(page, real, you);
+
+  // A room beside it, so the side stays open once the board's tab is gone.
+  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await boardRow(page, "Ideas").click();
+  await page.getByRole("button", { name: "New post" }).click();
+  await page.getByRole("textbox", { name: "Title" }).fill("Half a title");
+  await box(page).click();
+  await page.keyboard.type("half a body");
+  await page.getByRole("button", { name: "Open in its own window" }).click();
+  await expect
+    .poll(async () => ((await page.evaluate(() => document.body.dataset.did ?? "")).split("|")).filter((line) => line.startsWith("next_open_conversation")))
+    .toEqual([`next_open_conversation:${JSON.stringify({ server: new URL(page.url()).origin, room: id, kind: "room", message: null, watch: null })}`]);
+  // Nothing goes along: the new window opens on the board's list.
+  expect(await page.evaluate((key) => window.localStorage.getItem(key), `linger.next.handoff.${new URL(page.url()).origin}#${id}`)).toBeNull();
+
+  // Opened here again, the tab is the board's list, and New post still holds what was typed.
+  await boardRow(page, "Ideas").click();
+  await expect(postRow(page, "Ideas", "Old idea")).toBeVisible();
+  await page.getByRole("button", { name: "New post" }).click();
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Half a title");
+  await expect(box(page)).toHaveValue("half a body");
+});
+
+test("a post back from its own window opens where you left off in it, not at its top", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const long = "It went on, past the river and the old mill and the bridge that washed out, and nobody minded. ".repeat(4);
+  /** A long post on a board of its own, read up to its tenth reply on another computer. Two people write it, each within their limit of ten messages. */
+  const saga = async (name: string) => {
+    const id = await board(real, name);
+    const [one, two] = [await real.join(`${name} one`), await real.join(`${name} two`)];
+    const post = ((await real.ask(one, "POST", `/rooms/${id}/messages`, { title: `${name} story`, body: `${name} begins.` })) as { id: string }).id;
+    const lines: string[] = [];
+    for (let line = 1; line <= 13; line++) lines.push(((await real.ask(line <= 6 ? one : two, "POST", `/rooms/${id}/messages`, { post_id: post, body: `Line ${line}. ${long}` })) as { id: string }).id);
+    await real.ask(you, "PUT", `/rooms/${id}/posts/${post}/read`, { last_read_id: lines[9] });
+    return { id, post };
+  };
+  const [first, second] = await Promise.all([saga("Saga"), saga("Epic")]);
+  await open(page, real, you);
+  const landsLeftOff = async (name: string) => {
+    await expect(page.getByRole("heading", { name: `${name} story` })).toBeVisible();
+    const log = page.getByRole("log", { name: `Messages in “${name} story”` });
+    await expect(log.getByText("you left off here")).toBeInViewport();
+    await expect(log.getByText(`${name} begins.`)).not.toBeInViewport();
+  };
+
+  // Beside a list that shows nothing yet: the side opens on it.
+  await handBack(page, first.id, { text: "", post: first.post });
+  await boardRow(page, "Saga").click();
+  await landsLeftOff("Saga");
+  // Beside a list already showing a tab: it opens as one more.
+  await handBack(page, second.id, { text: "", post: second.post });
+  await boardRow(page, "Epic").click();
+  await landsLeftOff("Epic");
+});
+
+test("a post deleted whole says so in its tab, and New post goes back to the list when the board is archived", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Notes");
+  const doomed = await samPosts(real, id, "Doomed", "Soon gone.");
+  await open(page, real, you);
+
+  await boardRow(page, "Notes").click();
+  await postRow(page, "Notes", "Doomed").click();
+  await expect(page.getByRole("heading", { name: "Doomed" })).toBeVisible();
+  await real.ask(real.host, "DELETE", `/rooms/${id}/posts/${doomed}`);
+  await expect(page.getByRole("heading", { name: "Deleted post" })).toBeVisible();
+  await expect(page.getByRole("log", { name: "Messages in a deleted post" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Back to Notes" }).click();
+  await page.getByRole("button", { name: "New post" }).click();
+  await page.getByRole("textbox", { name: "Title" }).fill("Never sent");
+  await real.ask(real.host, "POST", `/rooms/${id}/archive`);
+  await expect(page.getByText("Notes is archived. Its posts can be read, and it takes no new ones or replies.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveCount(0);
+  await expect(box(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New post" })).toHaveCount(0);
 });
 
 test("an archived board's post opens from a search hit, to be read, with no box", async ({ page, real }) => {

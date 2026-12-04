@@ -2,7 +2,7 @@ import { type Dispatch, memo, type SetStateAction, useCallback, useEffect, useMe
 import type { MessageId } from "../../../generated/MessageId";
 import type { RoomId } from "../../../generated/RoomId";
 import type { AuthedApi } from "../../../lib/api";
-import { leaveDraft, takeDraft } from "../../core/handoff";
+import { leaveDraft, takeHandoff } from "../../core/handoff";
 import { tabCommand } from "../../core/keys";
 import { onPhone } from "../../core/phone";
 import { type Reporter, startReporting, windowTarget } from "../../core/report";
@@ -89,12 +89,14 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     const tab = findTab(id);
     return tab && !isTool(tab) ? tab : undefined;
   }, [findTab]);
-  // A draft that came with the first conversation, back from a window of its own.
-  const [firstSeed] = useState(() => {
+  // A draft that came with the first conversation, back from a window of
+  // its own, and on a board the post that was open there (core/handoff.ts).
+  const [handed] = useState(() => {
     const store = draftStore();
-    const text = store && first ? takeDraft(store, keyOf(first.tab), Date.now()) : null;
-    return first && text !== null ? { conversation: keyOf(first.tab), text } : null;
+    return store && first ? takeHandoff(store, keyOf(first.tab), Date.now()) : null;
   });
+  const firstSeed = first && handed ? { conversation: keyOf(first.tab), text: handed.text, post: handed.post } : null;
+  const firstPost = first && handed?.post ? { tab: first.tab, post: handed.post } : null;
   const [firstMessage] = useState(() => (first?.message ? { tab: first.tab, id: first.message } : null));
   const [firstWatch] = useState(() => (first?.watch ? { tab: first.tab, session: first.watch } : null));
   const active = tabs.active;
@@ -114,8 +116,18 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   // The servers with a tab here: only their changes draw the side (#533).
   const tabServers = tabs.open.flatMap((tab) => (isTool(tab) ? [] : [tab.server])).join(" ");
   const among = useMemo(() => (tabServers === "" ? [] : [...new Set(tabServers.split(" "))]), [tabServers]);
-  const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstMessage, firstWatch, voiceControl, onTyped, among });
-  const { goToMessage, watchShare, askFocus, seedDraft, draftOf, postOf, tabItem, postShown } = view;
+  const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstPost, firstMessage, firstWatch, voiceControl, onTyped, among });
+  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, tabItem, postShown } = view;
+
+  // A board's tab that closes, or moves to a window of its own, forgets the
+  // post it had open: opened again here, it's the board's list (SPEC §4.21).
+  const tabIds = tabs.open.map((tab) => keyOf(tab)).join("\n");
+  const heldIds = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const now = tabIds === "" ? [] : tabIds.split("\n");
+    for (const id of heldIds.current) if (!now.includes(id)) forgetPost(id);
+    heldIds.current = now;
+  }, [tabIds, forgetPost]);
 
   // A conversation opened while the side is out: to the message first, so
   // the room opens once, around it (#266), then its tab, and the cursor.
@@ -125,12 +137,15 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
       if (watch) watchShare(tab, watch);
       setTabs((held) => (onPhone() ? pushTab(held, tab) : preview ? previewTab(held, tab) : openTab(held, tab)));
       askFocus();
-      // Back from a window of its own, perhaps with a draft.
+      // Back from a window of its own, perhaps with a draft, and on a board
+      // the post that was open there: it opens where you left off in it.
       const store = draftStore();
-      const text = store ? takeDraft(store, keyOf(tab), Date.now()) : null;
-      if (text !== null) seedDraft(keyOf(tab), text);
+      const handed = store ? takeHandoff(store, keyOf(tab), Date.now()) : null;
+      if (handed?.post) showPost(tab, handed.post);
+      // Only with words: an empty one would let go of another tab's still waiting.
+      if (handed && handed.text.trim() !== "") seedDraft({ conversation: keyOf(tab), text: handed.text, post: handed.post });
     },
-    [goToMessage, watchShare, setTabs, askFocus, seedDraft],
+    [goToMessage, watchShare, setTabs, askFocus, seedDraft, showPost],
   );
   useEffect(() => bind({ open: opened, draftOf, postOf }), [bind, opened, draftOf, postOf]);
 
@@ -162,9 +177,10 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
       if (isTool(tab)) onPopOutTool(tab.tool);
       else {
         const store = draftStore();
-        if (store) leaveDraft(store, id, draftOf(id), Date.now());
-        const post = postOf(id);
-        void intend({ kind: "popout", server: tab.server, roomId: tab.roomId, ...(post === null ? {} : { messageId: post }) }).catch(() => undefined);
+        // On a board, the post open in it goes too, with its draft. New post
+        // doesn't: its title and first message stay here, under New post.
+        if (store) leaveDraft(store, id, draftOf(id), Date.now(), postOf(id));
+        void intend({ kind: "popout", server: tab.server, roomId: tab.roomId }).catch(() => undefined);
       }
       setTabs((held) => closeTab(held, tab));
     },

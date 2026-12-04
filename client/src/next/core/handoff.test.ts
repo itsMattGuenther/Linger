@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { type DraftStore, HANDOFF_MS, leaveDraft, takeDraft } from "./handoff";
+import { type DraftStore, HANDOFF_MS, leaveDraft, takeHandoff } from "./handoff";
+
+/** The draft alone, as a room or a DM has it. */
+const takeDraft = (store: DraftStore, conversation: string, now: number) => takeHandoff(store, conversation, now)?.text ?? null;
 
 function memory(): DraftStore & { items: Map<string, string> } {
   const items = new Map<string, string>();
@@ -57,5 +60,24 @@ describe("a draft moving with its conversation between windows", () => {
     };
     expect(() => leaveDraft(refusing, GENERAL, "x", NOW)).not.toThrow();
     expect(takeDraft(refusing, GENERAL, NOW)).toBeNull();
+  });
+});
+
+describe("a board's tab moving between windows (SPEC §4.21)", () => {
+  const GUIDES = "https://home.example#b-guides";
+
+  it("takes the post open in it along, with that post's draft", () => {
+    const store = memory();
+    leaveDraft(store, GUIDES, "half a thought", NOW, "m-raid");
+    expect(takeHandoff(store, GUIDES, NOW + 1)).toEqual({ text: "half a thought", post: "m-raid" });
+    expect(store.items.size).toBe(0);
+  });
+
+  it("takes the post along with nothing typed in it, and nothing for a board's list", () => {
+    const store = memory();
+    leaveDraft(store, GUIDES, "  ", NOW, "m-raid");
+    expect(takeHandoff(store, GUIDES, NOW + 1)).toEqual({ text: "", post: "m-raid" });
+    leaveDraft(store, GUIDES, "", NOW, null);
+    expect(store.items.size).toBe(0);
   });
 });

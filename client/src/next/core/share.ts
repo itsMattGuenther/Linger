@@ -210,10 +210,10 @@ export type Intent =
    * to the server (SPEC §4.14); the list window runs voice, so it plays it.
    */
   | { kind: "voice.volume"; server: string; user: string; volume: number }
-  /** Pop a tab out into a window of its own; on a board, open at the post it showed (SPEC §4.21). */
-  | { kind: "popout"; server: string; roomId: RoomId; messageId?: MessageId }
-  /** A conversation in its own window goes back beside the list, as a tab; on a board, at the post it showed. */
-  | { kind: "tabs"; server: string; roomId: RoomId; messageId?: MessageId }
+  /** Pop a tab out into a window of its own. On a board, the post open in it goes with its draft (`core/handoff.ts`). */
+  | { kind: "popout"; server: string; roomId: RoomId }
+  /** A conversation in its own window goes back beside the list, as a tab. */
+  | { kind: "tabs"; server: string; roomId: RoomId }
   /** Show a conversation where conversations open (beside the list, or its own window), as the list would, at a message if one is named. */
   | { kind: "open"; server: string; roomId: RoomId; conversation: "room" | "dm"; messageId?: MessageId }
   /** Open Search or Media (their own windows, decision 15). */
@@ -491,10 +491,10 @@ export async function shareAsOwner(
         gone(intent.from);
         return;
       case "popout":
-        if (sessions().has(intent.server)) inOwnWindow(intent.server, intent.roomId, typeof intent.messageId === "string" ? intent.messageId : undefined);
+        if (sessions().has(intent.server)) inOwnWindow(intent.server, intent.roomId);
         return;
       case "tabs":
-        if (sessions().has(intent.server)) opener?.side(intent.server, intent.roomId, typeof intent.messageId === "string" ? intent.messageId : undefined);
+        if (sessions().has(intent.server)) opener?.side(intent.server, intent.roomId);
         return;
       case "open": {
         // A DM made a moment ago may not have reached this window yet, so

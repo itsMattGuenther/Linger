@@ -485,8 +485,16 @@ one.
   nothing to hand over and nothing to miss, since the tabs are in the
   owner's own page. A tab can be popped out into its own window, and put back.
   A half-typed message goes along, through this computer's storage, taken
-  once and thrown away after a minute (`core/handoff.ts`). Files waiting to
-  be sent stay behind.
+  once and thrown away after a minute (`core/handoff.ts`). On a board, the
+  post open in the tab goes too, in the same entry: the window it arrives in
+  opens that post where you left off in it, and the draft goes in that
+  post's box and no other, once the post shows; if the tab leaves it first,
+  or it turns out deleted or archived, the draft is let go (#990). A post
+  being started (New post) doesn't go: the new window opens on the board's
+  list, and the title stays in the window it was typed in. The first
+  message is kept on this computer like any half-typed message, so New
+  post on that board shows it again in any window.
+  Files waiting to be sent stay behind.
 - **Windows mode:** one window per conversation. A tiling desktop such as
   Hyprland places them. The choice is kept on this computer
   (`core/conversations.ts`); Settings asks the owner to change it (the
