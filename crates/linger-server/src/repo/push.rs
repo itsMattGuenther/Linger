@@ -8,8 +8,6 @@
 //! checks that sign-in is still live, so one that ended between those
 //! moments and the cleanup is never sent anything.
 
-use std::collections::HashSet;
-
 use linger_core::wire::{PushDevice, PushRoom, PushRoomChoice, PushSettings};
 use linger_core::{MessageId, PushDeviceId, RoomId, UserId};
 use sqlx::{Row, SqliteConnection, SqlitePool};
@@ -406,19 +404,6 @@ pub async fn for_message(
     .fetch_all(db)
     .await?;
     rows.iter().map(candidate).collect()
-}
-
-/// Everybody who blocked `whom`. A post they started is named by its board
-/// in these people's notifications, never by its title (#1002, PROTOCOL
-/// §5): its title is their words.
-pub async fn blocked_by(db: &SqlitePool, whom: UserId) -> Result<HashSet<UserId>, ApiError> {
-    let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT user_id FROM blocks WHERE blocked_id = ?")
-        .bind(whom.to_vec())
-        .fetch_all(db)
-        .await?;
-    rows.iter()
-        .map(|id| Ok(UserId::from_slice(id).map_err(anyhow::Error::from)?))
-        .collect()
 }
 
 /// The phones of the person being knocked on that hear knocks: live, and

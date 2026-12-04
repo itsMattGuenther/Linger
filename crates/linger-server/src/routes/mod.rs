@@ -17,7 +17,7 @@
 //! the client can always switch on `error.code`.
 
 mod auth;
-mod blocks;
+pub(crate) mod blocks;
 mod boards;
 pub(crate) mod dms;
 mod emoji;

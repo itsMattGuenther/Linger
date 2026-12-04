@@ -47,7 +47,7 @@ use crate::db::now_ms;
 use crate::error::ApiError;
 use crate::repo::push::Candidate;
 use crate::state::AppState;
-use crate::{markdown, repo};
+use crate::{markdown, repo, routes};
 
 /// How long one hand-off to the relay may take. A notification that hasn't
 /// gone by then is stale, and a hung relay mustn't hold sends forever.
@@ -280,7 +280,7 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
     // A post somebody you blocked started is named by its board, never its
     // title (PROTOCOL §4 and §5, "Block"): its title is their words. Who
     // blocked them differs by phone, so this holds the notification's title
-    // that names the board, and whose phones get it.
+    // that names the board, and who started the post, for each phone to ask.
     let mut by_board = None;
     let title = if dm {
         name
@@ -290,8 +290,7 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
         // nobody who blocked this message's own author hears about it.
         let theirs = starter.filter(|starter| !title.is_empty() && *starter != message.author_id);
         if let Some(starter) = theirs {
-            let blockers = repo::push::blocked_by(&state.db.read, starter).await?;
-            by_board = Some((format!("{name} in {}", place.name), blockers));
+            by_board = Some((format!("{name} in {}", place.name), starter));
         }
         in_post(&name, &title)
     } else {
@@ -324,7 +323,11 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
             continue;
         }
         let title = match &by_board {
-            Some((board_title, blockers)) if blockers.contains(&phone.user_id) => board_title,
+            Some((board_title, starter))
+                if routes::blocks::has_blocked(state, phone.user_id, *starter).await? =>
+            {
+                board_title
+            }
             _ => &title,
         };
         let payload = PushPayload {
