@@ -592,12 +592,14 @@ board from a session that didn't say `boards: true` is ignored, as one naming a 
 can't see is.
 
 **Only an app that says it knows boards gets them.** It says so in `identify`
-(`boards: true`, §8), in `GET /search` and `GET /media` (`boards=true`, §6), and when a
-phone registers (`boards: true`, §5, "Phone notifications"). For anything that didn't
-say so, the server leaves every board out: none in `ready`, no frame that names one, no
-search hit or Media item from one, and no phone notification from one. §9 says why, and
-what an older app shows. A server from before boards answers `GET /boards` with `404`,
-leaves `ready.boards` out and ignores the three fields, so an app finds no boards there
+(`boards: true`, §8), in `GET /search` and `GET /media` (`boards=true`, §6), in
+`GET /messages/:id` (§4) and `GET /reports` (§5, "Report and block") (`boards=true`), and
+when a phone registers (`boards: true`, §5, "Phone notifications"). For anything that
+didn't say so, the server leaves every board out: none in `ready`, no frame that names
+one, no search hit, Media item, linked message or report from one, and no phone
+notification from one. §9 says why, and what an older app shows. A server from before
+boards answers `GET /boards` with `404`, leaves `ready.boards` out and ignores those
+fields, so an app finds no boards there
 and offers none, New board included.
 
 ---
