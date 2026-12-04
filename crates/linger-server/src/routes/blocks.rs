@@ -96,9 +96,7 @@ async fn unblock(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Has `user_id` blocked `other`? The knock asks before it fans out, and a
-/// phone's notification of a reply on a board before it names the post
-/// (#1002).
+/// Has `user_id` blocked `other`? The knock asks before it fans out.
 pub async fn has_blocked(
     state: &AppState,
     user_id: UserId,

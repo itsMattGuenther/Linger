@@ -47,7 +47,7 @@ use crate::db::now_ms;
 use crate::error::ApiError;
 use crate::repo::push::Candidate;
 use crate::state::AppState;
-use crate::{markdown, repo, routes};
+use crate::{markdown, repo};
 
 /// How long one hand-off to the relay may take. A notification that hasn't
 /// gone by then is stale, and a hung relay mustn't hold sends forever.
@@ -258,12 +258,26 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
     if board && post.is_none() {
         return Ok(());
     }
+    // On a board, the post's title and who started it.
+    let opened = match post.filter(|_| board) {
+        Some(post) => Some(opening(state, message, post).await?),
+        None => None,
+    };
+    // A post somebody you blocked started is named by its board, never its
+    // title (PROTOCOL §4 and §5, "Block"): its title is their words. Each
+    // phone's own row says whether its owner blocked them. A deleted post
+    // says so whoever started it, as on the board, and nobody who blocked
+    // this message's own author hears about it at all.
+    let starter = opened.as_ref().and_then(|(title, starter)| {
+        starter.filter(|starter| !title.is_empty() && *starter != message.author_id)
+    });
     let phones = repo::push::for_message(
         &state.db.read,
         message.author_id,
         message.room_id,
         dm,
         board,
+        starter,
         now,
     )
     .await?;
@@ -277,22 +291,11 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
             .await?
             .is_none_or(|before| message.created_at - before >= PUSH_WAKE_AFTER_MS);
     let name = display_name(state, message.author_id).await?;
-    // A post somebody you blocked started is named by its board, never its
-    // title (PROTOCOL §4 and §5, "Block"): its title is their words. Who
-    // blocked them differs by phone, so this holds the notification's title
-    // that names the board, and who started the post, for each phone to ask.
-    let mut by_board = None;
+    let by_board = format!("{name} in {}", place.name);
     let title = if dm {
         name
-    } else if let Some(post) = post.filter(|_| board) {
-        let (title, starter) = opening(state, message, post).await?;
-        // A deleted post says so whoever started it, as on the board, and
-        // nobody who blocked this message's own author hears about it.
-        let theirs = starter.filter(|starter| !title.is_empty() && *starter != message.author_id);
-        if let Some(starter) = theirs {
-            by_board = Some((format!("{name} in {}", place.name), starter));
-        }
-        in_post(&name, &title)
+    } else if let Some((title, _)) = &opened {
+        in_post(&name, title)
     } else {
         format!("{name} in #{}", place.slug)
     };
@@ -322,13 +325,10 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
         {
             continue;
         }
-        let title = match &by_board {
-            Some((board_title, starter))
-                if routes::blocks::has_blocked(state, phone.user_id, *starter).await? =>
-            {
-                board_title
-            }
-            _ => &title,
+        let title = if phone.blocked_starter {
+            &by_board
+        } else {
+            &title
         };
         let payload = PushPayload {
             v: 1,
@@ -616,6 +616,7 @@ mod tests {
             follows: true,
             follows_author: false,
             room: None,
+            blocked_starter: false,
         }
     }
 

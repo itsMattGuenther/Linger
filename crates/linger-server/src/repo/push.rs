@@ -359,6 +359,10 @@ pub struct Candidate {
     pub follows_author: bool,
     /// What it chose for this room, if anything.
     pub room: Option<PushRoomChoice>,
+    /// Its owner blocked whoever started the post the message is in
+    /// (#1002): the notification names the board, never the post's title,
+    /// which is their words.
+    pub blocked_starter: bool,
 }
 
 /// Every phone that may hear about a message by `author` in `room_id`:
@@ -369,12 +373,17 @@ pub struct Candidate {
 ///
 /// On a board (`board`, #987), only phones whose app said it knows boards:
 /// one from before them couldn't open what it was told about (PROTOCOL §5).
+/// `starter` is who started the post, when that's somebody else's and not
+/// deleted: each phone says whether its owner blocked them (#1002), asked
+/// here with the rest, by the block list's own key, so nothing is looked
+/// up phone by phone while they're being told.
 pub async fn for_message(
     db: &SqlitePool,
     author: UserId,
     room_id: RoomId,
     dm: bool,
     board: bool,
+    starter: Option<UserId>,
     now: i64,
 ) -> Result<Vec<Candidate>, ApiError> {
     let rows = sqlx::query(
@@ -382,7 +391,9 @@ pub async fn for_message(
                 d.mentions, d.dms, d.follows, pr.choice,
                 EXISTS (SELECT 1 FROM notify_rules n
                         WHERE n.user_id = d.user_id AND n.target_user_id = ?1
-                          AND (n.room_id IS NULL OR n.room_id = ?2)) AS follows_author
+                          AND (n.room_id IS NULL OR n.room_id = ?2)) AS follows_author,
+                EXISTS (SELECT 1 FROM blocks s
+                        WHERE s.user_id = d.user_id AND s.blocked_id = ?6) AS blocked_starter
          FROM push_devices d
          JOIN users u ON u.id = d.user_id AND u.deactivated_at IS NULL AND u.deleted_at IS NULL
          LEFT JOIN push_rooms pr ON pr.device_id = d.id AND pr.room_id = ?2
@@ -401,6 +412,7 @@ pub async fn for_message(
     .bind(now)
     .bind(dm)
     .bind(board)
+    .bind(starter.map(|starter| starter.to_vec()))
     .fetch_all(db)
     .await?;
     rows.iter().map(candidate).collect()
@@ -416,7 +428,8 @@ pub async fn for_knock(
 ) -> Result<Vec<Candidate>, ApiError> {
     let rows = sqlx::query(
         "SELECT d.id, d.user_id, u.username, d.sealed_token, d.public_key, d.auth_secret,
-                d.mentions, d.dms, d.follows, NULL AS choice, 0 AS follows_author
+                d.mentions, d.dms, d.follows, NULL AS choice, 0 AS follows_author,
+                0 AS blocked_starter
          FROM push_devices d
          JOIN users u ON u.id = d.user_id AND u.deactivated_at IS NULL AND u.deleted_at IS NULL
          WHERE d.user_id = ?2 AND d.knocks = 1
@@ -453,6 +466,7 @@ fn candidate(row: &sqlx::sqlite::SqliteRow) -> Result<Candidate, ApiError> {
         follows: row.try_get("follows")?,
         follows_author: row.try_get("follows_author")?,
         room: choice.as_deref().and_then(choice_from),
+        blocked_starter: row.try_get("blocked_starter")?,
     })
 }
 
