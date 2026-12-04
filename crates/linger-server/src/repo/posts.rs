@@ -76,17 +76,6 @@ impl Before {
             Self::Newest(id)
         })
     }
-
-    /// The page after `post`, for a reader of the whole list (the export)
-    /// that holds the post rather than its cursor.
-    #[must_use]
-    pub fn after(post: &Post) -> Self {
-        if post.pinned_at.is_some() {
-            Self::Pinned(post.newest_id)
-        } else {
-            Self::Newest(post.newest_id)
-        }
-    }
 }
 
 /// What marks a pinned post's cursor, so the next page knows which part of
@@ -161,9 +150,9 @@ pub async fn page(
     Ok(posts)
 }
 
-/// Every post listed on a board, in its order, read as one snapshot: for
-/// the export, which pages through a list that can move while it reads
-/// would list a post twice or miss one.
+/// Every post listed on a board, in its order, read as one snapshot. The
+/// export reads it this way because paging through a list that moves while
+/// it's read could list a post twice or miss one.
 pub async fn every(
     db: &SqlitePool,
     room_id: RoomId,
