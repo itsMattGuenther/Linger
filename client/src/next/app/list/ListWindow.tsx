@@ -655,8 +655,13 @@ function Servers({
   // post, at the reply, which is found from the message (#992). Asked as the
   // app starts, for a tap that started it, and whenever the phone says
   // another was tapped. A tap still waiting is let go once the person opens
-  // or closes anything (below), so it never opens over what they turned to.
+  // or closes anything (`movedOn`), so it never opens over what they turned
+  // to. Only their own doing lets it go: tabs pruned as a server's `ready`
+  // comes, or a sign-out, aren't them moving on.
   const tapped = useRef<PushTarget | null>(null);
+  const movedOn = useCallback(() => {
+    tapped.current = null;
+  }, []);
   const openTapped = useCallback(() => {
     const target = tapped.current;
     if (!target || !apisRef.current.has(target.server) || serverState(target.server).sessionId === null) return;
@@ -813,6 +818,8 @@ function Servers({
   // the list window brought forward if it was behind or in the tray.
   const openBeside = useRef<(server: string, roomId: RoomId, messageId?: MessageId, preview?: boolean, watch?: string) => void>(() => undefined);
   openBeside.current = (server, roomId, messageId, preview = false, watch) => {
+    // A tap's own opening comes after it's been taken, so this lets go of nothing then.
+    movedOn();
     if (!apisRef.current.has(server)) return;
     const tab = { server, roomId };
     if (conversationIn(serverState(server), roomId) === null) unseen.current.add(keyOf(tab));
@@ -832,6 +839,7 @@ function Servers({
   const [searchAsk, setSearchAsk] = useState(1);
   const openToolBeside = useRef<(which: "media" | "search") => void>(() => undefined);
   openToolBeside.current = (which) => {
+    movedOn();
     if (apisRef.current.size === 0) return;
     const tab: SideTab = { tool: which };
     const over = unfoldedNow.current;
@@ -860,36 +868,30 @@ function Servers({
   const [phoneSettings, setPhoneSettings] = useState<{ section?: SettingsKey; server?: string } | null>(null);
   const phoneSettingsOpen = useRef(false);
   phoneSettingsOpen.current = phoneSettings !== null;
-  // The screen moved on from where it was when a notification was tapped
-  // (a conversation, Media, Search or Settings opened or closed): a tap
-  // still waiting for its server is let go (#992 review). The tap's own
-  // opening comes after it's been taken, so it lets go of nothing.
-  const settingsShown = phoneSettings !== null;
-  useEffect(() => {
-    tapped.current = null;
-  }, [tabs, settingsShown]);
   // On the phone, Back takes the top screen off: a conversation, Media or
   // Search, and the last one off is the list again (SPEC §4.15). A post on
   // a board goes back to the board's posts first (#992). Settings, drawn
   // over everything, handles its own. An iPhone's swipe back slides the top
   // screen off with the finger (#697).
   const goBack = useCallback(() => {
+    movedOn();
     if (handle.current?.back()) return;
     setTabs((held) => backTab(held));
-  }, []);
+  }, [movedOn]);
   const app = useRef<HTMLDivElement | null>(null);
   useBackButton(unfolded && phoneSettings === null, goBack, { slide: () => app.current?.querySelector<HTMLElement>(":scope > .nx-side") ?? null });
   const sectionAsked = useRef(new Set<(asked: SettingsAsked) => void>());
   useEffect(() => {
     if (!onPhone()) return;
     showSettingsHere = (section, server) => {
+      movedOn();
       if (phoneSettingsOpen.current) for (const heard of sectionAsked.current) heard({ section: section ?? null, server: server ?? null });
       else setPhoneSettings({ section: settingsKeys(EVERY_SECTION).find((key) => key === section), server });
     };
     return () => {
       showSettingsHere = null;
     };
-  }, []);
+  }, [movedOn]);
   // Signing in or out while it's open: it shows what's left.
   const signedInNow = useRef(new Set<(server: string) => void>());
   const signedOutNow = useRef(new Set<(server: string) => void>());
@@ -927,14 +929,17 @@ function Servers({
       },
       // Your servers' order and Quiet change only in Settings while it covers the list.
       onServerPrefs: () => () => undefined,
-      close: () => setPhoneSettings(null),
+      close: () => {
+        movedOn();
+        setPhoneSettings(null);
+      },
       closable: true,
       section: phoneSettings?.section,
       server: phoneSettings?.server,
       phone: true,
       appIcon: PHONE_ICON,
     }),
-    [intendHere, phoneSettings?.section, phoneSettings?.server],
+    [intendHere, movedOn, phoneSettings?.section, phoneSettings?.server],
   );
 
   // Ctrl+, opens Settings from the list too, and Ctrl+K Search.

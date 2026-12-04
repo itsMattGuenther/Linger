@@ -288,19 +288,18 @@ test("a tap still waiting for the server is let go once you open something else,
   await expect(list(page)).toBeVisible();
 });
 
-test("Back while a link is still finding its post leaves the board on its posts for the next time", async ({ page, real }) => {
-  const you = await real.join("Robin");
-  const name = ownName("Letters");
-  const { id, zeppelin } = await longPost(real, you, name);
-  await phone(page, real, you);
+/**
+ * #general with a link to the long post's zeppelin, and that reply's lookup
+ * (which post it's in) held until the test lets it go: `answer()` does, and
+ * waits until the page has its answer and has drawn what it set off.
+ */
+async function linkHeldBack(page: Page, real: Real, zeppelin: string) {
   const general = ((await real.ask(real.host, "GET", "/rooms")) as { id: string; slug: string }[]).find((one) => one.slug === "general")?.id ?? "";
   const link = `${new URL(page.url()).origin}/message/${zeppelin}`;
   await real.ask(real.sam, "POST", `/rooms/${general}/messages`, { body: link });
   await openGeneral(page);
   const card = page.getByRole("log", { name: /#general$/ }).locator(`.nx-linkcard[title="${link}"]`);
-  await expect(card).toContainText(`“Long story” on ${name}`);
-
-  // The reply, asked for to find its post, waits until the test lets it go.
+  await expect(card).toContainText("“Long story” on");
   const waiting: (() => void)[] = [];
   await page.route(`**/api/v1/messages/${zeppelin}*`, async (route) => {
     await new Promise<void>((go) => waiting.push(go));
@@ -308,23 +307,56 @@ test("Back while a link is still finding its post leaves the board on its posts 
     await route.fulfill({ response: await route.fetch({ url: `http://127.0.0.1:${real.port}${asked.pathname}${asked.search}` }) });
   });
   await card.click();
-  await expect(postList(page, name)).toBeVisible();
   await expect.poll(() => waiting.length).toBeGreaterThan(0);
-  // Back before it's found: #general again. Then the answer comes.
+  return async () => {
+    const answered = page.waitForResponse((response) => response.url().includes(`/messages/${zeppelin}`));
+    for (const go of waiting.splice(0)) go();
+    await answered;
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+}
+
+// A link's post is found by asking the server which post the reply is in.
+// Its answer lands only if nothing has happened in the board's tab since
+// (#992 review): a late one never takes you back somewhere you'd left.
+test("Back, and the board opened again, before a link's post is found: the board stays on its posts", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Letters");
+  const { id, zeppelin } = await longPost(real, you, name);
+  await phone(page, real, you);
+  const answer = await linkHeldBack(page, real, zeppelin);
+  await expect(postList(page, name)).toBeVisible();
+
+  // Back to #general, and the board again over it (a notification about the
+  // board, with no message), all before the answer comes.
   await back(page).click();
   await expect(title(page)).toContainText("general");
-  const answered = page.waitForResponse((response) => response.url().includes(`/messages/${zeppelin}`));
-  for (const go of waiting.splice(0)) go();
-  await answered;
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-
-  // Opened again over #general (a notification about the board, with no
-  // message), it shows its posts, as a board closed on its posts does.
   await page.evaluate((board) => window.real?.tap(board, null), id);
+  await expect(postList(page, name)).toBeVisible();
+  await answer();
+
   await expect(postList(page, name)).toBeVisible();
   await expect(screen(page).getByRole("heading", { name: "Long story" })).toHaveCount(0);
   await back(page).click();
   await expect(title(page)).toContainText("general");
+});
+
+test("another post opened before a link's post is found: you stay in the one you chose", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const name = ownName("Diaries");
+  const { id, zeppelin } = await longPost(real, you, name);
+  await posts(real, real.sam, id, "Another day", "Elsewhere.");
+  await phone(page, real, you);
+  const answer = await linkHeldBack(page, real, zeppelin);
+
+  await postRow(page, name, "Another day").click();
+  await expect(screen(page).getByRole("heading", { name: "Another day" })).toBeVisible();
+  await answer();
+
+  await expect(screen(page).getByRole("heading", { name: "Another day" })).toBeVisible();
+  await expect(screen(page).getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  await back(page).click();
+  await expect(postList(page, name)).toBeVisible();
 });
 
 test("a notification tapped while Linger is open opens the post at the reply, over what was showing", async ({ page, real }) => {

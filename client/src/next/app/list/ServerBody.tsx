@@ -3,6 +3,7 @@ import type { CardSafety } from "../../core/safety";
 import type { PushRoomChoice } from "../../../generated/PushRoomChoice";
 import type { RoomId } from "../../../generated/RoomId";
 import type { User } from "../../../generated/User";
+import { placeWords } from "../../../lib/boards";
 import { hostsHere } from "../../../lib/host";
 import { type DmRow, type ListModel, type PersonRow, type RoomRow, splitPeople, splitRooms } from "../../core/list";
 import { onPhone } from "../../core/phone";
@@ -622,7 +623,7 @@ const RoomItem = memo(function RoomItem({
   const [failed, setFailed] = useState<{ choice: PushRoomChoice | null; problem: string; anchor: MenuAnchor } | null>(null);
   const choice = push?.on ? push.choice(room.id) : null;
   // In words, a board is its name, with no # (SPEC §4.21).
-  const where = room.board ? room.name : `#${room.name}`;
+  const where = placeWords({ kind: room.board ? "board" : "room", name: room.name });
   const choose = async (to: PushRoomChoice | null, anchor: MenuAnchor): Promise<void> => {
     const problem = (await push?.set(room.id, to)) ?? null;
     setFailed(problem === null ? null : { choice: to, problem, anchor });

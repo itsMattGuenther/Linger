@@ -86,6 +86,27 @@ async function signedOutOf(page: Page, servers: string[], reach: (server: string
 
 const ageScreen = (page: Page) => page.getByRole("status");
 
+// A notification tapped before Linger started waits for its server's
+// `ready` (#992), and is let go if the person opens or closes anything
+// meanwhile. Tabs the app drops by itself as another server's `ready` comes
+// (here one kept from before, for a room since deleted) aren't the person
+// moving on: the tap still opens.
+test("a tap waiting for its server still opens after another server's ready drops a tab kept from before (#992)", async ({ page }) => {
+  const gone = { server: "https://good-company.example", roomId: "r-gone" };
+  await page.addInitScript((tab) => localStorage.setItem("linger.next.tabs", JSON.stringify({ v: 1, open: [tab], active: tab })), gone);
+  // Ashen Lanterns can't be reached yet; its notification about #loot-council started Linger.
+  await page.goto("/tests/fixtures/next-list-window.html?shell=phone&down&tap=a-loot-council");
+  await expect.poll(async () => did(page)).toContain("ready https://good-company.example");
+  // The Good Company's rooms are known: the tab for the one it no longer has is dropped.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("linger.next.tabs") ?? "")).not.toContain("r-gone");
+  await expect(list(page)).toBeVisible();
+
+  // Ashen Lanterns answers: the tapped room opens.
+  await page.evaluate(() => window.core?.up());
+  await list(page).getByRole("button", { name: "Try now" }).click();
+  await expect(title(page)).toContainText("loot-council");
+});
+
 test("a store that says the person is under 13 never opens the list, and signs out of every saved server (#953)", async ({ page }) => {
   // Every server's sign-in is saved; one of them doesn't answer at all.
   await page.goto("/tests/fixtures/next-list-window.html?shell=phone&age=child&down");

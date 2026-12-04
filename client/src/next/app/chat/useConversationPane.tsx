@@ -295,17 +295,21 @@ export function useConversationPane({
   // tab's own, and isn't kept between runs.
   const [opened, setOpened] = useState<ReadonlyMap<string, MessageId | "new">>(() => (firstPost ? new Map([[keyOf(firstPost.tab), firstPost.post]]) : new Map()));
   openedNow.current = opened;
-  const openIn = useCallback(
-    (tab: string, post: MessageId | "new" | null) =>
-      setOpened((held) => {
-        if ((held.get(tab) ?? null) === post) return held;
-        const next = new Map(held);
-        if (post === null) next.delete(tab);
-        else next.set(tab, post);
-        return next;
-      }),
-    [],
-  );
+  // How many times each board's tab has moved (a post opened, Back, the tab
+  // closed): a post being looked up lands only in a tab that hasn't moved
+  // since it was asked for (`goingTo`).
+  const moves = useRef(new Map<string, number>());
+  const movesOf = useCallback((tab: string) => moves.current.get(tab) ?? 0, []);
+  const openIn = useCallback((tab: string, post: MessageId | "new" | null) => {
+    moves.current.set(tab, (moves.current.get(tab) ?? 0) + 1);
+    setOpened((held) => {
+      if ((held.get(tab) ?? null) === post) return held;
+      const next = new Map(held);
+      if (post === null) next.delete(tab);
+      else next.set(tab, post);
+      return next;
+    });
+  }, []);
   const showPost = useCallback((tab: TabKey, post: MessageId) => openIn(keyOf(tab), post), [openIn]);
   const forgetPost = useCallback((tab: string) => openIn(tab, null), [openIn]);
   // The phone's Back (SPEC §4.15): from a post, or New post, it's the
@@ -325,11 +329,7 @@ export function useConversationPane({
   );
   // A new post's title, by its board's tab, until it's started.
   const [newTitles, setNewTitles] = useState<ReadonlyMap<string, string>>(new Map());
-  // Whether a tab is still open, for an answer that comes after it may have closed.
-  const findNow = useRef(find);
-  findNow.current = find;
-  const isOpen = useCallback((tab: string) => findNow.current(tab) !== undefined, []);
-  const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn, isOpen), [apis, openIn, isOpen]);
+  const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn, movesOf), [apis, openIn, movesOf]);
   // Opened on a message: asked for before the conversation's first visit
   // below, so the room is opened once, at the message, rather than at its
   // newest page and then again around the message (#266).
@@ -860,15 +860,16 @@ export function useConversationPane({
  * board, that's in its post (SPEC §4.21: a search hit, a Media item or a
  * notification "opens it at that message"): the post is found from the
  * message, held or asked for, then opened around it in the board's tab.
- * Asked for, the answer opens nothing in a tab closed meanwhile (`isOpen`):
- * Back on the phone while it was on its way (#992) would otherwise leave
- * the post open in the board, to show the next time it's opened.
+ * Asked for, its answer, found or not, changes the tab only if nothing has
+ * happened in it since (`movesOf`): another post opened there, Back, or the
+ * tab closed and perhaps opened again (#992 review). A late answer would
+ * otherwise take the person somewhere they'd already left.
  */
 function goingTo(
   apis: ReadonlyMap<string, AuthedApi>,
   setGoTo: (to: { tab: string; id: MessageId }) => void,
   openIn: (tab: string, post: MessageId | "new" | null) => void,
-  isOpen: (tab: string) => boolean,
+  movesOf: (tab: string) => number,
 ): (tab: TabKey, id: MessageId) => void {
   return (tab, id) => {
     const api = apis.get(tab.server);
@@ -898,12 +899,16 @@ function goingTo(
       land(held);
       return;
     }
+    const asked = movesOf(keyOf(tab));
+    const still = () => movesOf(keyOf(tab)) === asked;
     void api.message(id, true).then(
       (message) => {
-        if (isOpen(keyOf(tab))) land(message);
+        if (still()) land(message);
       },
       // Gone, or not one this person can see: the board's list, as it is.
-      () => openIn(keyOf(tab), null),
+      () => {
+        if (still()) openIn(keyOf(tab), null);
+      },
     );
   };
 }

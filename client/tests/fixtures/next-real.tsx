@@ -110,6 +110,8 @@ function connect(server: string, token: string) {
     if (frame.op === "heartbeat_ack") return;
     if (typeof frame.s === "number") line.seq = frame.s;
     const hand = () => {
+      // Held, then let go after this line was hung up: the page never hears it.
+      if (!mine()) return;
       if (frame.op === "ready") deliver("gateway:status", { server, status: { kind: "ready", latency_ms: 5 } });
       deliver("gateway:frame", { server, frame });
       if (frame.op === "ready") note(`ready ${server}`);

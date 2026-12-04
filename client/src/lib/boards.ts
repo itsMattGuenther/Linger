@@ -17,10 +17,11 @@ import type { Room } from "../generated/Room";
 
 /**
  * A room or a board in words: "#general", or a board as its name with no #
- * ("in WoW guides", SPEC §4.21).
+ * ("in WoW guides", SPEC §4.21). A room named with its own # ("#music") is
+ * "#music", never "##music".
  */
 export function placeWords(room: Pick<Room, "kind" | "name">): string {
-  return room.kind === "board" ? room.name : `#${room.name}`;
+  return room.kind === "board" ? room.name : `#${room.name.replace(/^#/, "")}`;
 }
 
 /**
