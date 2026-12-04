@@ -1419,11 +1419,16 @@ async fn search_and_media_take_a_board_in_only_when_the_app_asks() {
     assert_eq!(found[0].message_id, post.id);
     assert_eq!(found[0].post_id, Some(post.id));
     assert_eq!(found[0].post_title.as_deref(), Some("Mythic dungeons"));
+    assert_eq!(found[0].post_author_id, Some(sam.user.id));
     let (_, found) = get(&server, &sam.access_token, "/search?q=zephyr&boards=true").await;
     let found = hits(found);
     assert_eq!(found[0].message_id, linked.id);
     assert_eq!(found[0].post_id, Some(post.id));
     assert_eq!(found[0].post_title.as_deref(), Some("Mythic dungeons"));
+    // A reply's hit says who started its post, not who replied (#1002):
+    // the app names the board for a post somebody you blocked started.
+    assert_eq!(found[0].author_id, host.user.id);
+    assert_eq!(found[0].post_author_id, Some(sam.user.id));
     let (_, found) = get(
         &server,
         &sam.access_token,

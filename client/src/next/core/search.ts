@@ -31,9 +31,11 @@ export interface Directory {
   where: (id: string) => string | undefined;
   /** Whether a conversation is a DM, which is named by its people and needs saying so. */
   isDm: (id: string) => boolean;
+  /** Whether you blocked somebody (PROTOCOL §5): a post they started is named by its board. */
+  blocked: (id: UserId) => boolean;
 }
 
-export function directory(place: Pick<ViewServer, "me" | "users" | "rooms" | "gone">): Directory {
+export function directory(place: Pick<ViewServer, "me" | "users" | "rooms" | "gone" | "blocked">): Directory {
   const users = [...place.users];
   const people = new Map(users.map((user) => [user.id, user]));
   // An archived board can still be read (SPEC §4.21): its hits name it and open.
@@ -47,6 +49,7 @@ export function directory(place: Pick<ViewServer, "me" | "users" | "rooms" | "go
       return named.get(id);
     },
     isDm: (id) => rooms.get(id)?.kind === "dm",
+    blocked: (id) => place.blocked?.has(id) ?? false,
   };
 }
 
@@ -164,9 +167,12 @@ export function inWhere(where: string | undefined, dm: boolean): string {
 export function hitLine(hit: SearchHit, names: Directory, serverName: string | null, now: number): HitLine {
   const who = names.person(hit.author_id);
   const whoName = who?.display_name ?? names.nameless(hit.author_id);
-  // On a board a hit says which post it's in (SPEC §4.21).
+  // On a board a hit says which post it's in (SPEC §4.21), by its title,
+  // but a post somebody you blocked started by its board alone: its title
+  // is their words (PROTOCOL §5, "Block", #1002).
   const board = names.where(hit.room_id);
-  const where = hit.post_id === undefined || board === undefined ? board : hit.post_title ? `“${hit.post_title}”` : board;
+  const theirs = hit.post_author_id !== undefined && names.blocked(hit.post_author_id);
+  const where = hit.post_id === undefined || board === undefined || theirs ? board : hit.post_title ? `“${hit.post_title}”` : board;
   const when = hitTime(hit.created_at);
   const text = snippetText(hit.snippet).trim();
   const matchedWords = hit.snippet.some((part) => part.matched);

@@ -1199,6 +1199,12 @@ pub struct SearchHit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub post_title: Option<String>,
+    /// Who started that post (#1002). Left out elsewhere. A post somebody
+    /// you blocked started is named by its board, never its title, and
+    /// the app keeps the list of who you blocked (PROTOCOL §5, "Block").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_author_id: Option<UserId>,
 }
 
 // ---------------------------------------------------------------------------
