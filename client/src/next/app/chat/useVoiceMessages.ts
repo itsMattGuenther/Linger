@@ -7,7 +7,7 @@ import { loadVoicePrefs, onWindows, startProblemWords, voiceStartProblem } from 
 import { opusWebm, PACKET_MS } from "../../../lib/webm";
 import { onPhone } from "../../core/phone";
 import { FULL_NOTE, LOST_NOTE, SHORTEST_MS, TOO_SHORT, VOICE_MESSAGE_NAME, type VoiceMessage, withLevel } from "../../core/chat/voiceMessage";
-import type { TabKey } from "../../core/tabs";
+import type { TalkKey } from "../../core/tabs";
 import { canRecordInPage, pageRecorder, type Recorder, type RecorderEvents, shellRecorder } from "./recorders";
 
 /** What the message box does with a voice message (#401), for the conversation showing. */
@@ -37,7 +37,7 @@ export interface VoiceMessageControls {
 export function useVoiceMessages(
   paneId: string | null,
   apis: ReadonlyMap<string, AuthedApi>,
-  find: (id: string) => TabKey | undefined,
+  find: (id: string) => TalkKey | undefined,
 ): VoiceMessageControls | undefined {
   const [clips, setClips] = useState<ReadonlyMap<string, VoiceMessage>>(new Map());
   const clipsNow = useRef(clips);
@@ -236,7 +236,10 @@ export function useVoiceMessages(
       let attachment = now.attachment;
       try {
         attachment ??= await uploadFile(api, now.file, {});
-        await sendMessage(api, tab.roomId, "", null, [attachment], now.nonce);
+        // In a post on a board, a reply in it. Starting a post takes a
+        // title, so New post has no voice message (useConversationPane).
+        if (tab.post === "new") throw new Error("Give the post a title first.");
+        await sendMessage(api, tab.post === undefined ? tab.roomId : { board: tab.roomId, post: tab.post }, "", null, [attachment], now.nonce);
         URL.revokeObjectURL(now.url);
         put(conversation, null);
       } catch (error: unknown) {

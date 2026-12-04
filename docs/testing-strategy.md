@@ -195,6 +195,7 @@ depends on timing.
 | A rule the server keeps: limits, who may do what, what an endpoint returns | An integration test in `crates/linger-server/tests/`, driving real HTTP against a temporary SQLite file |
 | What the push relay asks of Apple and Google, and answers a phone or a server | A test in `push-relay/test/`, calling the Worker's handler with stand-ins for Apple and Google |
 | What a screen looks like, or how it answers the keyboard and mouse | A browser test in `client/tests/browser/`, on a fixture page with the desktop shell and servers faked. The design system's rules (`docs/design/system.md`) are measured there |
+| A screen together with what the server keeps: places, deletes, pins, what an older app is sent | A browser test on the real list window against a real `linger-server` (`client/tests/browser/real-server.ts`, `client/tests/fixtures/next-real.tsx`, #990). Each worker starts its own server from `target/debug`, so these run where `cargo build -p linger-server` has been run, and skip, saying why, where it hasn't (CI's browser jobs) |
 | Gateway resume, sequence numbers, reconnects | A test that really drops the connection, not a mock (`AGENTS.md`) |
 | The installed app: what it's allowed to load, its packages, native audio, shortcuts | The package checks: `scripts/csp-assets.mjs`, `scripts/linux-next-check.mjs`, `scripts/linux-audio-check.py`, `scripts/windows-*.ps1` |
 | Several computers, real networks, audio devices, operating-system versions | The [release checks](tasks/release-checks.md). No automated test covers these |

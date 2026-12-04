@@ -8,12 +8,44 @@
  * showing tab shows its right-hand neighbor, or the left one at the end, the
  * way browsers do.
  */
+import type { MessageId } from "../../generated/MessageId";
 import type { RoomId } from "../../generated/RoomId";
 
-/** A conversation's tab: a room or DM on a server. */
+/** A conversation's tab: a room, a board or a DM on a server. */
 export interface TabKey {
   server: string;
   roomId: RoomId;
+}
+
+/**
+ * Where something is said in a tab: its conversation, and on a board the
+ * post open in it, or `"new"` for the post being started (SPEC §4.21). A
+ * board's tab is the board; which post shows in it is the tab's own, and
+ * isn't kept between runs.
+ */
+export interface TalkKey extends TabKey {
+  post?: MessageId | "new";
+}
+
+/**
+ * A stable string for where something is said: the tab's own, or on a
+ * board, the tab's with the post after it. A box's drafts and unsent
+ * messages are kept by it, so each post has its own.
+ */
+export function talkIdOf(tab: TabKey, post: MessageId | "new" | null): string {
+  return post === null ? keyOf(tab) : `${keyOf(tab)}>${post}`;
+}
+
+/**
+ * Back from `talkIdOf`'s string, with `find` turning the tab's part into
+ * its tab. A post's part is a message id or "new", and neither a server's
+ * address nor a room's id has a `>` in it.
+ */
+export function talkOf(id: string, find: (tab: string) => TabKey | undefined): TalkKey | undefined {
+  const at = id.lastIndexOf(">");
+  if (at < 0) return find(id);
+  const tab = find(id.slice(0, at));
+  return tab ? { ...tab, post: id.slice(at + 1) } : undefined;
 }
 
 /** Media or Search, as a tab beside the list (#337): one of each, across every server. */

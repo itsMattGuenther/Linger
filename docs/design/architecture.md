@@ -202,11 +202,12 @@ counts what React draws for one event and holds these to it.
 | Field | Who changes it | How the other windows learn it |
 |---|---|---|
 | `myVoice` (your seat, mute, deafen, device health) | the owner: joining and controls; the Rust voice events for health and levels, which already reach every window | owner broadcast |
-| `read`, `readLoaded` | the owner loads markers, again on every fresh `ready` (#453); whichever window you read in marks them; `read.update` and your own `message.create` move them, from another device (#647) | intent to the owner, then owner broadcast; the frames, in every window |
+| `read`, `readLoaded` | the owner loads markers, again on every fresh `ready` (#453); whichever window you read in marks them; `read.update` and your own `message.create` move them, from another device (#647); on a board, the owner moves the board's own place when a post or reply of yours lands and nothing else there was new (#990, PROTOCOL §4) | intent to the owner, then owner broadcast; the frames, in every window |
 | `notifyRules` | Settings | intent to the owner, then owner broadcast |
 | `leftOff` | the window showing the conversation | none: it matters only where the conversation is open |
 | `knocks` | frames; the fade timer runs where the card is shown (the list window) | frames |
 | `streams` (loaded history) | each window, for what it shows | none: per window |
+| `posts`, `postHeld`, `postAsking`, `postRead`, `postsGone` (a board's list of posts, a post opened from elsewhere and the ones still being looked up, your place in each post, posts deleted whole; #990) | each window, for the board it shows: pages it asks for, then `post.update`, `post.delete` and `read.update` with a `post_id`, which every window hears. A `post.update` heard while a post is looked up wins over the answer. Your place moves forward only; reading a post also asks the owner to tell the server (`read` intent with its `postId`) | none: per window. A fresh session lets them go, and each window asks again for what it shows |
 | everything else in `GatewayState` | frames | frames, deterministically |
 
 **The property that has to hold, and is tested:** for any stream of frames,

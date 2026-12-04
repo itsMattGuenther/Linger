@@ -29,6 +29,12 @@
   font-size: var(--text-body);
 }
 
+/* A board's book sits level with its name, where a room's # sits. */
+.nx-pane-head[data-kind="board"] .nx-pane-name {
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
 .nx-pane-title {
   flex: none;
   min-width: 0;

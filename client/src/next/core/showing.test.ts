@@ -5,6 +5,18 @@ const HOME = "https://home.example";
 const WORK = "https://work.example";
 const SIGNED_IN = new Set([HOME, WORK]);
 
+describe("the post on screen, on a board (SPEC §4.21)", () => {
+  it("is said with the board, kept through focus, and gone when the window shows its list", () => {
+    let showing = focus(show(NOTHING_SHOWN, "chat", HOME, "b-guides", "p1"), "chat", 5);
+    expect(viewing(showing, SIGNED_IN)).toEqual({ server: HOME, roomId: "b-guides", post: "p1" });
+    // Presence is the board, whichever post.
+    expect(presenceRoom(showing, SIGNED_IN)).toEqual({ server: HOME, roomId: "b-guides" });
+    showing = show(showing, "chat", HOME, "b-guides");
+    expect(viewing(showing, SIGNED_IN)).toEqual({ server: HOME, roomId: "b-guides" });
+    expect(viewing(showing, SIGNED_IN)).not.toHaveProperty("post");
+  });
+});
+
 describe("the room you're in, with several windows", () => {
   it("is nowhere until a window shows a conversation", () => {
     expect(presenceRoom(NOTHING_SHOWN, SIGNED_IN)).toBeNull();

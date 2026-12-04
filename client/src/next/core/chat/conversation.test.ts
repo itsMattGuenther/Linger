@@ -67,6 +67,11 @@ describe("what the chat window shows about a conversation", () => {
     expect(tabModel(tab("d-jules"), state, true, new Set())).toMatchObject({ title: "Jules", label: "DM with Jules", lead: { kind: "person", user: jules, state: "away" } });
     // A group DM has no one person to lead with.
     expect(tabModel(tab("d-both"), state, true, new Set())?.lead).toBeNull();
+    // A board is its name, with its book, and says it's a board (SPEC §4.21).
+    const boards = evening({ boards: [room("b-guides", "WoW guides", { kind: "board" }), room("b-old", "Old", { kind: "board", archived_at: 1 })] });
+    expect(conversationIn(boards, "b-guides")?.kind).toBe("board");
+    expect(conversationIn(boards, "b-old")).toBeNull();
+    expect(tabModel(tab("b-guides"), boards, true, new Set())).toMatchObject({ title: "WoW guides", label: "WoW guides, a board", lead: { kind: "board" } });
     expect(tabModel(tab("r-missing"), state, true, new Set())).toBeNull();
   });
 

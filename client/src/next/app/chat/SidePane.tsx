@@ -113,7 +113,7 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   const tabServers = tabs.open.flatMap((tab) => (isTool(tab) ? [] : [tab.server])).join(" ");
   const among = useMemo(() => (tabServers === "" ? [] : [...new Set(tabServers.split(" "))]), [tabServers]);
   const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstMessage, firstWatch, voiceControl, onTyped, among });
-  const { goToMessage, watchShare, askFocus, seedDraft, draftOf, tabItem } = view;
+  const { goToMessage, watchShare, askFocus, seedDraft, draftOf, tabItem, postShown } = view;
 
   // A conversation opened while the side is out: to the message first, so
   // the room opens once, around it (#266), then its tab, and the cursor.
@@ -147,9 +147,9 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   // Media or Search shows no conversation: you're around, not in a room.
   const anyServer = apis.keys().next().value;
   useEffect(() => {
-    if (conversation) reporter.current?.showing(conversation.server, conversation.roomId);
+    if (conversation) reporter.current?.showing(conversation.server, conversation.roomId, postShown);
     else if (tool !== null && anyServer !== undefined) reporter.current?.showing(anyServer, null);
-  }, [conversation, tool, anyServer]);
+  }, [conversation, tool, anyServer, postShown]);
 
   // A tab into a window of its own: the owner opens windows, and the draft
   // goes along (core/handoff.ts).

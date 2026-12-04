@@ -272,7 +272,7 @@ function PersonRules({
                 const on = theirs.some((rule) => rule.room_id === room.id);
                 return (
                   <Button key={room.id} size="sm" pressed={on} onClick={() => onChange({ target_user_id: person.id, room_id: room.id }, !on)}>
-                    #{room.name}
+                    {room.kind === "board" ? room.name : `#${room.name}`}
                   </Button>
                 );
               })}

@@ -149,7 +149,8 @@ export interface ShareSection {
 export function shareTargets(servers: readonly { id: string; name: string; model: ListModel }[]): ShareSection[] {
   return servers
     .map(({ id, name, model }) => {
-      const rooms = model.rooms.map((room): ShareTarget => ({ server: id, roomId: room.id, label: room.name, kind: "room" }));
+      // A board takes a post, with a title, not a shared file on its own (SPEC §4.21).
+      const rooms = model.rooms.filter((room) => room.board !== true).map((room): ShareTarget => ({ server: id, roomId: room.id, label: room.name, kind: "room" }));
       const groups = model.groups.filter((group) => !group.last).map((group): ShareTarget => ({ server: id, roomId: group.id, label: group.label, kind: "group" }));
       const people = [...model.people.here, ...model.people.away, ...model.people.offline];
       const dms = people.flatMap((row): ShareTarget[] => (row.dm === null ? [] : [{ server: id, roomId: row.dm, label: row.user.display_name, kind: "dm" }]));

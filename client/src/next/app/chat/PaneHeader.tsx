@@ -5,7 +5,7 @@ import type { PresenceState } from "../../../generated/PresenceState";
 import type { User } from "../../../generated/User";
 import { sentencesOf } from "../../core/knock";
 import { onPhone } from "../../core/phone";
-import { Button, GroupMarker, HashMark, Marker, MARKER_WORDS, MarkerCluster, markerOf, markerStateOf, Name, Popover } from "../../kit";
+import { BookMark, Button, GroupMarker, HashMark, Marker, MARKER_WORDS, MarkerCluster, markerOf, markerStateOf, Name, Popover } from "../../kit";
 import { LeaveGroup } from "../LeaveGroup";
 import { PersonFields } from "../PersonFields";
 import "./PaneHeader.css";
@@ -18,6 +18,19 @@ export type PaneHeaderProps =
       /** Who is in the room. */
       people: readonly User[];
       server?: ServerTag;
+    }
+  | {
+      /**
+       * A board (SPEC §4.21): its book where a room has its #, its name,
+       * who's in it and what it's for, and at the end, starting a post.
+       */
+      kind: "board";
+      name: string;
+      topic: string | null;
+      people: readonly User[];
+      server?: ServerTag;
+      /** New post, on its list of posts; left out inside a post. */
+      onNewPost?: () => void;
     }
   | {
       kind: "dm";
@@ -84,6 +97,24 @@ export interface ServerTag {
 export const PaneHeader = memo(function PaneHeader({ place = "row", ...props }: PaneHeaderProps & { place?: "row" | "title" }) {
   const tag = props.server ? <ServerChip server={props.server} /> : null;
   const Box = place === "title" ? "div" : "header";
+  if (props.kind === "board") {
+    return (
+      <Box className="nx-pane-head" data-kind="board" data-place={place}>
+        <span className="nx-pane-name">
+          <BookMark />
+          <h2 className="nx-pane-title">{props.name}</h2>
+        </span>
+        {props.people.length > 0 ? <MarkerCluster people={props.people.map((user) => markerOf(user, "in_room"))} /> : null}
+        {tag}
+        {props.topic ? <WholeLine text={props.topic} label={`What ${props.name} is for`} /> : <span className="nx-pane-fill" />}
+        {props.onNewPost ? (
+          <Button size="sm" variant="secondary" icon="plus" onClick={props.onNewPost}>
+            New post
+          </Button>
+        ) : null}
+      </Box>
+    );
+  }
   if (props.kind === "room") {
     return (
       <Box className="nx-pane-head" data-kind="room" data-place={place}>

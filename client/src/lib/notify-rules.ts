@@ -72,15 +72,17 @@ const EXCERPT_CHARS = 140;
 /**
  * What the notification actually says. A room's is "Jules in #general"; a
  * DM's is only who wrote, "Jules" (#291), since a DM has no name of its own
- * and its generated slug means nothing to anybody.
+ * and its generated slug means nothing to anybody. On a board it names the
+ * post, `place` already in words: "Sam in “WoW dungeon guides”" (SPEC §4.21).
  */
 export function notificationText(
   slug: string,
   names: readonly string[],
   excerpt: string,
   dm = false,
+  place?: string,
 ): { title: string; body: string } {
   const trimmed =
     excerpt.length <= EXCERPT_CHARS ? excerpt : `${excerpt.slice(0, EXCERPT_CHARS).trimEnd()}…`;
-  return { title: dm ? peopleList(names) : `${peopleList(names)} in #${slug}`, body: trimmed };
+  return { title: dm ? peopleList(names) : `${peopleList(names)} in ${place ?? `#${slug}`}`, body: trimmed };
 }

@@ -96,6 +96,11 @@
   line-height: 1;
 }
 
+/* A board's book sits where a room's # does, centered in the same slot. */
+.k-hash[data-mark="book"] {
+  display: inline-flex;
+}
+
 /* A group's markers inside one slot. */
 .k-group {
   position: relative;

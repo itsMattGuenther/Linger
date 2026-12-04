@@ -19,6 +19,7 @@ import {
   type GatewayState,
   joinVoice,
   leaveVoice,
+  markPostRead,
   markRead,
   onStateChange,
   serverState,
@@ -162,12 +163,16 @@ export interface TokenQuestion {
 
 /** What a window may ask the owner to do. Kept small on purpose. */
 export type Intent =
-  /** Mark a conversation read up to a message (the owner keeps read positions). */
-  | { kind: "read"; server: string; roomId: RoomId; messageId: MessageId }
+  /**
+   * Mark a conversation read up to a message (the owner keeps read
+   * positions), or with `postId`, your place in one post on a board
+   * (`roomId`), which the owner tells the server (SPEC §4.21).
+   */
+  | { kind: "read"; server: string; roomId: RoomId; messageId: MessageId; postId?: MessageId }
   /** The window gained or lost focus, or the person typed or moved in it (presence). */
   | { kind: "window"; focused: boolean; input: boolean }
   /** The conversation this window shows (a room or DM; null for none). */
-  | { kind: "room"; server: string; roomId: RoomId | null }
+  | { kind: "room"; server: string; roomId: RoomId | null; post?: MessageId }
   /** The window is closing: it no longer counts towards being here. */
   | { kind: "closing" }
   /**
@@ -414,7 +419,7 @@ export async function shareAsOwner(
   let looked: string | null = null;
   const look = () => {
     const now = viewing(showing, new Set(sessions().keys()));
-    const key = now ? `${now.server} ${now.roomId}` : "";
+    const key = now ? `${now.server} ${now.roomId} ${now.post ?? ""}` : "";
     if (key === looked) return;
     looked = key;
     setViewing(now);
@@ -448,7 +453,8 @@ export async function shareAsOwner(
   const kindOf = (server: string, roomId: RoomId): "room" | "dm" | null => {
     const state = serverState(server);
     if (state.dms.some((dm) => dm.id === roomId)) return "dm";
-    return state.rooms.some((room) => room.id === roomId) ? "room" : null;
+    // A board opens as a room does, in a tab or a window of its own (SPEC §4.21).
+    return state.rooms.some((room) => room.id === roomId) || state.boards.some((board) => board.id === roomId) ? "room" : null;
   };
   const inOwnWindow = (server: string, roomId: RoomId, messageId?: MessageId, known?: "room" | "dm", watch?: string) => {
     const kind = known ?? kindOf(server, roomId);
@@ -465,7 +471,8 @@ export async function shareAsOwner(
     switch (intent.kind) {
       case "read": {
         const api = sessions().get(intent.server);
-        if (api) markRead(api, intent.roomId, intent.messageId);
+        if (api && intent.postId !== undefined) markPostRead(api, intent.roomId, intent.postId, intent.messageId);
+        else if (api) markRead(api, intent.roomId, intent.messageId);
         return;
       }
       case "window":
@@ -476,7 +483,7 @@ export async function shareAsOwner(
         return;
       case "room":
         if (!sessions().has(intent.server)) return;
-        showing = show(showing, intent.from, intent.server, intent.roomId);
+        showing = show(showing, intent.from, intent.server, intent.roomId, intent.post ?? null);
         place();
         look();
         return;

@@ -45,6 +45,14 @@ pub const FRAME_EVENT: &str = "gateway:frame";
 /// What we tell the server we are, in `identify` (PROTOCOL §8).
 const CLIENT_NAME: &str = concat!("linger-desktop/", env!("CARGO_PKG_VERSION"));
 
+/// Whether `identify` says this app draws boards (SPEC §4.21, PROTOCOL §3.2).
+/// A computer does (#990). A phone doesn't yet: its screens for a board are
+/// #992, so it says nothing, and the server leaves every board out for it, as
+/// for an app from before boards (PROTOCOL §9). Everything in the page that
+/// asks the server with `boards=true` follows whether `ready` brought boards,
+/// so this one switch decides for both.
+const KNOWS_BOARDS: bool = cfg!(desktop);
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a goodbye takes at most once the connection has it: the close
@@ -434,13 +442,7 @@ impl<E: Events> Runner<E> {
             }
             None => {
                 self.events.status(Status::Identifying);
-                ClientFrame::Identify {
-                    token: token.value.clone(),
-                    client: CLIENT_NAME.to_string(),
-                    // This app doesn't draw boards yet (#990), so it says
-                    // nothing, and the server leaves them out (PROTOCOL §9).
-                    boards: None,
-                }
+                identify(token.value.clone())
             }
         };
         let opened_at = Instant::now();
@@ -832,9 +834,33 @@ fn hello_interval(value: &Value) -> Option<Duration> {
     Some(Duration::from_millis(heartbeat_interval_ms).clamp(MIN_HEARTBEAT, MAX_HEARTBEAT))
 }
 
+/// The frame that starts a fresh session: who we are, and whether we draw
+/// boards (`KNOWS_BOARDS`).
+fn identify(token: String) -> ClientFrame {
+    ClientFrame::Identify {
+        token,
+        client: CLIENT_NAME.to_string(),
+        boards: KNOWS_BOARDS.then_some(true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identify_says_boards_on_a_computer_only() {
+        // A computer draws boards (#990); a phone's are #992, so until then
+        // it says nothing and the server leaves boards out for it.
+        let said = serde_json::to_value(identify("t".into())).expect("identify serializes");
+        let boards = said.pointer("/d/boards").cloned();
+        if cfg!(desktop) {
+            assert_eq!(boards, Some(serde_json::Value::Bool(true)));
+        } else {
+            assert_eq!(boards, None);
+        }
+        assert_eq!(said.pointer("/op"), Some(&serde_json::Value::String("identify".into())));
+    }
 
     #[test]
     fn gateway_url_maps_scheme_and_path() {

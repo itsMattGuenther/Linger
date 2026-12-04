@@ -38,6 +38,7 @@ import type { MessageId } from "../generated/MessageId";
 import type { RoomId } from "../generated/RoomId";
 import type { ServerFrame } from "../generated/ServerFrame";
 import type { GatewayState } from "./gateway";
+import { postOf } from "./boards";
 import { isLooking } from "./looking";
 import { playSound } from "./sound";
 import { plainText } from "./markdown";
@@ -51,11 +52,11 @@ import { isQuietLine } from "./quietLines";
  */
 const BATCH_MS = 1_200;
 
-/** Which server's room is on screen. Set by the frame that is drawing it. */
-let viewing: { server: string; roomId: RoomId } | null = null;
+/** Which server's room is on screen, and on a board the post open in it. Set by the frame that is drawing it. */
+let viewing: { server: string; roomId: RoomId; post?: MessageId } | null = null;
 
 /** Tell the notifier which room you are looking at, if any. */
-export function setViewing(at: { server: string; roomId: RoomId } | null): void {
+export function setViewing(at: { server: string; roomId: RoomId; post?: MessageId } | null): void {
   viewing = at;
 }
 
@@ -114,6 +115,8 @@ interface Batch {
   /** The latest message in it: where clicking the banner lands (decision 20). */
   messageId: MessageId;
   slug: string;
+  /** On a board, the post in words, "“WoW dungeon guides”", or the board's name when its title isn't held. */
+  place?: string;
   /** Distinct, in the order they first spoke. */
   names: string[];
   /** The most recent thing said, as plain words. */
@@ -161,7 +164,10 @@ export function considerFrame(
   // You are looking right at it. `isLooking` is the same clock the
   // read-marker uses: the window has your attention, not merely a room
   // selected on a second monitor.
-  if (viewing?.server === server && viewing.roomId === message.room_id && isLooking()) return;
+  // On a board that's the post: its list, or another post, doesn't show it
+  // (SPEC §4.21), so somebody naming you there still says so.
+  const inPost = postOf(message);
+  if (viewing?.server === server && viewing.roomId === message.room_id && (inPost === null || viewing.post === inPost) && isLooking()) return;
 
   const dm = snapshot.dms.some((room) => room.id === message.room_id);
   // Sound switches are independent of desktop-banner rules and permission.
@@ -175,11 +181,18 @@ export function considerFrame(
   const slug = snapshot.rooms.find((room) => room.id === message.room_id)?.slug ?? "a room";
   const name =
     snapshot.users.find((person) => person.id === message.author_id)?.display_name ?? "someone";
+  // On a board it names the post (SPEC §4.21): the opening's own title, or
+  // the post's as this window holds it, or else the board's name.
+  const post = inPost;
+  const board = post === null ? undefined : snapshot.boards.find((one) => one.id === message.room_id);
+  const title = post === null ? undefined : (message.title ?? snapshot.postHeld[post]?.title ?? snapshot.posts[message.room_id]?.rows.find((row) => row.id === post)?.title);
+  const place = board === undefined ? undefined : title ? `“${title}”` : board.name;
 
-  const key = batchKey(server, message.room_id);
+  // A board's batches are each post's, so one banner names one post.
+  const key = batchKey(server, post === null ? message.room_id : `${message.room_id}>${post}`);
   const held = batches.get(key);
   if (held === undefined) {
-    batches.set(key, { server, roomId: message.room_id, messageId: message.id, slug, names: [name], excerpt: plainText(message.body), dm });
+    batches.set(key, { server, roomId: message.room_id, messageId: message.id, slug, place, names: [name], excerpt: plainText(message.body), dm });
   } else {
     if (!held.names.includes(name)) held.names.push(name);
     held.excerpt = plainText(message.body);
@@ -193,7 +206,7 @@ function flush(): void {
   const pending = [...batches.values()];
   batches.clear();
   for (const batch of pending) {
-    const { title, body } = notificationText(batch.slug, batch.names, batch.excerpt, batch.dm);
+    const { title, body } = notificationText(batch.slug, batch.names, batch.excerpt, batch.dm, batch.place);
     void show(title, body, { server: batch.server, room: batch.roomId, message: batch.messageId });
   }
 }

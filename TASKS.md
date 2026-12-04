@@ -41,6 +41,13 @@ empties the list (`docs/releasing.md`).
 - **Empty lines in a message stay** (#985). An empty line typed on purpose
   shows as an empty line once the message is sent, and three in a row as
   three, on computers, phones and the export's pages.
+- **Boards, on computers** (#987, #990, SPEC §4.21). A host or co-host makes
+  one in Settings › Hosting, beside the rooms. Its posts each have a title
+  and their own flat replies, newest activity first and pinned ones on top;
+  a post with something new is bold until you open it, and you land where
+  you left off. Search and Media lead into a post at the message. Hosts: the
+  server needs this release; an app from before boards doesn't show them,
+  and phones get them in #992.
 
 ## Written down, not planned
 

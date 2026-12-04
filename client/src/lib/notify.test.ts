@@ -207,3 +207,24 @@ it("never says anything about a reaction, on a message from today or from last m
   expect(banners).toEqual([]);
   expect(asked).toEqual([]);
 });
+
+it("on a board, a mention names the post, and only the post on screen stays quiet (SPEC §4.21)", async () => {
+  const board: Room = { ...room, id: "board", name: "WoW guides", slug: "wow-guides", kind: "board" };
+  const onBoard: GatewayState = { ...snapshot, boards: [board] };
+  const opening: Message = { ...message, id: "p1", room_id: "board", title: "Raid comps", body: "@me tanks first" };
+  const reply: Message = { ...message, id: "p2r", room_id: "board", post_id: "p2", body: "@me you in?" };
+  // Looking at post p1: a mention in p1 is on screen, one in p2 isn't.
+  setViewing({ server, roomId: "board", post: "p1" });
+  looking = true;
+  considerFrame(server, { op: "message.create", s: 1, d: opening }, onBoard);
+  considerFrame(server, { op: "message.create", s: 2, d: reply }, onBoard);
+  await vi.advanceTimersByTimeAsync(1200);
+  // Its post's title isn't held here, so it says the board.
+  expect(banners).toEqual([expect.objectContaining({ title: "someone in WoW guides", open: { server, room: "board", message: "p2r" } })]);
+  // The board's list on screen shows no message: a mention there still says so, by the post's title.
+  banners.length = 0;
+  setViewing({ server, roomId: "board" });
+  considerFrame(server, { op: "message.create", s: 3, d: { ...opening, id: "p3" } }, onBoard);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(banners).toEqual([expect.objectContaining({ title: "someone in “Raid comps”" })]);
+});

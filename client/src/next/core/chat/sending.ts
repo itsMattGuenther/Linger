@@ -21,6 +21,12 @@ export interface Submission {
   replyTo: MessageId | null;
   /** The files that went with it, by the key the window holds them under. */
   fileKeys: string[];
+  /**
+   * The title of the post this starts, on a board's New post (SPEC §4.21):
+   * put on by whoever holds the title's field, at each try, so a retry
+   * takes the title as it is then.
+   */
+  title?: string;
 }
 
 /** What the composer holds right now, when a send comes back refused. */

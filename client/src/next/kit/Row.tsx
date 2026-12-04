@@ -1,6 +1,6 @@
 import { type FocusEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Icon, type IconName } from "./Icon";
-import { GroupMarker, HashMark, Marker, MarkerSlot, type MarkerPerson } from "./Marker";
+import { BookMark, GroupMarker, HashMark, Marker, MarkerSlot, type MarkerPerson } from "./Marker";
 import { TooltipBubble } from "./Tooltip";
 import { useHold } from "./useHold";
 import "./Row.css";
@@ -10,6 +10,8 @@ export type RowLead =
   | { kind: "person"; person: MarkerPerson; typing?: boolean }
   | { kind: "group"; people: MarkerPerson[] }
   | { kind: "room" }
+  /** A board's book, where a room has its # (SPEC §4.21). */
+  | { kind: "board" }
   /** A mark of its own, like the flag on the host's "A report to look at" (T-1605). */
   | { kind: "icon"; icon: IconName }
   /** An emoji, as the `:` list in the message box offers it (#359). */
@@ -103,6 +105,12 @@ function Lead({ lead }: { lead: RowLead }) {
       return (
         <MarkerSlot>
           <HashMark />
+        </MarkerSlot>
+      );
+    case "board":
+      return (
+        <MarkerSlot>
+          <BookMark />
         </MarkerSlot>
       );
     case "icon":

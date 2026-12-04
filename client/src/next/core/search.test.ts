@@ -91,6 +91,17 @@ describe("a hit", () => {
     expect(line.label).toBe(`Eli in #general, ${full}: the one with the rain sounds`);
   });
 
+  it("says which post a hit on a board is in, by its title, and offers boards among the rooms (SPEC §4.21)", () => {
+    const board: Room = { ...room("b-guides", "wow-guides", 1), name: "WoW guides", kind: "board" };
+    const here = { ...place, rooms: [...place.rooms, board] };
+    const line = hitLine(hit({ room_id: "b-guides", post_id: "m0", post_title: "Raid comps" }), directory(here), null, NOW);
+    expect(line.where).toBe("“Raid comps”");
+    expect(line.label).toBe(`Eli in “Raid comps”, ${full}: the one with the rain sounds`);
+    // A post's title not said: the board.
+    expect(hitLine(hit({ room_id: "b-guides", post_id: "m0" }), directory(here), null, NOW).where).toBe("WoW guides");
+    expect(roomChoices(here).map((choice) => choice.label)).toEqual(["Anywhere", "#general", "WoW guides", "#weekend-plans", "Eli", "Jules"]);
+  });
+
   it("names a DM by who's in it, never by its id", () => {
     const line = hitLine(hit({ room_id: "d-jules", author_id: "u-jules" }), names, null, NOW);
     expect(line.where).toBe("Jules");

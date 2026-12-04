@@ -12,16 +12,21 @@ import { canLeave, dmLabel, lastOneIn } from "../../../lib/dm";
 import { hostsHere } from "../../../lib/host";
 import {
   deleteMessage,
+  deletePost,
   editMessage,
+  editTitle,
   type GatewayState,
   leaveWindow,
+  loadMorePosts,
   type Linked,
   loadNewer,
   loadOlder,
   lookUpLinked,
   noteDm,
   openAround,
+  openPosts,
   pinMessage,
+  pinPost,
   reactTo,
   askPoll,
   closePoll,
@@ -34,7 +39,10 @@ import {
   useServersPick,
   sendReport,
   takeOutWith,
+  type Where,
+  keyOfWhere,
 } from "../../../lib/gateway";
+import { postOf } from "../../../lib/boards";
 import { messageLinkOf, originOf, readMessageLink } from "../../../lib/messageLink";
 import { useLinkPreviews, wantPreviews } from "../../../lib/previews";
 import { absoluteUrl } from "../../../lib/url";
@@ -55,13 +63,15 @@ import { knockOfflineLine, knockOn } from "../../core/knock";
 import { cardSafety, hostName, reportsReachCohosts, said } from "../../core/safety";
 import { personRow, talkingFirstIds } from "../../core/list";
 import type { Intent, VoiceControlQuestion } from "../../core/share";
-import { keyOf, type TabKey } from "../../core/tabs";
+import { keyOf, type TabKey, talkIdOf, talkOf } from "../../core/tabs";
+import { postHead, postRows, quotedTitle } from "../../core/chat/board";
 import { talkingNow, voiceWhere } from "../../core/voice";
 import { pressVoiceControl } from "../../core/voiceControl";
 import { markerOf, type TabItem } from "../../kit";
 import { PersonCard } from "../list/PersonCard";
 import { useHideReactions } from "../useHideReactions";
 import { hostOf, type ServerTagInfo, useServerInfos } from "../useServerInfos";
+import type { Submission } from "../../core/chat/sending";
 import type { ChatPane } from "./ChatView";
 import { hostOf as linkHostOf } from "./LinkCard";
 import type { MessageCards } from "./MessageRow";
@@ -69,7 +79,7 @@ import { usePaneScreen } from "../screen/usePaneScreen";
 import type { ReactionKit } from "./Reactions";
 import { useFileDrafts } from "./useFileDrafts";
 import { useVoiceMessages } from "./useVoiceMessages";
-import { useLanding, useReading } from "./visit";
+import { useBoardSeen, useLanding, usePostLanding, useReading } from "./visit";
 
 /** How long a knock's button says "Knocked" (SPEC §4.9), as on the person card. */
 const KNOCKED_MS = 3_000;
@@ -176,6 +186,8 @@ export interface ConversationPane {
   seedDraft: (conversation: string, text: string) => void;
   /** What a conversation's box holds right now, so it can go along to another window. */
   draftOf: (conversation: string) => string;
+  /** On a board, the post open in the showing tab, or null (SPEC §4.21). */
+  postShown: MessageId | null;
 }
 
 /**
@@ -234,7 +246,24 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   // the message is gone.
   const [goTo, setGoTo] = useState<{ tab: string; id: MessageId } | null>(null);
   const onWentTo = useCallback(() => setGoTo(null), []);
-  const goToMessage = useMemo(() => goingTo(apis, setGoTo), [apis]);
+  // On a board, which post each tab has open, or New post (SPEC §4.21), by
+  // the tab's id. A board's tab is the board; which post shows in it is the
+  // tab's own, and isn't kept between runs.
+  const [opened, setOpened] = useState<ReadonlyMap<string, MessageId | "new">>(new Map());
+  const openIn = useCallback(
+    (tab: string, post: MessageId | "new" | null) =>
+      setOpened((held) => {
+        if ((held.get(tab) ?? null) === post) return held;
+        const next = new Map(held);
+        if (post === null) next.delete(tab);
+        else next.set(tab, post);
+        return next;
+      }),
+    [],
+  );
+  // A new post's title, by its board's tab, until it's started.
+  const [newTitles, setNewTitles] = useState<ReadonlyMap<string, string>>(new Map());
+  const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn), [apis, openIn]);
   // Opened on a message: asked for before the conversation's first visit
   // below, so the room is opened once, at the message, rather than at its
   // newest page and then again around the message (#266).
@@ -263,12 +292,20 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   const roomId = active?.roomId ?? null;
   const room = state && roomId !== null ? conversationIn(state, roomId) : null;
   const paneId = active ? keyOf(active) : null;
+  // A board (SPEC §4.21): its list of posts, New post, or one post open.
+  const board = room?.kind === "board" ? room : null;
+  const open = board && paneId !== null ? (opened.get(paneId) ?? null) : null;
+  const postId = open !== null && open !== "new" ? open : null;
+  // What's talked in: the tab, or on a board the post open in it.
+  const talkId = active ? talkIdOf(active, open) : null;
+  const newTitle = paneId !== null ? (newTitles.get(paneId) ?? "") : "";
   // Screens shared in its voice (#360): the one shown above it, Watch, Share.
   const screen = usePaneScreen({
     server: active?.server ?? null,
     api,
     state,
-    roomId: room ? roomId : null,
+    // A board has no voice, so nothing is shared in it (SPEC §4.21).
+    roomId: room && !board ? roomId : null,
     intend,
     screensOn: active ? infos[active.server]?.screens === true : false,
     soundOn: active ? infos[active.server]?.screenSound === true : false,
@@ -295,10 +332,14 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
     if (watch && watch.watching !== watchAsk.session && watch.sharers.some((one) => one.session === watchAsk.session)) watch.onWatch(watchAsk.session);
   }, [watchAsk, paneId, screen]);
 
-  const land = useLanding(api, roomId, state);
-  const read = useReading(intend, active, state, land.ready);
+  const roomLand = useLanding(api, board ? null : roomId, state);
+  const postLand = usePostLanding(api, board ? board.id : null, postId, state);
+  const land = board ? postLand : roomLand;
+  const read = useReading(intend, active, state, land.ready, postId);
 
-  const stream = state && roomId !== null ? state.streams[roomId] : undefined;
+  // A post's history is kept under its id (lib/boards.ts); a board's list has none.
+  const streamKey = board ? postId : roomId;
+  const stream = state && streamKey !== null ? state.streams[streamKey] : undefined;
   const messages = stream?.messages ?? NO_MESSAGES;
   const pending = useMemo(() => stream?.pending.map((one) => one.message) ?? NO_MESSAGES, [stream?.pending]);
   const people = useMemo(() => (state ? new Map(state.users.map((user) => [user.id, user])) : NO_PEOPLE), [state?.users]);
@@ -319,8 +360,11 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   // where the server answers them. Not known until the server has said.
   const messageLinks = active ? infos[active.server]?.messageLinks : false;
   const cards = useMemo(
-    () => (active && messageLinks === true && state ? cardsOf(active.server, state.linked, { me: state.me?.id ?? null, users: state.users, conversations: [...state.rooms, ...state.dms], blocked, gone }) : undefined),
-    [active?.server, messageLinks, state?.linked, state?.me, state?.users, state?.rooms, state?.dms, blocked, gone],
+    () =>
+      active && messageLinks === true && state
+        ? cardsOf(active.server, state.linked, { me: state.me?.id ?? null, users: state.users, conversations: [...state.rooms, ...state.dms, ...state.boards], blocked, gone })
+        : undefined,
+    [active?.server, messageLinks, state?.linked, state?.me, state?.users, state?.rooms, state?.dms, state?.boards, blocked, gone],
   );
   // A message's link to this server opens in the app (#993); any other link,
   // a message's link to another server included, in the browser.
@@ -328,7 +372,10 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
 
   // What the conversation, its box and its messages do: made by functions
   // out here, so each holds only the sign-in and the room it's for (#534).
-  const inRoom = useMemo(() => roomCalls(api, roomId), [api, roomId]);
+  const where: Where | null = board ? (postId === null ? null : { board: board.id, post: postId }) : roomId;
+  const whereKey = where === null ? null : typeof where === "string" ? where : `${where.board}>${where.post}`;
+  // Made again when where it points changes, `whereKey` saying it as a string.
+  const inRoom = useMemo(() => roomCalls(api, where), [api, whereKey]);
   const onServer = useMemo(() => serverCalls(api, setKnocks, messageLinks), [api, messageLinks]);
   const { onNearStart, onNearEnd, onLetGo, onBackToNewest, setMotd, startPoll, onTyping } = inRoom;
   const { mediaUrl, save, remove, pin, vote, closeAsked, download, wantCards: wantCardsOnce, copyLink, knock, leaveGroup } = onServer;
@@ -364,7 +411,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   // for somebody who hid them on this computer. A DM is never off.
   const hideReactions = useHideReactions();
   // A server from before them would refuse all but twelve names (#485).
-  const reactionsOff = state?.reactions !== true || (room?.kind === "room" && room.reactions_off === true);
+  const reactionsOff = state?.reactions !== true || (room !== null && room.kind !== "dm" && room.reactions_off === true);
   const custom = state?.emoji ?? NO_EMOJI;
   const serverName = active ? serverTag(active.server).name : "";
   const react = useMemo(() => (hideReactions || reactionsOff ? undefined : reactionsWith(api, custom, serverName)), [api, hideReactions, reactionsOff, custom, serverName]);
@@ -391,22 +438,175 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
   );
   const onFoldMotd = useMemo(() => motdFolder(paneId, motdSetAt, setFoldings), [paneId, motdSetAt]);
 
-  const { files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend } = useFileDrafts(api, paneId, apis, find);
-  const voiceMessage = useVoiceMessages(paneId, apis, find);
+  // Where a send lands: a tab, or on a board, the post open in it, or the
+  // post being started, which opens once it has (SPEC §4.21).
+  const findTalk = useCallback((id: string) => talkOf(id, find), [find]);
+  const onStarted = useCallback(
+    (talk: TabKey, opening: Message) => {
+      const tab = keyOf({ server: talk.server, roomId: talk.roomId });
+      openIn(tab, opening.id);
+      setNewTitles((held) => {
+        const next = new Map(held);
+        next.delete(tab);
+        return next;
+      });
+    },
+    [openIn],
+  );
+  const { files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend: sendNow } = useFileDrafts(api, talkId, apis, findTalk, onStarted);
+  const voiceMessage = useVoiceMessages(talkId, apis, findTalk);
+  // New post: the title goes with the opening, as it is at each try.
+  const titleNow = useRef(newTitle);
+  titleNow.current = newTitle;
+  const starting = open === "new";
+  const onSend = useMemo(() => (starting ? (submission: Submission) => sendNow({ ...submission, title: titleNow.current }) : sendNow), [starting, sendNow]);
+  const postTitle = board && postId !== null && state ? (postHead(state, board.id, postId, now)?.title ?? null) : null;
+  const prompt = useMemo(
+    () => (!board ? undefined : starting ? { whole: "Write the first message of the post", short: "First message" } : { whole: `Add to ${quotedTitle(postTitle)}`, short: "Add a reply" }),
+    [board, starting, postTitle],
+  );
   const composer = useMemo(
     // On the phone the cursor goes in the box when it's tapped: putting it there
     // on opening raises the keyboard over half the conversation (SPEC §4.15).
-    () => ({ files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusRequest: onPhone() ? undefined : focusAsk, seed, onDraft, keep, clipboardImage: clipboardImageReader(), voiceMessage, motd: motdBox, poll: pollBox }),
-    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, seed, onDraft, keep, voiceMessage, motdBox, pollBox],
+    // Starting a post takes a title, so it has no voice message.
+    () => ({
+      files,
+      onAttach,
+      onRemoveFile,
+      onRetryFile,
+      onRestoreFiles,
+      onSend,
+      onTyping,
+      focusRequest: onPhone() ? undefined : focusAsk,
+      seed,
+      onDraft,
+      keep,
+      clipboardImage: clipboardImageReader(),
+      voiceMessage: starting ? undefined : voiceMessage,
+      motd: motdBox,
+      poll: pollBox,
+      prompt,
+    }),
+    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, seed, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
   );
+
+  // A board's list of posts, asked for when it shows and this window
+  // doesn't hold it: the first time, and after a fresh session let it go.
+  const boardId = board?.id ?? null;
+  const showingList = board !== null && open === null;
+  const list = state && boardId !== null ? state.posts[boardId] : undefined;
+  const listHeld = list !== undefined;
+  useEffect(() => {
+    if (api && boardId !== null && showingList && !listHeld) void openPosts(api, boardId);
+  }, [api, boardId, showingList, listHeld]);
+  const rows = useMemo(() => (list && state ? postRows(list.rows, state, now) : []), [list?.rows, state?.postRead, state?.blocked, state?.users, now]);
+  // Looking at the list is what puts the board's row back to normal (SPEC §4.21).
+  useBoardSeen(intend, active, showingList && list?.loaded === true, state);
+  const onBoard = useMemo(() => boardCalls(api, boardId, paneId, openIn, setNewTitles, messageLinks), [api, boardId, paneId, openIn, messageLinks]);
 
   const { onJoin, onPickDevice, onMute, onDeafen, onLeave, onVolume } = useMemo(() => voiceCalls(active, intend, voiceControl), [active, intend, voiceControl]);
   // The host or a co-host takes somebody out of voice from their chip's card
   // (#423, #424), on the voice line as in the voice bar (#747).
   const onTakeOut = useMemo(() => (api && room && mayHost ? (user: string) => takeOutWith(api, room.id, user) : undefined), [api, room?.id, mayHost]);
 
+  // The conversation's history as the pane draws it: a room's or a DM's, or
+  // on a board, the post open in it.
+  const inStream = {
+    messages,
+    pending,
+    atStart: stream?.atStart ?? false,
+    atEnd: stream?.atEnd ?? true,
+    leftOff: state && streamKey !== null ? (state.leftOff[streamKey] ?? null) : null,
+    sentAs: stream?.sentAs,
+    land,
+    now,
+    previews,
+    cards,
+    mediaUrl,
+    onNearStart,
+    onNearEnd,
+    onSeenNewest: read,
+    onLetGo,
+    onBackToNewest,
+    goTo: goTo !== null && goTo.tab === paneId ? goTo.id : null,
+    onWentTo,
+  };
+
   const pane = ((): ChatPane | null => {
     if (!active || !state || !room || paneId === null) return null;
+    if (board) {
+      const head = postId === null ? null : postHead(state, board.id, postId, now);
+      const deletedWhole = postId !== null && state.postsGone[postId] === true;
+      // The host and the co-hosts delete a post with every reply in it (SPEC §4.21).
+      const view: NonNullable<ChatPane["board"]> =
+        open === null
+          ? {
+              view: "list",
+              list: {
+                name: board.name,
+                rows,
+                loaded: list?.loaded ?? false,
+                end: list?.end ?? false,
+                failed: list?.failed ?? false,
+                onMore: onBoard.onMore,
+                onRetry: onBoard.onRetry,
+                onOpen: onBoard.onOpen,
+                onNew: board.archived_at === null ? onBoard.onNew : undefined,
+              },
+            }
+          : open === "new"
+            ? { view: "new", board: board.name, title: newTitle, onTitle: onBoard.onTitle, onBack: onBoard.onBack }
+            : {
+                view: "post",
+                head: {
+                  board: board.name,
+                  post: head,
+                  gone: deletedWhole,
+                  onBack: onBoard.onBack,
+                  onPin: onBoard.pin(open),
+                  onRetitle: onBoard.retitle(open),
+                  onCopyLink: onBoard.copyLink(open),
+                  onDeleteAll: mayHost ? onBoard.deleteAll(open) : undefined,
+                },
+                closed: deletedWhole
+                  ? "This post was deleted, with every reply in it."
+                  : head !== null && head.title === null
+                    ? "This post was deleted. Its replies stay, and it takes no new ones."
+                    : null,
+              };
+      return {
+        id: paneId,
+        talk: talkId ?? undefined,
+        title: open === "new" ? `a new post on ${board.name}` : open === null ? board.name : quotedTitle(head?.title ?? null),
+        header: {
+          kind: "board",
+          name: board.name,
+          topic: board.topic,
+          people: peopleInRoom(state, board.id),
+          server: several ? serverTag(active.server) : undefined,
+          // Only on the list: inside a post, its header has the way back.
+          onNewPost: open === null && board.archived_at === null ? onBoard.onNew : undefined,
+        },
+        motd: null,
+        // Boards have no voice: no Join, no strip, no line (SPEC §4.21).
+        voice: null,
+        people,
+        gone,
+        customEmoji: state.emoji,
+        serverName: serverTag(active.server).name,
+        me: state.me,
+        blocked,
+        speaking: talking,
+        // Somebody writing a reply shows as typing in that post (SPEC §4.21).
+        typing: (moment: number) =>
+          postId === null ? { people: [], until: null } : { people: typingIn(state, postId, moment), until: typingRunsOut(state, postId, moment) },
+        mentionable,
+        stream: inStream,
+        actions,
+        composer,
+        board: view,
+      };
+    }
     const dm = room.kind === "dm";
     const others = dm ? dmPeople(state, room) : [];
     const [only] = others;
@@ -476,26 +676,7 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
       // The typing line asks again when somebody's "is typing" runs out (#511).
       typing: (moment: number) => ({ people: typingIn(state, room.id, moment), until: typingRunsOut(state, room.id, moment) }),
       mentionable,
-      stream: {
-        messages,
-        pending,
-        atStart: stream?.atStart ?? false,
-        atEnd: stream?.atEnd ?? true,
-        leftOff: state.leftOff[room.id] ?? null,
-        sentAs: stream?.sentAs,
-        land,
-        now,
-        previews,
-        cards,
-        mediaUrl,
-        onNearStart,
-        onNearEnd,
-        onSeenNewest: read,
-        onLetGo,
-        onBackToNewest,
-        goTo: goTo !== null && goTo.tab === paneId ? goTo.id : null,
-        onWentTo,
-      },
+      stream: inStream,
       actions,
       composer,
     };
@@ -549,7 +730,9 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
       />
     ) : null;
 
-  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, draftOf };
+  // On a board, the post open in the showing tab: what the window reports
+  // it shows, so a message there stays quiet and one elsewhere doesn't.
+  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, draftOf, postShown: postId };
 }
 
 // The pane's functions are made by the functions below, never inside the
@@ -560,17 +743,45 @@ export function useConversationPane({ apis, intend, active, find, show, firstSee
 // switch, for as long as the window was open. Made out here, each holds
 // only what it's handed.
 
-/** Go to a message in a conversation once it's in reach (CONV-17). */
-function goingTo(apis: ReadonlyMap<string, AuthedApi>, setGoTo: (to: { tab: string; id: MessageId }) => void): (tab: TabKey, id: MessageId) => void {
+/**
+ * Go to a message in a conversation once it's in reach (CONV-17). On a
+ * board, that's in its post (SPEC §4.21: a search hit, a Media item or a
+ * notification "opens it at that message"): the post is found from the
+ * message, held or asked for, then opened around it in the board's tab.
+ */
+function goingTo(
+  apis: ReadonlyMap<string, AuthedApi>,
+  setGoTo: (to: { tab: string; id: MessageId }) => void,
+  openIn: (tab: string, post: MessageId | "new" | null) => void,
+): (tab: TabKey, id: MessageId) => void {
   return (tab, id) => {
     const api = apis.get(tab.server);
     if (!api) return;
-    const held = serverState(tab.server).streams[tab.roomId];
-    if (held?.messages.some((one) => one.id === id)) {
-      setGoTo({ tab: keyOf(tab), id });
+    const state = serverState(tab.server);
+    if (!state.boards.some((board) => board.id === tab.roomId)) {
+      const held = state.streams[tab.roomId];
+      if (held?.messages.some((one) => one.id === id)) {
+        setGoTo({ tab: keyOf(tab), id });
+        return;
+      }
+      void openAround(api, tab.roomId, id).then(() => setGoTo({ tab: keyOf(tab), id }));
       return;
     }
-    void openAround(api, tab.roomId, id).then(() => setGoTo({ tab: keyOf(tab), id }));
+    const held = Object.values(state.streams).flatMap((stream) => stream.messages).find((one) => one.id === id);
+    const found = held ? Promise.resolve(held) : api.message(id, true);
+    void found.then(
+      (message) => {
+        const post = postOf(message);
+        if (post === null || message.room_id !== tab.roomId) return;
+        // Opened around the message before the post shows, always, so the
+        // post's own opening waits for this one rather than starting over
+        // around your place in it (`usePostLanding`).
+        void openAround(api, { board: tab.roomId, post }, id).then(() => setGoTo({ tab: keyOf(tab), id }));
+        openIn(keyOf(tab), post);
+      },
+      // Gone, or not one this person can see: the board's list, as it is.
+      () => openIn(keyOf(tab), null),
+    );
   };
 }
 
@@ -619,7 +830,14 @@ function tabItemsOf(
       title: model.title,
       label: several ? `${model.label}, ${serverTag(tab.server).name}` : model.label,
       stripe: several ? serverTag(tab.server).color : undefined,
-      lead: model.lead === null ? undefined : model.lead.kind === "room" ? { kind: "room" } : { kind: "person", person: markerOf(model.lead.user, model.lead.state) },
+      lead:
+        model.lead === null
+          ? undefined
+          : model.lead.kind === "room"
+            ? { kind: "room" }
+            : model.lead.kind === "board"
+              ? { kind: "icon", icon: "book" }
+              : { kind: "person", person: markerOf(model.lead.user, model.lead.state) },
       fresh: model.fresh,
       lit: model.lit,
       voice: model.voice ?? undefined,
@@ -629,24 +847,28 @@ function tabItemsOf(
   };
 }
 
-/** What the showing conversation does with its room: its history, its message of the day, a poll, typing. */
-function roomCalls(api: AuthedApi | null, roomId: RoomId | null) {
+/**
+ * What the showing conversation does with its room, or on a board with the
+ * post open in it: its history, its message of the day, a poll, typing.
+ */
+function roomCalls(api: AuthedApi | null, where: Where | null) {
+  const roomId = typeof where === "string" ? where : null;
   const connected = (): { api: AuthedApi; roomId: RoomId } => {
     if (!api || roomId === null) throw new Error("This conversation isn't connected.");
     return { api, roomId };
   };
   return {
     onNearStart: () => {
-      if (api && roomId !== null) void loadOlder(api, roomId);
+      if (api && where !== null) void loadOlder(api, where);
     },
     onNearEnd: () => {
-      if (api && roomId !== null) void loadNewer(api, roomId);
+      if (api && where !== null) void loadNewer(api, where);
     },
     onLetGo: (first: MessageId, last: MessageId) => {
-      if (api && roomId !== null) trimHistory(api.baseUrl, roomId, first, last);
+      if (api && where !== null) trimHistory(api.baseUrl, keyOfWhere(where), first, last);
     },
     onBackToNewest: () => {
-      if (api && roomId !== null) void leaveWindow(api, roomId);
+      if (api && where !== null) void leaveWindow(api, where);
     },
     // A room's message of the day (#464): `/motd` sets it, for the host or a co-host.
     setMotd: async (text: string) => {
@@ -662,7 +884,66 @@ function roomCalls(api: AuthedApi | null, roomId: RoomId | null) {
       await askPoll(here.api, here.roomId, request).catch(rethrowInWords("Couldn't post the poll."));
     },
     onTyping: () => {
-      if (api && roomId !== null) startedTyping(api, roomId);
+      if (api && where !== null) startedTyping(api, where);
+    },
+  };
+}
+
+/**
+ * What a board's list and the post open in it do (SPEC §4.21): paging the
+ * list, opening a post and going back, New post, and the post's own menu:
+ * its pin, its title, its link, and deleting it with every reply.
+ */
+function boardCalls(
+  api: AuthedApi | null,
+  board: RoomId | null,
+  tab: string | null,
+  openIn: (tab: string, post: MessageId | "new" | null) => void,
+  setNewTitles: Dispatch<SetStateAction<ReadonlyMap<string, string>>>,
+  messageLinks: boolean | undefined,
+) {
+  const connected = (): { api: AuthedApi; board: RoomId } => {
+    if (!api || board === null) throw new Error("This board isn't connected.");
+    return { api, board };
+  };
+  return {
+    onMore: () => {
+      if (api && board !== null) void loadMorePosts(api, board);
+    },
+    onRetry: () => {
+      if (api && board !== null) void openPosts(api, board);
+    },
+    onOpen: (post: MessageId) => {
+      if (tab !== null) openIn(tab, post);
+    },
+    onNew: () => {
+      if (tab !== null) openIn(tab, "new");
+    },
+    onBack: () => {
+      if (tab !== null) openIn(tab, null);
+    },
+    onTitle: (title: string) => {
+      if (tab !== null) setNewTitles((held) => new Map(held).set(tab, title));
+    },
+    pin: (post: MessageId) => async (pinned: boolean) => {
+      await pinPost(connected().api, post, pinned).catch(rethrowInWords(pinned ? "Couldn't pin the post." : "Couldn't take the pin off."));
+    },
+    retitle: (post: MessageId) => async (title: string) => {
+      await editTitle(connected().api, post, title).catch(rethrowInWords("Couldn't change the title."));
+    },
+    copyLink: (post: MessageId) =>
+      messageLinks === true
+        ? async () => {
+            // A post's link is its opening message's (SPEC §4.21, #993).
+            if (!(await copyText(messageLinkOf(connected().api.baseUrl, post)))) throw new Error("Couldn't copy the link.");
+          }
+        : undefined,
+    deleteAll: (post: MessageId) => async (): Promise<string | null> => {
+      const here = connected();
+      const problem = await said(deletePost(here.api, here.board, post), "Couldn't delete the post.");
+      // Gone for everybody: back to the board, where there's nothing in its place.
+      if (problem === null && tab !== null) openIn(tab, null);
+      return problem;
     },
   };
 }

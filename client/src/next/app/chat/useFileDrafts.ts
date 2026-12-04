@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type AuthedApi, UnconfirmedError } from "../../../lib/api";
-import { sendMessage } from "../../../lib/gateway";
+import type { Message } from "../../../generated/Message";
+import { sendMessage, startPost } from "../../../lib/gateway";
 import { uploadFile, worthTryingAgain } from "../../../lib/upload";
 import {
   added,
@@ -22,8 +23,15 @@ import {
 } from "../../core/chat/drafts";
 import type { Submission } from "../../core/chat/sending";
 import { onHeld, takeHeld } from "../../core/shareInbox";
-import type { TabKey } from "../../core/tabs";
+import type { TalkKey } from "../../core/tabs";
 import { pictureCopy } from "./pictureCopy";
+
+/** A new post sent with no title: said in the box, as the server would say it. */
+class Untitled extends Error {
+  constructor() {
+    super("Give the post a title. Your message is kept here.");
+  }
+}
 
 /**
  * Files on their way into a message, per conversation, and sending: each
@@ -37,7 +45,8 @@ export function useFileDrafts(
   api: AuthedApi | null,
   paneId: string | null,
   apis: ReadonlyMap<string, AuthedApi>,
-  find: (id: string) => TabKey | undefined,
+  find: (id: string) => TalkKey | undefined,
+  onStarted?: (talk: TalkKey, opening: Message) => void,
 ) {
   const [drafts, setDrafts] = useState<Drafts>(NO_DRAFTS);
   const draftsNow = useRef(drafts);
@@ -170,19 +179,28 @@ export function useFileDrafts(
       setDrafts(taking.drafts);
       draftsNow.current = taking.drafts;
       try {
-        await sendMessage(sendApi, tab.roomId, submission.body, submission.replyTo, taking.attachments, submission.nonce);
+        if (tab.post === "new") {
+          // New post (SPEC §4.21): the title and the opening go as one.
+          const title = submission.title?.trim() ?? "";
+          if (title === "") throw new Untitled();
+          const opening = await startPost(sendApi, tab.roomId, title, submission.body, taking.attachments, submission.nonce);
+          onStarted?.(tab, opening);
+        } else {
+          const where = tab.post === undefined ? tab.roomId : { board: tab.roomId, post: tab.post };
+          await sendMessage(sendApi, where, submission.body, submission.replyTo, taking.attachments, submission.nonce);
+        }
       } catch (error: unknown) {
         // The server's own words, or, for a send nobody answered, that it
         // wasn't confirmed, never that it was lost (#118). Anything else is
         // the network, in the chat's own words.
         throw new Error(
-          error instanceof ApiError || error instanceof UnconfirmedError ? error.message : "Couldn't reach the server. Your message is kept here.",
+          error instanceof ApiError || error instanceof UnconfirmedError || error instanceof Untitled ? error.message : "Couldn't reach the server. Your message is kept here.",
         );
       }
       letGo(draftsNow.current, submission.fileKeys);
       setDrafts((held) => sent(held, submission.fileKeys));
     },
-    [apis, find, letGo],
+    [apis, find, letGo, onStarted],
   );
 
   return { files: paneId === null ? NO_FILES : filesIn(drafts, paneId), onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend };

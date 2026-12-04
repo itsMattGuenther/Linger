@@ -95,7 +95,7 @@ function OwnWindow({ following }: { following: Following }) {
   );
   // A window of its own: no voice bar, so your share from here gets its box here (#360).
   const view = useConversationPane({ apis, intend, active: gone ? null : tab, find, show, firstSeed, firstMessage, firstWatch, shareBox: true });
-  const { servers, goToMessage, watchShare, askFocus, draftOf, tabItem } = view;
+  const { servers, goToMessage, watchShare, askFocus, draftOf, tabItem, postShown } = view;
 
   const closeWindow = useCallback(() => {
     reporter.current?.stop();
@@ -152,6 +152,10 @@ function OwnWindow({ following }: { following: Following }) {
       if (reporter.current === reporting) reporter.current = null;
     };
   }, [intend, tab]);
+  // On a board, which post is open in it, as it changes (SPEC §4.21).
+  useEffect(() => {
+    if (tab) reporter.current?.showing(tab.server, tab.roomId, postShown);
+  }, [tab, postShown]);
 
   // Back beside the list, as a tab: the owner shows it there, and the draft
   // goes along (core/handoff.ts).

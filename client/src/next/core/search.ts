@@ -58,10 +58,11 @@ export function hitOrder(a: SearchHit, b: SearchHit): number {
 export function roomChoices(place: Pick<ViewServer, "me" | "users" | "rooms" | "gone">): { value: string; label: string }[] {
   const live = place.rooms.filter((room) => room.archived_at === null);
   const users = [...place.users];
+  // Boards sit among the rooms, in the list's order, by their names (SPEC §4.21).
   const rooms = live
-    .filter((room) => room.kind === "room")
+    .filter((room) => room.kind === "room" || room.kind === "board")
     .sort((a, b) => a.position - b.position)
-    .map((room) => ({ value: room.id, label: `#${room.slug}` }));
+    .map((room) => ({ value: room.id, label: room.kind === "board" ? room.name : `#${room.slug}` }));
   const dms = live
     .filter((room) => room.kind === "dm")
     .map((room: Room) => ({ value: room.id, label: conversationLabel(room, users, place.me, place.gone) ?? "a DM" }))
@@ -162,7 +163,9 @@ export function inWhere(where: string | undefined, dm: boolean): string {
 export function hitLine(hit: SearchHit, names: Directory, serverName: string | null, now: number): HitLine {
   const who = names.person(hit.author_id);
   const whoName = who?.display_name ?? names.nameless(hit.author_id);
-  const where = names.where(hit.room_id);
+  // On a board a hit says which post it's in (SPEC §4.21).
+  const board = names.where(hit.room_id);
+  const where = hit.post_id === undefined || board === undefined ? board : hit.post_title ? `“${hit.post_title}”` : board;
   const when = hitTime(hit.created_at);
   const text = snippetText(hit.snippet).trim();
   const matchedWords = hit.snippet.some((part) => part.matched);

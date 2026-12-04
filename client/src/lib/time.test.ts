@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { ageOpacity, closesWhen, clockTime, fullTime, hitTime, isoTime, sessionLabel, setWhen, validTime } from "./time";
+import { ageOpacity, closesWhen, clockTime, dayWhen, fullTime, hitTime, isoTime, sessionLabel, setWhen, validTime } from "./time";
 
 /** Local-time helper: `at(2026, 8, 15, 9, 14)` is 15 August 2026, 9:14am. */
 function at(year: number, month: number, day: number, hour: number, minute = 0): number {
@@ -192,6 +192,20 @@ describe("setWhen", () => {
     const withYear = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
     expect(setWhen(at(2026, 10, 1, 12, 0), now)).toBe(`on ${monthDay(at(2026, 10, 1, 12, 0))}`);
     expect(setWhen(at(2025, 12, 31, 12, 0), now)).toBe(`on ${withYear(at(2025, 12, 31, 12, 0))}`);
+  });
+});
+
+describe("dayWhen (#990)", () => {
+  const now = at(2026, 10, 8, 22, 52); // Thursday night
+
+  it("says the time today, yesterday, the weekday this week, then the date", () => {
+    const monthDay = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "long", day: "numeric" });
+    const withYear = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+    expect(dayWhen(at(2026, 10, 8, 0, 5), now)).toBe(clockTime(at(2026, 10, 8, 0, 5)));
+    expect(dayWhen(at(2026, 10, 7, 23, 59), now)).toBe("yesterday");
+    expect(dayWhen(at(2026, 10, 2, 9, 0), now)).toBe(weekdayOf(at(2026, 10, 2, 9, 0)));
+    expect(dayWhen(at(2026, 10, 1, 12, 0), now)).toBe(monthDay(at(2026, 10, 1, 12, 0)));
+    expect(dayWhen(at(2025, 12, 31, 12, 0), now)).toBe(withYear(at(2025, 12, 31, 12, 0)));
   });
 });
 

@@ -131,6 +131,12 @@ export interface ComposerProps {
    * rejects with a sentence. Left out in a DM, which has none.
    */
   poll?: { allowed: boolean; start: (request: CreatePollRequest) => Promise<void> };
+  /**
+   * What the empty box says in place of "Say something in …", whole and
+   * short for when the whole doesn't fit on its line: on a board, "Add to
+   * “WoW dungeon guides”" in a post, or what starts a new one (SPEC §4.21).
+   */
+  prompt?: { whole: string; short: string };
 }
 
 /**
@@ -182,6 +188,7 @@ export const Composer = memo(function Composer({
   serverName = "This server",
   motd,
   poll,
+  prompt,
 }: ComposerProps) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, string>>(new Map());
@@ -566,8 +573,8 @@ export const Composer = memo(function Composer({
   const commanding = typingMotd(draft) ? "motd" : typingPoll(draft) ? "poll" : null;
   // Who it's to, when that fits on the box's one line; just "Say something"
   // when it doesn't, as on a phone, where the screen's title says it anyway.
-  const named = replyTo ? "Say something back" : isDm ? `Say something to ${title}` : `Say something in ${title}`;
-  const placeholder = useFitsOneLine(box, named) ? named : replyTo ? "Say something back" : "Say something";
+  const named = replyTo ? "Say something back" : prompt ? prompt.whole : isDm ? `Say something to ${title}` : `Say something in ${title}`;
+  const placeholder = useFitsOneLine(box, named) ? named : replyTo ? "Say something back" : (prompt?.short ?? "Say something");
 
   return (
     <form

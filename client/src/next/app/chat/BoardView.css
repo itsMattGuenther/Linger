@@ -1,0 +1,254 @@
+/*
+ * A board (SPEC §4.21): its list of posts, the header inside a post, and the
+ * top of New post. Tokens only. A post's row lines its title up with the
+ * header's name, and never fades with age: a guide from last year looks
+ * like any other.
+ */
+
+.nx-board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.nx-board-labels {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3-5) var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.nx-board-label {
+  color: var(--text-muted);
+  font: 400 var(--text-label) / 1 var(--font-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.nx-board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.nx-board-rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nx-board-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.nx-board-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4) var(--space-3-5);
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+}
+
+/* One post: its pin's place, its title over who started it and who replied
+   last, and when, faint, at the end. */
+.nx-post-row {
+  display: grid;
+  grid-template-columns: var(--icon-sm) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2-5) var(--space-3-5) var(--space-2-5) var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.nx-post-row:hover {
+  background: var(--surface-hover);
+}
+
+/* Inside its scroller, the one focus ring is drawn just inside the row, so
+   the scroller's edge doesn't cut it. */
+.nx-post-row:focus-visible {
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.nx-post-pin {
+  display: inline-flex;
+  align-self: start;
+  margin-top: var(--space-0-5);
+  color: var(--icon-faint);
+}
+
+.nx-post-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.nx-post-title {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  line-height: var(--line-name);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Something new in it: weight, never a count (SPEC §4.2). */
+.nx-post-row[data-fresh="yes"] .nx-post-title {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.nx-post-row[data-deleted="yes"] .nx-post-title {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.nx-post-who {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+  white-space: nowrap;
+}
+
+.nx-post-dot {
+  color: var(--icon-faint);
+}
+
+.nx-post-when {
+  align-self: start;
+  margin-top: var(--space-0-5);
+  color: var(--text-muted);
+  font: 400 var(--text-label) / var(--line-name) var(--font-label);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* Inside a post: the way back over the title, who started it at the end. */
+.nx-post-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2) var(--space-2-5) var(--space-3-5);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.nx-post-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1);
+  margin-left: calc(var(--space-1) * -1);
+  padding: var(--space-0-5) var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+}
+
+.nx-post-back:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.nx-post-headline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.nx-post-headtitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: var(--line-display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-post-headtitle[data-deleted="yes"] {
+  color: var(--text-muted);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.nx-post-headpin {
+  display: inline-flex;
+  flex: none;
+  color: var(--icon-faint);
+}
+
+.nx-post-started {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font: 400 var(--text-label) / var(--line-name) var(--font-label);
+  letter-spacing: 0.02em;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-post-more {
+  display: inline-flex;
+  flex: none;
+}
+
+.nx-post-problem {
+  margin: 0;
+  color: var(--text-danger);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+}
+
+/* New post: the title field where a post's title sits. */
+.nx-post-newtitle {
+  padding-right: var(--space-1-5);
+}
+
+.nx-post-newhint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+}
+
+/* A post deleted whole, or the box of one whose opening is gone. */
+.nx-post-gone {
+  flex: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-3-5);
+  border-top: 1px solid var(--hairline);
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  font-style: italic;
+  line-height: var(--line-meta);
+}

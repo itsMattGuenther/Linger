@@ -164,7 +164,9 @@ export const HEADINGS = {
   phone: "This Phone",
   deleteAccount: "Delete Your Account",
   newRoom: "New Room",
+  newPlace: "New Room or Board",
   rooms: "Your Rooms, in Order",
+  places: "Your Rooms and Boards, in Order",
   newInvite: "New Invite",
   links: "Links You Have Made",
   members: "Members",
@@ -286,7 +288,8 @@ export function ruleSummary(rules: readonly NotifyRule[], person: UserId, rooms:
   const theirs = rules.filter((rule) => rule.target_user_id === person);
   if (theirs.some((rule) => rule.room_id === null)) return "everywhere";
   const named = rooms.filter((room) => theirs.some((rule) => rule.room_id === room.id));
-  return named.length === 0 ? "only mentions" : named.map((room) => `#${room.name}`).join(", ");
+  // A board is said by its name, without the # (SPEC §4.21).
+  return named.length === 0 ? "only mentions" : named.map((room) => (room.kind === "board" ? room.name : `#${room.name}`)).join(", ");
 }
 
 // ---------------------------------------------------------------------------
