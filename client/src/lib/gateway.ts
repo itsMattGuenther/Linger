@@ -914,6 +914,8 @@ function holderOf(current: GatewayState, roomId: RoomId, id: MessageId): string 
 
 /** A message of a post deleted whole, as it's shown from then on: no words, no files, no title. */
 function goneWithPost(held: Message): Message {
+  // Already so: the same message, so a gone post's rows aren't drawn again on every write.
+  if (held.deleted_at !== null && held.body === "" && held.attachments.length === 0 && (held.title ?? "") === "") return held;
   return { ...held, body: "", attachments: [], deleted_at: held.deleted_at ?? Date.now(), ...(held.title === undefined ? {} : { title: "" }) };
 }
 
@@ -1123,6 +1125,9 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // history, kept under its id (lib/boards.ts).
       const key = streamKeyOf(message);
       const post = postOf(message);
+      // In a post deleted whole: a reply or an edit made just before the
+      // delete can come after it, and would bring words back. Dropped.
+      if (post !== null && current.postsGone[post] === true) return current;
       let next = withStream(current, key, (stream) => {
         // A room showing a historical window (a search hit, `openAround`) is
         // not at the newest message, so a new one does not join onto what it
@@ -1196,6 +1201,12 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         if (place !== undefined && place !== next.postRead[post]) next = { ...next, postRead: { ...next.postRead, [post]: place } };
       } else if (frame.op === "message.create" && message.author_id === next.me?.id && (read === undefined || read < message.id)) {
         next = { ...next, read: { ...next.read, [message.room_id]: message.id } };
+      }
+      // Somebody else just started a post: you haven't read it, so its row
+      // is bold, whatever comes between this and its post.update (which never
+      // carries a place). A place already known stays.
+      if (frame.op === "message.create" && post === message.id && message.author_id !== next.me?.id && next.postRead[post] === undefined) {
+        next = { ...next, postRead: { ...next.postRead, [post]: null } };
       }
       // Saying the thing is how you stop typing it. Without this the line
       // hangs around for a few seconds after the message it was announcing has
@@ -1286,19 +1297,16 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // A post as it now is (PROTOCOL §8): its row goes where it goes now,
       // keeping the place this window holds, which the frame never carries.
       // A post being looked up keeps it too: the answer may be older.
+      // One deleted whole stays gone: the server reads a post back before it
+      // says so, so a change to it can come after its delete.
       const post = frame.d;
+      if (current.postsGone[post.id] === true) return current;
       const list = current.posts[post.room_id];
       const keep = current.postHeld[post.id] !== undefined || current.postAsking[post.id] === true;
-      // A post just started, with no place here yet: never read, or read if
-      // you started it, so somebody else's is bold. One from before the
-      // board's newest message isn't new, only changed (pinned, retitled):
-      // its place stays unknown rather than guessed.
-      const started = current.postRead[post.id] === undefined && post.newest_id === post.id && post.id >= (current.newest[post.room_id] ?? post.id);
       return {
         ...current,
         posts: list === undefined ? current.posts : { ...current.posts, [post.room_id]: withPostFrame(list, post) },
         postHeld: keep ? { ...current.postHeld, [post.id]: { ...post, read_id: undefined } } : current.postHeld,
-        postRead: started ? { ...current.postRead, [post.id]: post.author_id === current.me?.id ? post.id : null } : current.postRead,
         newest: current.newest[post.id] === post.newest_id ? current.newest : { ...current.newest, [post.id]: post.newest_id },
       };
     }

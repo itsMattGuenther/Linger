@@ -437,7 +437,7 @@ describe("a board's list of posts", () => {
     expect(list?.rows).toHaveLength(51);
   });
 
-  it("makes a post started while the list shows bold, but not your own, and guesses at no older one", async () => {
+  it("makes a post somebody else starts bold from its opening, whatever lands before its post.update", async () => {
     const { api } = await signedIn(pages({ "": [{ ...post(3), read_id: id(3) }] }));
     await openPosts(api, BOARD);
     const fresh = (at: number) => {
@@ -445,17 +445,23 @@ describe("a board's list of posts", () => {
       const row = state.posts[BOARD]?.rows.find((one) => one.id === id(at));
       return row !== undefined && postIsNew(row, state.postRead[id(at)], state.blocked);
     };
-    // Somebody else's new post: never read here, so bold.
-    arrive({ op: "post.update", d: post(20) });
+    // Sam starts a post, somebody replies before the server says so in post.update.
+    arrive({ op: "message.create", d: onBoard(20) });
+    arrive({ op: "message.create", d: onBoard(21, 20) });
+    arrive({ op: "post.update", d: post(20, 21) });
     expect(serverState(HOME).postRead[id(20)]).toBeNull();
     expect(fresh(20)).toBe(true);
-    // Your own: read, as you wrote it.
-    arrive({ op: "post.update", d: post(21, 21, { author_id: "u-matt", newest_author_id: "u-matt" }) });
-    expect(serverState(HOME).postRead[id(21)]).toBe(id(21));
-    expect(fresh(21)).toBe(false);
-    // An older post with no replies, pinned: from before the board's newest, so not guessed at.
+    // Your own post is read, as you wrote it.
+    arrive({ op: "message.create", d: onBoard(30, undefined, "u-matt") });
+    arrive({ op: "post.update", d: post(30, 30, { author_id: "u-matt", newest_author_id: "u-matt" }) });
+    expect(serverState(HOME).postRead[id(30)]).toBe(id(30));
+    expect(fresh(30)).toBe(false);
+    // A post.update alone never sets a place: an older post pinned, or one
+    // whose opening this window never heard.
     arrive({ op: "post.update", d: post(5, 5, { pinned_at: 50 }) });
+    arrive({ op: "post.update", d: post(40) });
     expect(serverState(HOME).postRead[id(5)]).toBeUndefined();
+    expect(serverState(HOME).postRead[id(40)]).toBeUndefined();
     // A place already known is never replaced.
     arrive({ op: "post.update", d: post(3, 3, { title: "Renamed" }) });
     expect(serverState(HOME).postRead[id(3)]).toBe(id(3));
@@ -491,6 +497,26 @@ describe("a post deleted whole", () => {
     const messages = serverState(HOME).streams[id(1)]?.messages ?? [];
     expect(messages.map((one) => one.id)).toEqual([id(1), id(2)]);
     expect(messages.every((one) => one.deleted_at !== null && one.body === "" && one.title !== "post 1")).toBe(true);
+  });
+
+  it("stays out of its board's list when a change to it comes after the delete", async () => {
+    const { api } = await signedIn((asked) => (asked.path.includes("/posts") ? [post(3), post(2)] : undefined));
+    await openPosts(api, BOARD);
+    arrive({ op: "post.delete", d: { id: id(2), room_id: BOARD } });
+    arrive({ op: "post.update", d: post(2, 10) });
+    expect(serverState(HOME).posts[BOARD]?.rows.map((row) => row.id)).toEqual([id(3)]);
+    expect(serverState(HOME).newest[id(2)]).toBeUndefined();
+  });
+
+  it("keeps its words gone when an edit or a reply made before the delete comes after it", async () => {
+    const { api } = await signedIn((asked) => (asked.method === "GET" ? [onBoard(2, 1), onBoard(1)] : undefined));
+    await openRoom(api, { board: BOARD, post: id(1) });
+    arrive({ op: "post.delete", d: { id: id(1), room_id: BOARD } });
+    arrive({ op: "message.update", d: { ...onBoard(2, 1), body: "edited just before", edited_at: 5 } });
+    arrive({ op: "message.create", d: onBoard(3, 1) });
+    const messages = serverState(HOME).streams[id(1)]?.messages ?? [];
+    expect(messages.map((one) => one.id)).toEqual([id(1), id(2)]);
+    expect(messages.every((one) => one.deleted_at !== null && one.body === "")).toBe(true);
   });
 
   it("keeps a post looked up after its delete as gone", async () => {
