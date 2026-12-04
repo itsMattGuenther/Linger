@@ -2177,10 +2177,16 @@ let asks = 0;
  * starts no timer: a card the server didn't answer for asks again when it's
  * drawn again, when the connection comes back, or when `linkedEpoch` goes
  * up. A click asks for itself (`openLinked`).
+ *
+ * A reply on a board brings its post's opening along (#991): its card names
+ * the post, whose title only the opening has. It's asked for once the reply
+ * is held, the same way, and the same frames keep it fresh.
  */
 export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void> {
   const before = stateOf(api.baseUrl);
-  if (linkFor(api) === null || before.linked[id] !== undefined || before.linkedAsking[id] !== undefined) return;
+  if (linkFor(api) === null) return;
+  if (before.linked[id] !== undefined) return lookUpOpening(api, before.linked[id]);
+  if (before.linkedAsking[id] !== undefined) return;
   asks += 1;
   const ask = asks;
   publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: ask } });
@@ -2195,10 +2201,18 @@ export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void>
   // with nothing, and no newer ask is out, the cards ask once more.
   if (current.linkedAsking[id] !== ask) {
     if (current.linked[id] === undefined && current.linkedAsking[id] === undefined) publish(api.baseUrl, { ...current, linkedEpoch: current.linkedEpoch + 1 });
-    return;
+    // An edit's frame answered it meanwhile: that's the message now.
+    return lookUpOpening(api, current.linked[id]);
   }
   const linkedAsking = withoutKey(current.linkedAsking, id);
   publish(api.baseUrl, found === null ? { ...current, linkedAsking } : { ...current, linkedAsking, linked: { ...current.linked, [id]: found } });
+  return lookUpOpening(api, found ?? undefined);
+}
+
+/** A linked reply's post's opening, for the reply's card (#991), asked about as any linked message is. Nothing for anything else. */
+function lookUpOpening(api: AuthedApi, linked: Linked | undefined): Promise<void> {
+  const post = linked?.kind === "message" ? linked.message.post_id : undefined;
+  return post === undefined ? Promise.resolve() : lookUpLinked(api, post);
 }
 
 /**

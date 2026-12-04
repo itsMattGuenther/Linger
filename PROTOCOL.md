@@ -949,7 +949,8 @@ carries `title` or `post_id`, which is how the app knows to open the board at th
 message on a board is answered as one the asker can't see, so an app from after #993 but
 before boards draws the link as it draws any it can't open. The card and the opening are
 a message's (SPEC §4.7) with the board's words (SPEC §4.21): nothing on the wire changes
-for them.
+for them. A reply's card names its post, whose title only the opening carries, so the app
+asks `GET /messages/:id` about the opening too, its `post_id`, as about any linked message.
 
 **Read markers**
 

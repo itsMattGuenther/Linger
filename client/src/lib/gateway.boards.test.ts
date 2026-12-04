@@ -42,6 +42,7 @@ const {
   hasNewActivity,
   loadMorePosts,
   loadOlder,
+  lookUpLinked,
   lookUpPost,
   markPostRead,
   notePostRead,
@@ -157,6 +158,7 @@ function fakeApi(answer: (asked: Asked) => unknown): { api: AuthedApi; asked: As
     patch: (path: string, body?: unknown) => call("PATCH", path, body),
     delete: (path: string) => call("DELETE", path),
     pinMessage: (messageId: string, pinned: boolean) => call(pinned ? "POST" : "DELETE", `/messages/${messageId}/pin`),
+    message: (messageId: string, boards = false) => call("GET", `/messages/${messageId}${boards ? "?boards=true" : ""}`),
   };
   return { api: stub as unknown as AuthedApi, asked };
 }
@@ -551,6 +553,60 @@ describe("a post deleted whole", () => {
     });
     expect(await lookUpPost(api, BOARD, id(1))).toBeNull();
     expect(serverState(HOME).postsGone[id(1)]).toBe(true);
+  });
+});
+
+describe("a link to a post or a reply (#991)", () => {
+  /** A server answering `GET /messages/:id` from `messages`, by id, and counting the asks. */
+  const answering = (messages: Message[]) => (asked: Asked) => {
+    const found = messages.find((one) => asked.path.startsWith(`/messages/${one.id}`));
+    if (asked.method !== "GET" || found === undefined) throw new ApiError(503, { code: "INTERNAL", message: "The server is busy.", retry_after_ms: null });
+    return found;
+  };
+  const linkAsks = (asked: Asked[]) => asked.filter((one) => one.path.startsWith("/messages/")).map((one) => one.path);
+
+  it("a reply's card asks about its post's opening too, once, with boards=true, and a post's card asks nothing more", async () => {
+    const { api, asked } = await signedIn(answering([onBoard(1), onBoard(2, 1)]));
+    await Promise.all([lookUpLinked(api, id(2)), lookUpLinked(api, id(2))]);
+    expect(linkAsks(asked)).toEqual([`/messages/${id(2)}?boards=true`, `/messages/${id(1)}?boards=true`]);
+    // Held now: the post's own card and the reply's drawn again ask nothing.
+    await lookUpLinked(api, id(1));
+    await lookUpLinked(api, id(2));
+    expect(linkAsks(asked)).toHaveLength(2);
+    const linked = serverState(HOME).linked;
+    expect(linked[id(1)]).toEqual({ kind: "message", message: onBoard(1) });
+    expect(linked[id(2)]).toEqual({ kind: "message", message: onBoard(2, 1) });
+  });
+
+  it("a reply held whose post's opening wasn't answered asks for it when its card is drawn again, and not before", async () => {
+    vi.useFakeTimers();
+    let reachable = false;
+    const { api, asked } = await signedIn((one) => {
+      if (one.path.startsWith(`/messages/${id(1)}`) && !reachable) throw new ApiError(503, { code: "INTERNAL", message: "The server is busy.", retry_after_ms: null });
+      return answering([onBoard(1), onBoard(2, 1)])(one);
+    });
+    await lookUpLinked(api, id(2));
+    expect(serverState(HOME).linked[id(1)]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(linkAsks(asked)).toHaveLength(2);
+    reachable = true;
+    await lookUpLinked(api, id(2));
+    expect(linkAsks(asked)).toEqual([`/messages/${id(2)}?boards=true`, `/messages/${id(1)}?boards=true`, `/messages/${id(1)}?boards=true`]);
+    expect(serverState(HOME).linked[id(1)]).toEqual({ kind: "message", message: onBoard(1) });
+    vi.useRealTimers();
+  });
+
+  it("keeps a post's new title, and a post deleted whole leaves its post and its replies deleted", async () => {
+    const { api } = await signedIn(answering([onBoard(1), onBoard(2, 1)]));
+    await lookUpLinked(api, id(2));
+    arrive({ op: "message.update", d: { ...onBoard(1), title: "Raid comps, Thursday", edited_at: 5 } });
+    const retitled = serverState(HOME).linked[id(1)];
+    expect(retitled?.kind === "message" ? retitled.message.title : null).toBe("Raid comps, Thursday");
+    arrive({ op: "post.delete", d: { id: id(1), room_id: BOARD } });
+    for (const one of [id(1), id(2)]) {
+      const gone = serverState(HOME).linked[one];
+      expect(gone?.kind === "message" ? [gone.message.deleted_at !== null, gone.message.body, gone.message.title ?? ""] : null).toEqual([true, "", ""]);
+    }
   });
 });
 
