@@ -258,3 +258,43 @@
   font-style: italic;
   line-height: var(--line-meta);
 }
+
+/* On the phone (#992) the title bar's Back is the way to the board's posts:
+   a post, and New post, have no second one of their own. A phone is too
+   narrow for the title and who started it on one line, so who started it
+   goes under the title, and the post's menu stays at the end of its line. */
+.nx-chat[data-stack] .nx-post-back {
+  display: none;
+}
+
+.nx-chat[data-stack] .nx-post-headline {
+  flex-wrap: wrap;
+  row-gap: var(--space-0-5);
+}
+
+/* A long title gives way with "…" before the menu does, and before its pin
+   when it's pinned, so they stay on its line rather than dropping to one of
+   their own. Room is kept for the pin only when there is one. */
+.nx-chat[data-stack] .nx-post-headtitle {
+  max-width: calc(100% - var(--control-sm) - var(--space-2));
+}
+
+.nx-chat[data-stack] .nx-post-headline:has(> .nx-post-headpin) .nx-post-headtitle {
+  max-width: calc(100% - var(--control-sm) - var(--icon-sm) - var(--space-2) * 2);
+}
+
+.nx-chat[data-stack] .nx-post-more {
+  margin-left: auto;
+}
+
+.nx-chat[data-stack] .nx-post-started {
+  flex-basis: 100%;
+  order: 1;
+  text-align: left;
+}
+
+/* Who started a post and who replied last, on a line of their own that
+   wraps when the phone's text is turned up, rather than losing the names. */
+.nx-chat[data-stack] .nx-post-who {
+  flex-wrap: wrap;
+}

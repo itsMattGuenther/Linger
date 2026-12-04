@@ -19,7 +19,11 @@
   max-width: 50%;
 }
 
+/* A long name (up to 48 characters) gives way with "…" inside its half of
+   the line, rather than running over what's after it: on a phone 320 wide
+   with its text turned up, that was a board's New post (#992). */
 .nx-pane-name .nx-pane-title {
+  flex: 0 1 auto;
   max-width: none;
 }
 
@@ -27,6 +31,29 @@
    on a phone with its text turned up; in a row's marker slot it doesn't. */
 .nx-pane-name .k-hash {
   font-size: var(--text-body);
+}
+
+/* On the phone, a board's top bar measures itself (#992): with the text
+   turned up on a narrow phone there's no room for the board's name and New
+   post's word, so New post keeps its plus and its word goes to screen
+   readers only, as the name of the button. */
+:root[data-shell="phone"] .nx-pane-head[data-kind="board"] {
+  container-type: inline-size;
+}
+
+@container (max-width: 16em) {
+  .nx-pane-head[data-kind="board"] .k-button {
+    width: var(--control-sm);
+    padding: 0;
+  }
+
+  .nx-pane-head[data-kind="board"] .k-button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 /* A board's book sits level with its name, where a room's # sits. */

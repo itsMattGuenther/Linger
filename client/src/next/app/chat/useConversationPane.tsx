@@ -196,6 +196,12 @@ export interface ConversationPane {
   postOf: (tab: string) => MessageId | null;
   /** On a board, the post open in the showing tab, or null (SPEC §4.21). */
   postShown: MessageId | null;
+  /**
+   * The phone's Back in a tab (by its id): on a board with a post or New
+   * post open, back to the board's posts (#992). Answers whether it went
+   * anywhere; when it didn't, Back is the phone's own, off the tab.
+   */
+  backIn: (tab: string) => boolean;
 }
 
 /**
@@ -289,6 +295,8 @@ export function useConversationPane({
   // tab's own, and isn't kept between runs.
   const [opened, setOpened] = useState<ReadonlyMap<string, MessageId | "new">>(() => (firstPost ? new Map([[keyOf(firstPost.tab), firstPost.post]]) : new Map()));
   openedNow.current = opened;
+  // The app's own moves in a tab: a post handed back from another window, a
+  // post found for a message, a board archived under New post.
   const openIn = useCallback(
     (tab: string, post: MessageId | "new" | null) =>
       setOpened((held) => {
@@ -300,11 +308,67 @@ export function useConversationPane({
       }),
     [],
   );
+  // How many times each tab has moved, by the person (a post opened, New
+  // post, Back, a post started, the tab closed) or by a newer ask to go to a
+  // message in it. What's asked for lands only in a tab that hasn't moved
+  // since (`goingTo`): only the newest ask, and never over the person's own
+  // choice. The app's own moves (`openIn`) don't count (#992 review).
+  const moves = useRef(new Map<string, number>());
+  const movesOf = useCallback((tab: string) => moves.current.get(tab) ?? 0, []);
+  const moved = useCallback((tab: string) => {
+    const next = (moves.current.get(tab) ?? 0) + 1;
+    moves.current.set(tab, next);
+    return next;
+  }, []);
+  // The person's moves.
+  const moveTo = useCallback(
+    (tab: string, post: MessageId | "new" | null) => {
+      moved(tab);
+      openIn(tab, post);
+    },
+    [moved, openIn],
+  );
   const showPost = useCallback((tab: TabKey, post: MessageId) => openIn(keyOf(tab), post), [openIn]);
-  const forgetPost = useCallback((tab: string) => openIn(tab, null), [openIn]);
+  const forgetPost = useCallback((tab: string) => moveTo(tab, null), [moveTo]);
+  // The phone's Back (SPEC §4.15): from a post, or New post, it's the
+  // board's posts, before it's whatever is under the board (#992).
+  // What it asks is updated at once, not at the next drawing: a second
+  // Back straight after the first is the board's, not the post's again.
+  const backIn = useCallback(
+    (tab: string): boolean => {
+      if (!openedNow.current.has(tab)) return false;
+      const next = new Map(openedNow.current);
+      next.delete(tab);
+      openedNow.current = next;
+      moveTo(tab, null);
+      return true;
+    },
+    [moveTo],
+  );
   // A new post's title, by its board's tab, until it's started.
   const [newTitles, setNewTitles] = useState<ReadonlyMap<string, string>>(new Map());
-  const goToMessage = useMemo(() => goingTo(apis, setGoTo, openIn), [apis, openIn]);
+  // Going to a message: a newer ask, so whatever an older one was waiting
+  // for won't land. Until the tab's server has said `ready` (a notification
+  // tapped as Linger starts, #992) the tab is open but the landing waits: a
+  // board can't be told from a room yet, and `ready` replaces any history
+  // loaded before it. It goes once the server is ready, if the tab hasn't
+  // moved since.
+  const going = useMemo(() => goingTo(apis, setGoTo, openIn, movesOf), [apis, openIn, movesOf]);
+  const waitingGo = useRef<{ tab: TabKey; id: MessageId; asked: number } | null>(null);
+  const goToMessage = useCallback(
+    (tab: TabKey, id: MessageId) => {
+      const asked = moved(keyOf(tab));
+      if (serverState(tab.server).sessionId === null) waitingGo.current = { tab, id, asked };
+      else going(tab, id, asked);
+    },
+    [going, moved],
+  );
+  useEffect(() => {
+    const waiting = waitingGo.current;
+    if (waiting === null || serverState(waiting.tab.server).sessionId === null) return;
+    waitingGo.current = null;
+    if (movesOf(keyOf(waiting.tab)) === waiting.asked) going(waiting.tab, waiting.id, waiting.asked);
+  }, [servers, going, movesOf]);
   // Opened on a message: asked for before the conversation's first visit
   // below, so the room is opened once, at the message, rather than at its
   // newest page and then again around the message (#266).
@@ -506,14 +570,14 @@ export function useConversationPane({
   const onStarted = useCallback(
     (talk: TabKey, opening: Message) => {
       const tab = keyOf({ server: talk.server, roomId: talk.roomId });
-      openIn(tab, opening.id);
+      moveTo(tab, opening.id);
       setNewTitles((held) => {
         const next = new Map(held);
         next.delete(tab);
         return next;
       });
     },
-    [openIn],
+    [moveTo],
   );
   const { files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend: sendNow } = useFileDrafts(api, talkId, apis, findTalk, onStarted);
   const voiceMessage = useVoiceMessages(talkId, apis, findTalk);
@@ -574,7 +638,7 @@ export function useConversationPane({
   const rows = useMemo(() => (list && state ? postRows(list.rows, state, now) : []), [list?.rows, state?.postRead, state?.blocked, state?.users, now]);
   // Looking at the list is what puts the board's row back to normal (SPEC §4.21).
   useBoardSeen(intend, active, showingList && list?.loaded === true, state);
-  const onBoard = useMemo(() => boardCalls(api, boardId, paneId, openIn, setNewTitles, messageLinks), [api, boardId, paneId, openIn, messageLinks]);
+  const onBoard = useMemo(() => boardCalls(api, boardId, paneId, moveTo, setNewTitles, messageLinks), [api, boardId, paneId, moveTo, messageLinks]);
 
   const { onJoin, onPickDevice, onMute, onDeafen, onLeave, onVolume } = useMemo(() => voiceCalls(active, intend, voiceControl), [active, intend, voiceControl]);
   // The host or a co-host takes somebody out of voice from their chip's card
@@ -819,7 +883,7 @@ export function useConversationPane({
 
   // On a board, the post open in the showing tab: what the window reports
   // it shows, so a message there stays quiet and one elsewhere doesn't.
-  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, postShown: postId };
+  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, postShown: postId, backIn };
 }
 
 // The pane's functions are made by the functions below, never inside the
@@ -835,39 +899,56 @@ export function useConversationPane({
  * board, that's in its post (SPEC §4.21: a search hit, a Media item or a
  * notification "opens it at that message"): the post is found from the
  * message, held or asked for, then opened around it in the board's tab.
+ * Each step after a wait goes on only if the tab hasn't moved since this was
+ * asked for (`asked`, `movesOf`): not by the person, and not by a newer ask
+ * (#992 review). A late answer never takes anybody somewhere they'd left.
  */
 function goingTo(
   apis: ReadonlyMap<string, AuthedApi>,
   setGoTo: (to: { tab: string; id: MessageId }) => void,
   openIn: (tab: string, post: MessageId | "new" | null) => void,
-): (tab: TabKey, id: MessageId) => void {
-  return (tab, id) => {
+  movesOf: (tab: string) => number,
+): (tab: TabKey, id: MessageId, asked: number) => void {
+  return (tab, id, asked) => {
     const api = apis.get(tab.server);
     if (!api) return;
+    const key = keyOf(tab);
     const state = serverState(tab.server);
     if (!state.boards.some((board) => board.id === tab.roomId)) {
       const held = state.streams[tab.roomId];
       if (held?.messages.some((one) => one.id === id)) {
-        setGoTo({ tab: keyOf(tab), id });
+        setGoTo({ tab: key, id });
         return;
       }
-      void openAround(api, tab.roomId, id).then(() => setGoTo({ tab: keyOf(tab), id }));
+      void openAround(api, tab.roomId, id).then(() => setGoTo({ tab: key, id }));
       return;
     }
+    const still = () => movesOf(key) === asked;
+    const land = (message: Message) => {
+      const post = postOf(message);
+      if (post === null || message.room_id !== tab.roomId) return;
+      // Opened around the message before the post shows, always, so the
+      // post's own opening waits for this one rather than starting over
+      // around your place in it (`usePostLanding`).
+      void openAround(api, { board: tab.roomId, post }, id).then(() => {
+        if (still()) setGoTo({ tab: key, id });
+      });
+      openIn(key, post);
+    };
+    // Held, it lands at once, as its tab opens (the tab may not be drawn yet).
     const held = Object.values(state.streams).flatMap((stream) => stream.messages).find((one) => one.id === id);
-    const found = held ? Promise.resolve(held) : api.message(id, true);
-    void found.then(
+    if (held) {
+      land(held);
+      return;
+    }
+    void api.message(id, true).then(
       (message) => {
-        const post = postOf(message);
-        if (post === null || message.room_id !== tab.roomId) return;
-        // Opened around the message before the post shows, always, so the
-        // post's own opening waits for this one rather than starting over
-        // around your place in it (`usePostLanding`).
-        void openAround(api, { board: tab.roomId, post }, id).then(() => setGoTo({ tab: keyOf(tab), id }));
-        openIn(keyOf(tab), post);
+        if (still()) land(message);
       },
       // Gone, or not one this person can see: the board's list, as it is.
-      () => openIn(keyOf(tab), null),
+      () => {
+        if (still()) openIn(key, null);
+      },
     );
   };
 }
@@ -1015,7 +1096,8 @@ function boardCalls(
   api: AuthedApi | null,
   board: RoomId | null,
   tab: string | null,
-  openIn: (tab: string, post: MessageId | "new" | null) => void,
+  /** The person's moves in the tab (`moveTo`). */
+  moveTo: (tab: string, post: MessageId | "new" | null) => void,
   setNewTitles: Dispatch<SetStateAction<ReadonlyMap<string, string>>>,
   messageLinks: boolean | undefined,
 ) {
@@ -1031,13 +1113,13 @@ function boardCalls(
       if (api && board !== null) void openPosts(api, board);
     },
     onOpen: (post: MessageId) => {
-      if (tab !== null) openIn(tab, post);
+      if (tab !== null) moveTo(tab, post);
     },
     onNew: () => {
-      if (tab !== null) openIn(tab, "new");
+      if (tab !== null) moveTo(tab, "new");
     },
     onBack: () => {
-      if (tab !== null) openIn(tab, null);
+      if (tab !== null) moveTo(tab, null);
     },
     onTitle: (title: string) => {
       if (tab !== null) setNewTitles((held) => new Map(held).set(tab, title));
@@ -1059,7 +1141,7 @@ function boardCalls(
       const here = connected();
       const problem = await said(deletePost(here.api, here.board, post), "Couldn't delete the post.");
       // Gone for everybody: back to the board, where there's nothing in its place.
-      if (problem === null && tab !== null) openIn(tab, null);
+      if (problem === null && tab !== null) moveTo(tab, null);
       return problem;
     },
   };

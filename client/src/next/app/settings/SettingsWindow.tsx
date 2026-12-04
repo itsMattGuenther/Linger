@@ -566,8 +566,8 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   }
   const me = state.me;
   const serverName = info?.name ?? new URL(server).host;
-  const rooms: Room[] = state.rooms.filter((room) => room.archived_at === null).sort((a, b) => a.position - b.position);
-  // What Hosting orders: the rooms and the boards, which share one order (SPEC §4.21).
+  // The rooms and the boards, which share one order (SPEC §4.21): what
+  // Hosting orders, and what notifications are chosen for.
   const places: Room[] = [...state.rooms, ...state.boards].filter((room) => room.archived_at === null).sort((a, b) => a.position - b.position);
 
   return (
@@ -745,9 +745,9 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
       }}
       notifications={{
         people: state.users.filter((user) => user.id !== me.id),
-        // A follow can be for a board, as for a room (PROTOCOL §5). The
-        // phone's own list of rooms is #992's, so a phone keeps its rooms.
-        rooms: phone ? rooms : places,
+        // A follow can be for a board, as for a room (PROTOCOL §5), and a
+        // phone chooses a board's notifications as a room's (#992).
+        rooms: places,
         rules: state.notifyRules,
         setRule: async (rule, on) => {
           return askOwner(holder.notify({ server, rule, on }), "Couldn't reach the list window.");

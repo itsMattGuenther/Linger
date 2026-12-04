@@ -142,11 +142,12 @@ server: **Settings → Notifications**, or hold a room's name in the list and
 tap **Turn on notifications**. Android asks once whether Linger may show
 them. Then each kind has its own switch: **Mentions** (somebody names you),
 **DMs**, **Knocks** and **People you follow**, and **Only mentions** turns
-off all but the first in one tap. Rooms stay quiet unless you choose one:
-hold its name and pick **When it wakes up** (its first message after an hour
-with none) or **Every message** (one at a time: the next replaces the last,
-and the room stays quiet until you read it or 15 minutes pass). Tapping a
-notification opens that conversation. There's never a number on the icon.
+off all but the first in one tap. Rooms and boards stay quiet unless you
+choose one: hold its name and pick **When it wakes up** (its first message
+after an hour with none) or **Every message** (one at a time: the next
+replaces the last, and the room stays quiet until you read it or 15 minutes
+pass). Tapping a notification opens that conversation, or a board's post at
+the reply. There's never a number on the icon.
 
 Nothing arrives while Linger is open on the phone, or while you're using it
 on another device; idle or away there, the phone hears it. Each kind is also
@@ -1146,6 +1147,12 @@ with the board's open book (or the picture in it, if there is one), the post's
 title or the reply's words, and who wrote it, the post and the board. Click it
 and the board opens at that post, scrolled to the reply. A link to a post or
 a reply that was deleted says so.
+
+**On the phone** a board opens as its posts, filling the screen, and a post
+opens over them. **Back** (or, on an iPhone, a swipe in from the left edge)
+goes from a post to the board's posts, then back to where you were before the
+board, the same way when a link, a search result or a notification opened
+the post.
 
 ## Finding things again
 

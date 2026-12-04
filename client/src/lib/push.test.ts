@@ -169,10 +169,20 @@ describe("turning on", () => {
       `keys ${SERVER}`,
       "POST /push/devices",
     ]);
+    // `boards`: this app draws boards, so the phone hears about them (#992).
     expect(posts).toEqual([
-      { refresh_token: "refresh-now", sealed_token: "v1.sealed", public_key: "BPublic", auth_secret: "secret", settings: FIRST_SETTINGS },
+      { refresh_token: "refresh-now", sealed_token: "v1.sealed", public_key: "BPublic", auth_secret: "secret", settings: FIRST_SETTINGS, boards: true },
     ]);
     expect(phonePush(SERVER)).toEqual({ on: true, settings: FIRST_SETTINGS, device: "device-1" });
+  });
+
+  it("says it knows boards every time it registers, before the session has said anything about them (#992)", async () => {
+    // As the app starts, registering again comes before the gateway's `ready`:
+    // what it says is what the app is, not what the session has heard.
+    await turnOn(server(), SERVER, INFO, phone());
+    await keepRegistered(server(), SERVER, INFO, phone());
+    expect(posts).toHaveLength(2);
+    expect(posts.map((body) => (body as { boards?: boolean }).boards)).toEqual([true, true]);
   });
 
   it("asks once, and waits for the phone's answer", async () => {
@@ -235,7 +245,8 @@ describe("changing, and Nothing", () => {
     said = [];
     const rooms = withRoom(FIRST_SETTINGS, "room-a", "every");
     expect(await change(server(), SERVER, INFO, () => rooms, phone())).toBeNull();
-    expect(patches).toEqual([{ path: "/push/devices/device-1", body: { settings: rooms } }]);
+    // A change says boards too, so a phone an older app registered hears about them from here on (#992).
+    expect(patches).toEqual([{ path: "/push/devices/device-1", body: { settings: rooms, boards: true } }]);
 
     failNext = new ApiError(404, { code: "NOT_FOUND", message: "That phone isn't registered for notifications here.", retry_after_ms: null });
     said = [];
@@ -348,7 +359,7 @@ describe("one change at a time, per server (#888)", () => {
     const knocks = change(server(), SERVER, INFO, (now) => ({ ...now, knocks: false }), phone());
     const room = change(server(), SERVER, INFO, (now) => withRoom(now, "room-a", "wakes"), phone());
     expect(await Promise.all([dms, knocks, room])).toEqual([null, null, null]);
-    expect(patches.at(-1)?.body).toEqual({ settings: { ...withRoom(FIRST_SETTINGS, "room-a", "wakes"), dms: false, knocks: false } });
+    expect(patches.at(-1)?.body).toEqual({ settings: { ...withRoom(FIRST_SETTINGS, "room-a", "wakes"), dms: false, knocks: false }, boards: true });
     expect(phonePush(SERVER).settings).toEqual({ ...withRoom(FIRST_SETTINGS, "room-a", "wakes"), dms: false, knocks: false });
   });
 

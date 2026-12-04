@@ -220,6 +220,9 @@ for (let at = 1; at <= extra; at += 1) {
   names[server] = { name: `Extra ${at}`, accent: "teal" };
 }
 
+/** The home server's board, with `?board` (#992): nothing posted on it yet. */
+const WOW_GUIDES = { id: "b-wow", slug: "wow-guides", name: "WoW guides", topic: "Dungeon guides and raid comps.", kind: "board", member_ids: null, position: 3, archived_at: null, last_message_id: null };
+
 /** How many times a session has started over (`window.core.restart`). */
 let restarts = 0;
 
@@ -241,6 +244,9 @@ function ready(server: string, again = ""): ServerFrame {
       emoji: server === SERVER && !query.has("noemoji") ? customEmoji : [],
       // Reactions (#485): the home server's; `?oldreactions` is one from before them.
       ...(server === SERVER && !query.has("oldreactions") ? { reactions: true } : {}),
+      // `?board`: the home server has a board, WoW guides, after its rooms
+      // (SPEC §4.21), and this app said it knows boards (#992).
+      ...(query.has("board") ? { boards: server === SERVER ? [WOW_GUIDES] : [] } : {}),
     },
   } as ServerFrame;
 }

@@ -195,7 +195,7 @@ describe("a board in ready and room frames", () => {
     expect(state.newest[BOARD]).toBe(id(9));
   });
 
-  it("says nothing of boards for a server that sent none (an older one, or the phone)", async () => {
+  it("says nothing of boards for a server that sent none, one from before boards", async () => {
     await signedIn(() => [], {});
     expect(serverState(HOME).boardsOn).toBe(false);
     expect(serverState(HOME).boards).toEqual([]);

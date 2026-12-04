@@ -127,7 +127,7 @@ This is not an attempt to build a better platform. It's an attempt to not need o
 - **Boards**, for what's worth keeping: guides, builds, recipes. Each post
   has a title and its own replies, newest activity first, pinned ones on
   top, and a post with something new is bold until you open it. Never a
-  count. On computers for now; the phone apps follow.
+  count. On computers and in the phone apps.
 - **Search** through what people said and the files they shared.
 - **Several servers at once**, each a folding section of the list.
 - **A co-host** for when the host is away: one switch the host gives

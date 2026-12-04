@@ -30,6 +30,12 @@ export interface SideHandle {
   draftOf: (conversation: string) => string;
   /** On a board, the post open in a tab, which goes along with it (SPEC §4.21). */
   postOf: (tab: string) => MessageId | null;
+  /**
+   * The phone's Back, inside the showing screen first: a post, or New post,
+   * goes back to its board's posts (#992). Answers whether it went
+   * anywhere; when it didn't, the screen itself comes off.
+   */
+  back: () => boolean;
 }
 
 export interface SidePaneProps {
@@ -117,7 +123,7 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   const tabServers = tabs.open.flatMap((tab) => (isTool(tab) ? [] : [tab.server])).join(" ");
   const among = useMemo(() => (tabServers === "" ? [] : [...new Set(tabServers.split(" "))]), [tabServers]);
   const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstPost, firstMessage, firstWatch, voiceControl, onTyped, among });
-  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, tabItem, postShown } = view;
+  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, tabItem, postShown, backIn } = view;
 
   // A board's tab that closes, or moves to a window of its own, forgets the
   // post it had open: opened again here, it's the board's list (SPEC §4.21).
@@ -129,25 +135,30 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     heldIds.current = now;
   }, [tabIds, forgetPost]);
 
-  // A conversation opened while the side is out: to the message first, so
-  // the room opens once, around it (#266), then its tab, and the cursor.
+  // A conversation opened while the side is out: to the message before its
+  // tab, so the room opens once, around it (#266), then the cursor.
   const opened = useCallback(
     ({ tab, message, preview, watch }: SideOpen) => {
+      // Back from a window of its own, perhaps with a draft, and on a board
+      // the post that was open there: it opens where you left off in it.
+      // Before the message, so a message asked for with it lands over it (#992 review).
+      const store = draftStore();
+      const handed = store ? takeHandoff(store, keyOf(tab), Date.now()) : null;
+      if (handed?.post) showPost(tab, handed.post);
       if (message) goToMessage(tab, message);
       if (watch) watchShare(tab, watch);
       setTabs((held) => (onPhone() ? pushTab(held, tab) : preview ? previewTab(held, tab) : openTab(held, tab)));
       askFocus();
-      // Back from a window of its own, perhaps with a draft, and on a board
-      // the post that was open there: it opens where you left off in it.
-      const store = draftStore();
-      const handed = store ? takeHandoff(store, keyOf(tab), Date.now()) : null;
-      if (handed?.post) showPost(tab, handed.post);
       // Only with words: an empty one would let go of another tab's still waiting.
       if (handed && handed.text.trim() !== "") seedDraft({ conversation: keyOf(tab), text: handed.text, post: handed.post });
     },
     [goToMessage, watchShare, setTabs, askFocus, seedDraft, showPost],
   );
-  useEffect(() => bind({ open: opened, draftOf, postOf }), [bind, opened, draftOf, postOf]);
+  const back = useCallback(() => {
+    const showing = tabsNow.current.active;
+    return showing !== null && !isTool(showing) && backIn(keyOf(showing));
+  }, [backIn]);
+  useEffect(() => bind({ open: opened, draftOf, postOf, back }), [bind, opened, draftOf, postOf, back]);
 
   // Presence: the list window's focus, the person moving in it, and the
   // conversation on show here, reported as the side (core/report.ts). Folded
@@ -226,8 +237,12 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
     [tabs, tabItem],
   );
 
+  // Inside a post, or New post, on the phone: Back goes to the board's
+  // posts, which an iPhone's swipe back can't show under it, so the list
+  // isn't drawn there either (ListWindow.css, #992).
+  const inside = view.pane?.board !== undefined && view.pane.board.view !== "list";
   return (
-    <div className="nx-side" data-screen="side">
+    <div className="nx-side" data-screen="side" data-inside={onPhone() && inside ? "post" : undefined}>
       <ChatView
         tabs={items}
         activeId={active ? keyOf(active) : null}

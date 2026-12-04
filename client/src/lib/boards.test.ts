@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Post } from "../generated/Post";
-import { boardOrder, freshList, inNoList, laterPlace, postIsNew, postOf, streamKeyOf, withoutPost, withPage, withPostFrame } from "./boards";
+import { boardOrder, freshList, inNoList, laterPlace, placeWords, postIsNew, postOf, streamKeyOf, withoutPost, withPage, withPostFrame } from "./boards";
 
 /** An id that sorts like a real one (UUIDv7 compares as time). */
 function id(at: number): string {
@@ -25,6 +25,15 @@ function post(at: number, newest: number = at, more: Partial<Post> = {}): Post {
 }
 
 const ids = (rows: readonly Post[]) => rows.map((row) => row.id);
+
+describe("a room or a board in words (#992)", () => {
+  it("puts one # before a room's name, and none before a board's", () => {
+    expect(placeWords({ kind: "room", name: "general" })).toBe("#general");
+    expect(placeWords({ kind: "room", name: "#music" })).toBe("#music");
+    expect(placeWords({ kind: "board", name: "WoW guides" })).toBe("WoW guides");
+    expect(placeWords({ kind: "board", name: "#tips" })).toBe("#tips");
+  });
+});
 
 describe("where a board's messages are kept", () => {
   it("keeps a post's opening and its replies under the post, anything else under its room", () => {

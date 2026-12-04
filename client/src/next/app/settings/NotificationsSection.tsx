@@ -3,6 +3,7 @@ import type { NotifyRule } from "../../../generated/NotifyRule";
 import type { PushSettings } from "../../../generated/PushSettings";
 import type { Room } from "../../../generated/Room";
 import type { User } from "../../../generated/User";
+import { placeWords } from "../../../lib/boards";
 import { isOnlyMentions, onlyMentions, type PhonePush, type PushSupport, roomChoice, withRoom } from "../../../lib/push";
 import { HEADINGS, ruleSummary } from "../../core/settings";
 import { Button, Icon, Name, Select, SettingRow, Switch } from "../../kit";
@@ -22,7 +23,7 @@ export interface PhonePushProps {
 export interface NotificationsProps {
   /** Everyone else on the server, by name. */
   people: readonly User[];
-  /** The server's rooms, not archived. */
+  /** The server's rooms and boards, not archived, in the list's order. */
   rooms: readonly Room[];
   rules: readonly NotifyRule[];
   /** Turn one rule on or off (`PUT`/`DELETE /me/notify-rules`). Resolves to the problem in words, or null. */
@@ -182,22 +183,29 @@ function PhoneNotifications({ push, rooms }: { push: PhonePushProps; rooms: read
       <SaveLine phase={save.phase.kind === "problem" ? save.phase : { kind: "idle" }} />
     </Block>
   );
+  // A board is chosen as a room is (SPEC §4.21, #992), named as it is in
+  // words, with no #.
+  const boards = rooms.some((room) => room.kind === "board");
   return (
     <>
       {main}
       {state.on ? (
         <Block
-          heading={HEADINGS.phoneRooms}
-          lead="Each room is off until you choose. When it wakes up is a room's first message after an hour with none. Every message is once a burst: the next replaces the last, and the room is quiet until you read it or 15 minutes pass."
+          heading={boards ? HEADINGS.phonePlaces : HEADINGS.phoneRooms}
+          lead={
+            boards
+              ? "Each room and board is off until you choose. When it wakes up is its first message after an hour with none. Every message is once a burst: the next replaces the last, and it's quiet until you read it or 15 minutes pass."
+              : "Each room is off until you choose. When it wakes up is a room's first message after an hour with none. Every message is once a burst: the next replaces the last, and the room is quiet until you read it or 15 minutes pass."
+          }
         >
-          <ul className="nx-set-list" aria-label="Rooms on this phone">
+          <ul className="nx-set-list" aria-label={boards ? "Rooms and boards on this phone" : "Rooms on this phone"}>
             {rooms.map((room) => (
               <li key={room.id}>
                 <SettingRow
-                  title={`#${room.name.replace(/^#/, "")}`}
+                  title={placeWords(room)}
                   control={
                     <Select<RoomPick>
-                      label={`Notifications from #${room.name.replace(/^#/, "")}`}
+                      label={`Notifications from ${placeWords(room)}`}
                       hideLabel
                       size="sm"
                       value={roomChoice(settings, room.id) ?? "off"}
@@ -272,7 +280,7 @@ function PersonRules({
                 const on = theirs.some((rule) => rule.room_id === room.id);
                 return (
                   <Button key={room.id} size="sm" pressed={on} onClick={() => onChange({ target_user_id: person.id, room_id: room.id }, !on)}>
-                    {room.kind === "board" ? room.name : `#${room.name}`}
+                    {placeWords(room)}
                   </Button>
                 );
               })}

@@ -166,8 +166,9 @@ export interface PostHeaderProps {
 
 /**
  * The top of a post: the way back to the board, the post's title, who
- * started it and when, and its menu. On the phone (#992) this has its own
- * shape; here it's the computer's.
+ * started it and when, and its menu. On the phone (#992) it's the same, laid
+ * out for a narrow screen in `BoardView.css`, and the title bar's Back is the
+ * way back to the board.
  */
 export function PostHeader({ board, post, gone, onBack, onPin, onRetitle, onCopyLink, onDeleteAll }: PostHeaderProps) {
   // Until the post itself comes (opened from a search hit or a link), a

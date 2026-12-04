@@ -578,6 +578,13 @@
   border-top: 1px solid var(--hairline);
 }
 
+/* A setting's row in such a list (the phone's rooms and boards, #992) keeps
+   clear of the list's edges, as its other rows do (`.nx-set-item`). */
+.nx-set-list > li > .k-setting {
+  padding-right: var(--space-2);
+  padding-left: var(--space-3);
+}
+
 .nx-set-person-head {
   display: flex;
   align-items: center;
