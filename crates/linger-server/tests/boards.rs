@@ -801,6 +801,58 @@ async fn an_edit_that_lands_after_a_delete_writes_nothing() {
     }
 }
 
+/// A pin, or a second delete, that lands after a delete writes nothing
+/// either (#987). A late pin would put a deleted post on top of its board,
+/// and a second delete would stamp the row again and fire its triggers
+/// twice. Run at the statements, for the same reason as the edit above.
+#[tokio::test]
+async fn a_pin_or_a_delete_that_lands_after_a_delete_writes_nothing() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let board = make_board(&server, &host.access_token, "guides").await;
+    let raids = start(&server, &host.access_token, &board, "Raids", "nights").await;
+    // A reply keeps the post listed once its opening is deleted.
+    reply(&server, &host.access_token, &board, raids.id, "Fridays").await;
+    start(&server, &host.access_token, &board, "Gear", "kit").await;
+    delete_message(&server, &host.access_token, raids.id).await;
+    let read_back = || async {
+        let (status, read) = get(
+            &server,
+            &host.access_token,
+            &format!("/messages/{}?boards=true", raids.id),
+        )
+        .await;
+        assert_eq!(status, 200, "{read}");
+        read
+    };
+    let deleted_at = read_back().await["deleted_at"].as_i64().unwrap();
+
+    let db = &server.state.db.write;
+    use linger_server::repo::messages::{set_pinned, tombstone};
+    assert!(
+        !set_pinned(db, raids.id, Some(1)).await.unwrap(),
+        "a late pin"
+    );
+    assert!(
+        !set_pinned(db, raids.id, None).await.unwrap(),
+        "a late unpin"
+    );
+    assert!(
+        !tombstone(db, raids.id, 1).await.unwrap(),
+        "a second delete"
+    );
+
+    let read = read_back().await;
+    assert!(read["pinned_at"].is_null(), "{read}");
+    assert_eq!(read["deleted_at"].as_i64(), Some(deleted_at), "{read}");
+    let listed = posts(&server, &host.access_token, &board, "").await;
+    assert_eq!(
+        titles(&listed),
+        ["Gear", ""],
+        "the deleted post stays below"
+    );
+    assert!(listed.iter().all(|post| post.pinned_at.is_none()));
+}
+
 /// A title is one line (PROTOCOL §4): a line break in one is refused when a
 /// post starts and when its title is edited, so no title can put a row of
 /// its own into the board's list or a line of its own into the export's

@@ -529,6 +529,13 @@ async fn edit(
     {
         return Err(ApiError::not_found("That message is gone."));
     }
+    // Or deleted just after the edit was written: the delete has told
+    // everybody, so this neither puts its links back nor sends the words
+    // out again.
+    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
+    if message.deleted_at.is_some() {
+        return Err(ApiError::not_found("That message is gone."));
+    }
 
     // An edit that takes a link out takes its card out of the collection too.
     // The archive follows what the message says now, not what it once said.
@@ -541,7 +548,6 @@ async fn edit(
         .await?;
     }
 
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
@@ -585,14 +591,12 @@ async fn delete(
     // Tombstone, not removal: body empties, the row (and reply chains) survive.
     // A post's opening loses its title with its words (#987), and its replies
     // stay; the post takes no new one.
-    sqlx::query(&format!(
-        "UPDATE messages SET {} WHERE id = ?",
-        repo::messages::TOMBSTONE
-    ))
-    .bind(now_ms())
-    .bind(id.to_vec())
-    .execute(&state.db.write)
-    .await?;
+    // Another delete may have landed since the read above. That one told
+    // everybody and takes the files, so this one is answered as a delete of
+    // a deleted message is.
+    if !repo::messages::tombstone(&state.db.write, id, now_ms()).await? {
+        return Ok(StatusCode::NO_CONTENT);
+    }
 
     state.gateway.publish(ServerEvent::MessageDelete {
         id,
@@ -649,11 +653,11 @@ async fn set_pin(
     if message.post_id.is_some() {
         return Err(ApiError::validation("Pin the post instead."));
     }
-    sqlx::query("UPDATE messages SET pinned_at = ? WHERE id = ?")
-        .bind(pinned.then(now_ms))
-        .bind(id.to_vec())
-        .execute(&state.db.write)
-        .await?;
+    // Deleted since it was read above: as for an edit, nothing written into
+    // its tombstone.
+    if !repo::messages::set_pinned(&state.db.write, id, pinned.then(now_ms)).await? {
+        return Err(ApiError::not_found("That message is gone."));
+    }
     let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
     state
         .gateway

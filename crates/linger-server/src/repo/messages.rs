@@ -164,6 +164,43 @@ pub async fn edit<'e>(
     Ok(done.rows_affected() > 0)
 }
 
+/// Pin a message, or unpin it with `None`, only while it's still there, as
+/// `edit` writes. A pin read a moment before a delete commits would
+/// otherwise put `pinned_at` back on the tombstone, and `posts_pinned` would
+/// put a deleted post at the top of its board (#987). False when it changed
+/// nothing for that reason.
+pub async fn set_pinned<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    id: MessageId,
+    pinned_at: Option<i64>,
+) -> Result<bool, ApiError> {
+    let done = sqlx::query("UPDATE messages SET pinned_at = ? WHERE id = ? AND deleted_at IS NULL")
+        .bind(pinned_at)
+        .bind(id.to_vec())
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Delete one message, only if nobody has yet. Two deletes at once would
+/// otherwise both stamp the row, and its triggers and frames would go out
+/// twice. False when it was already deleted, so the second has nothing more
+/// to tell anybody or take away.
+pub async fn tombstone<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    id: MessageId,
+    now: i64,
+) -> Result<bool, ApiError> {
+    let done = sqlx::query(&format!(
+        "UPDATE messages SET {TOMBSTONE} WHERE id = ? AND deleted_at IS NULL"
+    ))
+    .bind(now)
+    .bind(id.to_vec())
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// What deleting a message sets, as SQL for an `UPDATE messages SET`, with
 /// one bind for when (PROTOCOL §4): its words go, a post's title with them
 /// (#987), and it stops being pinned. A deleted opening keeps its title as
