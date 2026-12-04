@@ -9,6 +9,7 @@ import { EVERY_SERVER, inScope, startScope, type ViewServer } from "../../core/s
 import { directory, hitLine, hitOrder, personChoices, roomChoices, searchStatus, type HitLine } from "../../core/search";
 import { Button, Icon, Name, Select, TextField } from "../../kit";
 import { ServerMark, ServerScope } from "../ServerScope";
+import { Words } from "../chat/MessageText";
 import "./SearchView.css";
 
 /** One page asked of one server. */
@@ -328,7 +329,18 @@ function Hit({
           <span className="nx-hit-words">
             {line.words
               ? // Keyed by position: a run has no id, and the snippet is rebuilt whole or not at all.
-                line.words.map((part, at) => (part.matched ? <mark key={at}>{part.text}</mark> : <span key={at}>{part.text}</span>))
+                // Typed arrows kept whole, so the space before a mark shows (#986).
+                line.words.map((part, at) =>
+                  part.matched ? (
+                    <mark key={at}>
+                      <Words text={part.text} />
+                    </mark>
+                  ) : (
+                    <span key={at}>
+                      <Words text={part.text} />
+                    </span>
+                  ),
+                )
               : [
                   <span key="icon" className="nx-hit-file">
                     <Icon name="file" size="sm" />

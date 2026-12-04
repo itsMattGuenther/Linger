@@ -30,3 +30,34 @@ export async function shoot(page: Page, clip: { x: number; y: number; width: num
   }, png.toString("base64"));
   return { w: decoded.w, h: decoded.h, data: new Uint8Array(Buffer.from(decoded.pixels, "base64")) };
 }
+
+/** One pixel of a shot, as red, green and blue. */
+export function pixelAt(shot: Shot, x: number, y: number): [number, number, number] {
+  const at = (y * shot.w + x) * 4;
+  return [shot.data[at] ?? 0, shot.data[at + 1] ?? 0, shot.data[at + 2] ?? 0];
+}
+
+/**
+ * Along one line of words in a shot, from `from` rightwards: how wide the
+ * first run of ink is, and the blank gap after it, in pixels (#986). A column
+ * is ink when any of its pixels from `top` to `bottom` isn't the paper, which
+ * is read just left of `from`. Keep `bottom` above an underline, or a link's
+ * underline is read as its first letter.
+ */
+export function inkThenGap(shot: Shot, from: number, top: number, bottom: number): { ink: number; gap: number } {
+  const [paperR, paperG, paperB] = pixelAt(shot, Math.max(0, from - 2), top);
+  const inked = (x: number) => {
+    for (let y = top; y < bottom; y += 1) {
+      const [r, g, b] = pixelAt(shot, x, y);
+      if (Math.abs(r - paperR) + Math.abs(g - paperG) + Math.abs(b - paperB) > 96) return true;
+    }
+    return false;
+  };
+  let x = Math.max(0, from - 1);
+  while (x < shot.w && !inked(x)) x += 1;
+  const inkStart = x;
+  while (x < shot.w && inked(x)) x += 1;
+  const gapStart = x;
+  while (x < shot.w && !inked(x)) x += 1;
+  return { ink: gapStart - inkStart, gap: x - gapStart };
+}

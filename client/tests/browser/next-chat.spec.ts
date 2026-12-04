@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { shoot } from "./pixels";
+import { inkThenGap, shoot } from "./pixels";
 import { still } from "./still";
 
 // The chat window on the prototype's Friday evening
@@ -252,31 +252,12 @@ test.describe("what it shows", () => {
 
     const area = await rect(text);
     const shot = await shoot(page, { x: area.x, y: area.y, width: area.width, height: area.height });
-    const pixel = (x: number, y: number): [number, number, number] => {
-      const at = (y * shot.w + x) * 4;
-      return [shot.data[at] ?? 0, shot.data[at + 1] ?? 0, shot.data[at + 2] ?? 0];
-    };
-    const [paperR, paperG, paperB] = pixel(shot.w - 1, 0);
-    // A column of the line holds ink when any pixel in it isn't the paper.
-    const inked = (x: number, top: number, bottom: number) => {
-      for (let y = top; y < bottom; y += 1) {
-        const [r, g, b] = pixel(x, y);
-        if (Math.abs(r - paperR) + Math.abs(g - paperG) + Math.abs(b - paperB) > 96) return true;
-      }
-      return false;
-    };
-    // From the arrow's start: how wide its ink is, then how wide the gap after it.
+    // From the arrow's start: how wide its ink is, then the gap after it, read
+    // over the top of the line, above the link's underline.
     const measure = (line: { left: number; top: number; bottom: number }) => {
       const top = Math.max(0, Math.round(line.top - area.y));
-      const bottom = Math.min(shot.h, Math.round(line.bottom - area.y));
-      let x = Math.max(0, Math.floor(line.left - area.x) - 1);
-      while (x < shot.w && !inked(x, top, bottom)) x += 1;
-      const inkStart = x;
-      while (x < shot.w && inked(x, top, bottom)) x += 1;
-      const ink = x - inkStart;
-      const gapStart = x;
-      while (x < shot.w && !inked(x, top, bottom)) x += 1;
-      return { ink, gap: x - gapStart };
+      const bottom = Math.min(shot.h, top + Math.round((line.bottom - line.top) * 0.6));
+      return inkThenGap(shot, Math.floor(line.left - area.x), top, bottom);
     };
 
     for (const [n, arrow] of arrows.entries()) {

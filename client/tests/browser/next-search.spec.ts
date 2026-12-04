@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { inkThenGap, shoot } from "./pixels";
 
 // Search in the new client (tests/fixtures/next-search.tsx), measured against
 // docs/design/system.md and driven like a person would: the box, the pause
@@ -140,6 +141,41 @@ test.describe("hits", () => {
     await expect(byFile.locator("mark")).toHaveText("speakers.png");
     await expect(byFile.locator(".nx-hit-also")).toHaveText("exhibit a");
     await expect(byFile.locator(".nx-hit-main")).toHaveAttribute("aria-label", /: exhibit a, and the file speakers\.png$/);
+  });
+
+  // Geist draws `-->` as one arrow, wider than the characters typed, and
+  // WebKit measured the characters: the arrow ran over the space after it, and
+  // the marked word after it sat against the arrow (#986).
+  test("a typed arrow keeps the space after it before a marked word (#986)", async ({ page }) => {
+    await open(page, "?arrow");
+    await find(page, "changelog");
+    const words = page.locator(".nx-hit-words").filter({ has: page.locator("mark", { hasText: "changelog" }) });
+    await expect(words).toHaveCount(1);
+    await expect(words).toContainText("release notes --> changelog");
+    // Where the arrow starts, and the line it's on.
+    const arrow = await words.evaluate((node) => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const at = (text.textContent ?? "").indexOf("-->");
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + 1);
+        const box = range.getBoundingClientRect();
+        return { left: box.left, top: box.top, bottom: box.bottom, em: Number.parseFloat(getComputedStyle(node).fontSize) };
+      }
+      return null;
+    });
+    if (arrow === null) throw new Error("no arrow in the hit");
+    const area = await words.boundingBox();
+    if (!area) throw new Error("not on screen");
+    const shot = await shoot(page, { x: area.x, y: area.y, width: area.width, height: area.height });
+    const top = Math.max(0, Math.round(arrow.top - area.y));
+    const bottom = Math.min(shot.h, top + Math.round((arrow.bottom - arrow.top) * 0.6));
+    const { ink, gap } = inkThenGap(shot, Math.floor(arrow.left - area.x), top, bottom);
+    // One arrow, then the space typed after it, before the mark's highlight.
+    expect(ink, "the arrow is one arrow").toBeGreaterThan(arrow.em * 0.9);
+    expect(gap, "the space after the arrow shows").toBeGreaterThan(arrow.em * 0.15);
   });
 
   test("open their message on the server they came from", async ({ page }) => {
