@@ -46,13 +46,15 @@ const LISTED: &str = "NOT (o.deleted_at IS NOT NULL AND p.newest_id = p.id)";
 /// The answer for an id that opens no post on the board asked about (#987).
 pub const NO_SUCH_POST: &str = "No such post on this board.";
 
-/// Where a page starts, read off the `cursor` the last page handed out.
+/// Where a page starts, read off the `cursor` the last page handed out: just
+/// after that post, in the board's one order.
 #[derive(Debug, Clone, Copy)]
 pub enum Before {
-    /// After the pinned posts: the first page ended on one, so every
-    /// unpinned post is still to come.
-    Pinned,
-    /// Unpinned posts whose newest message is older than this one.
+    /// The last page ended on a pinned post: the pinned posts whose newest
+    /// message is older than this one, then every unpinned post.
+    Pinned(MessageId),
+    /// The last page ended on an unpinned post: the unpinned posts whose
+    /// newest message is older than this one.
     Newest(MessageId),
 }
 
@@ -60,26 +62,43 @@ impl Before {
     /// Cursors are handed out here and handed back as they were, so one that
     /// doesn't read is a client's mistake, not something to guess at.
     pub fn parse(raw: &str) -> Result<Self, ApiError> {
-        if raw == PINNED_CURSOR {
-            return Ok(Self::Pinned);
+        let (pinned, hex) = match raw.strip_prefix(PINNED_PREFIX) {
+            Some(rest) => (true, rest),
+            None => (false, raw),
+        };
+        let id = hex::decode(hex)
+            .ok()
+            .and_then(|bytes| MessageId::from_slice(&bytes).ok())
+            .ok_or_else(|| ApiError::validation("That's not a post cursor."))?;
+        Ok(if pinned {
+            Self::Pinned(id)
+        } else {
+            Self::Newest(id)
+        })
+    }
+
+    /// The page after `post`, for a reader of the whole list (the export)
+    /// that holds the post rather than its cursor.
+    #[must_use]
+    pub fn after(post: &Post) -> Self {
+        if post.pinned_at.is_some() {
+            Self::Pinned(post.newest_id)
+        } else {
+            Self::Newest(post.newest_id)
         }
-        let bytes =
-            hex::decode(raw).map_err(|_| ApiError::validation("That's not a post cursor."))?;
-        MessageId::from_slice(&bytes)
-            .map(Self::Newest)
-            .map_err(|_| ApiError::validation("That's not a post cursor."))
     }
 }
 
-/// Every pinned post's cursor: a page after one starts at the top of the
-/// unpinned posts, since a page holds every pinned post before any other.
-const PINNED_CURSOR: &str = "pinned";
+/// What marks a pinned post's cursor, so the next page knows which part of
+/// the list it is in. Never a hex digit, so it can't be read as part of one.
+const PINNED_PREFIX: &str = "p";
 
 fn cursor_of(newest_id: MessageId, pinned: bool) -> String {
+    let hex = hex::encode(newest_id.to_vec());
     if pinned {
-        PINNED_CURSOR.to_string()
+        format!("{PINNED_PREFIX}{hex}")
     } else {
-        hex::encode(newest_id.to_vec())
+        hex
     }
 }
 
@@ -119,9 +138,10 @@ fn row_to_post(row: &SqliteRow, with_place: bool) -> Result<Post, ApiError> {
     })
 }
 
-/// One page of a board's posts, as `viewer` sees them (PROTOCOL §4): without
-/// `before`, every pinned post and then up to `limit` more; after that, up
-/// to `limit` unpinned posts at a time, never a pinned one.
+/// One page of a board's posts, as `viewer` sees them (PROTOCOL §4): up to
+/// `limit` of them, pinned or not, in the one order, every pinned post ahead
+/// of the rest and each part newest activity first. A page can end inside
+/// the pinned posts, so `before` says which part the last one ended in.
 pub async fn page(
     db: &SqlitePool,
     room_id: RoomId,
@@ -129,41 +149,30 @@ pub async fn page(
     before: Option<Before>,
     limit: u32,
 ) -> Result<Vec<Post>, ApiError> {
-    let mut posts = Vec::new();
-    if before.is_none() {
-        let rows = sqlx::query(&format!(
-            "{POST_SELECT}
-             WHERE p.room_id = ?2 AND o.pinned_at IS NOT NULL AND {LISTED}
-             ORDER BY p.newest_id DESC"
-        ))
-        .bind(viewer.to_vec())
-        .bind(room_id.to_vec())
-        .fetch_all(db)
-        .await?;
-        for row in &rows {
-            posts.push(row_to_post(row, true)?);
-        }
-    }
-    let older = match before {
-        Some(Before::Newest(newest)) => Some(newest),
-        Some(Before::Pinned) | None => None,
+    // `?3`: the part the last page ended in, 1 pinned and 0 not; `?4`: the
+    // newest message of the post it ended on.
+    let (part, newest) = match before {
+        None => (None, None),
+        Some(Before::Pinned(id)) => (Some(1_i64), Some(id)),
+        Some(Before::Newest(id)) => (Some(0_i64), Some(id)),
     };
     let rows = sqlx::query(&format!(
         "{POST_SELECT}
-         WHERE p.room_id = ?2 AND o.pinned_at IS NULL AND {LISTED}
-           AND (?3 IS NULL OR p.newest_id < ?3)
-         ORDER BY p.newest_id DESC LIMIT ?4"
+         WHERE p.room_id = ?2 AND {LISTED}
+           AND (?3 IS NULL
+                OR (?3 = 1 AND (o.pinned_at IS NULL OR p.newest_id < ?4))
+                OR (?3 = 0 AND o.pinned_at IS NULL AND p.newest_id < ?4))
+         ORDER BY o.pinned_at IS NULL, p.newest_id DESC
+         LIMIT ?5"
     ))
     .bind(viewer.to_vec())
     .bind(room_id.to_vec())
-    .bind(older.map(|id| id.to_vec()))
+    .bind(part)
+    .bind(newest.map(|id| id.to_vec()))
     .bind(i64::from(limit))
     .fetch_all(db)
     .await?;
-    for row in &rows {
-        posts.push(row_to_post(row, true)?);
-    }
-    Ok(posts)
+    rows.iter().map(|row| row_to_post(row, true)).collect()
 }
 
 /// One post as `viewer` sees it, with their place in it, or `None` when
@@ -288,7 +297,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cursor_round_trips_and_a_pinned_one_starts_the_unpinned() {
+    fn a_cursor_round_trips_and_says_which_part_it_is_in() {
         let id = MessageId::new();
         assert!(matches!(
             Before::parse(&cursor_of(id, false)).unwrap(),
@@ -296,9 +305,10 @@ mod tests {
         ));
         assert!(matches!(
             Before::parse(&cursor_of(id, true)).unwrap(),
-            Before::Pinned
+            Before::Pinned(back) if back == id
         ));
-        assert!(Before::parse("nonsense").is_err());
-        assert!(Before::parse("ab").is_err());
+        for bad in ["nonsense", "ab", "p", "pinned", "pp0193"] {
+            assert!(Before::parse(bad).is_err(), "{bad}");
+        }
     }
 }

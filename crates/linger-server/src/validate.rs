@@ -519,15 +519,20 @@ pub fn motd(s: &str) -> Result<String, ApiError> {
 }
 
 /// A post's title on a board (PROTOCOL §4, #987): without the characters
-/// that turn text around (#488), trimmed, then 1 to `MAX_POST_TITLE_CHARS`
-/// characters with something visible in it, by the rule a body is held to.
-/// A title is what a board's list is made of, so one nobody can see would be
-/// a row with nothing in it.
+/// that turn text around (#488), trimmed, then one line of 1 to
+/// `MAX_POST_TITLE_CHARS` characters with something visible in it, by the
+/// rule a body is held to. A title is what a board's list is made of, so one
+/// nobody can see would be a row with nothing in it, and one with a line
+/// break would be two rows' worth, or a line of its own in the export's
+/// markdown.
 pub fn post_title(s: &str) -> Result<String, ApiError> {
     let straight = without_direction_overrides(s);
     let trimmed = straight.trim();
     if !trimmed.chars().any(is_seen) {
         return Err(ApiError::validation("Give the post a title."));
+    }
+    if trimmed.chars().any(breaks_the_line) {
+        return Err(ApiError::validation("A post's title is one line."));
     }
     if trimmed.chars().count() > MAX_POST_TITLE_CHARS {
         return Err(ApiError::validation(format!(
@@ -1133,6 +1138,24 @@ mod tests {
         );
         // Counted after the controls come out, as a message of the day is.
         assert!(post_title(&format!("{}\u{202E}", "x".repeat(MAX_POST_TITLE_CHARS))).is_ok());
+        // One line: a break at either end is trimmed away, one inside isn't.
+        assert_eq!(post_title("\nRaids\r\n").unwrap(), "Raids");
+        for broken in [
+            "Raids\n# Not a title",
+            "Raids\r\nnights",
+            "Raids\rnights",
+            "Raids\tnights",
+            "Raids\u{85}nights",
+            "Raids\u{2028}nights",
+            "Raids\u{2029}nights",
+            "Raids\u{7}",
+        ] {
+            assert_eq!(
+                post_title(broken).unwrap_err().message,
+                "A post's title is one line.",
+                "{broken:?}"
+            );
+        }
         assert_eq!(room_name(" \u{2067}garage\u{2069} ").unwrap(), "garage");
         assert!(room_name("\u{202E}").is_err());
         assert_eq!(server_name("\u{202D}porch").unwrap(), "porch");

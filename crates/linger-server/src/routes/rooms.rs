@@ -127,8 +127,16 @@ async fn update(
     let before = repo::rooms::expect(&state.db.read, id).await?;
     only_a_room(&before)?;
     // A board's note for everybody is a pinned post (SPEC §4.21), and its
-    // messages are posts and replies, never a line saying one was set.
-    if before.kind == RoomKind::Board && req.motd.is_some() {
+    // messages are posts and replies, never a line saying one was set. An
+    // empty one asks for nothing a board lacks, so a form that sends
+    // `motd: ""` along with a new name still renames.
+    let asked = req.motd.as_deref().map(validate::motd);
+    let asks_for_one = match &asked {
+        None => false,
+        Some(Ok(text)) => !text.is_empty(),
+        Some(Err(_)) => true,
+    };
+    if before.kind == RoomKind::Board && asks_for_one {
         return Err(ApiError::validation(
             "A board has no message of the day. Pin a post instead.",
         ));
@@ -138,7 +146,7 @@ async fn update(
         .topic
         .as_deref()
         .map(validate::without_direction_overrides);
-    let motd = match req.motd.as_deref().map(validate::motd).transpose()? {
+    let motd = match asked.transpose()? {
         // The same words again, or clearing nothing, changes nothing: no second
         // line in the room, and nobody's folded strip opens again (#464).
         Some(text) if before.motd.as_ref().map_or("", |motd| motd.text.as_str()) == text => None,

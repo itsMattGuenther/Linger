@@ -1158,20 +1158,21 @@ async fn write_board(
     tokio::fs::create_dir_all(scratch.join(place)).await?;
 
     // Every post still listed, in the order the board shows them. Read as
-    // the asker would, a page at a time: the pinned ones come first, on the
-    // first page only.
+    // the asker would, a page at a time, pinned ones first: a short page is
+    // the last.
+    const PAGE: u32 = 100;
     let mut posts = Vec::new();
     let mut before = None;
     loop {
-        let page = crate::repo::posts::page(&state.db.read, room.id, asker, before, 100)
+        let page = crate::repo::posts::page(&state.db.read, room.id, asker, before, PAGE)
             .await
             .map_err(anyhowed)?;
-        let Some(last) = page.iter().rev().find(|post| post.pinned_at.is_none()) else {
-            posts.extend(page);
-            break;
-        };
-        before = Some(crate::repo::posts::Before::Newest(last.newest_id));
+        let done = page.len() < PAGE as usize;
+        before = page.last().map(crate::repo::posts::Before::after);
         posts.extend(page);
+        if done || before.is_none() {
+            break;
+        }
     }
 
     let mut md = Sink::create(scratch.join(format!("{place}.md"))).await?;

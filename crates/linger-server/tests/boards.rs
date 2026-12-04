@@ -326,6 +326,19 @@ async fn a_board_is_made_by_a_host_and_listed_apart_from_the_rooms() {
         "VALIDATION_FAILED",
         Some("A board has no message of the day. Pin a post instead."),
     );
+    // An empty one asks for nothing, so a form that sends it along with a
+    // new name still renames.
+    let (status, renamed) = call(
+        &server,
+        reqwest::Method::PATCH,
+        &host.access_token,
+        &format!("/rooms/{}", board.id),
+        Some(json!({ "name": "Guides", "motd": "" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(renamed["name"], "Guides");
+    assert!(renamed["motd"].is_null(), "{renamed}");
     refused(
         &post_json(
             &server,
@@ -624,6 +637,88 @@ async fn posts_and_replies_keep_to_their_rules() {
     );
 }
 
+/// Pinned posts are paged like the rest (PROTOCOL §4): a board with more of
+/// them than `limit` hands them out a page at a time, and a page can end
+/// among them and go on into the unpinned ones, with no post missed or told
+/// twice. There is no cap on how many posts are pinned.
+#[tokio::test]
+async fn pinned_posts_are_paged_like_the_rest() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let board = make_board(&server, &host.access_token, "guides").await;
+    let mut opened = Vec::new();
+    for title in ["1", "2", "3", "4", "5"] {
+        opened.push(start(&server, &host.access_token, &board, title, "b").await);
+    }
+    for pinned in [&opened[0], &opened[2], &opened[4]] {
+        assert_eq!(pin(&server, &host.access_token, pinned.id).await.0, 200);
+    }
+    let whole = ["5", "3", "1", "4", "2"];
+    assert_eq!(
+        titles(&posts(&server, &host.access_token, &board, "").await),
+        whole,
+        "pinned first, then the rest, each newest first"
+    );
+
+    for limit in [1, 2, 3, 4] {
+        let mut seen = Vec::new();
+        let mut query = format!("?limit={limit}");
+        loop {
+            let page = posts(&server, &host.access_token, &board, &query).await;
+            assert!(page.len() <= limit, "limit {limit}: {:?}", titles(&page));
+            let Some(last) = page.last() else { break };
+            query = format!("?limit={limit}&before={}", last.cursor);
+            seen.extend(page.iter().map(|post| post.title.clone()));
+        }
+        assert_eq!(seen, whole, "limit {limit}");
+    }
+}
+
+/// A title is one line (PROTOCOL §4): a line break in one is refused when a
+/// post starts and when its title is edited, so no title can put a row of
+/// its own into the board's list or a line of its own into the export's
+/// markdown, where a title is a heading and a list item.
+#[tokio::test]
+async fn a_title_is_one_line() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let board = make_board(&server, &host.access_token, "guides").await;
+    let post = start(&server, &host.access_token, &board, "Raids", "nights").await;
+    for broken in [
+        "Raids\n# Not a title",
+        "Raids\r\n- [a link](https://example.com)",
+        "Raids\u{2028}nights",
+    ] {
+        refused(
+            &post_json(
+                &server,
+                &host.access_token,
+                &format!("/rooms/{}/messages", board.id),
+                json!({ "title": broken, "body": "b" }),
+            )
+            .await,
+            422,
+            "VALIDATION_FAILED",
+            Some("A post's title is one line."),
+        );
+        refused(
+            &call(
+                &server,
+                reqwest::Method::PATCH,
+                &host.access_token,
+                &format!("/messages/{}", post.id),
+                Some(json!({ "title": broken })),
+            )
+            .await,
+            422,
+            "VALIDATION_FAILED",
+            Some("A post's title is one line."),
+        );
+    }
+    assert_eq!(
+        titles(&posts(&server, &host.access_token, &board, "").await),
+        ["Raids"]
+    );
+}
+
 #[tokio::test]
 async fn the_list_is_newest_activity_first_with_pinned_posts_on_top() {
     let (server, host, _room) = common::server_with_room("garage").await;
@@ -673,18 +768,20 @@ async fn the_list_is_newest_activity_first_with_pinned_posts_on_top() {
         ["B", "C", "A"]
     );
 
-    // Paging: every pinned post on the first page, then `limit` more, and
-    // later pages hold no pinned post.
+    // Paging: `limit` posts a page, pinned or not, in the one order.
     let first = posts(&server, &sam.access_token, &board, "?limit=1").await;
-    assert_eq!(titles(&first), ["B", "C"]);
-    let after = format!("?limit=1&before={}", first[1].cursor);
+    assert_eq!(titles(&first), ["B"]);
+    let after = format!("?limit=1&before={}", first[0].cursor);
     let second = posts(&server, &sam.access_token, &board, &after).await;
-    assert_eq!(titles(&second), ["A"]);
+    assert_eq!(titles(&second), ["C"]);
     let after = format!("?limit=1&before={}", second[0].cursor);
+    let third = posts(&server, &sam.access_token, &board, &after).await;
+    assert_eq!(titles(&third), ["A"]);
+    let after = format!("?limit=1&before={}", third[0].cursor);
     assert!(posts(&server, &sam.access_token, &board, &after)
         .await
         .is_empty());
-    // A page after a pinned post's cursor starts at the top of the rest.
+    // A page after a pinned post's cursor goes on into the rest.
     let after = format!("?limit=5&before={}", first[0].cursor);
     assert_eq!(
         titles(&posts(&server, &sam.access_token, &board, &after).await),
@@ -1680,6 +1777,7 @@ async fn typing_on_a_board_names_its_post() {
     let sam = common::join_member(&server, &host.access_token, "sam").await;
     let board = make_board(&server, &host.access_token, "guides").await;
     let post = start(&server, &host.access_token, &board, "A", "a").await;
+    let other = start(&server, &host.access_token, &board, "B", "b").await;
 
     let (mut watcher, _) = connect(&server, &host.access_token, true).await;
     let (mut old, _) = connect(&server, &sam.access_token, false).await;
@@ -1705,16 +1803,33 @@ async fn typing_on_a_board_names_its_post() {
         json!({ "op": "typing.start", "d": { "room_id": board.id, "post_id": post.id } }),
     )
     .await;
+    // Straight on to reply in another post: the limit is per post, so it's
+    // told at once, not held back for the first post's few seconds.
+    send_json(
+        &mut new,
+        json!({ "op": "typing.start", "d": { "room_id": board.id, "post_id": other.id } }),
+    )
+    .await;
 
-    let heard = until(&mut watcher, |frame| frame["op"] == "typing").await;
-    let typing = heard.last().unwrap();
-    assert_eq!(typing["d"]["room_id"], board.id.to_string());
-    assert_eq!(typing["d"]["post_id"], post.id.to_string());
+    let heard = until(&mut watcher, |frame| {
+        frame["op"] == "typing" && frame["d"]["post_id"] == other.id.to_string()
+    })
+    .await;
+    let typing: Vec<&Value> = heard
+        .iter()
+        .filter(|frame| frame["op"] == "typing")
+        .collect();
     assert_eq!(
-        heard.iter().filter(|frame| frame["op"] == "typing").count(),
-        1,
-        "the ones that broke the rules were ignored"
+        typing
+            .iter()
+            .map(|frame| frame["d"]["post_id"].clone())
+            .collect::<Vec<_>>(),
+        [json!(post.id.to_string()), json!(other.id.to_string())],
+        "the ones that broke the rules were ignored, and each post was told"
     );
+    assert!(typing
+        .iter()
+        .all(|frame| frame["d"]["room_id"] == board.id.to_string()));
 }
 
 /// Two things a board refuses quietly (PROTOCOL §3.2): an app from before

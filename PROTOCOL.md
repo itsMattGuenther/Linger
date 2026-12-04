@@ -578,7 +578,7 @@ and takes no new post or reply (`VALIDATION_FAILED`). What a board doesn't have:
 
 | Asked of a board | Answer |
 |---|---|
-| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead." |
+| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead.", unless `motd` is empty, which changes nothing, so the rest of the `PATCH` goes through |
 | `POST /rooms/:id/polls` | `422 VALIDATION_FAILED` "Polls are for rooms." |
 | `voice.join` | ignored, as any client frame that breaks a rule (§8); a board never has a `voice.state` |
 | `DELETE /rooms/:id/voice/:user_id` | `404 NOT_FOUND` |
@@ -844,11 +844,12 @@ PUT   /rooms/:id/posts/:post_id/read     { last_read_id }                 → 20
 ```
 
 - **Starting a post** is a `POST` with `title`, by anybody on the server. The title is
-  trimmed and loses the direction controls that turn text around (§2), then is 1 to
-  `linger-core::limits::MAX_POST_TITLE_CHARS` (120) characters and has something
-  visible in it, by the rule a body is held to (above). Otherwise it's
-  `VALIDATION_FAILED`: "Give the post a title." or "A post's title is at most 120
-  characters." The body keeps every rule a message's does, files and `nonce` included,
+  trimmed and loses the direction controls that turn text around (§2), then is one line
+  of 1 to `linger-core::limits::MAX_POST_TITLE_CHARS` (120) characters with something
+  visible in it, by the rule a body is held to (above): no line break, tab or other
+  control character, and neither of Unicode's line and paragraph separators. Otherwise
+  it's `VALIDATION_FAILED`: "Give the post a title.", "A post's title is one line." or
+  "A post's title is at most 120 characters." The body keeps every rule a message's does, files and `nonce` included,
   so starting a post again after its answer was lost never starts two. A post doesn't
   start with a quote: `reply_to` with `title` is `VALIDATION_FAILED`.
 - **Replying** is a `POST` with `post_id`, the id of a message that opens a post on this
@@ -913,8 +914,9 @@ type Post = {
 ```
 
 **The order is one rule** (SPEC §4.21): newest activity first, by `newest_id`, with every
-pinned post ahead of the rest. A page asked without `before` starts with all the pinned
-posts, then up to `limit` more; later pages hold no pinned post. **Activity** is a post
+pinned post ahead of the rest, the pinned ones newest activity first too. A page holds up
+to `limit` posts in that order, pinned or not, so the pinned posts can take more than one
+page, and a page can end among them and the next go on into the rest. **Activity** is a post
 started or a reply posted, and `newest_id` is the newest of those still there. An edit, a
 reaction or a pin never moves a post, and a deleted reply stops counting, so deleting the
 newest moves its post back to where the reply before put it. Nothing else goes into the
@@ -1627,7 +1629,8 @@ a follow (for that board, or every room) and a board chosen in `rooms` notify ab
 posts and replies as about a room's messages, and only a new post or reply does. A reply
 to somebody's post is not a reason of its own: it notifies them only as anything else
 would, and a mention is read from the message's words, never from a post's title.
-`title` names the post, "Sam in “WoW dungeon guides”", `room_id` is the board, and
+`title` names the post, "Sam in “WoW dungeon guides”", or "Sam in a deleted post" when
+its opening was deleted before the notification went out; `room_id` is the board, and
 `post_id` is the post, so a tap opens the post at that message. A board chosen as
 `every` goes quiet after one as a room does, until its owner's place in the post they were
 told about reaches that message (§4, "Read markers"), or 15 minutes pass.
@@ -2273,7 +2276,7 @@ alone (#496).
 |---|---|---|
 | `presence.update` | `{ state, away_message? }` | Where you are, and nothing about what you are doing (SPEC §4.3). `away_message` is held to `PATCH /me`'s rule, 240 characters; told at most `RATE_PRESENCE` times (below) |
 | `room.focus` | `{ room_id \| null }` | fires on focus; `null` = left the room. Told at most `RATE_ROOM_FOCUS` times (below) |
-| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored, as is one with `post_id` anywhere else (#987) |
+| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room, and on a board per post; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored, as is one with `post_id` anywhere else (#987) |
 | `voice.join` | `{ room_id, controls?: { muted, deafened }, forwarding: true }` | join or update your own controls; moving leaves the old room. `forwarding` says this client takes voice through the server (#197); a join without it is refused (#306). At most `RATE_VOICE_SEAT` with `voice.leave` (below) |
 | `voice.leave` | `{}` | no room id: you are in at most one |
 | `voice.answer` | `{ sdp }` | the answer to the server's latest `voice.offer` |

@@ -280,8 +280,7 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
     let title = if dm {
         name
     } else if let Some(post) = post.filter(|_| board) {
-        // The post, not the board: "Sam in “WoW dungeon guides”".
-        format!("{name} in “{}”", post_title(state, message, post).await?)
+        in_post(&name, &post_title(state, message, post).await?)
     } else {
         format!("{name} in #{slug}")
     };
@@ -380,8 +379,20 @@ async fn room(state: &AppState, room_id: RoomId) -> Result<Option<(String, Strin
     Ok(row)
 }
 
+/// A board's notification title (#987): the post, not the board, "Sam in
+/// “WoW dungeon guides”". The opening can be deleted between a reply and
+/// its notification, and a deleted post's title is empty, so that one is
+/// said in words rather than as a pair of empty quotes.
+fn in_post(name: &str, title: &str) -> String {
+    if title.is_empty() {
+        format!("{name} in a deleted post")
+    } else {
+        format!("{name} in “{title}”")
+    }
+}
+
 /// The title of the post a message on a board is in (#987): its own, when
-/// it opens the post, or its opening's.
+/// it opens the post, or its opening's as it is now, `""` once deleted.
 async fn post_title(
     state: &AppState,
     message: &Message,
@@ -698,6 +709,17 @@ mod tests {
             let pusher = Pusher::new(&relay.parse().unwrap()).unwrap();
             assert_eq!(pusher.send_url.as_str(), send);
         }
+    }
+
+    /// A board's notification names the post, and a post deleted before it
+    /// went out is said so, never as empty quotes (#987).
+    #[test]
+    fn a_board_notification_names_the_post_or_says_it_was_deleted() {
+        assert_eq!(
+            in_post("Sam", "WoW dungeon guides"),
+            "Sam in “WoW dungeon guides”"
+        );
+        assert_eq!(in_post("Sam", ""), "Sam in a deleted post");
     }
 
     #[test]

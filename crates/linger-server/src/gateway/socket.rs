@@ -484,7 +484,12 @@ async fn handle_client_frame(
             } else if post_id.is_some() {
                 return;
             }
-            let key = format!("typing:{user_id}:{room_id}");
+            // Once every few seconds per place: on a board that's a post, so
+            // moving to reply in another post is told at once.
+            let key = match post_id {
+                Some(post_id) => format!("typing:{user_id}:{room_id}:{post_id}"),
+                None => format!("typing:{user_id}:{room_id}"),
+            };
             if state.limiter.check(&key, RATE_TYPING_PER_ROOM).is_ok() {
                 state.gateway.publish(ServerEvent::Typing {
                     room_id,
