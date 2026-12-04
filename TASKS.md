@@ -62,6 +62,11 @@ empties the list (`docs/releasing.md`).
   On a board it reads "A post from Sam, who you blocked", with no title, and
   it's never bold. It still opens, and its first message is behind Show, as
   any message of theirs.
+- **The space after an arrow shows** (#986). An arrow typed as `-->`, `->`,
+  `<--`, `<->` or `<-`, drawn as one long arrow, no longer runs into a link,
+  a mention, bold words or a search's marked word right after it. It
+  happened in the Linux app, and could on Mac and iPhone, which draw text
+  with the same engine; Windows and Android drew it right.
 
 ## Written down, not planned
 

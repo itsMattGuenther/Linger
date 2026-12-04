@@ -91,6 +91,18 @@
   text-decoration-color: var(--accent);
 }
 
+/* A typed arrow (`-->`, `<-`), which Geist and Inter draw as one arrow
+   (#986). WebKit measures words in the pieces a line may break between, and a
+   hyphen ends one, so it measured `-->` as three narrow marks and drew one
+   wide arrow over the space after it. WebKit's keep-all breaks only at
+   spaces, so the arrow is one piece and measured as drawn. That is WebKit's
+   reading of keep-all, not the standard's (which leaves the break after a
+   hyphen), so the #986 browser tests guard it. `white-space: nowrap` doesn't
+   do it: WebKit still measures in pieces. lib/typedArrows.ts finds them. */
+.nx-text-arrow {
+  word-break: keep-all;
+}
+
 /* Where a link really goes, when its words name another site (#580): quiet,
    in the words' own face, beside the link rather than part of it. */
 .nx-text-link-real {

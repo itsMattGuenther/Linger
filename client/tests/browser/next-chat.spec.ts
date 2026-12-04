@@ -1,4 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { inkThenGap, shoot } from "./pixels";
+import { still } from "./still";
 
 // The chat window on the prototype's Friday evening
 // (tests/fixtures/next-chat.tsx). What it shows, that it is built the way
@@ -205,6 +207,67 @@ test.describe("what it shows", () => {
     const after = await rect(message(page, "porch light"));
     expect(before.y).toBeLessThan(lineBox.y);
     expect(after.y).toBeGreaterThan(lineBox.y);
+  });
+
+  // Geist joins `-->`, `->`, `<--`, `<->` and `<-` into one arrow, wider than
+  // the characters. WebKit measured the characters and drew the arrow, so it
+  // ran over the space typed after it into a link, which sat right against it.
+  // Each arrow is sent twice: before a link, and before the same letters as
+  // plain words, where the space always showed. The gaps must match.
+  test("the space after an arrow shows before a link as it does before words (#986)", async ({ page }) => {
+    await open(page);
+    // Geist doesn't join `=>`, and with no hyphen WebKit never split it.
+    const arrows = ["-->", "->", "<--", "<->", "<-"];
+    const lines = arrows.flatMap((arrow, n) => [`notes ${arrow} https://linger.example/${n}`, `notes ${arrow} https notes`]);
+    await box(page).fill(lines.join("\n"));
+    await page.keyboard.press("Enter");
+    const text = message(page, "https notes").locator(".nx-text-p");
+    await expect(text.locator("a")).toHaveCount(arrows.length);
+    await still(text);
+    await expect(text).toBeInViewport({ ratio: 1 });
+
+    // Where each line's arrow starts, and the line it's on.
+    const placed = await text.evaluate((p) => {
+      const chars: { node: Text; at: number }[] = [];
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const value = node.textContent ?? "";
+        for (let at = 0; at < value.length; at += 1) chars.push({ node: node as Text, at });
+      }
+      const whole = chars.map(({ node, at }) => node.data[at]).join("");
+      const found: { left: number; top: number; bottom: number }[] = [];
+      for (let start = 0; start < whole.length; start = whole.indexOf("\n", start) + 1 || whole.length) {
+        const first = chars[start + "notes ".length];
+        if (!first) break;
+        const range = document.createRange();
+        range.setStart(first.node, first.at);
+        range.setEnd(first.node, first.at + 1);
+        const box = range.getBoundingClientRect();
+        found.push({ left: box.left, top: box.top, bottom: box.bottom });
+      }
+      return { lines: found, em: Number.parseFloat(getComputedStyle(p).fontSize), face: getComputedStyle(p).fontFamily };
+    });
+    expect(placed.lines).toHaveLength(lines.length);
+    expect(placed.face).toContain("Geist Sans");
+
+    const area = await rect(text);
+    const shot = await shoot(page, { x: area.x, y: area.y, width: area.width, height: area.height });
+    // From the arrow's start: how wide its ink is, then the gap after it, read
+    // over the top of the line, above the link's underline.
+    const measure = (line: { left: number; top: number; bottom: number }) => {
+      const top = Math.max(0, Math.round(line.top - area.y));
+      const bottom = Math.min(shot.h, top + Math.round((line.bottom - line.top) * 0.6));
+      return inkThenGap(shot, Math.floor(line.left - area.x), top, bottom);
+    };
+
+    for (const [n, arrow] of arrows.entries()) {
+      const beforeLink = measure(placed.lines[n * 2] ?? { left: 0, top: 0, bottom: 0 });
+      const beforeWords = measure(placed.lines[n * 2 + 1] ?? { left: 0, top: 0, bottom: 0 });
+      // Drawn as one arrow, not as the characters typed.
+      expect(beforeWords.ink, `${arrow} is one arrow`).toBeGreaterThan(placed.em * 0.9);
+      expect(beforeWords.gap, `${arrow} has a space after it`).toBeGreaterThan(placed.em * 0.15);
+      expect(Math.abs(beforeLink.gap - beforeWords.gap), `${arrow}: the gap before a link, ${beforeLink.gap}px, is the gap before words, ${beforeWords.gap}px`).toBeLessThanOrEqual(1);
+    }
   });
 });
 

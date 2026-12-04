@@ -1,8 +1,9 @@
-import { Fragment, type MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import type { UserStatus } from "../../generated/UserStatus";
 import { openExternal } from "../../lib/external";
 import { fieldsOf } from "../../lib/status";
 import { valueParts } from "../../lib/statusLinks";
+import { Words } from "./chat/MessageText";
 import "./PersonFields.css";
 
 /**
@@ -53,7 +54,7 @@ function FieldValue({ value }: { value: string }) {
             {part.text}
           </a>
         ) : (
-          <Fragment key={at}>{part.text}</Fragment>
+          <Words key={at} text={part.text} />
         ),
       )}
     </>

@@ -2,6 +2,7 @@ import { type CSSProperties, type MouseEvent, type ReactNode, memo, useMemo, use
 import type { CustomEmoji } from "../../../generated/CustomEmoji";
 import { disguisedHost } from "../../../lib/linkHost";
 import { type Block, type Inline, flattenInline, parseMarkdown } from "../../../lib/markdown";
+import { arrowParts } from "../../../lib/typedArrows";
 import { type FoundTime, findTimes, forYou } from "../../../lib/writtenTime";
 import { TooltipBubble } from "../../kit";
 import "./MessageText.css";
@@ -206,7 +207,7 @@ function Inlines({ nodes, ctx }: { nodes: readonly Inline[]; ctx: Ctx }) {
 function InlineView({ node, ctx }: { node: Inline; ctx: Ctx }) {
   switch (node.kind) {
     case "text":
-      return ctx.writtenAt === undefined ? <>{node.text}</> : <WrittenTimes text={node.text} writtenAt={ctx.writtenAt} />;
+      return ctx.writtenAt === undefined ? <Words text={node.text} /> : <WrittenTimes text={node.text} writtenAt={ctx.writtenAt} />;
     case "mention": {
       // Read by the name people know (#267): "@Justin B", in the mention's
       // own highlight rather than their name's style, with the handle that
@@ -292,16 +293,40 @@ function InlineView({ node, ctx }: { node: Inline; ctx: Ctx }) {
  */
 export function WrittenTimes({ text, writtenAt, still = false }: { text: string; writtenAt: number; still?: boolean }) {
   const times = findTimes(text, writtenAt);
-  if (times.length === 0) return <>{text}</>;
+  if (times.length === 0) return <Words text={text} />;
   const pieces: ReactNode[] = [];
   let from = 0;
   for (const [index, time] of times.entries()) {
-    if (time.start > from) pieces.push(text.slice(from, time.start));
+    if (time.start > from) pieces.push(<Words key={`w${index}`} text={text.slice(from, time.start)} />);
     pieces.push(<WrittenTime key={index} words={text.slice(time.start, time.end)} time={time} still={still} />);
     from = time.end;
   }
-  if (from < text.length) pieces.push(text.slice(from));
+  if (from < text.length) pieces.push(<Words key="end" text={text.slice(from)} />);
   return <>{pieces}</>;
+}
+
+/**
+ * Words with each typed arrow (`-->`, `<-`) in a box of its own (#986), so
+ * the space typed after one shows on every engine (`lib/typedArrows.ts`).
+ * Also for a status field's words, which sit beside links the same way, and
+ * a search hit's, beside the marked words.
+ */
+export function Words({ text }: { text: string }) {
+  const parts = arrowParts(text);
+  if (parts.length === 1 && parts[0]?.arrow === false) return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.arrow ? (
+          <span key={index} className="nx-text-arrow">
+            {part.text}
+          </span>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
 }
 
 /**
