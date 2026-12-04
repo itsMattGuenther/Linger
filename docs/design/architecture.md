@@ -827,8 +827,10 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   opening along: `lookUpLinked` asks about it as about any linked message,
   once the reply is held, and again only when the reply's card asks again
   and the opening isn't held. One step only: the opening's own `post_id`
-  isn't followed, nor one naming the reply itself, so a server answering
-  wrongly can't send the asks round. The same frames keep it fresh: a new
+  isn't followed, nor one naming the reply itself. Before that, a server
+  answering wrongly (a reply naming itself as its post, or two naming each
+  other) made the lookup call itself without end, with no request sent,
+  until the page ran out of stack. The same frames keep it fresh: a new
   title is the opening's `message.update`, and a post deleted whole leaves both
   deleted (`post.delete`). The board's own list (`posts`, `postHeld`) isn't
   used for it, so a card never moves a place in a post or marks a post
