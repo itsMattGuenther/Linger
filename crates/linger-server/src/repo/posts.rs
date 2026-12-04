@@ -16,7 +16,7 @@
 use linger_core::wire::Post;
 use linger_core::{MessageId, RoomId, UserId};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::error::ApiError;
 
@@ -145,9 +145,35 @@ fn row_to_post(row: &SqliteRow, with_place: bool) -> Result<Post, ApiError> {
 ///
 /// Two reads, one per part, each walking `idx_posts_order` from where the
 /// last page stopped and stopping at `limit`: one read ordered by both parts
-/// at once sorts the whole board on every page (`repo::plans` checks).
+/// at once sorts the whole board on every page (`repo::plans` checks). Both
+/// in one read transaction, so they see one snapshot: a pin landing between
+/// them can't show a post in both parts or in neither.
 pub async fn page(
     db: &SqlitePool,
+    room_id: RoomId,
+    viewer: UserId,
+    before: Option<Before>,
+    limit: u32,
+) -> Result<Vec<Post>, ApiError> {
+    let mut tx = db.begin().await?;
+    let posts = page_on(&mut tx, room_id, viewer, before, limit).await?;
+    tx.commit().await?;
+    Ok(posts)
+}
+
+/// Every post listed on a board, in its order, read as one snapshot: for
+/// the export, which pages through a list that can move while it reads
+/// would list a post twice or miss one.
+pub async fn every(
+    db: &SqlitePool,
+    room_id: RoomId,
+    viewer: UserId,
+) -> Result<Vec<Post>, ApiError> {
+    page(db, room_id, viewer, None, u32::MAX).await
+}
+
+async fn page_on(
+    conn: &mut SqliteConnection,
     room_id: RoomId,
     viewer: UserId,
     before: Option<Before>,
@@ -161,7 +187,7 @@ pub async fn page(
         Some(Before::Newest(_)) => None,
     };
     if let Some(below) = pinned_below {
-        posts = part(db, room_id, viewer, true, below, limit).await?;
+        posts = part(conn, room_id, viewer, true, below, limit).await?;
     }
     // The rest, from its top once the pinned posts run out on this page.
     let left = limit.saturating_sub(u32::try_from(posts.len()).unwrap_or(u32::MAX));
@@ -170,7 +196,7 @@ pub async fn page(
             Some(Before::Newest(id)) => Some(id),
             Some(Before::Pinned(_)) | None => None,
         };
-        posts.extend(part(db, room_id, viewer, false, below, left).await?);
+        posts.extend(part(conn, room_id, viewer, false, below, left).await?);
     }
     Ok(posts)
 }
@@ -191,7 +217,7 @@ pub(crate) fn part_sql(below: bool) -> String {
 }
 
 async fn part(
-    db: &SqlitePool,
+    conn: &mut SqliteConnection,
     room_id: RoomId,
     viewer: UserId,
     pinned: bool,
@@ -204,7 +230,7 @@ async fn part(
         .bind(i64::from(pinned))
         .bind(below.map(|id| id.to_vec()))
         .bind(i64::from(limit))
-        .fetch_all(db)
+        .fetch_all(conn)
         .await?;
     rows.iter().map(|row| row_to_post(row, true)).collect()
 }

@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use linger_core::gateway::{ClientFrame, ReadyData, ServerEvent, ServerFrame};
 use linger_core::limits::{
     HEARTBEAT_INTERVAL_MS, MAX_VOICE_PAYLOAD_BYTES, RATE_PRESENCE, RATE_ROOM_FOCUS,
-    RATE_TYPING_PER_BOARD, RATE_TYPING_PER_ROOM, RATE_VOICE_SEAT, RATE_VOICE_SIGNAL,
+    RATE_TYPING_PER_ROOM, RATE_VOICE_SEAT, RATE_VOICE_SIGNAL,
 };
 use linger_core::UserId;
 use tokio::sync::{mpsc, oneshot};
@@ -498,7 +498,11 @@ async fn handle_client_frame(
             }
             if post_id.is_some() {
                 let board = format!("typing-board:{user_id}:{room_id}");
-                if state.limiter.check(&board, RATE_TYPING_PER_BOARD).is_err() {
+                if state
+                    .limiter
+                    .check(&board, state.config.typing_per_board)
+                    .is_err()
+                {
                     state.limiter.refund(&key, RATE_TYPING_PER_ROOM);
                     return;
                 }

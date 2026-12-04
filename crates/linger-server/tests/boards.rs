@@ -1959,9 +1959,15 @@ async fn a_deleted_account_takes_its_posts_and_replies_and_the_list_moves() {
 /// quick switch to another post shows (`typing_on_a_board_names_its_post`),
 /// and going through ten posts at once shows only the board's few, so one
 /// person can't put a typing line on every post of a big board.
+///
+/// The board's three refill over an hour here rather than four seconds, so
+/// the count can't depend on how fast the machine handles the ten.
 #[tokio::test]
 async fn typing_through_every_post_on_a_board_is_capped() {
-    let (server, host, room) = common::server_with_room("garage").await;
+    let (server, host, room) = common::server_with_room_tuned("garage", |config| {
+        config.typing_per_board = (3, 3_600);
+    })
+    .await;
     let sam = common::join_member(&server, &host.access_token, "sam").await;
     let board = make_board(&server, &host.access_token, "guides").await;
     let mut opened = Vec::new();

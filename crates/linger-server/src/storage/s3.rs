@@ -597,6 +597,7 @@ mod tests {
                 linger_core::limits::SCREEN_SHARE_LINE_AFTER_MS,
             ),
             screen_alive: std::time::Duration::from_millis(linger_core::limits::SCREEN_ALIVE_MS),
+            typing_per_board: linger_core::limits::RATE_TYPING_PER_BOARD,
             presence_grace: std::time::Duration::from_millis(
                 linger_core::limits::PRESENCE_GRACE_MS,
             ),
