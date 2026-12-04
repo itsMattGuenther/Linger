@@ -1140,6 +1140,13 @@ there. The host and co-hosts can also delete a post with every reply in it.
 result says which post it's in. Media has what was shared on boards too.
 Either one opens the post right at that message.
 
+**Sharing.** **Copy link** is in a post's **⋯** and in every reply's, as on
+any message. Paste it in a room or DM on the same server and it's a small card
+with the board's open book (or the picture in it, if there is one), the post's
+title or the reply's words, and who wrote it, the post and the board. Click it
+and the board opens at that post, scrolled to the reply. A link to a post or
+a reply that was deleted says so.
+
 ## Finding things again
 
 Open **Search** from the foot of the list, or press **Ctrl+K** in any window.

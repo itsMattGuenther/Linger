@@ -90,7 +90,7 @@ export function linkedCardWords(linked: Linked | undefined, place: LinkedPlace, 
  */
 function boardCardWords(message: Message, board: Room, who: string, place: LinkedPlace): LinkedCardWords {
   const reply = message.post_id !== undefined;
-  const post = message.post_id === undefined ? undefined : postInWords(place.linked?.[message.post_id]);
+  const post = message.post_id === undefined ? undefined : postInWords(place.linked?.[message.post_id], place.blocked);
   const there = post === undefined ? `in ${board.name}` : `in ${post} on ${board.name}`;
   if (message.deleted_at !== null) {
     const title = reply ? "This reply was deleted" : "This post was deleted";
@@ -114,9 +114,12 @@ function boardCardWords(message: Message, board: Room, who: string, place: Linke
 
 /**
  * The post a reply is in, in words, from its opening as held: “its title”,
- * or "a deleted post". Undefined while the opening isn't known.
+ * or "a deleted post". Undefined while the opening isn't known, and for a
+ * post started by somebody you blocked, whose title is their words
+ * (PROTOCOL §4, "Block"): the card names only the board.
  */
-function postInWords(opening: Linked | undefined): string | undefined {
+function postInWords(opening: Linked | undefined, blocked: ReadonlySet<string>): string | undefined {
   if (opening?.kind !== "message") return undefined;
-  return quotedTitle(opening.message.deleted_at === null ? (opening.message.title ?? null) : null);
+  if (opening.message.deleted_at !== null) return quotedTitle(null);
+  return blocked.has(opening.message.author_id) ? undefined : quotedTitle(opening.message.title ?? null);
 }

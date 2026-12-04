@@ -161,6 +161,13 @@ describe("a post's or a reply's link as a card (#991)", () => {
     expect(words).toEqual({ title: "From Sam, who you blocked", where: "in WoW guides", label: "From Sam, who you blocked, in WoW guides", quiet: true, board: true });
   });
 
+  it("names only the board for a reply in a post started by somebody you blocked: the title is their words", () => {
+    const theirs = holding(opening({ author_id: "u-jo" }));
+    const words = linkedCardWords({ kind: "message", message: reply("Bring fire resistance.") }, { ...theirs, blocked: new Set(["u-jo"]) }, "linger.example");
+    expect(words?.where).toBe("Sam in WoW guides");
+    expect(JSON.stringify(words)).not.toContain("WoW dungeon guides");
+  });
+
   it("leaves a message in a room as it was: no board's mark, and no picture", () => {
     const words = linkedCardWords({ kind: "message", message: said("look", { attachments: [picture] }) }, onBoard, "linger.example");
     expect(words).toEqual({ title: "look", where: "Sam in #general", label: "Sam: look, in #general", quiet: false });

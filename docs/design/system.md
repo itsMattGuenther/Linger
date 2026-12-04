@@ -1083,7 +1083,13 @@ server couldn't answer for, until the connection comes back or it's drawn
 again: nothing asks again in the background. A deleted message, or
 one from somebody you blocked, says so in `--text-secondary` at weight 400.
 One you can't see is an ordinary link card with the server's address, and
-clicking it says why in the message's problem line. A message's link to
+clicking it says why in the message's problem line. A post's or a reply's
+(#991, SPEC §4.21) is the same card with the board's `book` icon in place of
+`message`, or, when the post or reply has a picture, its first picture
+filling that `--control-sm` square, cut to it, so the card never changes
+size; a picture that won't load leaves the `book`. Its first line is the
+post's title or the reply's words, and under it "Sam in WoW guides" or "Kim
+in “Dungeon guides” on WoW guides". A message's link to
 another server is an ordinary link card. In Media a message's link tile to
 the same server has the `message` icon, "Open the message it links to", in
 place of the browser's `popout`, and what went wrong goes in Media's status

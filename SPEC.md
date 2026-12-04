@@ -1801,7 +1801,8 @@ don't change: nothing branches off a message said in a room (§2).
   search hit does. A deleted one says so plainly, "This post was deleted" or "This reply
   was deleted", with where it was, and a reply whose post's opening was deleted is "in a
   deleted post on WoW guides". Somebody you blocked keeps their title, words and picture
-  to themselves, as on a message's card. Like a message's, it's for moving around
+  to themselves, as on a message's card: a reply in a post they started names only the
+  board. Like a message's, it's for moving around
   the server from inside it, and only people on that server can see what's behind it.
 - **The phone has boards too** (#992): a board's posts, then a post, by the same rules.
 - **An app from before boards doesn't show them** (PROTOCOL §9). It can't draw a kind of
