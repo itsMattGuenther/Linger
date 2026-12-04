@@ -28,7 +28,7 @@ import {
   slugNeeded,
   slugTyped,
 } from "../../core/settings";
-import { Button, Checkbox, HashMark, Icon, IconButton, Marker, markerOf, Name, Select, SettingRow, Swatch, Switch, TextField } from "../../kit";
+import { BookMark, Button, Checkbox, HashMark, Icon, IconButton, Marker, markerOf, Name, Select, SettingRow, Swatch, Switch, TextField } from "../../kit";
 import { Actions, Block, ChoiceRow, Fields, Note, type SavePhase, SaveLine, useFollowSaved, useSave } from "./parts";
 import "../chat/ReportBlock.css";
 
@@ -53,16 +53,23 @@ function useBackOut(onBack: () => void, returnTo: () => HTMLElement | null | und
 // Rooms
 
 export interface HostRoomsProps {
-  /** The server's rooms, not archived, in their order. */
+  /** The server's rooms and boards, not archived, in their one order. */
   rooms: readonly Room[];
-  create: (room: { slug: string; name: string; topic: string | null }) => Promise<string | null>;
-  /** `motd` only when it changed: setting one puts a line in the room (#464). */
+  /** The server has boards (SPEC §4.21): one can be made here, as a room is. */
+  boards?: boolean;
+  create: (room: { kind: "room" | "board"; slug: string; name: string; topic: string | null }) => Promise<string | null>;
+  /** `motd` only when it changed: setting one puts a line in the room (#464). A board has none. */
   update: (id: RoomId, change: { name: string; topic: string; motd?: string; reactions_off?: boolean }) => Promise<string | null>;
   move: (id: RoomId, delta: -1 | 1) => Promise<string | null>;
   archive: (id: RoomId) => Promise<string | null>;
 }
 
-export function RoomsSection({ rooms, create, update, move, archive }: HostRoomsProps) {
+/** "#general", or a board by its name (SPEC §4.21): how a row and its buttons say it. */
+function said(room: Room): string {
+  return room.kind === "board" ? room.name : `#${room.name}`;
+}
+
+export function RoomsSection({ rooms, boards = false, create, update, move, archive }: HostRoomsProps) {
   const [editing, setEditing] = useState<RoomId | null>(null);
   const [asking, setAsking] = useState<RoomId | null>(null);
   const list = useRef<HTMLUListElement | null>(null);
@@ -72,12 +79,12 @@ export function RoomsSection({ rooms, create, update, move, archive }: HostRooms
 
   return (
     <>
-      <NewRoom create={create} />
-      <Block heading={HEADINGS.rooms} lead="The order everyone's list shows them in.">
+      <NewRoom create={create} boards={boards} />
+      <Block heading={boards ? HEADINGS.places : HEADINGS.rooms} lead="The order everyone's list shows them in.">
         {rooms.length === 0 ? (
           <Note>No rooms yet. The one above will be the first.</Note>
         ) : (
-          <ul className="nx-set-list" ref={list} aria-label="Rooms">
+          <ul className="nx-set-list" ref={list} aria-label={boards ? "Rooms and boards" : "Rooms"}>
             {rooms.map((room, index) => (
               <li key={room.id} className="nx-set-item" data-room={room.id}>
                 {editing === room.id ? (
@@ -92,15 +99,15 @@ export function RoomsSection({ rooms, create, update, move, archive }: HostRooms
                 ) : (
                   <>
                     <div className="nx-set-item-line">
-                      <HashMark />
+                      {room.kind === "board" ? <BookMark /> : <HashMark />}
                       <span className="nx-set-item-name">{room.name}</span>
                       <span className="nx-set-item-sub">{room.topic ?? ""}</span>
                       {asking === room.id ? null : (
                         <span className="nx-set-item-buttons">
-                          <IconButton icon="up" label={`Move #${room.name} up`} size="sm" disabled={busy || index === 0} onClick={() => void save.run(move(room.id, -1))} />
+                          <IconButton icon="up" label={`Move ${said(room)} up`} size="sm" disabled={busy || index === 0} onClick={() => void save.run(move(room.id, -1))} />
                           <IconButton
                             icon="down"
-                            label={`Move #${room.name} down`}
+                            label={`Move ${said(room)} down`}
                             size="sm"
                             disabled={busy || index === rooms.length - 1}
                             onClick={() => void save.run(move(room.id, 1))}
@@ -127,7 +134,7 @@ export function RoomsSection({ rooms, create, update, move, archive }: HostRooms
                     </div>
                     {asking === room.id ? (
                       <Question
-                        words={`Archive #${room.name} for everyone? There's no way to bring a room back.`}
+                        words={`Archive ${said(room)} for everyone? There's no way to bring a ${room.kind === "board" ? "board" : "room"} back.`}
                         yes="Yes, archive"
                         no="Keep it"
                         busy={busy}
@@ -145,7 +152,11 @@ export function RoomsSection({ rooms, create, update, move, archive }: HostRooms
           </ul>
         )}
         <SaveLine phase={save.phase.kind === "problem" ? save.phase : { kind: "idle" }} />
-        <Note>Archiving takes a room off everyone's list. What was written in it stays, and comes with an export, but the room can't be put back.</Note>
+        <Note>
+          {boards
+            ? "Archiving takes a room or a board off everyone's list. What was written in it stays, and comes with an export, but it can't be put back."
+            : "Archiving takes a room off everyone's list. What was written in it stays, and comes with an export, but the room can't be put back."}
+        </Note>
       </Block>
     </>
   );
@@ -155,9 +166,12 @@ export function RoomsSection({ rooms, create, update, move, archive }: HostRooms
  * Name first, and the slug fills itself in from it (#221): `roomSlugOf` in
  * core/settings.ts is the rule, and the server still judges what's sent.
  */
-function NewRoom({ create }: { create: HostRoomsProps["create"] }) {
+function NewRoom({ create, boards }: { create: HostRoomsProps["create"]; boards: boolean }) {
   const [draft, setDraft] = useState<RoomDraft>(NEW_ROOM_DRAFT);
   const [topic, setTopic] = useState("");
+  // A board is made as a room is, a name and a topic (SPEC §4.21).
+  const [kind, setKind] = useState<"room" | "board">("room");
+  const board = boards && kind === "board";
   const save = useSave();
   const slug = draftSlug(draft);
   // Nothing in the name to make a slug from: the box stays empty, with no example in it, and asks.
@@ -166,7 +180,7 @@ function NewRoom({ create }: { create: HostRoomsProps["create"] }) {
   const submit = async () => {
     if (!ready) return;
     const name = draft.name.trim();
-    const ok = await save.run(create({ slug, name: name === "" ? slug : name, topic: topic.trim() === "" ? null : topic.trim() }));
+    const ok = await save.run(create({ kind: board ? "board" : "room", slug, name: name === "" ? slug : name, topic: topic.trim() === "" ? null : topic.trim() }));
     if (ok) {
       setDraft(NEW_ROOM_DRAFT);
       setTopic("");
@@ -177,12 +191,23 @@ function NewRoom({ create }: { create: HostRoomsProps["create"] }) {
     if (save.phase.kind !== "saving") save.reset();
   };
   return (
-    <Block heading={HEADINGS.newRoom}>
+    <Block heading={boards ? HEADINGS.newPlace : HEADINGS.newRoom}>
+      {boards ? (
+        <ChoiceRow label="Make">
+          <Button size="sm" pressed={!board} onClick={() => setKind("room")}>
+            Room
+          </Button>
+          <Button size="sm" pressed={board} onClick={() => setKind("board")}>
+            Board
+          </Button>
+        </ChoiceRow>
+      ) : null}
+      {board ? <Note>A board keeps things: each post has a title and its own replies, and the newest activity comes first.</Note> : null}
       <Fields>
         <TextField
           label="Name"
           value={draft.name}
-          placeholder={draft.follows ? "Front Porch" : draft.slug.trim()}
+          placeholder={board ? (draft.follows ? "Guides" : draft.slug.trim()) : draft.follows ? "Front Porch" : draft.slug.trim()}
           hint="What everyone's list says."
           onChange={typed((value) => setDraft((held) => nameTyped(held, value)))}
           onEnter={() => void submit()}
@@ -192,17 +217,24 @@ function NewRoom({ create }: { create: HostRoomsProps["create"] }) {
           mono
           literal
           value={draft.slug}
-          placeholder={needed ? undefined : roomSlugOf(draft.name) || "front-porch"}
-          hint={needed ? "Needs a–z or 0–9. Type a slug here." : "What people type after the #."}
+          placeholder={needed ? undefined : roomSlugOf(draft.name) || (board ? "guides" : "front-porch")}
+          hint={needed ? "Needs a–z or 0–9. Type a slug here." : board ? "Its short name. A room and a board can't share one." : "What people type after the #."}
           onChange={typed((value) => setDraft((held) => slugTyped(held, value)))}
           onBlur={() => setDraft(slugLeft)}
           onEnter={() => void submit()}
         />
       </Fields>
-      <TextField label="Topic" value={topic} placeholder="Pull up a chair." hint="Optional. Sits in the room's header." onChange={typed(setTopic)} onEnter={() => void submit()} />
+      <TextField
+        label="Topic"
+        value={topic}
+        placeholder={board ? "Raid guides and builds." : "Pull up a chair."}
+        hint={board ? "Optional. Says what the board is for, in its header." : "Optional. Sits in the room's header."}
+        onChange={typed(setTopic)}
+        onEnter={() => void submit()}
+      />
       <Actions phase={save.phase} saved="Made">
         <Button variant="primary" icon="plus" disabled={!ready} busy={save.phase.kind === "saving"} onClick={() => void submit()}>
-          Make the room
+          {board ? "Make the board" : "Make the room"}
         </Button>
       </Actions>
     </Block>
@@ -227,24 +259,28 @@ function EditRoom({ room, update, onDone }: { room: Room; update: HostRoomsProps
     if (await save.run(update(room.id, { name: name.trim(), topic: topic.trim(), ...changedMotd, ...changedReactions }))) onDone();
   };
   const onKeyDown = useBackOut(onDone, () => null);
+  const board = room.kind === "board";
   return (
-    <div className="nx-set-edit" role="group" aria-label={`Editing #${room.name}`} onKeyDown={onKeyDown}>
+    <div className="nx-set-edit" role="group" aria-label={`Editing ${said(room)}`} onKeyDown={onKeyDown}>
       <Fields>
         <TextField label="Name" value={name} autoFocus onChange={setName} onEnter={() => void submit()} />
         <TextField label="Topic" value={topic} placeholder="No topic" onChange={setTopic} onEnter={() => void submit()} />
       </Fields>
-      <TextField
-        label="Message of the day"
-        value={motd}
-        placeholder="None"
-        hint="What's happening now, shown whole under the room's header. Setting it puts a line in the room; /motd in the room does the same."
-        maxLength={MAX_MOTD_CHARS}
-        onChange={setMotd}
-        onEnter={() => void submit()}
-      />
+      {/* A board has no message of the day: a pinned post does that (SPEC §4.21). */}
+      {board ? null : (
+        <TextField
+          label="Message of the day"
+          value={motd}
+          placeholder="None"
+          hint="What's happening now, shown whole under the room's header. Setting it puts a line in the room; /motd in the room does the same."
+          maxLength={MAX_MOTD_CHARS}
+          onChange={setMotd}
+          onEnter={() => void submit()}
+        />
+      )}
       <SettingRow
         title="Reactions"
-        description="People can react to messages here. Turned off, the room shows none and offers no way to add one. Nothing is deleted: turn them back on and they're all there."
+        description={`People can react to messages here. Turned off, the ${board ? "board" : "room"} shows none and offers no way to add one. Nothing is deleted: turn them back on and they're all there.`}
         control={<Switch label="Reactions" checked={reactions} onChange={setReactions} />}
       />
       <Actions phase={save.phase}>

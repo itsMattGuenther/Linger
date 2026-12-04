@@ -26,6 +26,13 @@
   min-height: 0;
 }
 
+/* New post on a board: the room the conversation will have, empty until
+   the post is started (SPEC §4.21). */
+.nx-pane-blank {
+  flex: 1;
+  min-height: 0;
+}
+
 .nx-chat-none {
   display: grid;
   flex: 1;

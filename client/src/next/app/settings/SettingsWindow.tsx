@@ -567,6 +567,8 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   const me = state.me;
   const serverName = info?.name ?? new URL(server).host;
   const rooms: Room[] = state.rooms.filter((room) => room.archived_at === null).sort((a, b) => a.position - b.position);
+  // What Hosting orders: the rooms and the boards, which share one order (SPEC §4.21).
+  const places: Room[] = [...state.rooms, ...state.boards].filter((room) => room.archived_at === null).sort((a, b) => a.position - b.position);
 
   return (
     <SettingsView
@@ -743,7 +745,9 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
       }}
       notifications={{
         people: state.users.filter((user) => user.id !== me.id),
-        rooms,
+        // A follow can be for a board, as for a room (PROTOCOL §5). The
+        // phone's own list of rooms is #992's, so a phone keeps its rooms.
+        rooms: phone ? rooms : places,
         rules: state.notifyRules,
         setRule: async (rule, on) => {
           return askOwner(holder.notify({ server, rule, on }), "Couldn't reach the list window.");
@@ -875,8 +879,12 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
               serverName,
               cohost: !host,
               rooms: {
-                rooms,
-                create: (room) => said(api.createRoom({ slug: room.slug, name: room.name, topic: room.topic }), "Couldn't make the room."),
+                rooms: places,
+                boards: state.boardsOn,
+                create: (room) =>
+                  room.kind === "board"
+                    ? said(api.createBoard({ slug: room.slug, name: room.name, topic: room.topic }), "Couldn't make the board.")
+                    : said(api.createRoom({ slug: room.slug, name: room.name, topic: room.topic }), "Couldn't make the room."),
                 update: (id, change) =>
                   said(
                     api.updateRoom(id, {
@@ -892,7 +900,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
                   said(
                     (async () => {
                       // One at a time: the server moves one room per request.
-                      for (const step of moveRoom(rooms, id, delta)) await api.updateRoom(step.id, { name: null, topic: null, position: step.position });
+                      for (const step of moveRoom(places, id, delta)) await api.updateRoom(step.id, { name: null, topic: null, position: step.position });
                     })(),
                     "Couldn't reorder the rooms.",
                   ),
@@ -990,7 +998,10 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
                       nameless: (userId) => nameless(userId, new Set(state.deletedUsers), "somebody"),
                       placeOf: (roomId) => {
                         const room = state.rooms.find((one) => one.id === roomId);
-                        return room ? `#${room.name}` : "a DM";
+                        if (room) return `#${room.name}`;
+                        // A board is said by its name, as the list says it (SPEC §4.21).
+                        const board = state.boards.find((one) => one.id === roomId);
+                        return board ? board.name : "a DM";
                       },
                       deleteMessage: (report) =>
                         report.message

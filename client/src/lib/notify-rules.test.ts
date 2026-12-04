@@ -133,6 +133,10 @@ describe("what the notification says", () => {
     expect(body).toBe("look at this");
   });
 
+  it("names the post on a board, in words already made (SPEC §4.21)", () => {
+    expect(notificationText("wow-guides", ["Sam"], "tanks first", false, "“Raid comps”").title).toBe("Sam in “Raid comps”");
+  });
+
   it("never says how many", () => {
     // A tally on a lock screen is the badge SPEC §4.2 deleted, wearing a coat.
     const names = ["Callie", "Dave", "Ash", "Jo", "Sam"];

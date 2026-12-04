@@ -39,6 +39,7 @@ import type { MessageId } from "../generated/MessageId";
 import type { NotifyRule } from "../generated/NotifyRule";
 import type { Report } from "../generated/Report";
 import type { ReportRequest } from "../generated/ReportRequest";
+import type { Post } from "../generated/Post";
 import type { PresenceEntry } from "../generated/PresenceEntry";
 import type { PresenceState } from "../generated/PresenceState";
 import type { Room } from "../generated/Room";
@@ -66,6 +67,7 @@ import { playKnock, playSound, type SoundCue } from "./sound";
 import { controlCue, PeerCueLimit, ShareCues, voiceCueToPlay, WatchCues } from "./sound-events";
 import { clampVolume, loadVoiceVolumes, type RefusedMicrophone, saveVoiceVolume } from "./voice";
 import { ApiError, type AuthedApi, TransportError } from "./api";
+import { freshList, laterPlace, postOf, type PostList, streamKeyOf, withoutPost, withPage, withPostFrame } from "./boards";
 import { START, advance, type Position } from "./catchup";
 import { hostsHere } from "./host";
 import { reachLocal } from "./localNetwork";
@@ -192,13 +194,61 @@ export interface GatewayState {
    * and filtering at each drawing site would hand that mistake straight back.
    */
   dms: Room[];
+  /**
+   * The server's boards (SPEC §4.21): rooms for keeping things, made of
+   * posts. Kept apart from `rooms` as the wire keeps them (PROTOCOL §3.2),
+   * so nothing that draws the server's rooms draws a board by forgetting to
+   * look at its kind: a board has no voice, no message of the day and no
+   * poll, and its messages are posts and replies.
+   */
+  boards: Room[];
+  /**
+   * This session was given boards: its `ready` had `boards`, which a server
+   * sends only to an app that said it knows them (PROTOCOL §3.2). A server
+   * from before boards, and the phone until #992 (src-tauri `KNOWS_BOARDS`),
+   * leave it false. Every `boards=true` this app sends follows it.
+   */
+  boardsOn: boolean;
+  /**
+   * Each board's posts as this window loaded them (`lib/boards.ts`), by the
+   * board's id. Per window, like `streams`: never in a snapshot, and gone
+   * with a fresh `ready`, when the board on screen asks again.
+   */
+  posts: Record<string, PostList>;
+  /**
+   * Posts this window has open or looked up, as they now are, by the post's
+   * id: what a post's header shows (its title, who started it, its pin),
+   * whether or not the board's list holds it. Kept up by `post.update`.
+   */
+  postHeld: Record<string, Post>;
+  /**
+   * Posts this window is looking up by id (`lookUpPost`), with no row held
+   * yet: a `post.update` heard meanwhile is kept in `postHeld`, and the
+   * answer, which can be older, doesn't replace it.
+   */
+  postAsking: Record<string, true>;
+  /**
+   * Your place in each post this window knows of, by the post's id: the
+   * newest message in it you've read, or null for nothing yet (PROTOCOL §4).
+   * A position, never a count. Seeded by each page of posts, moved forward
+   * by `read.update` with a `post_id`, by your own posts and replies, and by
+   * reading. Per window: each window's pages seed its own, and every window
+   * hears the frames that move them.
+   */
+  postRead: Record<string, MessageId | null>;
+  /** Posts the host or a co-host deleted whole while this window held them (`post.delete`): an open one says so. */
+  postsGone: Record<string, true>;
   presence: PresenceEntry[];
   /** Who is in each room, keyed by room id. */
   occupancy: Record<string, UserId[]>;
-  /** Loaded history, keyed by room id. */
+  /**
+   * Loaded history, keyed by room id, or on a board by the post's id
+   * (`streamKeyOf` in lib/boards.ts): each post is its own history.
+   */
   streams: Record<string, RoomStream>;
   /**
-   * Who is typing where: room id → user id → when they last said so. Kept as a
+   * Who is typing where: room id, or a post's id on a board, → user id →
+   * when they last said so. Kept as a
    * moment rather than a boolean because nobody sends a "stopped" — the signal
    * simply goes stale, and `typistsIn` is what decides when.
    */
@@ -216,14 +266,18 @@ export interface GatewayState {
   /**
    * Room id → the newest message that exists. Seeded from `ready` and kept up
    * to date by `message.create`, because the server computes a room's
-   * `last_message_id` when it is asked for and never pushes a new one.
+   * `last_message_id` when it is asked for and never pushes a new one. A
+   * board is a room here: its newest post or reply, not yours or a blocked
+   * person's, is what makes its row bold. A post's id holds the newest
+   * message in that post, any author's, which reading a post forwards
+   * checks against (`fetchWindow`).
    *
    * Compared against `read`, this is the whole of the label-weight change: a
    * room either has something in it you have not seen, or it does not.
    */
   newest: Record<string, MessageId>;
   /**
-   * Room id → the message the "you left off here" line sits after.
+   * Room id, or a post's id, → the message the "you left off here" line sits after.
    *
    * Pinned the first time you open the room in this run of the app and then
    * left alone, even as you read past it. That is SPEC §4.2's "persists until
@@ -445,6 +499,13 @@ const EMPTY: GatewayState = {
   accountDeletion: false,
   rooms: [],
   dms: [],
+  boards: [],
+  boardsOn: false,
+  posts: {},
+  postHeld: {},
+  postAsking: {},
+  postRead: {},
+  postsGone: {},
   presence: [],
   occupancy: {},
   streams: {},
@@ -677,6 +738,7 @@ function matchesPending(pending: Message, confirmed: Message): boolean {
     pending.author_id === confirmed.author_id &&
     pending.body === confirmed.body &&
     pending.reply_to === confirmed.reply_to &&
+    pending.post_id === confirmed.post_id &&
     pending.attachments.length === confirmed.attachments.length &&
     pending.attachments.every((one, index) => one.id === confirmed.attachments[index]?.id)
   );
@@ -839,6 +901,52 @@ function linkedNow(linked: Record<MessageId, Linked>, id: MessageId, change: (me
 }
 
 /**
+ * Which history holds a message: its room's, or on a board, the post's that
+ * has it. Null when none does.
+ */
+function holderOf(current: GatewayState, roomId: RoomId, id: MessageId): string | null {
+  if (current.streams[roomId]?.messages.some((held) => held.id === id)) return roomId;
+  for (const [key, stream] of Object.entries(current.streams)) {
+    if (stream.messages.some((held) => held.id === id)) return key;
+  }
+  return null;
+}
+
+/** A message of a post deleted whole, as it's shown from then on: no words, no files, no title. */
+function goneWithPost(held: Message): Message {
+  // Already so: the same message, so a gone post's rows aren't drawn again on every write.
+  if (held.deleted_at !== null && held.body === "" && held.attachments.length === 0 && (held.title ?? "") === "") return held;
+  return { ...held, body: "", attachments: [], deleted_at: held.deleted_at ?? Date.now(), ...(held.title === undefined ? {} : { title: "" }) };
+}
+
+/**
+ * A post deleted whole (`post.delete`, PROTOCOL §4): out of its board's
+ * list and every page to come, each of its messages held shown as deleted,
+ * an open one saying so, and your place in it gone. An answer about a
+ * linked message still out may hold its words, so none counts now.
+ */
+function postDeleted(current: GatewayState, id: MessageId, roomId: RoomId): GatewayState {
+  const next = withStream(current, id, (stream) => ({ ...stream, messages: stream.messages.map(goneWithPost), pending: [] }));
+  const list = next.posts[roomId];
+  let linked: Record<MessageId, Linked> | null = null;
+  for (const [key, one] of Object.entries(next.linked)) {
+    if (one.kind !== "message" || postOf(one.message) !== id) continue;
+    linked ??= { ...next.linked };
+    linked[key] = { kind: "message", message: goneWithPost(one.message) };
+  }
+  return {
+    ...next,
+    posts: list === undefined ? next.posts : { ...next.posts, [roomId]: withoutPost(list, id) },
+    postHeld: withoutKey(next.postHeld, id),
+    postRead: withoutKey(next.postRead, id),
+    postsGone: { ...next.postsGone, [id]: true },
+    typing: withoutKey(next.typing, id),
+    linked: linked ?? next.linked,
+    linkedAsking: {},
+  };
+}
+
+/**
  * Apply one server frame. Pure, and exported because every window of the
  * Buddy list client folds the same frames with it (docs/design/architecture.md).
  */
@@ -859,6 +967,17 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         accountDeletion: Array.isArray(frame.d.deleted_users),
         rooms: frame.d.rooms,
         dms: frame.d.dms,
+        // Only for a session that said it knows boards (PROTOCOL §3.2).
+        boards: frame.d.boards ?? [],
+        boardsOn: Array.isArray(frame.d.boards),
+        // A board's posts and your places in them go with loaded history:
+        // a frame missed while the session was gone could have moved any of
+        // them. The board on screen asks again.
+        posts: {},
+        postHeld: {},
+        postAsking: {},
+        postRead: {},
+        postsGone: {},
         presence: frame.d.presence,
         occupancy: occupancyFrom(frame.d.presence),
         streams: {},
@@ -888,7 +1007,7 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         // `read` and `leftOff` survive: one is a copy of something the server
         // is holding for us, and the other is where this session started, which
         // a reconnect does not change.
-        newest: newestFrom([...frame.d.rooms, ...frame.d.dms]),
+        newest: newestFrom([...frame.d.rooms, ...frame.d.dms, ...(frame.d.boards ?? [])]),
       };
     case "voice.state": {
       // The whole list, every time (PROTOCOL §8). An empty one is nobody,
@@ -983,6 +1102,8 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // list for its kind, because `rooms` is what the rail draws as the
       // server's rooms and a DM is not one of them.
       const same = (r: Room): boolean => r.id === room.id;
+      // A board has a list of its own, as on the wire (PROTOCOL §3.2).
+      if (room.kind === "board") return { ...current, boards: upsert(current.boards, room, same) };
       if (room.kind !== "dm") return { ...current, rooms: upsert(current.rooms, room, same) };
       const added = { ...current, dms: upsert(current.dms, room, same) };
       // A DM we weren't in: linked messages in it may be ours to see now (#993).
@@ -1000,7 +1121,14 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
     case "message.create":
     case "message.update": {
       const message = frame.d;
-      let next = withStream(current, message.room_id, (stream) => {
+      // On a board, a post's opening and its replies are the post's own
+      // history, kept under its id (lib/boards.ts).
+      const key = streamKeyOf(message);
+      const post = postOf(message);
+      // In a post deleted whole: a reply or an edit made just before the
+      // delete can come after it, and would bring words back. Dropped.
+      if (post !== null && current.postsGone[post] === true) return current;
+      let next = withStream(current, key, (stream) => {
         // A room showing a historical window (a search hit, `openAround`) is
         // not at the newest message, so a new one does not join onto what it
         // holds — folding it in would put August next to February with nothing
@@ -1047,23 +1175,44 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         if (linked !== next.linked || linkedAsking !== next.linkedAsking) next = { ...next, linked, linkedAsking };
       }
       const held = next.newest[message.room_id];
-      if (frame.op === "message.create" && !isQuietLine(message) && !next.blocked.includes(message.author_id) && (held === undefined || held < message.id)) {
+      // On a board, your own post or reply isn't news to you either (SPEC
+      // §4.21): the board's place stays where it was, so its row doesn't
+      // light up for what you said (PROTOCOL §4).
+      const yours = post !== null && message.author_id === next.me?.id;
+      if (frame.op === "message.create" && !isQuietLine(message) && !yours && !next.blocked.includes(message.author_id) && (held === undefined || held < message.id)) {
         next = { ...next, newest: { ...next.newest, [message.room_id]: message.id } };
+      }
+      // A post's newest message, whoever wrote it: reading the post forwards
+      // checks a page against it (`fetchWindow`).
+      const inPost = post === null ? undefined : next.newest[post];
+      if (frame.op === "message.create" && post !== null && (inPost === undefined || inPost < message.id)) {
+        next = { ...next, newest: { ...next.newest, [post]: message.id } };
       }
       // Something you said, from this device or another one, is something
       // you've seen, and so is everything before it: saying it is catching
       // up. Without this, a phone lit a DM for what its owner had just sent
       // from their computer (Matt, 2026-10-03). Only this device's copy
       // moves; the device that sent it tells the server.
+      // On a board, it moves your place in that post and never the board's
+      // (PROTOCOL §4).
       const read = next.read[message.room_id];
-      if (frame.op === "message.create" && message.author_id === next.me?.id && (read === undefined || read < message.id)) {
+      if (frame.op === "message.create" && message.author_id === next.me?.id && post !== null) {
+        const place = laterPlace(next.postRead[post], message.id);
+        if (place !== undefined && place !== next.postRead[post]) next = { ...next, postRead: { ...next.postRead, [post]: place } };
+      } else if (frame.op === "message.create" && message.author_id === next.me?.id && (read === undefined || read < message.id)) {
         next = { ...next, read: { ...next.read, [message.room_id]: message.id } };
+      }
+      // Somebody else just started a post: you haven't read it, so its row
+      // is bold, whatever comes between this and its post.update (which never
+      // carries a place). A place already known stays.
+      if (frame.op === "message.create" && post === message.id && message.author_id !== next.me?.id && next.postRead[post] === undefined) {
+        next = { ...next, postRead: { ...next.postRead, [post]: null } };
       }
       // Saying the thing is how you stop typing it. Without this the line
       // hangs around for a few seconds after the message it was announcing has
       // already arrived, which reads as a second message that never comes.
       return frame.op === "message.create"
-        ? stoppedTyping(next, message.room_id, message.author_id)
+        ? stoppedTyping(next, key, message.author_id)
         : next;
     }
     case "message.delete": {
@@ -1071,8 +1220,11 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // A delete is a tombstone, not a removal, so reply chains survive
       // (PROTOCOL §4). The frame carries no timestamp and nothing reads the
       // value — only whether there is one.
-      const tombstone = (held: Message): Message => ({ ...held, body: "", deleted_at: held.deleted_at ?? Date.now() });
-      const next = withStream(current, room_id, (stream) => ({
+      const tombstone = (held: Message): Message => ({ ...held, body: "", deleted_at: held.deleted_at ?? Date.now(), ...(held.title === undefined ? {} : { title: "" }) });
+      // The frame names the room, not the post, so a board's message is
+      // found in whichever post holds it.
+      const holder = holderOf(current, room_id, id);
+      const next = holder === null ? current : withStream(current, holder, (stream) => ({
         ...stream,
         messages: stream.messages.map((held) => (held.id === id ? tombstone(held) : held)),
       }));
@@ -1108,12 +1260,14 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       };
     }
     case "typing": {
-      const { room_id, user_id } = frame.d;
+      // On a board, somebody is writing a reply in one post (#987).
+      const { room_id, user_id, post_id } = frame.d;
+      const key = post_id ?? room_id;
       return {
         ...current,
         typing: {
           ...current.typing,
-          [room_id]: { ...current.typing[room_id], [user_id]: Date.now() },
+          [key]: { ...current.typing[key], [user_id]: Date.now() },
         },
       };
     }
@@ -1128,11 +1282,38 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
       // here (#647). Forward only, like every read position: one behind what
       // this copy holds changes nothing. "You left off here" stays where
       // this visit pinned it.
-      const { room_id, last_read_id } = frame.d;
+      const { room_id, last_read_id, post_id } = frame.d;
+      // Your place in one post (PROTOCOL §4): the board's own place, which
+      // its row in the list follows, is another thing and stays.
+      if (post_id !== undefined) {
+        const place = laterPlace(current.postRead[post_id], last_read_id);
+        return place === undefined || place === current.postRead[post_id] ? current : { ...current, postRead: { ...current.postRead, [post_id]: place } };
+      }
       const held = current.read[room_id];
       if (held !== undefined && held >= last_read_id) return current;
       return { ...current, read: { ...current.read, [room_id]: last_read_id } };
     }
+    case "post.update": {
+      // A post as it now is (PROTOCOL §8): its row goes where it goes now,
+      // keeping the place this window holds, which the frame never carries.
+      // A post being looked up keeps it too: the answer may be older.
+      // One deleted whole stays gone: the server reads a post back before it
+      // says so, so a change to it can come after its delete.
+      const post = frame.d;
+      if (current.postsGone[post.id] === true) return current;
+      const list = current.posts[post.room_id];
+      const keep = current.postHeld[post.id] !== undefined || current.postAsking[post.id] === true;
+      return {
+        ...current,
+        posts: list === undefined ? current.posts : { ...current.posts, [post.room_id]: withPostFrame(list, post) },
+        postHeld: keep ? { ...current.postHeld, [post.id]: { ...post, read_id: undefined } } : current.postHeld,
+        newest: current.newest[post.id] === post.newest_id ? current.newest : { ...current.newest, [post.id]: post.newest_id },
+      };
+    }
+    case "post.delete":
+      // The host or a co-host deleted a post and every reply in it at once
+      // (PROTOCOL §4). No `message.delete` comes for its messages.
+      return postDeleted(current, frame.d.id, frame.d.room_id);
     case "emoji.update":
       // The whole set, every time (#359), from a server that has them.
       return { ...current, emoji: frame.d.emoji, ownEmoji: true };
@@ -1173,7 +1354,16 @@ interface Link {
   readSentAt: Record<string, number>;
   /** Room id → a pending read-marker write. */
   readTimers: Record<string, number>;
-  /** Room id → when we last said we were typing in it. */
+  /** A post's id → when we last wrote your place in it, and a write waiting, with its board (PROTOCOL §4). */
+  placeSentAt: Record<string, number>;
+  /**
+   * A post's id → the place last written to the server. Reading moves this
+   * window's place first (`notePostRead`), so whether there's anything to
+   * tell is asked of this, never of the window's copy.
+   */
+  placeSent: Record<string, MessageId>;
+  placeTimers: Record<string, { timer: number; board: RoomId }>;
+  /** Room id, or a post's id, → when we last said we were typing in it. */
   typingSentAt: Record<string, number>;
 }
 
@@ -1257,6 +1447,9 @@ export function follow(api: AuthedApi): void {
     supplying: null,
     readSentAt: {},
     readTimers: {},
+    placeSentAt: {},
+    placeSent: {},
+    placeTimers: {},
     typingSentAt: {},
   });
 }
@@ -1272,16 +1465,21 @@ export function unfollow(server: string): void {
 
 /**
  * Take the owner's snapshot as this window's copy. This window's own loaded
- * history and linked messages are kept: the snapshot never carries any.
+ * history, linked messages and boards' posts are kept: the snapshot never
+ * carries any.
  */
 export function adopt(server: string, snapshot: { state: GatewayState; position: Position }): void {
   positions.set(server, snapshot.position);
   const own = stateOf(server);
   // A fresh session in the snapshot means frames this window's linked
-  // messages relied on may be missed: they're forgotten, as a `ready` does,
-  // and the new session is itself what makes the cards ask again.
+  // messages and boards' posts relied on may be missed: they're forgotten,
+  // as a `ready` does, and the new session is itself what makes the cards
+  // and the board on screen ask again.
   const same = own.sessionId === snapshot.state.sessionId;
-  const mine = same ? { streams: own.streams, linked: own.linked, linkedAsking: own.linkedAsking, linkedEpoch: own.linkedEpoch } : { streams: own.streams, linked: {}, linkedAsking: {} };
+  const posts = same
+    ? { posts: own.posts, postHeld: own.postHeld, postAsking: own.postAsking, postRead: own.postRead, postsGone: own.postsGone }
+    : { posts: {}, postHeld: {}, postAsking: {}, postRead: {}, postsGone: {} };
+  const mine = { ...posts, ...(same ? { streams: own.streams, linked: own.linked, linkedAsking: own.linkedAsking, linkedEpoch: own.linkedEpoch } : { streams: own.streams, linked: {}, linkedAsking: {} }) };
   publish(server, withStatus({ ...snapshot.state, ...mine, status: own.status }, snapshot.state.status));
 }
 
@@ -1349,7 +1547,7 @@ export function onStateChange(notify: () => void): () => void {
  */
 export function snapshotOf(server: string): { state: GatewayState; position: Position } {
   return {
-    state: { ...stateOf(server), streams: {}, linked: {}, linkedAsking: {} },
+    state: { ...stateOf(server), streams: {}, linked: {}, linkedAsking: {}, posts: {}, postHeld: {}, postAsking: {}, postRead: {}, postsGone: {} },
     position: positions.get(server) ?? START,
   };
 }
@@ -1465,6 +1663,7 @@ async function attachListeners(): Promise<void> {
       // somebody for depends on who they are and what rules they have, and
       // the snapshot is where both of those live.
       considerFrame(server, frame, next, replayed);
+      ownBoardPost(server, frame, before);
       // The card is drawn by the fold above; the noise is a side effect and
       // belongs out here with the other one. `playKnock` applies the mute and
       // the quiet hours itself, so a knock at 3am is a card and nothing more.
@@ -1563,6 +1762,7 @@ async function attachListeners(): Promise<void> {
 function clearTimers(link: Link): void {
   if (typeof window === "undefined") return;
   for (const timer of Object.values(link.readTimers)) window.clearTimeout(timer);
+  for (const { timer } of Object.values(link.placeTimers)) window.clearTimeout(timer);
 }
 
 /**
@@ -1582,6 +1782,9 @@ async function open(api: AuthedApi): Promise<void> {
     supplying: null,
     readSentAt: {},
     readTimers: {},
+    placeSentAt: {},
+    placeSent: {},
+    placeTimers: {},
     typingSentAt: {},
   };
   links.set(server, link);
@@ -1701,10 +1904,31 @@ export async function send(server: string, frame: ClientFrame): Promise<boolean>
 // Room history
 // ---------------------------------------------------------------------------
 
+/**
+ * Where a history is: a room, or one post on a board (SPEC §4.21). A post's
+ * history is a room's in every way but where its pages come from: it's kept
+ * under the post's id (`keyOfWhere`), and asked for with `post` (PROTOCOL §4).
+ */
+export type Where = RoomId | { board: RoomId; post: MessageId };
+
+/** The key a history is kept under in `streams`. */
+export function keyOfWhere(where: Where): string {
+  return typeof where === "string" ? where : where.post;
+}
+
+/** The start of the address a history's pages are asked for at, ending in `?`, ready for its range. */
+function messagesPath(where: Where): string {
+  if (typeof where === "string") return `/rooms/${encodeURIComponent(where)}/messages?`;
+  return `/rooms/${encodeURIComponent(where.board)}/messages?post=${encodeURIComponent(where.post)}&`;
+}
+
 /** Put one room's stream into the snapshot, creating it if it is new. */
 function putStream(server: string, roomId: RoomId, stream: RoomStream): void {
   const current = stateOf(server);
-  publish(server, { ...current, streams: { ...current.streams, [roomId]: inStep(current.streams[roomId], stream) } });
+  // A post deleted whole while a page of it was on the wire: the page's
+  // words stay gone, as `postDeleted` left the ones held.
+  const shown = current.postsGone[roomId] === true ? { ...stream, messages: stream.messages.map(goneWithPost), pending: [] } : stream;
+  publish(server, { ...current, streams: { ...current.streams, [roomId]: inStep(current.streams[roomId], shown) } });
 }
 
 /** Numbers each opening of a room (`RoomStream.opened`). */
@@ -1729,17 +1953,17 @@ function stillOpen(server: string, roomId: RoomId, opened: number): RoomStream |
  */
 async function fetchPage(
   api: AuthedApi,
-  roomId: RoomId,
+  where: Where,
   before: MessageId | null,
   opened: number,
   retrying = false,
 ): Promise<void> {
   const server = api.baseUrl;
-  const room = encodeURIComponent(roomId);
+  const roomId = keyOfWhere(where);
   const range = before === null ? "" : `&before=${encodeURIComponent(before)}`;
   let page: Message[];
   try {
-    page = await api.get<Message[]>(`/rooms/${room}/messages?limit=${PAGE_SIZE}${range}`);
+    page = await api.get<Message[]>(`${messagesPath(where)}limit=${PAGE_SIZE}${range}`);
   } catch {
     // A page that didn't arrive doesn't need a state of its own. An older
     // page is asked for again by the next scroll. A first page has nothing to
@@ -1795,18 +2019,16 @@ const WINDOW_NEWER = Math.floor(PAGE_SIZE / 2);
  */
 async function fetchWindow(
   api: AuthedApi,
-  roomId: RoomId,
+  where: Where,
   around: MessageId,
   replace: boolean,
   opened: number,
 ): Promise<"failed" | "stale" | "window" | "end"> {
   const server = api.baseUrl;
-  const room = encodeURIComponent(roomId);
+  const roomId = keyOfWhere(where);
   let page: Message[];
   try {
-    page = await api.get<Message[]>(
-      `/rooms/${room}/messages?around=${encodeURIComponent(around)}&limit=${PAGE_SIZE}`,
-    );
+    page = await api.get<Message[]>(`${messagesPath(where)}around=${encodeURIComponent(around)}&limit=${PAGE_SIZE}`);
   } catch {
     if (linkFor(api) === null) return "failed";
     const stream = stillOpen(server, roomId, opened);
@@ -1874,8 +2096,9 @@ const FIRST_PAGE_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
  * A room that gave up holds nothing and is not `loaded`, so opening it again
  * starts over rather than doing nothing.
  */
-export async function openRoom(api: AuthedApi, roomId: RoomId): Promise<void> {
+export async function openRoom(api: AuthedApi, where: Where): Promise<void> {
   if (linkFor(api) === null) return;
+  const roomId = keyOfWhere(where);
   const held = stateOf(api.baseUrl).streams[roomId];
   if (held && (held.loaded || held.loading)) return;
   const server = api.baseUrl;
@@ -1884,7 +2107,7 @@ export async function openRoom(api: AuthedApi, roomId: RoomId): Promise<void> {
   putStream(server, roomId, { messages: [], atStart: false, atEnd: true, loading: true, loaded: false, pending: held?.pending ?? [], opened });
   // `loading` stays set between tries, so nothing else asks for a page meanwhile.
   for (const wait of [...FIRST_PAGE_RETRY_MS, null]) {
-    await fetchPage(api, roomId, null, opened, wait !== null);
+    await fetchPage(api, where, null, opened, wait !== null);
     const stream = stillOpen(server, roomId, opened);
     if (wait === null || linkFor(api) === null || !stream || stream.loaded) return;
     await new Promise((resolve) => setTimeout(resolve, wait));
@@ -1908,10 +2131,11 @@ export async function openRoom(api: AuthedApi, roomId: RoomId): Promise<void> {
  */
 export async function openAround(
   api: AuthedApi,
-  roomId: RoomId,
+  where: Where,
   around: MessageId,
 ): Promise<void> {
   if (linkFor(api) === null) return;
+  const roomId = keyOfWhere(where);
   const opened = ++openings;
   putStream(api.baseUrl, roomId, {
     messages: [],
@@ -1922,12 +2146,12 @@ export async function openAround(
     pending: [],
     opened,
   });
-  const landed = await fetchWindow(api, roomId, around, true, opened);
+  const landed = await fetchWindow(api, where, around, true, opened);
   // The message is gone, or the server is. Either way the room is better off
   // showing its newest page than an empty window nobody can get out of. A
   // "stale" landing is left alone: the room was opened again meanwhile, and
   // that opening is the one on screen.
-  if (landed === "failed") await leaveWindow(api, roomId);
+  if (landed === "failed") await leaveWindow(api, where);
 }
 
 /** The last card's ask's number: each one's own, so only an answer whose number still counts is kept. */
@@ -1960,7 +2184,7 @@ export async function lookUpLinked(api: AuthedApi, id: MessageId): Promise<void>
   asks += 1;
   const ask = asks;
   publish(api.baseUrl, { ...before, linkedAsking: { ...before.linkedAsking, [id]: ask } });
-  const found = await api.message(id).then(
+  const found = await api.message(id, before.boardsOn).then(
     (message): Linked => ({ kind: "message", message }),
     (error: unknown): Linked | null => (error instanceof ApiError && error.status === 404 ? { kind: "unseen" } : null),
   );
@@ -1996,7 +2220,7 @@ export async function openLinked(api: AuthedApi, id: MessageId): Promise<Linked 
   const held = stateOf(api.baseUrl).linked[id];
   if (held !== undefined) return held;
   try {
-    return { kind: "message", message: await api.message(id) };
+    return { kind: "message", message: await api.message(id, stateOf(api.baseUrl).boardsOn) };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return { kind: "unseen" };
     if (error instanceof TransportError && error.status === 405) return "old";
@@ -2011,13 +2235,13 @@ export async function openLinked(api: AuthedApi, id: MessageId): Promise<Linked 
  * room that is already loaded, which is what keeps a room's newest page when
  * you switch rooms, and is exactly wrong here.
  */
-export async function leaveWindow(api: AuthedApi, roomId: RoomId): Promise<void> {
+export async function leaveWindow(api: AuthedApi, where: Where): Promise<void> {
   if (linkFor(api) === null) return;
   const current = stateOf(api.baseUrl);
   const streams = { ...current.streams };
-  delete streams[roomId];
+  delete streams[keyOfWhere(where)];
   publish(api.baseUrl, { ...current, streams });
-  await openRoom(api, roomId);
+  await openRoom(api, where);
 }
 
 /**
@@ -2116,12 +2340,13 @@ export function noteDm(server: string, dm: Room): void {
 }
 
 /** Fetch the page before the oldest message held. Safe to call repeatedly. */
-export async function loadOlder(api: AuthedApi, roomId: RoomId): Promise<void> {
+export async function loadOlder(api: AuthedApi, where: Where): Promise<void> {
+  const roomId = keyOfWhere(where);
   const stream = stateOf(api.baseUrl).streams[roomId];
   if (linkFor(api) === null || !stream || stream.loading || stream.atStart) return;
   const oldest = stream.messages[0];
   putStream(api.baseUrl, roomId, { ...stream, loading: true });
-  await fetchPage(api, roomId, oldest?.id ?? null, stream.opened);
+  await fetchPage(api, where, oldest?.id ?? null, stream.opened);
 }
 
 /**
@@ -2132,7 +2357,8 @@ export async function loadOlder(api: AuthedApi, roomId: RoomId): Promise<void> {
  * (#173). In the ordinary case this does nothing: `atEnd` is true from the
  * moment a room is opened the usual way.
  */
-export async function loadNewer(api: AuthedApi, roomId: RoomId): Promise<void> {
+export async function loadNewer(api: AuthedApi, where: Where): Promise<void> {
+  const roomId = keyOfWhere(where);
   // Twice at most: the second read is only for a message that was posted
   // while the first was on the wire (see `fetchWindow`).
   for (let read = 0; read < 2; read += 1) {
@@ -2141,7 +2367,7 @@ export async function loadNewer(api: AuthedApi, roomId: RoomId): Promise<void> {
     const newest = stream.messages[stream.messages.length - 1];
     if (newest === undefined) return;
     putStream(api.baseUrl, roomId, { ...stream, loading: true });
-    if ((await fetchWindow(api, roomId, newest.id, false, stream.opened)) !== "end") return;
+    if ((await fetchWindow(api, where, newest.id, false, stream.opened)) !== "end") return;
   }
 }
 
@@ -2165,16 +2391,21 @@ export async function loadNewer(api: AuthedApi, roomId: RoomId): Promise<void> {
  * key its first try had, so a post the server saved, whose answer was lost on
  * the way back, is answered with that message instead of posted twice. Left
  * out, the send gets a fresh one and is a new message.
+ *
+ * On a board, `where` is the post, and this is a reply in it (PROTOCOL §4,
+ * "Posts and replies"). Starting a post is `startPost`.
  */
 export async function sendMessage(
   api: AuthedApi,
-  roomId: RoomId,
+  where: Where,
   body: string,
   replyTo: MessageId | null = null,
   attachments: Attachment[] = [],
   nonce: string = crypto.randomUUID(),
 ): Promise<void> {
   const server = api.baseUrl;
+  const roomId = keyOfWhere(where);
+  const board = typeof where === "string" ? null : where;
   const request: CreateMessageRequest = {
     body,
     reply_to: replyTo,
@@ -2182,6 +2413,7 @@ export async function sendMessage(
     // this is the moment they become part of the conversation (PROTOCOL §6).
     attachment_ids: attachments.length === 0 ? null : attachments.map((one) => one.id),
     nonce,
+    ...(board === null ? {} : { post_id: board.post }),
   };
 
   const key = ++pendingSeq;
@@ -2194,7 +2426,8 @@ export async function sendMessage(
   if (me !== null && opening && opening.atEnd && linkFor(api) !== null) {
     const standIn: Message = {
       id: `pending:${key}`,
-      room_id: roomId,
+      room_id: board === null ? roomId : board.board,
+      ...(board === null ? {} : { post_id: board.post }),
       author_id: me.id,
       body,
       reply_to: replyTo,
@@ -2215,7 +2448,7 @@ export async function sendMessage(
     if (pending.length !== stream.pending.length) putStream(server, roomId, { ...stream, pending });
   };
 
-  const path = `/rooms/${encodeURIComponent(roomId)}/messages`;
+  const path = `/rooms/${encodeURIComponent(board === null ? roomId : board.board)}/messages`;
   let message: Message;
   try {
     message = await api.post<Message>(path, request);
@@ -2238,7 +2471,7 @@ export async function sendMessage(
   // that does not appear anywhere.
   if (!stream.atEnd) {
     clearStandIn();
-    await leaveWindow(api, roomId);
+    await leaveWindow(api, where);
     return;
   }
   // In one change, so no render has neither, and the message takes over
@@ -2266,13 +2499,25 @@ export async function editMessage(
   body: string,
 ): Promise<void> {
   const request: EditMessageRequest = { body };
-  const edited = await api.patch<Message>(`/messages/${encodeURIComponent(message.id)}`, request);
-  const stream = stateOf(api.baseUrl).streams[edited.room_id];
-  if (linkFor(api) === null || !stream) return;
-  putStream(api.baseUrl, edited.room_id, {
-    ...stream,
-    messages: mergeMessage(stream.messages, edited),
-  });
+  putChanged(api, await api.patch<Message>(`/messages/${encodeURIComponent(message.id)}`, request));
+}
+
+/**
+ * Change a post's title (PROTOCOL §4, "Posts and replies"): its author only,
+ * on the message that opens it. Folded in at once, as an edit is, and the
+ * post's row hears it as a `post.update`.
+ */
+export async function editTitle(api: AuthedApi, post: MessageId, title: string): Promise<void> {
+  const request: EditMessageRequest = { title };
+  putChanged(api, await api.patch<Message>(`/messages/${encodeURIComponent(post)}`, request));
+}
+
+/**
+ * Pin a post or take its pin off (SPEC §4.21): its opening's pin, by
+ * anybody. Folded in at once; its row hears it as a `post.update`.
+ */
+export async function pinPost(api: AuthedApi, post: MessageId, pinned: boolean): Promise<void> {
+  putChanged(api, await api.pinMessage(post, pinned));
 }
 
 /**
@@ -2281,13 +2526,7 @@ export async function editMessage(
  * `message.update`.
  */
 export async function pinMessage(api: AuthedApi, message: Message, pinned: boolean): Promise<void> {
-  const changed = await api.pinMessage(message.id, pinned);
-  const stream = stateOf(api.baseUrl).streams[changed.room_id];
-  if (linkFor(api) === null || !stream) return;
-  putStream(api.baseUrl, changed.room_id, {
-    ...stream,
-    messages: mergeMessage(stream.messages, changed),
-  });
+  putChanged(api, await api.pinMessage(message.id, pinned));
 }
 
 /**
@@ -2302,8 +2541,9 @@ export async function reactTo(api: AuthedApi, message: Message, key: string, on:
   const put = (change: (groups: Message["reactions"]) => Message["reactions"]) => {
     if (linkFor(api) === null) return;
     const next = withReactions(stateOf(api.baseUrl), message.id, change);
-    const stream = next.streams[message.room_id];
-    if (stream && stream !== stateOf(api.baseUrl).streams[message.room_id]) putStream(api.baseUrl, message.room_id, stream);
+    const held = streamKeyOf(message);
+    const stream = next.streams[held];
+    if (stream && stream !== stateOf(api.baseUrl).streams[held]) putStream(api.baseUrl, held, stream);
   };
   if (meId !== undefined) put((groups) => withGroup(groups, toggled(groups, key, meId, on)));
   try {
@@ -2332,11 +2572,15 @@ export async function closePoll(api: AuthedApi, message: Message): Promise<void>
   putChanged(api, await api.closePoll(message.id));
 }
 
-/** A message the server just answered with, in place of the copy held, as a pin's is. */
+/**
+ * A message the server just answered with, in place of the copy held, as a
+ * pin's is: in its room's history, or on a board its post's.
+ */
 function putChanged(api: AuthedApi, changed: Message): void {
-  const stream = stateOf(api.baseUrl).streams[changed.room_id];
+  const held = streamKeyOf(changed);
+  const stream = stateOf(api.baseUrl).streams[held];
   if (linkFor(api) === null || !stream) return;
-  putStream(api.baseUrl, changed.room_id, { ...stream, messages: mergeMessage(stream.messages, changed) });
+  putStream(api.baseUrl, held, { ...stream, messages: mergeMessage(stream.messages, changed) });
 }
 
 /**
@@ -2491,6 +2735,11 @@ export function flushReadMarkers(): void {
       delete link.readTimers[roomId];
       flushRead(link.api, roomId);
     }
+    for (const [post, { timer, board }] of Object.entries(link.placeTimers)) {
+      window.clearTimeout(timer);
+      delete link.placeTimers[post];
+      flushPlace(link.api, board, post);
+    }
   }
 }
 
@@ -2505,6 +2754,252 @@ export function hasNewActivity(current: GatewayState, roomId: RoomId): boolean {
   const dm = current.dms.find((room) => room.id === roomId);
   const others = dm?.member_ids?.filter((id) => id !== current.me?.id) ?? [];
   return !(others.length > 0 && others.every((id) => current.blocked.includes(id)));
+}
+
+// ---------------------------------------------------------------------------
+// Boards (SPEC §4.21, PROTOCOL §4, "Posts and replies")
+// ---------------------------------------------------------------------------
+
+/**
+ * Something you post or reply on a board is something you've seen (SPEC
+ * §4.21). The server moves your place in the post, never the board's, so
+ * the board's row would light up for it after the next fresh `ready`, when
+ * its `last_message_id` is your own reply. So, when a post or reply of yours
+ * arrives (from this device or another) and the board had nothing new for
+ * you, its place moves to it too. With news on the board still unseen, it's
+ * left: the row stays bold for that (PROTOCOL §4, "Read markers").
+ */
+function ownBoardPost(server: string, frame: ServerFrame, before: GatewayState): void {
+  if (frame.op !== "message.create") return;
+  const message = frame.d;
+  if (postOf(message) === null || message.author_id !== before.me?.id) return;
+  if (!before.boards.some((board) => board.id === message.room_id) || hasNewActivity(before, message.room_id)) return;
+  const api = links.get(server)?.api;
+  if (api) markRead(api, message.room_id, message.id);
+}
+
+/** How many posts a page of a board's list asks for. */
+export const POSTS_PAGE = 50;
+
+/** Numbers each opening of a board's list (`PostList.opened`). */
+let listOpenings = 0;
+
+/** A board's list as the opening that asked for a page left it, or null when it was opened again or dropped since. */
+function listStillOpen(server: string, board: RoomId, opened: number): PostList | null {
+  const list = stateOf(server).posts[board];
+  return list !== undefined && list.opened === opened ? list : null;
+}
+
+/** Your places in each post of a page, kept forward only: the answer can be older than a place moved meanwhile. */
+function withPlaces(places: Record<string, MessageId | null>, posts: readonly Post[]): Record<string, MessageId | null> {
+  let next: Record<string, MessageId | null> | null = null;
+  for (const post of posts) {
+    const held = (next ?? places)[post.id];
+    const place = laterPlace(held, post.read_id);
+    if (place === undefined || place === held) continue;
+    next ??= { ...places };
+    next[post.id] = place;
+  }
+  return next ?? places;
+}
+
+/** Ask for the next page of a board's posts and fold it in, frames heard meanwhile winning. */
+async function fetchPosts(api: AuthedApi, board: RoomId, opened: number, before: string | null): Promise<void> {
+  const server = api.baseUrl;
+  const asked = stateOf(server).posts[board];
+  if (asked === undefined) return;
+  const askedAt = asked.frames;
+  const range = before === null ? "" : `&before=${encodeURIComponent(before)}`;
+  let page: Post[];
+  try {
+    page = await api.get<Post[]>(`/rooms/${encodeURIComponent(board)}/posts?limit=${POSTS_PAGE}${range}`);
+  } catch {
+    const list = listStillOpen(server, board, opened);
+    if (linkFor(api) === null || list === null) return;
+    const current = stateOf(server);
+    publish(server, { ...current, posts: { ...current.posts, [board]: { ...list, loading: false, failed: true } } });
+    return;
+  }
+  const list = listStillOpen(server, board, opened);
+  if (linkFor(api) === null || list === null) return;
+  // A page asked for after another page's cursor that a reconnect let go
+  // of doesn't join onto what's held: dropped, and the next scroll asks again.
+  if (before !== null && list.next !== before) {
+    const current = stateOf(server);
+    publish(server, { ...current, posts: { ...current.posts, [board]: { ...list, loading: false } } });
+    return;
+  }
+  const current = stateOf(server);
+  publish(server, {
+    ...current,
+    posts: { ...current.posts, [board]: withPage(list, page, askedAt, POSTS_PAGE) },
+    postRead: withPlaces(current.postRead, page.filter((post) => list.heard[post.id]?.post !== null)),
+  });
+}
+
+/**
+ * Show a board's list of posts: its first page, unless this window holds
+ * it already, which frames have kept up. A list whose first page failed,
+ * or that a fresh `ready` let go of, starts again; one whose later page
+ * failed asks for that page again (Try again).
+ */
+export async function openPosts(api: AuthedApi, board: RoomId): Promise<void> {
+  if (linkFor(api) === null) return;
+  const held = stateOf(api.baseUrl).posts[board];
+  if (held !== undefined && (held.loaded || held.loading) && !held.failed) return;
+  // A later page that failed is asked for again; the pages held stay.
+  if (held !== undefined && held.failed && held.loaded && !held.end && held.next !== null) return loadMorePosts(api, board);
+  const opened = ++listOpenings;
+  const current = stateOf(api.baseUrl);
+  publish(api.baseUrl, { ...current, posts: { ...current.posts, [board]: freshList(opened) } });
+  await fetchPosts(api, board, opened, null);
+}
+
+/** The next page of a board's posts, as the list nears its end. Safe to call repeatedly. */
+export async function loadMorePosts(api: AuthedApi, board: RoomId): Promise<void> {
+  const list = stateOf(api.baseUrl).posts[board];
+  if (linkFor(api) === null || list === undefined || list.loading || list.end || !list.loaded || list.next === null) return;
+  const current = stateOf(api.baseUrl);
+  publish(api.baseUrl, { ...current, posts: { ...current.posts, [board]: { ...list, loading: true, failed: false } } });
+  await fetchPosts(api, board, list.opened, list.next);
+}
+
+/**
+ * One post as it is now (`GET /rooms/:id/posts/:post_id`), for opening it:
+ * its title, who started it and your place in it. Kept in `postHeld` for
+ * as long as the window shows it, and `post.update` keeps it fresh. The
+ * server's 404 is a post that's gone, or was never there: kept as gone.
+ * Any other failure keeps nothing, and answers null.
+ */
+export async function lookUpPost(api: AuthedApi, board: RoomId, id: MessageId): Promise<Post | null> {
+  if (linkFor(api) === null) return null;
+  const asking = stateOf(api.baseUrl);
+  if (asking.postHeld[id] === undefined) publish(api.baseUrl, { ...asking, postAsking: { ...asking.postAsking, [id]: true } });
+  const done = (current: GatewayState): GatewayState => ({ ...current, postAsking: withoutKey(current.postAsking, id) });
+  let post: Post;
+  try {
+    post = await api.get<Post>(`/rooms/${encodeURIComponent(board)}/posts/${encodeURIComponent(id)}`);
+  } catch (error) {
+    if (linkFor(api) === null) return null;
+    const current = done(stateOf(api.baseUrl));
+    const gone = error instanceof ApiError && error.status === 404;
+    publish(api.baseUrl, gone ? { ...current, postsGone: { ...current.postsGone, [id]: true } } : current);
+    return null;
+  }
+  if (linkFor(api) === null) return null;
+  const current = done(stateOf(api.baseUrl));
+  // Deleted whole while the answer was on its way.
+  if (current.postsGone[id]) {
+    publish(api.baseUrl, current);
+    return null;
+  }
+  // A `post.update` heard while this was asked is newer than the answer, and stays.
+  const { read_id: _place, ...row } = post;
+  publish(api.baseUrl, {
+    ...current,
+    postHeld: { ...current.postHeld, [id]: current.postHeld[id] === undefined ? row : current.postHeld[id] },
+    postRead: withPlaces(current.postRead, [post]),
+  });
+  return post;
+}
+
+/**
+ * Pin the "you left off here" line in a post where your place in it is
+ * now, once per visit to the post, as `enterRoom` does for a room.
+ */
+export function enterPost(server: string, id: MessageId): void {
+  const current = stateOf(server);
+  const place = current.postRead[id];
+  if (place === undefined || place === null || current.leftOff[id] === place) return;
+  publish(server, { ...current, leftOff: { ...current.leftOff, [id]: place } });
+}
+
+/**
+ * Your place in a post moved here: read on this screen. Forward only, and
+ * only this window's copy; `markPostRead` tells the server.
+ */
+export function notePostRead(server: string, id: MessageId, messageId: MessageId): void {
+  const current = stateOf(server);
+  const place = laterPlace(current.postRead[id], messageId);
+  if (place === undefined || place === current.postRead[id]) return;
+  publish(server, { ...current, postRead: { ...current.postRead, [id]: place } });
+}
+
+function flushPlace(api: AuthedApi, board: RoomId, id: MessageId): void {
+  const link = linkFor(api);
+  const last_read_id = stateOf(api.baseUrl).postRead[id];
+  if (link === null || last_read_id === undefined || last_read_id === null) return;
+  link.placeSentAt[id] = Date.now();
+  link.placeSent[id] = last_read_id;
+  const body: UpdateReadMarkerRequest = { last_read_id };
+  // As a room's marker: nothing shows a failure, and the next page of posts is the truth.
+  void api.put(`/rooms/${encodeURIComponent(board)}/posts/${encodeURIComponent(id)}/read`, body).catch(() => undefined);
+}
+
+/**
+ * Say you've read a post up to here (PROTOCOL §4): forward only, at most
+ * once per five seconds per post, as a room's marker. Your other screens
+ * hear it as `read.update` with the post's id.
+ */
+export function markPostRead(api: AuthedApi, board: RoomId, id: MessageId, messageId: MessageId): void {
+  const link = linkFor(api);
+  if (link === null) return;
+  notePostRead(api.baseUrl, id, messageId);
+  const place = stateOf(api.baseUrl).postRead[id];
+  // The server has this place already. Compared with what was sent, not
+  // with this window's copy: the window reading the post moved that first.
+  const sent = link.placeSent[id];
+  if (place === undefined || place === null || (sent !== undefined && sent >= place)) return;
+  if (link.placeTimers[id] !== undefined) return;
+  const since = Date.now() - (link.placeSentAt[id] ?? 0);
+  if (since >= READ_DEBOUNCE_MS) {
+    flushPlace(api, board, id);
+    return;
+  }
+  link.placeTimers[id] = {
+    board,
+    timer: window.setTimeout(() => {
+      delete link.placeTimers[id];
+      flushPlace(api, board, id);
+    }, READ_DEBOUNCE_MS - since),
+  };
+}
+
+/**
+ * Start a post (PROTOCOL §4): its title and opening message, files and all,
+ * as one. The answer is the opening, whose id is the post's; the board's
+ * list hears it as a `post.update`. Thrown failures keep what was typed,
+ * and `nonce` makes sending again after a lost answer start one post, not
+ * two.
+ */
+export async function startPost(
+  api: AuthedApi,
+  board: RoomId,
+  title: string,
+  body: string,
+  attachments: Attachment[] = [],
+  nonce: string = crypto.randomUUID(),
+): Promise<Message> {
+  const request: CreateMessageRequest = {
+    title,
+    body,
+    reply_to: null,
+    attachment_ids: attachments.length === 0 ? null : attachments.map((one) => one.id),
+    nonce,
+  };
+  const opening = await api.post<Message>(`/rooms/${encodeURIComponent(board)}/messages`, request);
+  if (linkFor(api) !== null) notePostRead(api.baseUrl, opening.id, opening.id);
+  return opening;
+}
+
+/**
+ * Delete a post and every reply in it (PROTOCOL §4), the host's or a
+ * co-host's. Folded in as the `post.delete` frame is, which arrives too.
+ */
+export async function deletePost(api: AuthedApi, board: RoomId, id: MessageId): Promise<void> {
+  await api.delete(`/rooms/${encodeURIComponent(board)}/posts/${encodeURIComponent(id)}`);
+  if (linkFor(api) === null) return;
+  publish(api.baseUrl, apply(stateOf(api.baseUrl), { op: "post.delete", d: { id, room_id: board } }));
 }
 
 // ---------------------------------------------------------------------------
@@ -2558,7 +3053,8 @@ export async function loadReports(api: AuthedApi | null): Promise<void> {
   if (api === null) return;
   await settled(api.baseUrl);
   if (!hostsHere(stateOf(api.baseUrl).me)) return;
-  const reports = await api.get<Report[]>("/reports").catch((error: unknown) => {
+  // Reports about a board's messages come only to an app that knows boards (PROTOCOL §5).
+  const reports = await api.get<Report[]>(stateOf(api.baseUrl).boardsOn ? "/reports?boards=true" : "/reports").catch((error: unknown) => {
     if (missing(error)) return [];
     throw error;
   });
@@ -3032,13 +3528,16 @@ export function setVoiceVolumeOf(server: string, userId: string, volume: number)
  * collect one on every keystroke. The server's window is four seconds
  * (`RATE_TYPING_PER_ROOM`), so this stays just inside it.
  */
-export function startedTyping(api: AuthedApi, roomId: RoomId): void {
+export function startedTyping(api: AuthedApi, where: Where): void {
   const link = linkFor(api);
   if (link === null) return;
+  const key = keyOfWhere(where);
   const now = Date.now();
-  if (now - (link.typingSentAt[roomId] ?? 0) < TYPING_TTL_MS - 2_000) return;
-  link.typingSentAt[roomId] = now;
-  void send(api.baseUrl, { op: "typing.start", d: { room_id: roomId } });
+  if (now - (link.typingSentAt[key] ?? 0) < TYPING_TTL_MS - 2_000) return;
+  link.typingSentAt[key] = now;
+  // On a board, writing a reply names its post (PROTOCOL §8).
+  const d = typeof where === "string" ? { room_id: where } : { room_id: where.board, post_id: where.post };
+  void send(api.baseUrl, { op: "typing.start", d });
 }
 
 /**

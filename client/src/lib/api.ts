@@ -303,6 +303,11 @@ export interface MediaQuery {
   /** Only what would go next, "Leaving soon" (#583). A server from before ignores it. */
   leaving?: boolean;
   limit?: number;
+  /**
+   * This app knows boards (PROTOCOL §6, #987): only then are a board's files
+   * and links in the answer. Sent when the server gave this session boards.
+   */
+  boards?: boolean;
 }
 
 /** Built here rather than in the panel so the query shape lives with the call. */
@@ -315,6 +320,7 @@ export function mediaQuery(query: MediaQuery): string {
   if (query.before) parts.set("before", query.before);
   if (query.leaving) parts.set("leaving", "true");
   if (query.limit !== undefined) parts.set("limit", String(query.limit));
+  if (query.boards) parts.set("boards", "true");
   const text = parts.toString();
   return text === "" ? "" : `?${text}`;
 }
@@ -328,6 +334,8 @@ export interface SearchRequest {
   /** The last hit's `cursor` from the previous page. Opaque. */
   before?: string | null;
   limit?: number;
+  /** This app knows boards (PROTOCOL §6, #987): only then is anything on a board a hit. */
+  boards?: boolean;
 }
 
 /** Built here rather than in the panel, so the query shape lives with the call. */
@@ -338,6 +346,7 @@ export function searchQuery(query: SearchRequest): string {
   if (query.author) parts.set("author_id", query.author);
   if (query.before) parts.set("before", query.before);
   if (query.limit !== undefined) parts.set("limit", String(query.limit));
+  if (query.boards) parts.set("boards", "true");
   return `?${parts.toString()}`;
 }
 
@@ -768,10 +777,12 @@ export class AuthedApi {
   /**
    * One message, for its link (PROTOCOL §4, #993): the message as it is now,
    * or the server's 404 for one this person can't see, which reads exactly
-   * like one that was never there.
+   * like one that was never there. `boards` says this app knows boards
+   * (PROTOCOL §4, #987): without it, a message on a board is answered as
+   * one this person can't see.
    */
-  message(id: string): Promise<Message> {
-    return this.get<Message>(`/messages/${encodeURIComponent(id)}`);
+  message(id: string, boards = false): Promise<Message> {
+    return this.get<Message>(`/messages/${encodeURIComponent(id)}${boards ? "?boards=true" : ""}`);
   }
 
   /** Pin a message, or take its pin off (PROTOCOL §4): the message as it is now. */
@@ -872,6 +883,12 @@ export class AuthedApi {
 
   createRoom(request: CreateRoomRequest): Promise<Room> {
     return this.post<Room>("/rooms", request);
+  }
+
+  /** A board (SPEC §4.21): made as a room is, by the host or a co-host, and
+   *  renamed, moved and archived with the room calls below. */
+  createBoard(request: CreateRoomRequest): Promise<Room> {
+    return this.post<Room>("/boards", request);
   }
 
   updateRoom(id: RoomId, request: UpdateRoomRequest): Promise<Room> {

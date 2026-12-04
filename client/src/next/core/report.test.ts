@@ -78,10 +78,16 @@ describe("a chat window reporting presence to the owner", () => {
     reporter.showing("https://home.example", "r-general");
     reporter.showing("https://home.example", "d-jules");
     reporter.showing("https://home.example", null);
+    // On a board, the post open in it, and back to its list.
+    reporter.showing("https://home.example", "b-guides", "p1");
+    reporter.showing("https://home.example", "b-guides", "p1");
+    reporter.showing("https://home.example", "b-guides", null);
     expect(said).toEqual([
       { kind: "room", server: "https://home.example", roomId: "r-general" },
       { kind: "room", server: "https://home.example", roomId: "d-jules" },
       { kind: "room", server: "https://home.example", roomId: null },
+      { kind: "room", server: "https://home.example", roomId: "b-guides", post: "p1" },
+      { kind: "room", server: "https://home.example", roomId: "b-guides" },
     ]);
   });
 

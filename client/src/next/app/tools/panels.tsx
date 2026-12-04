@@ -5,6 +5,7 @@ import type { RoomId } from "../../../generated/RoomId";
 import { ApiError, type AuthedApi, TransportError } from "../../../lib/api";
 import { downloadFile } from "../../core/download";
 import { followLink, type LinkServer, linkedHere } from "../../core/messageLinks";
+import { serverState } from "../../../lib/gateway";
 import { absoluteUrl } from "../../../lib/url";
 import { type MediaAsk, MediaView } from "../media/MediaView";
 import { type SearchAsk, SearchView } from "../search/SearchView";
@@ -30,7 +31,7 @@ export function MediaPanel({ apis, onOpen }: { apis: ReadonlyMap<string, AuthedA
       const api = apis.get(server);
       if (!api) return "You're not signed in to that server any more.";
       try {
-        return await api.media({ kind: ask.kind, author: ask.author, since: ask.since, until: ask.until, before: ask.before, leaving: ask.leaving, limit: ask.limit });
+        return await api.media({ kind: ask.kind, author: ask.author, since: ask.since, until: ask.until, before: ask.before, leaving: ask.leaving, limit: ask.limit, boards: serverState(server).boardsOn });
       } catch (error: unknown) {
         return inWords(error);
       }
@@ -107,7 +108,7 @@ export function SearchPanel({ apis, onOpen, focusRequest }: { apis: ReadonlyMap<
       const api = apis.get(server);
       if (!api) return "You're not signed in to that server any more.";
       try {
-        return await api.search({ q: ask.q, room: ask.room, author: ask.author, before: ask.before, limit: ask.limit });
+        return await api.search({ q: ask.q, room: ask.room, author: ask.author, before: ask.before, limit: ask.limit, boards: serverState(server).boardsOn });
       } catch (error: unknown) {
         return inWords(error);
       }

@@ -1013,8 +1013,12 @@ marker every room has: `PUT /rooms/:id/read` naming a message on the board, carr
 board's list of posts is on screen, where the posts still new are bold, and only then:
 opening one post from a link, a search hit or a notification leaves it, so the row stays
 bold for news on another post. Posting on a board moves the author's place in that post,
-never the board's. An app from before boards finds the board's entry in `GET /read` and
-never looks it up (§9).
+never the board's. So the app moves the board's place itself when a post or reply of
+yours arrives and nothing else on the board was new for you: left where it was, the
+board's `last_message_id` in the next `ready` would be your own reply, and the row would
+be bold for something you said (#990). With news on the board still unseen it moves
+nothing, and the row stays bold for that. An app from before boards finds the board's
+entry in `GET /read` and never looks it up (§9).
 
 ---
 

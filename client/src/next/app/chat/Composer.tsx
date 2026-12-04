@@ -91,6 +91,12 @@ export interface ComposerProps {
    * conversation's box if it's empty; a new object each time one arrives.
    */
   seed?: { conversation: string; text: string } | null;
+  /**
+   * The seed has been dealt with: put in, or not because the box already
+   * held words. It's never put in twice, so the window lets go of it: a
+   * box drawn again later (after the words were sent) mustn't bring them back.
+   */
+  onSeeded?: (seed: { conversation: string; text: string }) => void;
   /** The box's text changed, for a window that has to carry it elsewhere. Called often: keep it cheap. */
   onDraft?: (conversation: string, text: string) => void;
   /**
@@ -131,6 +137,12 @@ export interface ComposerProps {
    * rejects with a sentence. Left out in a DM, which has none.
    */
   poll?: { allowed: boolean; start: (request: CreatePollRequest) => Promise<void> };
+  /**
+   * What the empty box says in place of "Say something in …", whole and
+   * short for when the whole doesn't fit on its line: on a board, "Add to
+   * “WoW dungeon guides”" in a post, or what starts a new one (SPEC §4.21).
+   */
+  prompt?: { whole: string; short: string };
 }
 
 /**
@@ -173,6 +185,7 @@ export const Composer = memo(function Composer({
   onEditLast,
   focusRequest,
   seed,
+  onSeeded,
   onDraft,
   keep,
   mentionable = NOBODY,
@@ -182,6 +195,7 @@ export const Composer = memo(function Composer({
   serverName = "This server",
   motd,
   poll,
+  prompt,
 }: ComposerProps) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, string>>(new Map());
@@ -257,6 +271,7 @@ export const Composer = memo(function Composer({
       keep?.save(seed.conversation, seed.text);
       return new Map(held).set(seed.conversation, seed.text);
     });
+    onSeeded?.(seed);
   }, [seed]);
 
   const say = (text: string | null, where = conversation) =>
@@ -566,8 +581,8 @@ export const Composer = memo(function Composer({
   const commanding = typingMotd(draft) ? "motd" : typingPoll(draft) ? "poll" : null;
   // Who it's to, when that fits on the box's one line; just "Say something"
   // when it doesn't, as on a phone, where the screen's title says it anyway.
-  const named = replyTo ? "Say something back" : isDm ? `Say something to ${title}` : `Say something in ${title}`;
-  const placeholder = useFitsOneLine(box, named) ? named : replyTo ? "Say something back" : "Say something";
+  const named = replyTo ? "Say something back" : prompt ? prompt.whole : isDm ? `Say something to ${title}` : `Say something in ${title}`;
+  const placeholder = useFitsOneLine(box, named) ? named : replyTo ? "Say something back" : (prompt?.short ?? "Say something");
 
   return (
     <form

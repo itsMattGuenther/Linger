@@ -1117,6 +1117,29 @@ the card unless sounds are muted or quiet hours are on (22:00–08:00 on this
 computer's clock unless you move them). Quiet hours are off until you turn them
 on. They silence the sound, not the card.
 
+## Boards
+
+A board is for things worth keeping: guides, builds, recipes, plans. It sits
+among the rooms, with a small open book where a room has its `#`. Click it and
+its posts open beside the list, the ones with the newest activity first, and
+any the host or somebody else pinned on top.
+
+**Reading.** A post with something in it you haven't read is bold. Open it and
+you land where you left off; read it and it goes back to normal. The board's
+own row is bold when anything on it is new, until you've looked at its list.
+Nothing is ever counted: no "3 new", no reply numbers.
+
+**Writing.** **New post** at the top asks for a title (one line, up to 120
+characters) and the first message, which can have pictures and files like any
+message. Inside a post, the box at the bottom adds a reply to it. Replies are
+in one list, oldest first, and can quote each other as in a room. Whoever
+started a post can change its title from its **⋯**, and anybody can pin it
+there. The host and co-hosts can also delete a post with every reply in it.
+
+**Finding.** Search finds posts by their title and what people wrote, and a
+result says which post it's in. Media has what was shared on boards too.
+Either one opens the post right at that message.
+
 ## Finding things again
 
 Open **Search** from the foot of the list, or press **Ctrl+K** in any window.

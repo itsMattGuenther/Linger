@@ -169,6 +169,23 @@ export function setWhen(at: number, now: number): string {
 }
 
 /**
+ * When something last happened, as a row's short note says it: the time
+ * today, "yesterday", the weekday this week, the date further back, and the
+ * year once it isn't this one. For a board's posts (SPEC §4.21): "Sam,
+ * Tuesday".
+ */
+export function dayWhen(at: number, now: number): string {
+  if (!validTime(at)) return "";
+  const then = new Date(at);
+  const today = new Date(now);
+  const days = daysBetween(then, today);
+  if (days <= 0) return CLOCK().format(at);
+  if (days === 1) return "yesterday";
+  if (days < 7) return WEEKDAY().format(at);
+  return (then.getFullYear() === today.getFullYear() ? MONTH_DAY : MONTH_DAY_YEAR)().format(at);
+}
+
+/**
  * When something will happen, the way the end of a sentence says it: "at
  * 8:52 PM" today, "tomorrow at 8:52 PM", "on Friday" this week, "on October
  * 24" further on, and the year once it isn't this one. For a poll closing

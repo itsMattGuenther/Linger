@@ -17,6 +17,7 @@ import { ScreenStage, type StageProps } from "../screen/ScreenStage";
 import { SharingBox, type SharingBoxProps } from "../screen/SharingBox";
 import type { ShareControl } from "../screen/ShareButton";
 import { PaneBoundary } from "../Boundary";
+import { type BoardList, BoardPosts, NewPostHead, PostHeader, type PostHeaderProps } from "./BoardView";
 import { Composer, type ComposerProps } from "./Composer";
 import { Conversation, type ConversationProps, type ConversationShares } from "./Conversation";
 import { ImageViewer } from "./ImageViewer";
@@ -56,8 +57,23 @@ export type ChatMessageActions = Pick<MessageActions, "save" | "remove" | "openL
 /** What the window does for the box: uploads and sending. */
 export type ChatComposer = Pick<
   ComposerProps,
-  "files" | "onAttach" | "onRemoveFile" | "onRetryFile" | "onRestoreFiles" | "onSend" | "onTyping" | "focusRequest" | "seed" | "onDraft" | "keep" | "clipboardImage" | "voiceMessage" | "motd" | "poll"
+  "files" | "onAttach" | "onRemoveFile" | "onRetryFile" | "onRestoreFiles" | "onSend" | "onTyping" | "focusRequest" | "seed" | "onSeeded" | "onDraft" | "keep" | "clipboardImage" | "voiceMessage" | "motd" | "poll" | "prompt"
 >;
+
+/**
+ * A board (SPEC §4.21): its list of posts; a post being started, its title
+ * over the box; or one post open, whose messages, typing line and box are
+ * the rest of the pane, as a room's are.
+ */
+export type ChatBoard =
+  | { view: "list"; list: BoardList }
+  | { view: "new"; board: string; title: string; onTitle: (title: string) => void; onBack: () => void }
+  | {
+      view: "post";
+      head: PostHeaderProps;
+      /** It takes replies: its opening isn't deleted, and it wasn't deleted whole. Otherwise this says why not. */
+      closed: string | null;
+    };
 
 /** The showing conversation. */
 export interface ChatPane {
@@ -122,6 +138,16 @@ export interface ChatPane {
   stream: ChatStream;
   actions: ChatMessageActions;
   composer: ChatComposer;
+  /** A board's list, New post or one post (SPEC §4.21). Left out for a room or a DM. */
+  board?: ChatBoard;
+  /**
+   * What's talked in, when it isn't the tab itself: on a board, the post
+   * open in it, or the one being started. A reply being written, an edit,
+   * the conversation's place and the box's draft are each this one's.
+   */
+  talk?: string;
+  /** What the conversation and its box are called, when it isn't the header's name: a post's quoted title. */
+  title?: string;
 }
 
 export interface ChatViewProps {
@@ -235,8 +261,9 @@ function useStage(shown: boolean) {
   return { box, height, most, half, full, setFull, setHeight };
 }
 
-/** "#general", or the people in a DM: what the box and the log are named by. */
+/** "#general", a board's name, or the people in a DM: what the box and the log are named by. */
 function titleOf(header: PaneHeaderProps): string {
+  if (header.kind === "board") return header.name;
   return header.kind === "room" ? `#${header.name}` : header.label;
 }
 
@@ -289,7 +316,8 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
   const [editing, setEditing] = useState<{ tab: string; id: MessageId } | null>(null);
   const [viewing, setViewing] = useState<Attachment | null>(null);
 
-  const paneId = pane?.id ?? null;
+  // What a reply or an edit belongs to: the tab, or on a board the post open in it.
+  const paneId = pane?.talk ?? pane?.id ?? null;
   const messages = pane?.stream.messages;
   const stage = pane?.screen?.stage ?? null;
   const screen = useStage(stage !== null);
@@ -395,7 +423,12 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
           {/* One conversation that can't be drawn says so in its place, and
               the tabs, the list and every other conversation carry on (#509). */}
           <PaneBoundary what="This conversation couldn't be shown." resetKey={pane.id}>
-            {alone ? null : <PaneHeader {...pane.header} />}
+            {/* Inside a post, or starting one, the post's own header takes the board's place (SPEC §4.21). */}
+            {alone || (pane.board && pane.board.view !== "list") ? null : <PaneHeader {...pane.header} />}
+            {pane.board?.view === "post" ? <PostHeader {...pane.board.head} /> : null}
+            {pane.board?.view === "new" ? (
+              <NewPostHead board={pane.board.board} title={pane.board.title} onTitle={pane.board.onTitle} onBack={pane.board.onBack} focus={pane.composer.focusRequest ?? 0} />
+            ) : null}
             {pane.motd ? (
               <MotdStrip
                 // Its own for each room and each message of the day: a
@@ -455,39 +488,45 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
                 )}
               </>
             ) : null}
-            <Conversation
-              key={pane.id}
-              id={pane.id}
-              label={pane.header.kind === "room" ? `Messages in ${titleOf(pane.header)}` : `Messages with ${pane.header.label}`}
-              {...pane.stream}
-              people={pane.people}
-              gone={pane.gone}
-              me={pane.me}
-              blocked={pane.blocked}
-              customEmoji={pane.customEmoji}
-              editing={editing?.tab === pane.id ? editing.id : null}
-              shares={shares}
-              empty={
-                pane.header.kind === "room"
-                  ? `Nothing's been said in ${titleOf(pane.header)} yet.`
-                  : `This is the start of your DM with ${pane.header.label}.`
-              }
-              actions={actions}
-            />
-            <Typing typing={pane.typing} />
-            <Composer
-              conversation={pane.id}
-              title={titleOf(pane.header)}
-              isDm={pane.header.kind === "dm"}
-              replyTo={replyTo}
-              onClearReply={onClearReply}
-              onRestoreReply={onRestoreReply}
-              onEditLast={onEditLast}
-              mentionable={pane.mentionable}
-              customEmoji={pane.customEmoji}
-              serverName={pane.serverName}
-              {...pane.composer}
-            />
+            {pane.board?.view === "list" ? <BoardPosts list={pane.board.list} /> : null}
+            {pane.board?.view === "new" ? <div className="nx-pane-blank" /> : null}
+            {pane.board === undefined || pane.board.view === "post" ? (
+              <Conversation
+                key={paneId ?? pane.id}
+                id={paneId ?? pane.id}
+                label={pane.header.kind === "dm" ? `Messages with ${pane.header.label}` : `Messages in ${pane.title ?? titleOf(pane.header)}`}
+                {...pane.stream}
+                people={pane.people}
+                gone={pane.gone}
+                me={pane.me}
+                blocked={pane.blocked}
+                customEmoji={pane.customEmoji}
+                editing={editing?.tab === paneId ? editing.id : null}
+                shares={shares}
+                empty={pane.header.kind === "dm" ? `This is the start of your DM with ${pane.header.label}.` : pane.board ? "" : `Nothing's been said in ${titleOf(pane.header)} yet.`}
+                actions={actions}
+              />
+            ) : null}
+            {pane.board?.view === "list" ? null : <Typing typing={pane.typing} />}
+            {pane.board?.view === "list" ? null : pane.board?.view === "post" && pane.board.closed !== null ? (
+              <p className="nx-post-gone" role="status">
+                {pane.board.closed}
+              </p>
+            ) : (
+              <Composer
+                conversation={paneId ?? pane.id}
+                title={pane.title ?? titleOf(pane.header)}
+                isDm={pane.header.kind === "dm"}
+                replyTo={replyTo}
+                onClearReply={onClearReply}
+                onRestoreReply={onRestoreReply}
+                onEditLast={onEditLast}
+                mentionable={pane.mentionable}
+                customEmoji={pane.customEmoji}
+                serverName={pane.serverName}
+                {...pane.composer}
+              />
+            )}
           </PaneBoundary>
         </section>
       ) : other ? null : (

@@ -13,10 +13,15 @@ import { dmLabel, peopleIn } from "../../../lib/dm";
 import { type GatewayState, hasNewActivity, typistsIn, voicePeersIn } from "../../../lib/gateway";
 import { occupantsOf } from "../../../lib/occupancy";
 import { keyOf, type TabKey } from "../tabs";
+import { boardIn } from "./board";
 
-/** A room or a DM you can see on this server, or null if there's none by that id. */
+/**
+ * A room, a board or a DM you can see on this server, or null if there's
+ * none by that id. An archived board too: it can still be read, and a hit
+ * or a link leads into it (SPEC §4.21). An archived room can't.
+ */
 export function conversationIn(state: GatewayState, roomId: RoomId): Room | null {
-  return state.rooms.find((room) => room.id === roomId && room.archived_at === null) ?? state.dms.find((dm) => dm.id === roomId) ?? null;
+  return state.rooms.find((room) => room.id === roomId && room.archived_at === null) ?? boardIn(state, roomId) ?? state.dms.find((dm) => dm.id === roomId) ?? null;
 }
 
 /** Where somebody is, as the list shows it: no entry means not connected. */
@@ -31,12 +36,12 @@ export function dmPeople(state: GatewayState, dm: Room): { user: User; state: Pr
 
 export interface TabModel {
   id: string;
-  /** A room's name (the # is drawn), or who's in a DM. */
+  /** A room's name (the # is drawn), a board's, or who's in a DM. */
   title: string;
-  /** "#general", or "DM with Jules". */
+  /** "#general", "guides, a board", or "DM with Jules". */
   label: string;
-  /** A room leads with its #; a DM with one other person leads with their marker. */
-  lead: { kind: "room" } | { kind: "person"; user: User; state: PresenceState } | null;
+  /** A room leads with its #, a board with its book; a DM with one other person leads with their marker. */
+  lead: { kind: "room" } | { kind: "board" } | { kind: "person"; user: User; state: PresenceState } | null;
   /** Something new arrived and this tab isn't showing: bold, never a count. */
   fresh: boolean;
   /** That, in a DM, which is addressed to you: the tab is lit as well (#291). */
@@ -60,11 +65,12 @@ export function tabModel(tab: TabKey, state: GatewayState, showing: boolean, tal
   const title = dm ? dmLabel(room, state.users, state.me?.id ?? null, new Set(state.deletedUsers)) : room.name;
   // A group somebody left is a group however few are left in it (#565): no lead.
   const single = others.length === 1 && only && room.someone_left !== true ? only : null;
+  const board = room.kind === "board";
   return {
     id: keyOf(tab),
     title,
-    label: dm ? `DM with ${title}` : `#${room.name}`,
-    lead: !dm ? { kind: "room" } : single ? { kind: "person", user: single.user, state: single.state } : null,
+    label: dm ? `DM with ${title}` : board ? `${room.name}, a board` : `#${room.name}`,
+    lead: board ? { kind: "board" } : !dm ? { kind: "room" } : single ? { kind: "person", user: single.user, state: single.state } : null,
     fresh: !showing && hasNewActivity(state, room.id),
     lit: dm && !showing && hasNewActivity(state, room.id),
     voice: mine ? "mine" : inVoice.length > 0 ? "others" : null,

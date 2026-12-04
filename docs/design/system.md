@@ -383,7 +383,8 @@ from #259 is gone, and so is the lift that put it on the name's line.
 - **`GroupMarker`** arranges a group DM's people inside that one slot: two on a
   diagonal, three in a triangle, four in a square.
 - **`HashMark`** is a room's `#`, the same color for every room (Matt,
-  2026-09-25).
+  2026-09-25). **`BookMark`** is a board's open book in the same slot, the
+  same color (SPEC §4.21, #990).
 - **`MarkerCluster`** is a short run of small markers for who's in a room: five by
   default, sixteen in a room's row and a folded server's header (#197), so a full raid
   looks full. Never a number.
@@ -1364,6 +1365,51 @@ scrolled away from after tabbing to it), the conversation takes the focus.
 Out of a historical window (#173) it shows wherever the reader is, and opens
 the room at its newest page again. It never carries a number or a dot (SPEC
 §4.2).
+
+## A board
+
+A board (SPEC §4.21, #990, `app/chat/BoardView.tsx`) is a tab like a room's.
+Its row in the list leads with `BookMark` and says its name with no `#`; it's
+bold, as a room's is, until its list of posts has been on screen.
+
+- **The header** is a room's: the book, the name, who's in it and the topic,
+  and **New post** at its end, a small secondary `Button` with `plus`. No
+  voice: no Join, no strip, no line.
+- **The list of posts** sits under two mono labels, "Posts" and "Newest
+  activity first". A row is the title on its first line, at body size, and
+  "Sam started it · Jules replied" under it in meta size, names in their own
+  style; the day it last moved at the end, in mono, the way a message's time
+  is. Pinned rows lead with the `pin` in the slot every row keeps for it, so
+  titles start on one edge. A row with something new is bold, as a list row
+  is; nothing else marks it, and nothing counts. Rows are separated by a
+  hairline and are as tall as their two lines. The list is virtualized and
+  asks for the next page near its end.
+- **Quiet and empty.** A board with nothing new on it ends its list with one
+  line in `--text-muted`: "Everything here stays put. There's nothing to
+  catch up on." A board nobody has posted on says "Nothing's been posted on
+  WoW guides yet." No row fades with age.
+- **Inside a post** the room's header gives way to the post's: the way back
+  (the `back` arrow and the board's name, in meta size), then the title at
+  heading size, "started by Sam, Monday" in mono meta, and a ⋯ (`more`) with
+  Pin post or Unpin post, Edit title (whoever started it), Copy link, and
+  Delete post and replies… for the host and co-hosts, which asks first, in
+  the SPEC's words, the way Report… does. Under it is a conversation like a
+  room's, oldest first, with "you left off here" and quotes, and the box says
+  "Add to “Raid comps”". A post that was deleted says so where the box would
+  be, in `--text-muted`. Until the post itself has come (opened from a
+  search hit or a link, its row not loaded), the title is "A post" in
+  `--text-muted`, never "Deleted post", and the box says "Add a reply".
+- **An archived board** is out of the list, but a search hit, a Media item
+  or a link still opens it, to be read: no New post, no Pin post or Edit
+  title, and in place of the box "WoW guides is archived. Its posts can be
+  read, and it takes no new ones or replies.", as a deleted post's line.
+  Its list of posts says the same above the posts, and a post being started
+  when the board is archived goes back to the list.
+- **New post** puts a one-line title field at the top (`TextField`, large,
+  up to 120 characters, with the way back above it and one line of help
+  under it) and the room's box at the bottom for the opening message, which
+  says "Write the first message of the post". The two go as one; the post
+  opens once it's started.
 
 ## Settings
 

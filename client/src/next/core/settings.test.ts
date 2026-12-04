@@ -184,6 +184,11 @@ describe("notify rules, in words", () => {
     expect(ruleSummary(rules, "u-jules", rooms)).toBe("#general, #listening-room");
     expect(ruleSummary(rules, "u-sam", rooms)).toBe("only mentions");
   });
+
+  it("names a board without a #, as the list does (SPEC §4.21)", () => {
+    const board: Room = { ...room("b-guides", "WoW guides"), kind: "board" };
+    expect(ruleSummary([{ target_user_id: "u-eli", room_id: "b-guides" }], "u-eli", [...rooms, board])).toBe("WoW guides");
+  });
 });
 
 describe("text limits", () => {

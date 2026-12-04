@@ -122,7 +122,8 @@ export function shareWindowList(
     written_at: now,
     theme,
     servers: listings.map(({ id, name, model }): ShareWindowServer => {
-      const rooms = model.rooms.map((room): ShareWindowConversation => ({ room_id: room.id, kind: "room", name: room.name, colors: [] }));
+      // A board takes a post, with a title, not a shared file on its own (SPEC §4.21).
+      const rooms = model.rooms.filter((room) => room.board !== true).map((room): ShareWindowConversation => ({ room_id: room.id, kind: "room", name: room.name, colors: [] }));
       const groups = model.groups
         .filter((group) => !group.last)
         .map((group): ShareWindowConversation => ({ room_id: group.id, kind: "group", name: group.label, colors: colorsOf(group.people.map((one) => one.user)) }));

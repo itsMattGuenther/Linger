@@ -20,6 +20,7 @@ import { canLeave, dmLabel, lastOneIn, orderDms, others, peopleIn } from "../../
 import { type GatewayState, hasNewActivity, voicePeersIn } from "../../lib/gateway";
 import { sharingPeople } from "./screens";
 import { occupantsOf } from "../../lib/occupancy";
+import { placeWords } from "../../lib/boards";
 import { buildRoster, type RosterEntry, shortAgo, shownState, voiceRoomsOf } from "../../lib/roster";
 
 export interface ListModel {
@@ -50,6 +51,8 @@ export type MeCard = PersonRow;
 export interface RoomRow {
   id: RoomId;
   name: string;
+  /** A board (SPEC §4.21): its book where a room has its #, and no voice. */
+  board?: boolean;
   /** Something arrived you have not read. Drawn as weight, never as a number. */
   fresh: boolean;
   /** Who is in the room, by name. */
@@ -119,13 +122,15 @@ export function listModel(state: GatewayState, now: number): ListModel {
   const users = state.users;
   const gone = new Set(state.deletedUsers);
 
-  const rooms = state.rooms
+  // A board sits among the rooms, in the order the host gives them (SPEC §4.21).
+  const rooms = [...state.rooms, ...state.boards]
     .filter((room) => room.archived_at === null)
     .sort((a, b) => a.position - b.position)
     .map(
       (room): RoomRow => ({
         id: room.id,
         name: room.name,
+        board: room.kind === "board",
         fresh: hasNewActivity(state, room.id),
         people: occupantsOf(room.id, state.occupancy, state.presence, users, voicePeersIn(state, room.id)),
         voice: voicePeersIn(state, room.id).length > 0,
@@ -158,7 +163,8 @@ export function listModel(state: GatewayState, now: number): ListModel {
   const roster = buildRoster({
     users,
     presence: state.presence,
-    rooms: state.rooms,
+    // Being in a board is being in it, as in a room (SPEC §4.21).
+    rooms: [...state.rooms, ...state.boards],
     meId,
     offlineAt: state.offlineAt,
     now,
@@ -261,7 +267,7 @@ function samePerson(a: PersonRow, b: PersonRow): boolean {
 }
 
 function sameRoom(a: RoomRow, b: RoomRow): boolean {
-  return a.name === b.name && a.fresh === b.fresh && a.voice === b.voice && a.screen === b.screen && sameItems(a.people, b.people);
+  return a.name === b.name && a.board === b.board && a.fresh === b.fresh && a.voice === b.voice && a.screen === b.screen && sameItems(a.people, b.people);
 }
 
 function sameGroup(a: DmRow, b: DmRow): boolean {
@@ -367,7 +373,7 @@ export function anyDmFresh(model: ListModel): boolean {
 function noteFor(entry: RosterEntry, now: number): string {
   switch (entry.state) {
     case "in_room":
-      return entry.room === null ? "around" : `in #${entry.room.name}`;
+      return entry.room === null ? "around" : `in ${placeWords(entry.room)}`;
     case "around":
       return "around";
     case "idle":

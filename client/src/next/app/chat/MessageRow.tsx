@@ -311,7 +311,9 @@ export const MessageRow = memo(function MessageRow({
               },
             ]
           : []),
-        ...(actions.pin && !pending
+        // On a board a post is pinned, by its opening; a reply never is on
+        // its own (SPEC §4.21), so it isn't offered.
+        ...(actions.pin && !pending && message.post_id === undefined
           ? [
               {
                 id: "pin",

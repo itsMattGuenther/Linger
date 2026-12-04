@@ -5,6 +5,7 @@
  * conversation it shows, and that it is closing. The owner's presence
  * watcher does the deciding; this only reports.
  */
+import type { MessageId } from "../../generated/MessageId";
 import type { RoomId } from "../../generated/RoomId";
 import type { Intent } from "./share";
 
@@ -19,8 +20,8 @@ export interface ReportTarget {
 }
 
 export interface Reporter {
-  /** The conversation now on screen in this window, or none. */
-  showing(server: string, roomId: RoomId | null): void;
+  /** The conversation now on screen in this window, or none; on a board, the post open in it, if one is. */
+  showing(server: string, roomId: RoomId | null, post?: MessageId | null): void;
   /** The window is closing: say so, and stop listening. */
   stop(): void;
 }
@@ -35,7 +36,7 @@ export function startReporting(
 ): Reporter {
   let focused = target.hasFocus();
   let inputAt = -Infinity;
-  let shown: { server: string; roomId: RoomId | null } | null = null;
+  let shown: { server: string; roomId: RoomId | null; post: MessageId | null } | null = null;
   const say = (intent: Intent) => void intend(intent).catch(() => undefined);
 
   const onFocus = () => {
@@ -60,10 +61,10 @@ export function startReporting(
   say({ kind: "window", focused, input: focused });
 
   return {
-    showing(server, roomId) {
-      if (shown !== null && shown.server === server && shown.roomId === roomId) return;
-      shown = { server, roomId };
-      say({ kind: "room", server, roomId });
+    showing(server, roomId, post = null) {
+      if (shown !== null && shown.server === server && shown.roomId === roomId && shown.post === post) return;
+      shown = { server, roomId, post };
+      say({ kind: "room", server, roomId, ...(post === null ? {} : { post }) });
     },
     stop() {
       for (const type of FOCUS_EVENTS) target.removeEventListener(type, onFocus);

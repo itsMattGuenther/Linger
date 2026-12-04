@@ -583,7 +583,7 @@ function Servers({
           continue;
         }
         const held = handle.current;
-        if (store && held) leaveDraft(store, keyOf(tab), held.draftOf(keyOf(tab)), Date.now());
+        if (store && held) leaveDraft(store, keyOf(tab), held.draftOf(keyOf(tab)), Date.now(), held.postOf(keyOf(tab)));
         sharing?.local({ kind: "popout", server: tab.server, roomId: tab.roomId });
       }
       setTabs(NO_TABS);

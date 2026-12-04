@@ -79,10 +79,12 @@ export interface ConversationProps {
   /** Messages sent from here, with the id their stand-in had: drawn in its rows (#750). */
   sentAs?: Readonly<Record<MessageId, MessageId>>;
   /**
-   * Where to land once the history is in: the "you left off here" line, or
-   * the newest message. `ready` is false while the first page is loading.
+   * Where to land once the history is in: the "you left off here" line, the
+   * newest message, or the first one held (a post opened with nothing new in
+   * it opens at its top, SPEC §4.21). `ready` is false while the first page
+   * is loading.
    */
-  land: { ready: boolean; at: "left-off" | "end" };
+  land: { ready: boolean; at: "left-off" | "end" | "start" };
   people: ReadonlyMap<string, User>;
   /** Deleted accounts (#650): what they left says "Deleted account". */
   gone?: ReadonlySet<string>;
@@ -356,7 +358,8 @@ export const Conversation = memo(function Conversation(props: ConversationProps)
     if (landing.current.id !== id) landing.current = { id, done: false };
     if (landing.current.done) return;
     const toLine = !landing.current.end && land.at === "left-off" && rows.some((row) => row.kind === "left-off");
-    if (!atEnd && !toLine) {
+    const toTop = !landing.current.end && land.at === "start";
+    if (!atEnd && !toLine && !toTop) {
       // Back to the newest, and the newest let go of since: that's the
       // window's to bring back (`onBackToNewest`), so this landing is over
       // rather than left waiting, holding off everything that waits for it.
@@ -372,15 +375,17 @@ export const Conversation = memo(function Conversation(props: ConversationProps)
     let frame = 0;
     const step = () => {
       if (landing.current.done) return;
-      const target = toLine ? rowsNow.current.findIndex((row) => row.kind === "left-off") : rowsNow.current.length - 1;
+      const target = toTop ? 0 : toLine ? rowsNow.current.findIndex((row) => row.kind === "left-off") : rowsNow.current.length - 1;
       if (target < 0) return;
-      virtualizer.scrollToIndex(target, { align: toLine ? "start" : "end" });
+      virtualizer.scrollToIndex(target, { align: toLine || toTop ? "start" : "end" });
       const element = scroller.current;
       const size = virtualizer.getTotalSize();
       const drawn = virtualizer.getVirtualItems().find((item) => item.index === target);
-      const there = toLine
-        ? drawn !== undefined && Math.abs(drawn.start - (virtualizer.scrollOffset ?? 0)) < 2
-        : element !== null && element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+      const there = toTop
+        ? element !== null && element.scrollTop <= 1
+        : toLine
+          ? drawn !== undefined && Math.abs(drawn.start - (virtualizer.scrollOffset ?? 0)) < 2
+          : element !== null && element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
       stable = there && size === total ? stable + 1 : 0;
       total = size;
       frames += 1;

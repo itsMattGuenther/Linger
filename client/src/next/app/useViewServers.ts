@@ -36,7 +36,8 @@ export function useViewServers(apis: ReadonlyMap<string, AuthedApi>): MediaServe
           me: state.me?.id ?? null,
           users: state.users,
           gone: new Set(state.deletedUsers),
-          rooms: [...state.rooms, ...state.dms],
+          // Boards too (SPEC §4.21): Media and Search take one in as a room.
+          rooms: [...state.rooms, ...state.boards, ...state.dms],
           blocked: new Set(state.blocked),
           expiryDays: info?.fileExpiryDays,
           whenFull: info?.whenFull,

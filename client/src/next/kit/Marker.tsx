@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { Icon } from "./Icon";
 import { MARKER_WORDS, type MarkerState } from "./presence";
 import "./Marker.css";
 
@@ -83,6 +84,18 @@ export function MarkerSlot({ children }: { children?: ReactNode }) {
 /** A room's lead: the #, the same color for every room. */
 export function HashMark() {
   return <span className="k-hash">#</span>;
+}
+
+/**
+ * A board's mark where a room has its # (SPEC §4.21): the open book, in the
+ * same faint ink.
+ */
+export function BookMark() {
+  return (
+    <span className="k-hash" data-mark="book">
+      <Icon name="book" size="sm" />
+    </span>
+  );
 }
 
 /**

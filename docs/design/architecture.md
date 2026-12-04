@@ -202,11 +202,12 @@ counts what React draws for one event and holds these to it.
 | Field | Who changes it | How the other windows learn it |
 |---|---|---|
 | `myVoice` (your seat, mute, deafen, device health) | the owner: joining and controls; the Rust voice events for health and levels, which already reach every window | owner broadcast |
-| `read`, `readLoaded` | the owner loads markers, again on every fresh `ready` (#453); whichever window you read in marks them; `read.update` and your own `message.create` move them, from another device (#647) | intent to the owner, then owner broadcast; the frames, in every window |
+| `read`, `readLoaded` | the owner loads markers, again on every fresh `ready` (#453); whichever window you read in marks them; `read.update` and your own `message.create` move them, from another device (#647); on a board, the owner moves the board's own place when a post or reply of yours lands and nothing else there was new (#990, PROTOCOL §4) | intent to the owner, then owner broadcast; the frames, in every window |
 | `notifyRules` | Settings | intent to the owner, then owner broadcast |
 | `leftOff` | the window showing the conversation | none: it matters only where the conversation is open |
 | `knocks` | frames; the fade timer runs where the card is shown (the list window) | frames |
 | `streams` (loaded history) | each window, for what it shows | none: per window |
+| `posts`, `postHeld`, `postAsking`, `postRead`, `postsGone` (a board's list of posts, a post opened from elsewhere and the ones still being looked up, your place in each post, posts deleted whole; #990) | each window, for the board it shows: pages it asks for, then `post.update`, `post.delete` and `read.update` with a `post_id`, which every window hears. A `post.update` heard while a post is looked up wins over the answer. A post somebody else starts is never read, from its opening's `message.create` (`post.update` never sets a place), and a post deleted whole stays gone: a later `post.update`, message frame or page for it can't bring it or its words back. Your place moves forward only; reading a post also asks the owner to tell the server (`read` intent with its `postId`) | none: per window. A fresh session lets them go, and each window asks again for what it shows |
 | everything else in `GatewayState` | frames | frames, deterministically |
 
 **The property that has to hold, and is tested:** for any stream of frames,
@@ -484,8 +485,21 @@ one.
   nothing to hand over and nothing to miss, since the tabs are in the
   owner's own page. A tab can be popped out into its own window, and put back.
   A half-typed message goes along, through this computer's storage, taken
-  once and thrown away after a minute (`core/handoff.ts`). Files waiting to
-  be sent stay behind.
+  once and thrown away after a minute (`core/handoff.ts`). On a board, the
+  post open in the tab goes too, in the same entry: the window it arrives in
+  opens that post where you left off in it, and the draft goes in that
+  post's box and no other, once the post shows. If the tab leaves the post
+  first, or it turns out deleted or archived, the carried copy is let go
+  (#990). The window it came from has already kept the words on this
+  computer under that post, like any half-typed message: they show when
+  that post opens, and never for one that's gone, which has no box. A post
+  being started (New post) doesn't go: the new window opens on the board's
+  list. Its title is held only in the window it was typed in, so it's lost
+  when that window closes (Back beside your list closes a window of its
+  own) or when the side beside the list closes with its last tab. The
+  first message is kept on this computer like any half-typed message, so
+  New post on that board shows it again in any window.
+  Files waiting to be sent stay behind.
 - **Windows mode:** one window per conversation. A tiling desktop such as
   Hyprland places them. The choice is kept on this computer
   (`core/conversations.ts`); Settings asks the owner to change it (the

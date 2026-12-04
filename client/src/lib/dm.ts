@@ -98,6 +98,7 @@ export function conversationLabel(
   gone?: ReadonlySet<string>,
 ): string | undefined {
   if (room === undefined) return undefined;
+  if (room.kind === "board") return room.name;
   return room.kind === "dm" ? dmLabel(room, users, meId, gone) : `#${room.slug}`;
 }
 

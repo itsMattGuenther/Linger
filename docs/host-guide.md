@@ -199,6 +199,12 @@ if you like. The slug, the short form people type after the `#`, fills itself
 in from the name (`Front Porch` becomes `front-porch`); type your own there to
 change it.
 
+A board is made in the same place: choose **Board** instead of **Room** above
+the name. A board is for things worth keeping, like guides or recipes: each
+post has a title and its own replies, and the newest activity comes first. It
+sits among your rooms in the order you give them, and you rename, move and
+archive it the way you do a room.
+
 Then **Hosting → Invites → New Invite**. You choose how many people the invite
 is good for and when it expires; the link is copied for you the moment it is
 made. Send it however you normally talk to your friends. A friend who taps it

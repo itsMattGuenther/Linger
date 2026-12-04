@@ -286,7 +286,8 @@ export function ServerBody({
       selected={room.id === showing}
       talking={room.people.some(talking)}
       onOpen={onOpenRoom ? openRoom : undefined}
-      push={phone ? roomPush : undefined}
+      // A board's phone notifications come with the phone's boards (#992).
+      push={phone && !room.board ? roomPush : undefined}
     />
   );
   // The + on Rooms: a new group, from the people here.
@@ -674,12 +675,12 @@ const RoomItem = memo(function RoomItem({
             }
           : undefined
       }
-      lead={{ kind: "room" }}
+      lead={room.board ? { kind: "board" } : { kind: "room" }}
       lines="one"
       title={room.name}
       fresh={room.fresh}
       selected={selected}
-      label={roomLabel(room.name, room.people.length, room.voice, room.screen)}
+      label={roomLabel(room, room.people.length, room.voice, room.screen)}
       end={
         room.people.length > 0 || room.voice ? (
           <span className="nx-list-room-end">
@@ -784,8 +785,9 @@ const GroupItem = memo(function GroupItem({
  * who is in it and whether voice is on, without a number on screen (a count
  * spoken to a screen reader is allowed, AGENTS rule 3).
  */
-function roomLabel(name: string, people: number, voice: boolean, screen: boolean): string {
-  const parts = [`#${name}`];
+function roomLabel(room: RoomRow, people: number, voice: boolean, screen: boolean): string {
+  // A board is its name with no #, and says it's a board (SPEC §4.21).
+  const parts = [room.board ? `${room.name}, a board` : `#${room.name}`];
   if (people === 1) parts.push("one person in it");
   else if (people > 1) parts.push(`${people} people in it`);
   if (voice) parts.push("voice on");
