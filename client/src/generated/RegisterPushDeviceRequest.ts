@@ -18,4 +18,9 @@ public_key: string,
 /**
  * 16 bytes.
  */
-auth_secret: string, settings: PushSettings, };
+auth_secret: string, settings: PushSettings, 
+/**
+ * The app knows boards (#987): only then does the phone hear about
+ * them. Left out is no, which is every app from before boards.
+ */
+boards?: boolean, };

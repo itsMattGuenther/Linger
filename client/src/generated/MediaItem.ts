@@ -42,4 +42,9 @@ excerpt: string | null,
  * Starred items sort first and never expire (SPEC §4.4). Only an
  * attachment can be starred — a link or a pin has no object to keep.
  */
-starred_at: number | null, };
+starred_at: number | null, 
+/**
+ * On a board, the post it's in, so it opens there (#987). Left out
+ * elsewhere.
+ */
+post_id?: MessageId, };

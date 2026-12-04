@@ -41,6 +41,8 @@ struct MediaQuery {
     /// `true`: only what would go next, "Leaving soon" (#583).
     leaving: Option<bool>,
     limit: Option<u32>,
+    /// `true` from an app that knows boards (#987, PROTOCOL §6).
+    boards: Option<bool>,
 }
 
 async fn page(
@@ -76,6 +78,7 @@ async fn page(
         until: query.until,
         leaving_before,
         limit: query.limit.unwrap_or(50).clamp(1, MAX_MEDIA_PAGE),
+        boards: query.boards == Some(true),
     };
     crate::repo::media::page(&state.db.read, &state.config, &request)
         .await

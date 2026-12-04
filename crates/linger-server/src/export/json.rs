@@ -35,7 +35,7 @@ struct Header<'a> {
 #[derive(Serialize)]
 struct Conversation<'a> {
     id: String,
-    /// `room` or `dm`.
+    /// `room`, `dm` or `board` (#987).
     kind: &'static str,
     title: &'a str,
     slug: Option<&'a str>,
@@ -52,7 +52,11 @@ pub fn open(room: &Room, title: &str) -> String {
         format: FORMAT,
         conversation: Conversation {
             id: room.id.to_string(),
-            kind: if dm { "dm" } else { "room" },
+            kind: match room.kind {
+                RoomKind::Dm => "dm",
+                RoomKind::Board => "board",
+                RoomKind::Room => "room",
+            },
             title,
             // A DM's slug and name are generated and mean nothing.
             slug: (!dm).then_some(room.slug.as_str()),
@@ -100,6 +104,13 @@ struct Record<'a> {
     files: Vec<File<'a>>,
     reactions: Vec<Reaction>,
     poll: Option<PollRecord<'a>>,
+    /// On a board, the message that opens a post: its title (#987). Left out
+    /// anywhere else, so a room's file reads as it always did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    /// On a board, a reply: the id of the message that opens its post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    post_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -211,6 +222,8 @@ pub fn message(
                 })
                 .collect(),
         }),
+        title: message.title.as_deref(),
+        post_id: message.post_id.map(|id| id.to_string()),
     };
     serde_json::to_string(&record).unwrap_or_default()
 }

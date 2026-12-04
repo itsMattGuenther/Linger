@@ -49,6 +49,8 @@ struct PageQuery {
     /// Centre the page on this message instead of paging from an edge
     /// (PROTOCOL §4). This is how a search hit is opened.
     around: Option<MessageId>,
+    /// On a board, the post to read: its opening and its replies (#987).
+    post: Option<MessageId>,
     limit: Option<u32>,
 }
 
@@ -61,14 +63,30 @@ async fn page(
     // A DM this person is not in answers exactly like a room that does not
     // exist (PROTOCOL §3.1) — 404, not 403, because "you may not read this"
     // confirms there is something to read.
-    repo::rooms::visible_to(&state.db.read, room_id, auth.id).await?;
+    let room = repo::rooms::visible_to(&state.db.read, room_id, auth.id).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    // A board is read a post at a time (#987): its posts are separate
+    // conversations, and one stream of all of them would be the titles gone
+    // and every subject mixed. Only `around` may leave the post out, for a
+    // link that doesn't know which post it's in.
+    if let Some(post) = query.post {
+        if !room.is_board() {
+            return Err(ApiError::validation(ONLY_A_BOARD));
+        }
+        if !repo::posts::on_board(&state.db.read, room_id, post).await? {
+            return Err(ApiError::not_found(repo::posts::NO_SUCH_POST));
+        }
+    } else if room.is_board() && query.around.is_none() {
+        return Err(ApiError::validation("Name a post."));
+    }
 
     let Some(around) = query.around else {
         return repo::messages::page(
             &state.db.read,
             &state.config,
             room_id,
+            query.post,
             query.before,
             query.after,
             limit,
@@ -94,11 +112,20 @@ async fn page(
     if target.room_id != room_id {
         return Err(ApiError::not_found("That message isn't in this room."));
     }
+    // On a board the window is the message's own post, which is how a link
+    // to a reply opens before the app knows which post it's in (#987).
+    let post = repo::messages::post_of(&target);
+    if query.post.is_some_and(|asked| Some(asked) != post) {
+        return Err(ApiError::not_found("That message isn't in this post."));
+    }
 
-    repo::messages::window(&state.db.read, &state.config, room_id, around, limit)
+    repo::messages::window(&state.db.read, &state.config, room_id, post, around, limit)
         .await
         .map(Json)
 }
+
+/// Asked of a room or a DM's messages what only a board's have (#987).
+pub(crate) const ONLY_A_BOARD: &str = "Only a board has posts.";
 
 async fn create(
     State(state): State<AppState>,
@@ -125,6 +152,9 @@ async fn create(
             return already_posted(&state, room_id, saved).await.map(Json);
         }
     }
+    // What this is on a board (#987): a post started, or a reply in one.
+    // Exactly one of the two there, and neither anywhere else.
+    let on_board = board_place(&state, room, room_id, &req).await?;
     if room.archived {
         return Err(ApiError::validation("That room is archived."));
     }
@@ -142,6 +172,15 @@ async fn create(
             repo::messages::seen_by(&state.db.read, &state.config, reply_to, auth.id).await?;
         if parent.room_id != room_id {
             return Err(ApiError::validation("Replies stay in their room."));
+        }
+        // On a board a quote is of something in the reply's own post, its
+        // opening or a reply (#987): a quote only draws the quote.
+        if let Some(BoardPlace::Reply(post)) = &on_board {
+            if repo::messages::post_of(&parent) != Some(*post) {
+                return Err(ApiError::validation(
+                    "A reply quotes something in its own post.",
+                ));
+            }
         }
     }
 
@@ -162,9 +201,21 @@ async fn create(
             return already_posted(&state, room_id, saved).await.map(Json);
         }
     }
+    // Asked again in here too, with the writer to this post alone: a post
+    // deleted, whole or its opening, between the check above and now takes
+    // no reply, and a reply written anyway would hang off nothing anybody
+    // can see.
+    if let Some(BoardPlace::Reply(post)) = &on_board {
+        repo::posts::takes_replies(&mut *tx, room_id, *post).await?;
+    }
+    let (title, post_id) = match &on_board {
+        Some(BoardPlace::Post(title)) => (Some(title.as_str()), None),
+        Some(BoardPlace::Reply(post)) => (None, Some(*post)),
+        None => (None, None),
+    };
     sqlx::query(
-        "INSERT INTO messages (id, room_id, author_id, body, reply_to, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, room_id, author_id, body, reply_to, created_at, title, post_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id.to_vec())
     .bind(room_id.to_vec())
@@ -172,6 +223,8 @@ async fn create(
     .bind(&body)
     .bind(req.reply_to.map(|r| r.to_vec()))
     .bind(now)
+    .bind(title)
+    .bind(post_id.map(|post| post.to_vec()))
     .execute(&mut *tx)
     .await?;
     if let Some(nonce) = nonce {
@@ -199,17 +252,89 @@ async fn create(
     // look new on any of your devices (#454). Moved here rather than left to
     // the sending device, whose debounced write is lost when a phone is put
     // away straight after sending.
-    advance_read_marker(&mut *tx, auth.id, room_id, id).await?;
+    //
+    // On a board it is your place in that post that moves, never the board's
+    // (#987): the board's row stays bold for news on another post.
+    match post_id.or(title.map(|_| id)) {
+        Some(post) => {
+            repo::posts::advance(&mut *tx, auth.id, post, id, now).await?;
+        }
+        None => {
+            advance_read_marker(&mut *tx, auth.id, room_id, id).await?;
+        }
+    }
     tx.commit().await?;
 
     let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageCreate(message.clone()));
+    // A post started or replied in moves in its board's list (#987).
+    publish_post(&state, repo::messages::post_of(&message)).await;
     // The phones it should wake (#830), in the background: posting never
     // waits on the relay.
     crate::push::message_posted(&state, &message);
     Ok(Json(message))
+}
+
+/// Where a new message goes on a board (#987).
+enum BoardPlace {
+    /// It starts a post with this title, already checked.
+    Post(String),
+    /// It replies in the post this message opens.
+    Reply(MessageId),
+}
+
+/// What a new message is on a board, by PROTOCOL §4's rules: a `title`
+/// starts a post and a `post_id` replies in one, exactly one of the two on a
+/// board and neither anywhere else. `None` off a board.
+async fn board_place(
+    state: &AppState,
+    room: repo::rooms::Visible,
+    room_id: RoomId,
+    req: &CreateMessageRequest,
+) -> Result<Option<BoardPlace>, ApiError> {
+    if !room.is_board() {
+        if req.title.is_some() || req.post_id.is_some() {
+            return Err(ApiError::validation(ONLY_A_BOARD));
+        }
+        return Ok(None);
+    }
+    match (&req.title, req.post_id) {
+        (Some(title), None) => {
+            if req.reply_to.is_some() {
+                return Err(ApiError::validation("A post doesn't start with a quote."));
+            }
+            Ok(Some(BoardPlace::Post(validate::post_title(title)?)))
+        }
+        (None, Some(post)) => {
+            // Checked again inside the post's transaction (`takes_replies`);
+            // here it answers before any file is looked at.
+            let mut conn = state.db.read.acquire().await?;
+            repo::posts::takes_replies(&mut *conn, room_id, post).await?;
+            Ok(Some(BoardPlace::Reply(post)))
+        }
+        _ => Err(ApiError::validation(
+            "On a board, start a post with a title or reply in one.",
+        )),
+    }
+}
+
+/// Tell everybody who knows boards where a post now stands (`post.update`,
+/// #987), after the message frame that moved it. Nothing off a board.
+///
+/// Called once the change is saved and its message frame is out, so a read
+/// that fails here is logged rather than answered: the sender's message went
+/// through, and an error would have their app send it again.
+pub(crate) async fn publish_post(state: &AppState, post: Option<MessageId>) {
+    let Some(post) = post else { return };
+    match repo::posts::as_it_is(&state.db.read, post).await {
+        Ok(Some(post)) => state.gateway.publish(ServerEvent::PostUpdate(post)),
+        Ok(None) => {}
+        Err(err) => {
+            tracing::warn!(error = ?err, "couldn't tell a board where a post now stands");
+        }
+    }
 }
 
 /// The answer to a retry of a post that was saved (#524): that message as it
@@ -303,12 +428,37 @@ async fn reachable(state: &AppState, id: MessageId, user_id: UserId) -> Result<M
 /// for word, so a link into a DM tells a stranger holding it nothing, not
 /// even that a message is there. A deleted message is its tombstone, so a
 /// link can say it was deleted.
+///
+/// A message on a board is for an app that knows boards, which says so with
+/// `boards=true` (#987, PROTOCOL §4). Without it, a post or a reply is
+/// answered as one the asker can't see, which is what an app from after #993
+/// but before boards draws as a link it can't open.
 async fn one(
     State(state): State<AppState>,
     auth: AuthedUser,
     Path(id): Path<MessageId>,
+    Query(query): Query<BoardsQuery>,
 ) -> Result<Json<Message>, ApiError> {
-    reachable(&state, id, auth.id).await.map(Json)
+    let message = reachable(&state, id, auth.id).await?;
+    if !query.knows_boards() && state.gateway.is_board(message.room_id) {
+        return Err(ApiError::not_found(repo::messages::NO_SUCH_MESSAGE));
+    }
+    Ok(Json(message))
+}
+
+/// `boards=true`: the app asking knows boards (#987, PROTOCOL §3.2). Left
+/// out is an app from before them.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct BoardsQuery {
+    boards: Option<bool>,
+}
+
+impl BoardsQuery {
+    /// Only `true` is yes: an app from before boards leaves it out, and is
+    /// answered as if there were none (#987).
+    pub(crate) fn knows_boards(&self) -> bool {
+        self.boards == Some(true)
+    }
 }
 
 async fn edit(
@@ -345,32 +495,67 @@ async fn edit(
     if message.poll.is_some() {
         return Err(ApiError::validation("A poll can't be edited."));
     }
-    let body = if message.attachments.is_empty() {
-        validate::message_body(&req.body)?
-    } else {
-        validate::caption(&req.body)?
+    // Either may be left out, not both (#987): an app from before boards
+    // always sends `body`, and only the message that opens a post has a
+    // title to change.
+    if req.body.is_none() && req.title.is_none() {
+        return Err(ApiError::validation("Say what to change."));
+    }
+    let title = match &req.title {
+        Some(_) if message.title.is_none() => {
+            return Err(ApiError::validation(
+                "Only the message that opens a post has a title.",
+            ));
+        }
+        Some(title) => Some(validate::post_title(title)?),
+        None => None,
+    };
+    let body = match &req.body {
+        Some(body) if message.attachments.is_empty() => Some(validate::message_body(body)?),
+        Some(body) => Some(validate::caption(body)?),
+        None => None,
     };
 
-    sqlx::query("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?")
-        .bind(&body)
-        .bind(now_ms())
-        .bind(id.to_vec())
-        .execute(&state.db.write)
-        .await?;
+    // Deleted since it was read above: answered as a deleted message is, and
+    // nothing written into its tombstone.
+    if !repo::messages::edit(
+        &state.db.write,
+        id,
+        body.as_deref(),
+        title.as_deref(),
+        now_ms(),
+    )
+    .await?
+    {
+        return Err(ApiError::not_found("That message is gone."));
+    }
+    // Or deleted just after the edit was written: the delete has told
+    // everybody, so this neither puts its links back nor sends the words
+    // out again.
+    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
+    if message.deleted_at.is_some() {
+        return Err(ApiError::not_found("That message is gone."));
+    }
 
     // An edit that takes a link out takes its card out of the collection too.
     // The archive follows what the message says now, not what it once said.
-    repo::links::replace_for_message(
-        &mut *state.db.write.acquire().await?,
-        id,
-        &crate::links::extract(&body),
-    )
-    .await?;
+    if let Some(body) = &body {
+        repo::links::replace_for_message(
+            &mut *state.db.write.acquire().await?,
+            id,
+            &crate::links::extract(body),
+        )
+        .await?;
+    }
 
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
+    // A new title is the post's (#987). Its body isn't, so editing that
+    // moves nothing and tells nobody anything more.
+    if title.is_some() {
+        publish_post(&state, repo::messages::post_of(&message)).await;
+    }
     Ok(Json(message))
 }
 
@@ -404,16 +589,22 @@ async fn delete(
     }
 
     // Tombstone, not removal: body empties, the row (and reply chains) survive.
-    sqlx::query("UPDATE messages SET body = '', deleted_at = ?, pinned_at = NULL WHERE id = ?")
-        .bind(now_ms())
-        .bind(id.to_vec())
-        .execute(&state.db.write)
-        .await?;
+    // A post's opening loses its title with its words (#987), and its replies
+    // stay; the post takes no new one.
+    // Another delete may have landed since the read above. That one told
+    // everybody and takes the files, so this one is answered as a delete of
+    // a deleted message is.
+    if !repo::messages::tombstone(&state.db.write, id, now_ms()).await? {
+        return Ok(StatusCode::NO_CONTENT);
+    }
 
     state.gateway.publish(ServerEvent::MessageDelete {
         id,
         room_id: message.room_id,
     });
+    // A deleted reply stops counting, and a deleted opening empties the
+    // title: either way the post is told as it now is (#987).
+    publish_post(&state, repo::messages::post_of(&message)).await;
 
     // What it carried goes too, now rather than at the sweeper's next pass
     // (#502): bytes, poster and display copy, then the rows. The delete has
@@ -457,15 +648,21 @@ async fn set_pin(
     if message.deleted_at.is_some() {
         return Err(ApiError::not_found("That message is gone."));
     }
-    sqlx::query("UPDATE messages SET pinned_at = ? WHERE id = ?")
-        .bind(pinned.then(now_ms))
-        .bind(id.to_vec())
-        .execute(&state.db.write)
-        .await?;
+    // On a board a pin is a post's (#987): the opening's, which puts the
+    // post on top. A reply isn't pinned on its own.
+    if message.post_id.is_some() {
+        return Err(ApiError::validation("Pin the post instead."));
+    }
+    // Deleted since it was read above: as for an edit, nothing written into
+    // its tombstone.
+    if !repo::messages::set_pinned(&state.db.write, id, pinned.then(now_ms)).await? {
+        return Err(ApiError::not_found("That message is gone."));
+    }
     let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
+    publish_post(state, repo::messages::post_of(&message)).await;
     Ok(Json(message))
 }
 
@@ -645,6 +842,7 @@ async fn put_read_marker(
             ServerEvent::ReadUpdate {
                 room_id,
                 last_read_id: req.last_read_id,
+                post_id: None,
             },
         );
     }

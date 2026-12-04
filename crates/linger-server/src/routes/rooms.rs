@@ -34,12 +34,31 @@ async fn create(
     _host: HostOrCohost,
     Json(req): Json<CreateRoomRequest>,
 ) -> Result<Json<Room>, ApiError> {
+    make(&state, &req, RoomKind::Room).await.map(Json)
+}
+
+/// Make a room or a board (`POST /boards`, #987): the same rules for both,
+/// and one slug is one room or one board, which the table's unique slug
+/// keeps true. A board goes into the gateway's list of boards before its
+/// `room.create` is published, since that frame names it and must not reach
+/// an app that can't read one.
+pub(crate) async fn make(
+    state: &AppState,
+    req: &CreateRoomRequest,
+    kind: RoomKind,
+) -> Result<Room, ApiError> {
     validate::room_slug(&req.slug)?;
     let name = validate::room_name(&req.name)?;
     let topic = req
         .topic
         .as_deref()
         .map(validate::without_direction_overrides);
+    let kind_text = match kind {
+        RoomKind::Room => "room",
+        RoomKind::Board => "board",
+        // A DM is made by `POST /dms`, from its people, never here.
+        RoomKind::Dm => return Err(ApiError::validation("A DM is made from its people.")),
+    };
 
     let id = RoomId::new();
     let position: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(position), -1) + 1 FROM rooms")
@@ -47,8 +66,8 @@ async fn create(
         .await?;
 
     let inserted = sqlx::query(
-        "INSERT INTO rooms (id, slug, name, topic, position, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO rooms (id, slug, name, topic, position, created_at, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id.to_vec())
     .bind(&req.slug)
@@ -56,20 +75,27 @@ async fn create(
     .bind(&topic)
     .bind(position)
     .bind(now_ms())
+    .bind(kind_text)
     .execute(&state.db.write)
     .await;
 
     match inserted {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::conflict("A room with that slug already exists."));
+            return Err(ApiError::conflict(match kind {
+                RoomKind::Board => "A room or a board with that slug already exists.",
+                _ => "A room with that slug already exists.",
+            }));
         }
         Err(e) => return Err(e.into()),
     }
 
+    if kind == RoomKind::Board {
+        state.gateway.note_board(id);
+    }
     let room = repo::rooms::expect(&state.db.read, id).await?;
     state.gateway.publish(ServerEvent::RoomCreate(room.clone()));
-    Ok(Json(room))
+    Ok(room)
 }
 
 /// A DM is not a room the host administers (SPEC §4.13).
@@ -81,8 +107,11 @@ async fn create(
 /// inside a private space, which is the thing this feature exists to make
 /// impossible. `NOT_FOUND` rather than `FORBIDDEN`, for the usual reason: the
 /// refusal must not confirm the DM is there.
+///
+/// A board is the server's, as a room is (#987), so what a host does to a
+/// room it does to a board: rename, move, archive, reactions.
 fn only_a_room(room: &Room) -> Result<(), ApiError> {
-    if room.kind == RoomKind::Room {
+    if matches!(room.kind, RoomKind::Room | RoomKind::Board) {
         Ok(())
     } else {
         Err(ApiError::not_found("No such room on this server."))
@@ -97,12 +126,27 @@ async fn update(
 ) -> Result<Json<Room>, ApiError> {
     let before = repo::rooms::expect(&state.db.read, id).await?;
     only_a_room(&before)?;
+    // A board's note for everybody is a pinned post (SPEC §4.21), and its
+    // messages are posts and replies, never a line saying one was set. An
+    // empty one asks for nothing a board lacks, so a form that sends
+    // `motd: ""` along with a new name still renames.
+    let asked = req.motd.as_deref().map(validate::motd);
+    let asks_for_one = match &asked {
+        None => false,
+        Some(Ok(text)) => !text.is_empty(),
+        Some(Err(_)) => true,
+    };
+    if before.kind == RoomKind::Board && asks_for_one {
+        return Err(ApiError::validation(
+            "A board has no message of the day. Pin a post instead.",
+        ));
+    }
     let name = req.name.as_deref().map(validate::room_name).transpose()?;
     let topic = req
         .topic
         .as_deref()
         .map(validate::without_direction_overrides);
-    let motd = match req.motd.as_deref().map(validate::motd).transpose()? {
+    let motd = match asked.transpose()? {
         // The same words again, or clearing nothing, changes nothing: no second
         // line in the room, and nobody's folded strip opens again (#464).
         Some(text) if before.motd.as_ref().map_or("", |motd| motd.text.as_str()) == text => None,

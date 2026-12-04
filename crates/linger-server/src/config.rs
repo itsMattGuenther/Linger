@@ -141,6 +141,11 @@ pub struct Config {
     /// (#360): `SCREEN_ALIVE_MS`. Not an environment variable, like
     /// `voice_line_after`. Tests shorten it rather than wait.
     pub screen_alive: Duration,
+    /// How many typing lines one person gets per board in a burst, and how
+    /// fast that refills (#987): `RATE_TYPING_PER_BOARD`. Not an environment
+    /// variable, like `voice_line_after`. Tests slow its refill to nothing,
+    /// so what they count can't depend on how fast the machine is.
+    pub typing_per_board: (u32, u64),
     /// `LINGER_TRUSTED_PROXIES`: whose `X-Forwarded-For` the per-address
     /// limits believe (#495). Default: loopback and private networks.
     pub trusted_proxies: TrustedProxies,
@@ -453,6 +458,7 @@ impl Config {
             presence_grace: Duration::from_millis(PRESENCE_GRACE_MS),
             resume_frames: RESUME_BUFFER_MAX_FRAMES,
             screen_alive: Duration::from_millis(SCREEN_ALIVE_MS),
+            typing_per_board: linger_core::limits::RATE_TYPING_PER_BOARD,
             trusted_proxies: trusted_proxies(std::env::var("LINGER_TRUSTED_PROXIES").ok())?,
             signups_per_hour: signups_per_hour(std::env::var("LINGER_SIGNUPS_PER_HOUR").ok())?,
             password_checks_at_once: password_checks_at_once(
@@ -1282,6 +1288,7 @@ mod tests {
             presence_grace: Duration::from_millis(PRESENCE_GRACE_MS),
             resume_frames: RESUME_BUFFER_MAX_FRAMES,
             screen_alive: Duration::from_millis(SCREEN_ALIVE_MS),
+            typing_per_board: linger_core::limits::RATE_TYPING_PER_BOARD,
             trusted_proxies: TrustedProxies::default(),
             signups_per_hour: Some(DEFAULT_SIGNUPS_PER_HOUR),
             password_checks_at_once: DEFAULT_PASSWORD_CHECKS_AT_ONCE,

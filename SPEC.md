@@ -1730,8 +1730,8 @@ don't change: nothing branches off a message said in a room (§2).
   or the opening, exactly as a reply in a room quotes a message (§4.7): a short quote
   above it, which goes to what it quotes when clicked. A quote is only that. It doesn't
   move the reply, nest it under anything or start anything new.
-- **Starting a post**: New post, at the top of the board, asks for a title (up to 120
-  characters) and the opening message, with files if you like, and posts them as one.
+- **Starting a post**: New post, at the top of the board, asks for a title (one line,
+  up to 120 characters) and the opening message, with files if you like, and posts them as one.
   **Anybody on the server starts a post or replies**, as anybody pins. Sending again
   after a failure never posts it twice (§4.7). A board has no `/poll` and no message of
   the day: a pinned post is its note for everybody.

@@ -68,6 +68,10 @@ pub const SCREEN_SHARE_LINE_AFTER_MS: u64 = 10_000;
 /// another window and sharing again doesn't add a second line.
 pub const SCREEN_SHARE_LINE_EVERY_MS: i64 = 10 * 60 * 1000;
 
+/// A post's title on a board, chars after trim (PROTOCOL §4, SPEC §4.21,
+/// #987): a row's worth in the board's list, where it is read whole.
+pub const MAX_POST_TITLE_CHARS: usize = 120;
+
 /// A poll's question, chars after trim (PROTOCOL §4, #474): as long as a
 /// message of the day, since it is read whole at the top of the card.
 pub const MAX_POLL_QUESTION_CHARS: usize = 300;
@@ -333,6 +337,11 @@ pub const RATE_SEARCH: (u32, u64) = (30, 60);
 /// Link previews are cached server-side, so this only bounds the misses.
 pub const RATE_LINK_PREVIEW: (u32, u64) = (60, 60);
 pub const RATE_TYPING_PER_ROOM: (u32, u64) = (1, 4);
+/// Typing on a board is limited per post (`RATE_TYPING_PER_ROOM`), so moving
+/// to reply in another post shows at once, and per board too, per person
+/// (PROTOCOL §8, #987): a few switches in a burst, and not one typing line
+/// for every post on a board in four seconds.
+pub const RATE_TYPING_PER_BOARD: (u32, u64) = (3, 4);
 /// Presence changes from `presence.update` told to everybody, per person
 /// (PROTOCOL §8, #497). Each one goes to everybody connected, so a burst is
 /// told as these few, then as the newest once the limit allows. An app sends

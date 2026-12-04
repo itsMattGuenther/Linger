@@ -42,4 +42,11 @@ reactions?: boolean,
  * messages get. They are never in `users`. Servers from before omit it,
  * which an app reads as none.
  */
-deleted_users?: Array<UserId>, };
+deleted_users?: Array<UserId>, 
+/**
+ * Every board on the server (SPEC §4.21, #987), `[]` when there are
+ * none, and only for a session that said `boards: true` in `identify`.
+ * Left out for any other, and by a server from before boards, which an
+ * app reads as a server with no boards to offer.
+ */
+boards?: Array<Room>, };

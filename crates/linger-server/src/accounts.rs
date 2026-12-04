@@ -48,6 +48,10 @@ struct Erased {
     motd_rooms: Vec<RoomId>,
     /// The DMs they were in that changed: left, or deleted with nobody left.
     dms: Vec<(RoomId, Left)>,
+    /// The posts on a board their messages were in (#987): each is told as it
+    /// now is, after its messages' deletes, since a deleted reply can move it
+    /// and a deleted opening empties its title.
+    posts: BTreeSet<MessageId>,
 }
 
 /// How many frames of a large deletion go out before a pause. A person can
@@ -107,6 +111,7 @@ pub async fn delete(state: &AppState, id: UserId, everything: bool) -> Result<()
         "DELETE FROM user_status WHERE user_id = ?",
         "DELETE FROM user_status_fields WHERE user_id = ?",
         "DELETE FROM read_markers WHERE user_id = ?",
+        "DELETE FROM post_reads WHERE user_id = ?",
         "DELETE FROM notify_rules WHERE user_id = ?",
         "DELETE FROM notify_rules WHERE target_user_id = ?",
         "DELETE FROM blocks WHERE user_id = ?",
@@ -170,17 +175,26 @@ async fn erase_what_they_wrote(
     const THEIRS: &str =
         "author_id = ? AND deleted_at IS NULL AND voice_join = 0 AND dm_left = 0 AND screen_share = 0";
 
-    let rows: Vec<(Vec<u8>, Vec<u8>)> =
-        sqlx::query_as(&format!("SELECT id, room_id FROM messages WHERE {THEIRS}"))
-            .bind(id.to_vec())
-            .fetch_all(&mut *tx)
-            .await?;
+    // A message's id, its room, and the post on a board it's in, if any.
+    type Theirs = (Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+    let rows: Vec<Theirs> = sqlx::query_as(&format!(
+        "SELECT id, room_id, CASE WHEN title IS NOT NULL THEN id ELSE post_id END
+         FROM messages WHERE {THEIRS}"
+    ))
+    .bind(id.to_vec())
+    .fetch_all(&mut *tx)
+    .await?;
     let mut erased = Erased::default();
-    for (message, room) in rows {
+    for (message, room, post) in rows {
         erased.messages.push((
             MessageId::from_slice(&message).map_err(anyhow::Error::from)?,
             RoomId::from_slice(&room).map_err(anyhow::Error::from)?,
         ));
+        if let Some(post) = post {
+            erased
+                .posts
+                .insert(MessageId::from_slice(&post).map_err(anyhow::Error::from)?);
+        }
     }
     // As `routes::messages::delete` makes one, all at once: what hung off
     // them goes, then the words. The sweeper takes their files.
@@ -194,7 +208,8 @@ async fn erase_what_they_wrote(
             .await?;
     }
     sqlx::query(&format!(
-        "UPDATE messages SET body = '', deleted_at = ?, pinned_at = NULL WHERE {THEIRS}"
+        "UPDATE messages SET {} WHERE {THEIRS}",
+        repo::messages::TOMBSTONE
     ))
     .bind(now)
     .bind(id.to_vec())
@@ -301,6 +316,12 @@ async fn tell_the_others(state: &AppState, erased: Erased) {
             id: *id,
             room_id: *room_id,
         });
+        if pace() {
+            tokio::time::sleep(STEP).await;
+        }
+    }
+    for post in &erased.posts {
+        crate::routes::messages::publish_post(state, Some(*post)).await;
         if pace() {
             tokio::time::sleep(STEP).await;
         }

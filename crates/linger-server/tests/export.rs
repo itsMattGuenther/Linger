@@ -1149,3 +1149,141 @@ async fn a_refusal_for_room_does_not_spend_the_hour() {
         .unwrap();
     assert_eq!(again.status(), 429);
 }
+
+/// Write on a board: a title starts a post, a `post_id` replies in one.
+async fn on_board(
+    server: &TestServer,
+    token: &str,
+    board: &Room,
+    what: serde_json::Value,
+) -> Message {
+    let resp = client()
+        .post(server.url(&format!("/rooms/{}/messages", board.id)))
+        .bearer_auth(token)
+        .json(&what)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    resp.json().await.unwrap()
+}
+
+/// A board in an archive (PROTOCOL §7, #987): its page lists its posts in
+/// the board's order, pinned first, each with who started it and who
+/// replied last; each post has a page of its own with its opening and its
+/// replies; the data says it's a board and marks each message as the wire
+/// does. A post deleted whole is nowhere in it.
+#[tokio::test]
+async fn a_board_is_its_list_of_posts_and_a_page_for_each() {
+    let server = spawn_server().await;
+    let host = bootstrap_host(&server).await;
+    let sam = join_member(&server, &host.access_token, "sam").await;
+    let resp = client()
+        .post(server.url("/boards"))
+        .bearer_auth(&host.access_token)
+        .json(&serde_json::json!({ "slug": "guides", "name": "WoW guides" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let board: Room = resp.json().await.unwrap();
+
+    let dungeons = on_board(
+        &server,
+        &sam.access_token,
+        &board,
+        serde_json::json!({ "title": "Dungeon guides", "body": "start here" }),
+    )
+    .await;
+    let comps = on_board(
+        &server,
+        &host.access_token,
+        &board,
+        serde_json::json!({ "title": "Raid comps", "body": "tuesday" }),
+    )
+    .await;
+    on_board(
+        &server,
+        &host.access_token,
+        &board,
+        serde_json::json!({ "post_id": dungeons.id, "body": "thanks for these" }),
+    )
+    .await;
+    let resp = client()
+        .post(server.url(&format!("/messages/{}/pin", comps.id)))
+        .bearer_auth(&sam.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let spam = on_board(
+        &server,
+        &sam.access_token,
+        &board,
+        serde_json::json!({ "title": "Buy gold", "body": "cheap" }),
+    )
+    .await;
+    let resp = client()
+        .delete(server.url(&format!("/rooms/{}/posts/{}", board.id, spam.id)))
+        .bearer_auth(&host.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    let files = exported(&server, &sam.access_token).await;
+    let list = text_of(&files, "rooms/guides.md");
+    assert!(
+        list.starts_with("# WoW guides\n"),
+        "a board is its name, no #: {list}"
+    );
+    let pinned = list.find("Raid comps").expect("the pinned post is listed");
+    let newest = list
+        .find("Dungeon guides")
+        .expect("the other post is listed");
+    assert!(pinned < newest, "pinned first: {list}");
+    assert!(
+        list.contains("started by sam, last reply Matt on"),
+        "{list}"
+    );
+    assert!(
+        !list.contains("Buy gold"),
+        "a post deleted whole is gone: {list}"
+    );
+
+    let post = text_of(&files, &format!("rooms/guides/{}.md", dungeons.id));
+    assert!(post.starts_with("# Dungeon guides\n"), "{post}");
+    assert!(
+        post.contains("start here") && post.contains("thanks for these"),
+        "{post}"
+    );
+    assert!(!post.contains("tuesday"), "only its own post: {post}");
+    let page = text_of(&files, &format!("rooms/guides/{}.html", dungeons.id));
+    assert!(page.contains("thanks for these"));
+    assert!(
+        page.contains("href=\"../guides.html\""),
+        "it leads back to its board"
+    );
+    assert!(text_of(&files, "rooms/guides.html").contains(&format!("guides/{}.html", comps.id)));
+    assert!(
+        names(&files)
+            .iter()
+            .all(|name| !name.contains(&spam.id.to_string())),
+        "{:?}",
+        names(&files)
+    );
+
+    let data: serde_json::Value =
+        serde_json::from_str(text_of(&files, "rooms/guides.json")).expect("the data reads");
+    assert_eq!(data["conversation"]["kind"], "board");
+    let messages = data["messages"].as_array().unwrap();
+    assert!(messages
+        .iter()
+        .any(|m| m["title"] == "Dungeon guides" && m["id"] == dungeons.id.to_string()));
+    assert!(messages
+        .iter()
+        .any(|m| m["post_id"] == dungeons.id.to_string() && m["body"] == "thanks for these"));
+    assert!(messages.iter().all(|m| m["body"] != "cheap"));
+    let room_data = text_of(&files, "Open me.html");
+    assert!(room_data.contains("WoW guides"), "listed with the rooms");
+}

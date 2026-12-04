@@ -8,8 +8,9 @@
 //!
 //! **Every query here that a member could reach is membership-aware**, and the
 //! ones that are not say so in their name. `all` is the server's public rooms;
-//! `dms_for` is one person's DMs; `visible_to` answers "may this person see this
-//! room at all", which is the check every other surface asks before it answers.
+//! `boards` is the server's boards (SPEC §4.21); `dms_for` is one person's DMs;
+//! `visible_to` answers "may this person see this room at all", which is the
+//! check every other surface asks before it answers.
 
 use linger_core::wire::{Motd, Room, RoomKind};
 use linger_core::{MessageId, RoomId, UserId};
@@ -29,9 +30,14 @@ const ROOM_SELECT: &str = "
     FROM rooms r";
 
 fn row_to_room(row: &SqliteRow) -> Result<Room, ApiError> {
+    // Every kind by name, and nothing read as a room by default: a board
+    // read as a room would reach an app from before boards, which can't
+    // read one and loses its whole `ready` over it (PROTOCOL §9).
     let kind = match row.get::<String, _>("kind").as_str() {
+        "room" => RoomKind::Room,
         "dm" => RoomKind::Dm,
-        _ => RoomKind::Room,
+        "board" => RoomKind::Board,
+        other => return Err(anyhow::anyhow!("a room of an unknown kind: {other}").into()),
     };
     // A DM's key is cleared when somebody leaves it (#565), and only then: a
     // room never has one.
@@ -90,6 +96,31 @@ pub async fn all(db: &SqlitePool) -> Result<Vec<Room>, ApiError> {
     rows.iter().map(row_to_room).collect()
 }
 
+/// The server's boards (SPEC §4.21, PROTOCOL §3.2), in the order the host
+/// gives them, which they share with the rooms. A list of their own, never
+/// mixed into [`all`]: an app from before boards can't read one, and one in
+/// `ready.rooms` would cost it the whole `ready` (PROTOCOL §9). Only an app
+/// that said it knows boards is handed this.
+pub async fn boards(db: &SqlitePool) -> Result<Vec<Room>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "{ROOM_SELECT} WHERE r.kind = 'board' ORDER BY r.position, r.slug"
+    ))
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(row_to_room).collect()
+}
+
+/// Every board's id, for the gateway's list of rooms only an app that knows
+/// boards may hear about (`Gateway::load_boards`). Only called at startup.
+pub async fn all_board_ids(db: &SqlitePool) -> Result<Vec<RoomId>, ApiError> {
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM rooms WHERE kind = 'board'")
+        .fetch_all(db)
+        .await?;
+    rows.iter()
+        .map(|id| RoomId::from_slice(id).map_err(|e| ApiError::from(anyhow::Error::from(e))))
+        .collect()
+}
+
 /// One room by id, whatever kind it is and whoever is asking.
 ///
 /// **This one does not check membership**, so it is not the function a route
@@ -119,6 +150,18 @@ pub async fn expect(db: &SqlitePool, id: RoomId) -> Result<Room, ApiError> {
 pub struct Visible {
     /// Archived rooms are read-only: no new messages, nobody typing (#497).
     pub archived: bool,
+    /// A board's messages are posts and replies, and it has no voice, polls
+    /// or message of the day (SPEC §4.21): the routes that differ ask this.
+    pub kind: RoomKind,
+}
+
+impl Visible {
+    /// Whether it is a board (#987), whose messages are posts and replies,
+    /// so a route that takes a room can hold it to a board's rules.
+    #[must_use]
+    pub fn is_board(&self) -> bool {
+        self.kind == RoomKind::Board
+    }
 }
 
 /// Whether this person is allowed to see the room at all.
@@ -135,11 +178,16 @@ pub struct Visible {
 /// message and all, cost about 130 µs each time for an answer nobody read.
 /// Membership means what [`members`] says it does: a deactivated account
 /// is in no DM.
+///
+/// A board is everybody's, as a room is (SPEC §4.21). Whether the app asking
+/// knows boards is a separate question, asked by the surfaces that list
+/// things from many rooms at once (search, Media, a message's link), since a
+/// route that names a board by id is one only an app that knows boards finds.
 pub async fn visible_to(db: &SqlitePool, id: RoomId, user_id: UserId) -> Result<Visible, ApiError> {
-    let archived: Option<bool> = sqlx::query_scalar(
-        "SELECT r.archived_at IS NOT NULL FROM rooms r
+    let row: Option<(bool, String)> = sqlx::query_as(
+        "SELECT r.archived_at IS NOT NULL, r.kind FROM rooms r
          WHERE r.id = ?
-           AND (r.kind = 'room' OR EXISTS (
+           AND (r.kind IN ('room', 'board') OR EXISTS (
                 SELECT 1 FROM room_members rm
                 JOIN users u ON u.id = rm.user_id AND u.deactivated_at IS NULL
                 WHERE rm.room_id = r.id AND rm.user_id = ?))",
@@ -148,9 +196,16 @@ pub async fn visible_to(db: &SqlitePool, id: RoomId, user_id: UserId) -> Result<
     .bind(user_id.to_vec())
     .fetch_optional(db)
     .await?;
-    archived
-        .map(|archived| Visible { archived })
-        .ok_or_else(|| ApiError::not_found("No such room on this server."))
+    let Some((archived, kind)) = row else {
+        return Err(ApiError::not_found("No such room on this server."));
+    };
+    let kind = match kind.as_str() {
+        "room" => RoomKind::Room,
+        "dm" => RoomKind::Dm,
+        "board" => RoomKind::Board,
+        other => return Err(anyhow::anyhow!("a room of an unknown kind: {other}").into()),
+    };
+    Ok(Visible { archived, kind })
 }
 
 /// The DMs one person is in, newest conversation first.
@@ -241,7 +296,11 @@ pub async fn members(db: &SqlitePool, room_id: RoomId) -> Result<Vec<UserId>, Ap
 /// changing what the query obviously does.
 ///
 /// Contributes one `?`, bound to the viewer's id. Public rooms are in it for
-/// everybody; a DM is in it for its members.
+/// everybody; a DM is in it for its members; a board for everybody, but only
+/// when `boards` says the app asking knows them (PROTOCOL §3.2, #987). An app
+/// from before boards would show a hit or a file from one as "in an archived
+/// room" (§9), so for it they are left out here, in the query, as a DM is.
+/// `boards` changes the text, never the binds, so every caller binds the same.
 ///
 /// The viewer's own account is not checked for `deactivated_at` here, because a
 /// deactivated account cannot authenticate and so cannot be the viewer — the
@@ -254,11 +313,16 @@ pub async fn members(db: &SqlitePool, room_id: RoomId) -> Result<Vec<UserId>, Ap
 /// rewritten to `rm2` and break the query. `visible_rooms_survives_realiasing`
 /// is the test that keeps that true.
 #[must_use]
-pub fn visible_rooms(alias: &str) -> String {
+pub fn visible_rooms(alias: &str, boards: bool) -> String {
+    let public = if boards {
+        "r2.kind IN ('room', 'board')"
+    } else {
+        "r2.kind = 'room'"
+    };
     format!(
         "{alias}.room_id IN (
              SELECT r2.id FROM rooms r2
-             WHERE r2.kind = 'room'
+             WHERE {public}
                 OR r2.id IN (SELECT x.room_id FROM room_members x WHERE x.user_id = ?)
          )"
     )
@@ -290,7 +354,12 @@ mod tests {
     /// runtime rather than here.
     #[test]
     fn visible_rooms_survives_realiasing() {
-        let clause = visible_rooms("m");
+        for boards in [false, true] {
+            survives_realiasing(&visible_rooms("m", boards));
+        }
+    }
+
+    fn survives_realiasing(clause: &str) {
         let inner = clause.replace("m.", "m2.");
         assert!(inner.starts_with("m2.room_id"));
         assert_eq!(
@@ -305,6 +374,15 @@ mod tests {
 
     #[test]
     fn visible_rooms_takes_exactly_one_bind() {
-        assert_eq!(visible_rooms("m").matches('?').count(), 1);
+        assert_eq!(visible_rooms("m", false).matches('?').count(), 1);
+        assert_eq!(visible_rooms("m", true).matches('?').count(), 1);
+    }
+
+    /// An app from before boards gets no board from any list (#987): the
+    /// clause for it names rooms and DMs, and nothing else.
+    #[test]
+    fn boards_are_in_the_clause_only_when_asked_for() {
+        assert!(!visible_rooms("m", false).contains("board"));
+        assert!(visible_rooms("m", true).contains("'board'"));
     }
 }

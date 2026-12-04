@@ -547,6 +547,18 @@ async fn assemble(
     let mut rooms = crate::repo::rooms::all(&state.db.read)
         .await
         .map_err(anyhowed)?;
+    // Every board is in every archive, as every room is (#987, PROTOCOL §7),
+    // among the rooms in the host's order, as the app lists them.
+    rooms.extend(
+        crate::repo::rooms::boards(&state.db.read)
+            .await
+            .map_err(anyhowed)?,
+    );
+    rooms.sort_by(|a, b| {
+        a.position
+            .cmp(&b.position)
+            .then_with(|| a.slug.cmp(&b.slug))
+    });
     rooms.extend(
         crate::repo::rooms::dms_for(&state.db.read, asker)
             .await
@@ -645,9 +657,17 @@ async fn assemble(
     // Rooms are two thirds of the work and media is the other third, roughly.
     let total = rooms.len().max(1) as f64;
     for (done, (room, place)) in rooms.iter().zip(&places).enumerate() {
-        write_conversation(state, room, place, asker, &ctx, &nav, scratch).await?;
-        for kind in ["md", "html", "json"] {
-            let name = format!("{place}.{kind}");
+        let posts = if room.kind == RoomKind::Board {
+            write_board(state, room, place, asker, &ctx, &nav, scratch).await?
+        } else {
+            write_conversation(state, room, place, asker, &ctx, &nav, scratch).await?;
+            Vec::new()
+        };
+        for name in ["md", "html", "json"]
+            .into_iter()
+            .map(|kind| format!("{place}.{kind}"))
+            .chain(posts)
+        {
             entries.push(Entry {
                 source: scratch.join(&name),
                 name,
@@ -804,7 +824,8 @@ async fn media_rows(state: &AppState, asker: UserId) -> anyhow::Result<Vec<Media
              OR (m.deleted_at IS NULL AND {visible})
            )
          ORDER BY a.created_at, a.id",
-        visible = crate::repo::rooms::visible_rooms("m"),
+        // Every board is in every member's archive (#987, PROTOCOL §7).
+        visible = crate::repo::rooms::visible_rooms("m", true),
     ))
     .bind(asker.to_vec())
     .bind(asker.to_vec())
@@ -883,6 +904,9 @@ fn conversation_title(room: &Room, users: &HashMap<UserId, User>, asker: UserId)
         } else {
             format!("direct message with {}", names.join(", "))
         }
+    } else if room.kind == RoomKind::Board {
+        // A board is its name, with no `#` (SPEC §4.21).
+        room.name.clone()
     } else {
         format!("#{}", room.slug)
     }
@@ -891,6 +915,9 @@ fn conversation_title(room: &Room, users: &HashMap<UserId, User>, asker: UserId)
 /// How a conversation is listed down the side of a page: `#garage` for a
 /// room, and the names of who it is with for a DM.
 fn nav_title(room: &Room, users: &HashMap<UserId, User>, asker: UserId) -> String {
+    if room.kind == RoomKind::Board {
+        return room.name.clone();
+    }
     if room.kind != RoomKind::Dm {
         return format!("#{}", room.slug);
     }
@@ -981,9 +1008,67 @@ async fn write_conversation(
     html.put(&page::conversation_header(room, &heading)).await?;
     data.put(&json::open(room, &title)).await?;
 
+    let wrote_any = write_messages(
+        state,
+        room.id,
+        None,
+        ctx,
+        Files {
+            md: Some(&mut md),
+            html: Some(&mut html),
+            data: &mut data,
+        },
+        1,
+    )
+    .await?;
+
+    if !wrote_any {
+        md.put("\nNothing was ever said in this room.\n").await?;
+        html.put(page::empty_conversation()).await?;
+    }
+    html.put(&page::close(nav, 1, &format!("{place}.html")))
+        .await?;
+    data.put(json::close()).await?;
+
+    md.finish().await?;
+    html.finish().await?;
+    data.finish().await?;
+    Ok(())
+}
+
+/// Where [`write_messages`] writes: the markdown and the page when given,
+/// and always the data.
+struct Files<'a> {
+    md: Option<&'a mut Sink>,
+    html: Option<&'a mut Sink>,
+    data: &'a mut Sink,
+}
+
+/// The messages of one conversation, or of one post on a board (`post`,
+/// #987), in the order they were said, into its files at once: the markdown
+/// and the page, when given, and the data. `depth` is how many folders down
+/// the files sit. Answers whether anything was written.
+///
+/// Walks forward in batches rather than loading the room, because "every
+/// message" includes the room with four years in it, and writes each batch
+/// out before reading the next.
+async fn write_messages(
+    state: &AppState,
+    room_id: RoomId,
+    post: Option<MessageId>,
+    ctx: &page::Context<'_>,
+    out: Files<'_>,
+    depth: usize,
+) -> anyhow::Result<bool> {
+    let Files {
+        mut md,
+        mut html,
+        data,
+    } = out;
+    let users = ctx.users;
     let mut after: Option<MessageId> = None;
     let mut day: Option<(i64, u32, u32)> = None;
-    let mut run = page::Run::default();
+    let mut run = page::Run::at(depth);
     let mut wrote_any = false;
     // What each message said, in a few words, so a reply can quote the thing it
     // is answering. A reply pointing at nothing is the least readable part of a
@@ -995,7 +1080,8 @@ async fn write_conversation(
         let batch = crate::repo::messages::batch_ascending(
             &state.db.read,
             &state.config,
-            room.id,
+            room_id,
+            post,
             after,
             BATCH,
         )
@@ -1022,7 +1108,7 @@ async fn write_conversation(
                 day = Some(today);
             }
             md_out.push_str(&message_markdown(
-                message, users, ctx.names, ctx.emoji, &said,
+                message, users, ctx.names, ctx.emoji, &said, depth,
             ));
             html_out.push_str(&run.message(message, ctx, &said));
             if wrote_any {
@@ -1032,32 +1118,179 @@ async fn write_conversation(
             said.insert(message.id, excerpt(message));
             wrote_any = true;
         }
-        md.put(&md_out).await?;
-        html.put(&html_out).await?;
+        if let Some(md) = md.as_deref_mut() {
+            md.put(&md_out).await?;
+        }
+        if let Some(html) = html.as_deref_mut() {
+            html.put(&html_out).await?;
+        }
         data.put(&data_out).await?;
     }
+    Ok(wrote_any)
+}
 
-    if !wrote_any {
-        md.put("\nNothing was ever said in this room.\n").await?;
-        html.put(page::empty_conversation()).await?;
+/// A board (SPEC §4.21, PROTOCOL §7, #987): its page lists its posts in the
+/// board's order, pinned first and then by newest activity, each with its
+/// title, who started it and who replied last; each post has a page of its
+/// own, in `<place>/`, with its opening and its replies, in the same three
+/// forms as a room. The board's data holds every message on it, each with
+/// the `title` or `post_id` it has on the wire. Answers the post files
+/// written, from the archive's top, for the zip.
+async fn write_board(
+    state: &AppState,
+    room: &Room,
+    place: &str,
+    asker: UserId,
+    ctx: &page::Context<'_>,
+    nav: &page::Nav,
+    scratch: &Path,
+) -> anyhow::Result<Vec<String>> {
+    let users = ctx.users;
+    let title = conversation_title(room, users, asker);
+    let name_of = |id: &UserId| {
+        users.get(id).map_or_else(
+            || "somebody who is gone".to_string(),
+            |u| u.display_name.clone(),
+        )
+    };
+    // The folder the posts go in, as a page beside the board's links to it.
+    let folder = place.rsplit('/').next().unwrap_or(place).to_string();
+    tokio::fs::create_dir_all(scratch.join(place)).await?;
+
+    // Every post still listed, in the order the board shows them, read as
+    // the asker would and as one snapshot, so a post that moves while it's
+    // read is listed once, where it was.
+    let posts = crate::repo::posts::every(&state.db.read, room.id, asker)
+        .await
+        .map_err(anyhowed)?;
+
+    let mut md = Sink::create(scratch.join(format!("{place}.md"))).await?;
+    let mut html = Sink::create(scratch.join(format!("{place}.html"))).await?;
+    let mut data = Sink::create(scratch.join(format!("{place}.json"))).await?;
+
+    let mut head = format!("# {title}\n\n");
+    if let Some(topic) = &room.topic {
+        if !topic.trim().is_empty() {
+            head.push_str(&format!("*{}*\n\n", topic.trim()));
+        }
     }
+    if room.archived_at.is_some() {
+        head.push_str("*This board was archived.*\n\n");
+    }
+    head.push_str("*Times are UTC.*\n\n");
+    let mut rows = Vec::new();
+    for post in &posts {
+        let last_reply =
+            (post.newest_id != post.id).then(|| (name_of(&post.newest_author_id), post.newest_at));
+        let line_title = page::post_title(&post.title);
+        head.push_str(&format!(
+            "- [{}]({}/{}.md){}: started by {}",
+            line_title.replace(['[', ']'], ""),
+            folder,
+            post.id,
+            if post.pinned_at.is_some() {
+                " (pinned)"
+            } else {
+                ""
+            },
+            name_of(&post.author_id),
+        ));
+        if let Some((who, at)) = &last_reply {
+            let (y, m, d) = civil_date(*at);
+            head.push_str(&format!(", last reply {who} on {y:04}-{m:02}-{d:02}"));
+        }
+        head.push('\n');
+        rows.push(page::PostRow {
+            href: format!("{folder}/{}.html", post.id),
+            title: post.title.clone(),
+            pinned: post.pinned_at.is_some(),
+            started_by: name_of(&post.author_id),
+            last_reply,
+        });
+    }
+    if posts.is_empty() {
+        head.push_str("Nobody started a post here.\n");
+    }
+    md.put(&head).await?;
+    html.put(&page::open(&format!("{title} · {}", nav.server), false))
+        .await?;
+    html.put(&page::conversation_header(room, &title)).await?;
+    html.put(&page::post_list(&rows)).await?;
     html.put(&page::close(nav, 1, &format!("{place}.html")))
         .await?;
+    // The board's data is every message on it, in the order it was said.
+    data.put(&json::open(room, &title)).await?;
+    let only_data = Files {
+        md: None,
+        html: None,
+        data: &mut data,
+    };
+    write_messages(state, room.id, None, ctx, only_data, 1).await?;
     data.put(json::close()).await?;
-
     md.finish().await?;
     html.finish().await?;
     data.finish().await?;
-    Ok(())
+
+    let mut files = Vec::new();
+    for post in &posts {
+        let stem = format!("{place}/{}", post.id);
+        let shown = page::post_title(&post.title);
+        let mut md = Sink::create(scratch.join(format!("{stem}.md"))).await?;
+        let mut html = Sink::create(scratch.join(format!("{stem}.html"))).await?;
+        let mut data = Sink::create(scratch.join(format!("{stem}.json"))).await?;
+        md.put(&format!(
+            "# {shown}\n\nOn [{title}](../{folder}.md). Started by {}.\n\n*Times are UTC.*\n",
+            name_of(&post.author_id)
+        ))
+        .await?;
+        html.put(&page::open(
+            &format!("{shown} · {title} · {}", nav.server),
+            false,
+        ))
+        .await?;
+        html.put(&page::post_header(
+            &post.title,
+            &title,
+            &format!("../{folder}.html"),
+        ))
+        .await?;
+        data.put(&json::open(room, shown)).await?;
+        write_messages(
+            state,
+            room.id,
+            Some(post.id),
+            ctx,
+            Files {
+                md: Some(&mut md),
+                html: Some(&mut html),
+                data: &mut data,
+            },
+            2,
+        )
+        .await?;
+        html.put(&page::close(nav, 2, &format!("{place}.html")))
+            .await?;
+        data.put(json::close()).await?;
+        md.finish().await?;
+        html.finish().await?;
+        data.finish().await?;
+        for kind in ["md", "html", "json"] {
+            files.push(format!("{stem}.{kind}"));
+        }
+    }
+    Ok(files)
 }
 
-/// One message: who, when, what, and what came with it.
+/// One message: who, when, what, and what came with it, for a file `depth`
+/// folders down: a post on a board is a folder further down than a room
+/// (#987), so its files are a folder further up.
 fn message_markdown(
     message: &Message,
     users: &HashMap<UserId, User>,
     names: &HashMap<String, String>,
     emoji: &HashMap<String, String>,
     said: &HashMap<MessageId, Said>,
+    depth: usize,
 ) -> String {
     let mut out = String::new();
     let who = users.get(&message.author_id).map_or_else(
@@ -1141,8 +1374,9 @@ fn message_markdown(
             .cloned()
             .unwrap_or_else(|| attachment.filename.clone());
         out.push_str(&format!(
-            "\n[{}](../media/{})\n",
+            "\n[{}]({}media/{})\n",
             attachment.filename,
+            "../".repeat(depth),
             link_target(&file)
         ));
     }
@@ -1344,7 +1578,9 @@ fn readme_markdown(name: &str, rooms: &[Room], media: &[MediaRow]) -> String {
          the way Linger lays it out, with the pictures in place.\n\
          - `rooms/` and `direct/` — one conversation per name, in the order \
          things were said, three ways: a page (`.html`), plain text \
-         (`.md`), and data for programs (`.json`). {} conversation{}.\n\
+         (`.md`), and data for programs (`.json`). {} conversation{}. A \
+         board lists its posts, and each post is in a folder named after \
+         the board.\n\
          - `media/` — every file anybody shared. {} file{}, {}.\n\
          - `{}` and `media.md` — every file: who shared each one, when, and in \
          which room.\n\n\
@@ -1530,6 +1766,8 @@ mod tests {
             poll_closed: None,
             left: None,
             screen_share: None,
+            title: None,
+            post_id: None,
         };
         let written = message_markdown(
             &line,
@@ -1537,6 +1775,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            1,
         );
         assert_eq!(written, "**20:50** — somebody who is gone joined voice\n\n");
     }
@@ -1563,6 +1802,8 @@ mod tests {
             poll_closed: None,
             left: Some(true),
             screen_share: None,
+            title: None,
+            post_id: None,
         };
         let written = message_markdown(
             &line,
@@ -1570,6 +1811,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            1,
         );
         assert_eq!(written, "**20:50** — somebody who is gone left\n\n");
     }
@@ -1596,6 +1838,8 @@ mod tests {
             poll_closed: None,
             left: None,
             screen_share: Some(true),
+            title: None,
+            post_id: None,
         };
         let written = message_markdown(
             &line,
@@ -1603,6 +1847,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            1,
         );
         assert_eq!(
             written,
@@ -1649,6 +1894,8 @@ mod tests {
             poll_closed: None,
             left: None,
             screen_share: None,
+            title: None,
+            post_id: None,
         };
         let written = message_markdown(
             &asked,
@@ -1656,6 +1903,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            1,
         );
         assert_eq!(
             written,

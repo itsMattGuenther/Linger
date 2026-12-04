@@ -29,4 +29,12 @@ snippet: Array<SearchSnippetPart>,
  * The filenames on the message, when the match was one of them. Lets a
  * hit say *why* it is a hit when the words are not in the text.
  */
-matched_filenames: Array<string>, };
+matched_filenames: Array<string>, 
+/**
+ * On a board, the post it's in (#987). Left out elsewhere.
+ */
+post_id?: MessageId, 
+/**
+ * That post's title, `""` once it's deleted. Left out elsewhere.
+ */
+post_title?: string, };

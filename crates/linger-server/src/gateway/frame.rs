@@ -155,6 +155,8 @@ mod tests {
             poll_closed: None,
             left: None,
             screen_share: None,
+            title: Some(AWKWARD.into()),
+            post_id: None,
         }
     }
 
@@ -186,7 +188,7 @@ mod tests {
             ServerEvent::Hello {
                 heartbeat_interval_ms: 30_000,
             },
-            ServerEvent::Ready(ReadyData {
+            ServerEvent::Ready(Box::new(ReadyData {
                 session_id: "s".into(),
                 user: user(user_id),
                 users: vec![user(UserId::new())],
@@ -200,7 +202,8 @@ mod tests {
                 emoji: None,
                 reactions: Some(true),
                 deleted_users: Some(vec![UserId::new()]),
-            }),
+                boards: Some(vec![room(RoomId::new(), RoomKind::Board)]),
+            })),
             ServerEvent::Resumed { replayed: 0 },
             ServerEvent::InvalidSession {
                 reason: AWKWARD.into(),
@@ -237,7 +240,11 @@ mod tests {
             ServerEvent::RoomCreate(room(room_id, RoomKind::Dm)),
             ServerEvent::RoomUpdate(room(room_id, RoomKind::Room)),
             ServerEvent::DmRemove { room_id },
-            ServerEvent::Typing { room_id, user_id },
+            ServerEvent::Typing {
+                room_id,
+                user_id,
+                post_id: Some(MessageId::new()),
+            },
             ServerEvent::VoiceState { room_id, peers },
             ServerEvent::VoiceOffer {
                 sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n".into(),
@@ -258,6 +265,25 @@ mod tests {
             ServerEvent::ReadUpdate {
                 room_id,
                 last_read_id: MessageId::new(),
+                post_id: Some(MessageId::new()),
+            },
+            ServerEvent::PostUpdate(linger_core::wire::Post {
+                id: MessageId::new(),
+                room_id,
+                title: AWKWARD.into(),
+                author_id: user_id,
+                created_at: 1,
+                pinned_at: None,
+                deleted_at: Some(2),
+                newest_id: MessageId::new(),
+                newest_author_id: user_id,
+                newest_at: i64::MAX,
+                cursor: AWKWARD.into(),
+                read_id: None,
+            }),
+            ServerEvent::PostDelete {
+                id: MessageId::new(),
+                room_id,
             },
             ServerEvent::ReportsChanged {},
             ServerEvent::EmojiUpdate {
@@ -305,9 +331,11 @@ mod tests {
             ServerEvent::ReportsChanged {} => 24,
             ServerEvent::EmojiUpdate { .. } => 25,
             ServerEvent::ReadUpdate { .. } => 26,
+            ServerEvent::PostUpdate(_) => 27,
+            ServerEvent::PostDelete { .. } => 28,
         }
     }
-    const KINDS: usize = 27;
+    const KINDS: usize = 29;
 
     #[test]
     fn every_kind_is_covered() {

@@ -231,7 +231,13 @@ async fn handshake(
     };
 
     match frame {
-        ClientFrame::Identify { token, client: _ } => {
+        ClientFrame::Identify {
+            token,
+            client: _,
+            boards,
+        } => {
+            // Only `true` is yes: an app from before boards says nothing.
+            let boards = boards == Some(true);
             let Ok(bearer) = state.jwt.verify(&token) else {
                 send_control(
                     sink,
@@ -255,12 +261,18 @@ async fn handshake(
             };
 
             let session_id = uuid::Uuid::now_v7().as_simple().to_string();
-            let ctl = spawn_session(Arc::clone(&state.gateway), session_id.clone(), user_id);
+            let ctl = spawn_session(
+                Arc::clone(&state.gateway),
+                session_id.clone(),
+                user_id,
+                boards,
+            );
             state.gateway.sessions.insert(
                 session_id.clone(),
                 SessionHandle {
                     user_id,
                     ctl: ctl.clone(),
+                    boards,
                 },
             );
 
@@ -301,6 +313,15 @@ async fn handshake(
             let emoji = repo::emoji::all(&state.db.read, &state.config).await.ok()?;
             // Deleted accounts (#650), so what they left says so.
             let deleted_users = repo::users::deleted_ids(&state.db.read).await.ok()?;
+            // The server's boards (#987), for an app that said it knows them,
+            // `[]` when there are none. Left out for any other: it couldn't
+            // read one, and one in `rooms` would cost it this whole frame
+            // (PROTOCOL §9).
+            let boards = if boards {
+                Some(repo::rooms::boards(&state.db.read).await.ok()?)
+            } else {
+                None
+            };
             let ready = ReadyData {
                 session_id: session_id.clone(),
                 user,
@@ -312,8 +333,9 @@ async fn handshake(
                 emoji: Some(emoji),
                 reactions: Some(true),
                 deleted_users: Some(deleted_users),
+                boards,
             };
-            let frame = ServerFrame::sequenced(ServerEvent::Ready(ready), 0);
+            let frame = ServerFrame::sequenced(ServerEvent::Ready(Box::new(ready)), 0);
             sink.send(serde_json::to_string(&frame).ok()?).await.ok()?;
 
             attach(&ctl, sink, closer, 0, false).await.then_some(())?;
@@ -421,12 +443,14 @@ async fn handle_client_frame(
             // Ignored rather than refused: this is a client frame, and the
             // gateway has no way to answer one. A client that sends it is
             // broken or lying, and neither deserves a reply.
+            //
+            // A board is a room this app can't see unless it said it knows
+            // boards (#987). Being in a board is focusing it, whether its
+            // list or a post is on screen.
             if let Some(room_id) = room_id {
-                if repo::rooms::visible_to(&state.db.read, room_id, user_id)
-                    .await
-                    .is_err()
-                {
-                    return;
+                match repo::rooms::visible_to(&state.db.read, room_id, user_id).await {
+                    Ok(room) if !room.is_board() || knows_boards(state, session_id) => {}
+                    _ => return,
                 }
             }
             // Where they are changes now; telling everybody waits for their
@@ -434,21 +458,60 @@ async fn handle_client_frame(
             let merged = state.gateway.move_to(user_id, session_id, room_id);
             tell_merged(state, user_id, merged).await;
         }
-        ClientFrame::TypingStart { room_id } => {
+        ClientFrame::TypingStart { room_id, post_id } => {
             // Same check, same reason: without it somebody outside a DM can
             // make the people inside it see a typing line. And the rule a
             // message keeps (#497): an archived room takes no new ones, so
             // nobody is shown typing one there.
-            match repo::rooms::visible_to(&state.db.read, room_id, user_id).await {
-                Ok(room) if !room.archived => {}
+            let room = match repo::rooms::visible_to(&state.db.read, room_id, user_id).await {
+                Ok(room) if !room.archived => room,
                 _ => return,
+            };
+            // On a board, typing is in a post, and names it (#987): one that
+            // names no post there, or names one in a room, breaks the rule a
+            // message keeps, and is ignored whole. So is one from an app that
+            // never said it knows boards.
+            if room.is_board() {
+                let Some(post_id) = post_id else { return };
+                if !knows_boards(state, session_id)
+                    || !matches!(
+                        repo::posts::listed(&state.db.read, room_id, post_id, user_id).await,
+                        Ok(Some(post)) if post.deleted_at.is_none()
+                    )
+                {
+                    return;
+                }
+            } else if post_id.is_some() {
+                return;
             }
-            let key = format!("typing:{user_id}:{room_id}");
-            if state.limiter.check(&key, RATE_TYPING_PER_ROOM).is_ok() {
-                state
-                    .gateway
-                    .publish(ServerEvent::Typing { room_id, user_id });
+            // Once every few seconds per place: on a board that's a post, so
+            // moving to reply in another post is told at once. And a few at
+            // a time per board, so going through every post on one isn't a
+            // typing line each. A switch the board turns down gives its
+            // post's turn back, so it doesn't hold that post up as well.
+            let key = match post_id {
+                Some(post_id) => format!("typing:{user_id}:{room_id}:{post_id}"),
+                None => format!("typing:{user_id}:{room_id}"),
+            };
+            if state.limiter.check(&key, RATE_TYPING_PER_ROOM).is_err() {
+                return;
             }
+            if post_id.is_some() {
+                let board = format!("typing-board:{user_id}:{room_id}");
+                if state
+                    .limiter
+                    .check(&board, state.config.typing_per_board)
+                    .is_err()
+                {
+                    state.limiter.refund(&key, RATE_TYPING_PER_ROOM);
+                    return;
+                }
+            }
+            state.gateway.publish(ServerEvent::Typing {
+                room_id,
+                user_id,
+                post_id,
+            });
         }
         // --- voice (SPEC §4.14, PROTOCOL §8, T-1401) -----------------------
         //
@@ -463,12 +526,11 @@ async fn handle_client_frame(
         } => {
             // Voice in a room you cannot see would put you in its `voice.state`
             // in front of its members — the outward direction is covered by the
-            // fan-out, this is the inward one (SPEC §4.13).
-            if repo::rooms::visible_to(&state.db.read, room_id, user_id)
-                .await
-                .is_err()
-            {
-                return;
+            // fan-out, this is the inward one (SPEC §4.13). A board has no
+            // voice at all (SPEC §4.21, #987).
+            match repo::rooms::visible_to(&state.db.read, room_id, user_id).await {
+                Ok(room) if !room.is_board() => {}
+                _ => return,
             }
             // Any `forwarding` at all is an app that takes voice through the
             // server (0.4.1 on); its value is left over from Settings' old
@@ -512,6 +574,11 @@ async fn handle_client_frame(
         // Handshake ops after the handshake: ignore.
         ClientFrame::Identify { .. } | ClientFrame::Resume { .. } => {}
     }
+}
+
+/// Whether this session's app said it knows boards (#987).
+fn knows_boards(state: &AppState, session_id: &str) -> bool {
+    state.gateway.session_knows_boards(session_id)
 }
 
 /// Tell everybody what a change to one of a person's sessions did to them

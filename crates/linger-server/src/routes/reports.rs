@@ -8,7 +8,7 @@
 //! `reports.changed` and ask for the list again; the list is the reports, and
 //! the app shows one quiet row while there are any.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, post};
 use axum::{Json, Router};
@@ -124,17 +124,26 @@ async fn send_report(
 /// co-hosts. A co-host never sees a report about themselves (#424): the
 /// person reported isn't told, so they must not learn who reported them, or
 /// close it. The host sees every one, so none goes unread.
+///
+/// A report about a message on a board is only for an app that says it
+/// knows boards (`boards=true`, #987), as search and Media are: an app from
+/// before them would name the board as a place it doesn't have, and couldn't
+/// open it to deal with the message.
 async fn open_reports(
     State(state): State<AppState>,
     host: HostOrCohost,
+    Query(query): Query<crate::routes::messages::BoardsQuery>,
 ) -> Result<Json<Vec<Report>>, ApiError> {
     let rows = sqlx::query(
         "SELECT id, reporter_id, user_id, message_id, room_id, excerpt, message_at, note, created_at
          FROM reports WHERE closed_at IS NULL AND (? OR user_id != ?)
+           AND (? OR room_id IS NULL
+                OR room_id NOT IN (SELECT id FROM rooms WHERE kind = 'board'))
          ORDER BY created_at DESC, id DESC",
     )
     .bind(host.standing == Standing::Host)
     .bind(host.id.to_vec())
+    .bind(query.knows_boards())
     .fetch_all(&state.db.read)
     .await?;
     let reports = rows

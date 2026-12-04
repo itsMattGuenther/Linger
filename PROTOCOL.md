@@ -578,7 +578,7 @@ and takes no new post or reply (`VALIDATION_FAILED`). What a board doesn't have:
 
 | Asked of a board | Answer |
 |---|---|
-| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead." |
+| `PATCH /rooms/:id { motd }` | `422 VALIDATION_FAILED` "A board has no message of the day. Pin a post instead.", unless `motd` is empty once trimmed (its direction controls removed first, as for a room's), which changes nothing, so the rest of the `PATCH` goes through |
 | `POST /rooms/:id/polls` | `422 VALIDATION_FAILED` "Polls are for rooms." |
 | `voice.join` | ignored, as any client frame that breaks a rule (§8); a board never has a `voice.state` |
 | `DELETE /rooms/:id/voice/:user_id` | `404 NOT_FOUND` |
@@ -587,15 +587,19 @@ and takes no new post or reply (`VALIDATION_FAILED`). What a board doesn't have:
 
 **Being in a board** is `room.focus` with its id, whether its list or one of its posts is
 on screen (SPEC §4.21), and `room.enter`, `room.leave` and `room.occupancy` say so as for
-a room. Typing on a board names the post (§8).
+a room. Typing on a board names the post (§8). A `room.focus` or `typing.start` naming a
+board from a session that didn't say `boards: true` is ignored, as one naming a room it
+can't see is.
 
 **Only an app that says it knows boards gets them.** It says so in `identify`
-(`boards: true`, §8), in `GET /search` and `GET /media` (`boards=true`, §6), and when a
-phone registers (`boards: true`, §5, "Phone notifications"). For anything that didn't
-say so, the server leaves every board out: none in `ready`, no frame that names one, no
-search hit or Media item from one, and no phone notification from one. §9 says why, and
-what an older app shows. A server from before boards answers `GET /boards` with `404`,
-leaves `ready.boards` out and ignores the three fields, so an app finds no boards there
+(`boards: true`, §8), in `GET /search` and `GET /media` (`boards=true`, §6), in
+`GET /messages/:id` (§4) and `GET /reports` (§5, "Report and block") (`boards=true`), and
+when a phone registers (`boards: true`, §5, "Phone notifications"). For anything that
+didn't say so, the server leaves every board out: none in `ready`, no frame that names
+one, no search hit, Media item, linked message or report from one, and no phone
+notification from one. §9 says why, and what an older app shows. A server from before
+boards answers `GET /boards` with `404`, leaves `ready.boards` out and ignores those
+fields, so an app finds no boards there
 and offers none, New board included.
 
 ---
@@ -840,11 +844,12 @@ PUT   /rooms/:id/posts/:post_id/read     { last_read_id }                 → 20
 ```
 
 - **Starting a post** is a `POST` with `title`, by anybody on the server. The title is
-  trimmed and loses the direction controls that turn text around (§2), then is 1 to
-  `linger-core::limits::MAX_POST_TITLE_CHARS` (120) characters and has something
-  visible in it, by the rule a body is held to (above). Otherwise it's
-  `VALIDATION_FAILED`: "Give the post a title." or "A post's title is at most 120
-  characters." The body keeps every rule a message's does, files and `nonce` included,
+  trimmed and loses the direction controls that turn text around (§2), then is one line
+  of 1 to `linger-core::limits::MAX_POST_TITLE_CHARS` (120) characters with something
+  visible in it, by the rule a body is held to (above): no line break, tab or other
+  control character, and neither of Unicode's line and paragraph separators. Otherwise
+  it's `VALIDATION_FAILED`: "Give the post a title.", "A post's title is one line." or
+  "A post's title is at most 120 characters." The body keeps every rule a message's does, files and `nonce` included,
   so starting a post again after its answer was lost never starts two. A post doesn't
   start with a quote: `reply_to` with `title` is `VALIDATION_FAILED`.
 - **Replying** is a `POST` with `post_id`, the id of a message that opens a post on this
@@ -864,7 +869,8 @@ PUT   /rooms/:id/posts/:post_id/read     { last_read_id }                 → 20
   message, so reading back to it is reading to the start. `around` may leave `post` out on
   a board: the answer is the window around that message in its own post, which is how a
   link to a reply opens (#993) before the app knows which post it's in. `post` anywhere
-  but a board is `VALIDATION_FAILED`.
+  but a board is `VALIDATION_FAILED`, and on a board a `post` that opens no post there is
+  `NOT_FOUND`, as is `around` with a `post` the message isn't in.
 - **Editing** is the author's alone, as for any message. `title` is taken only on the
   message that opens a post, by the rules above; `body` and `title` may each be left out,
   but not both. Changing the title sets `edited_at`, as any edit does.
@@ -908,8 +914,9 @@ type Post = {
 ```
 
 **The order is one rule** (SPEC §4.21): newest activity first, by `newest_id`, with every
-pinned post ahead of the rest. A page asked without `before` starts with all the pinned
-posts, then up to `limit` more; later pages hold no pinned post. **Activity** is a post
+pinned post ahead of the rest, the pinned ones newest activity first too. A page holds up
+to `limit` posts in that order, pinned or not, so the pinned posts can take more than one
+page, and a page can end among them and the next go on into the rest. **Activity** is a post
 started or a reply posted, and `newest_id` is the newest of those still there. An edit, a
 reaction or a pin never moves a post, and a deleted reply stops counting, so deleting the
 newest moves its post back to where the reply before put it. Nothing else goes into the
@@ -1040,7 +1047,7 @@ PUT    /me/blocks/:user_id  → 204
 DELETE /me/blocks/:user_id  → 204
 
 POST   /reports             { message_id } | { user_id }, note? → 201 Report   # 10/hour
-GET    /reports             → Report[]                          # host or co-host, open ones
+GET    /reports?boards=     → Report[]                          # host or co-host, open ones
 DELETE /reports/:id         → 204                               # host or co-host: dealt with
 ```
 
@@ -1402,7 +1409,9 @@ Anything else in a DM stays out of their sight. Ten reports an hour per reporter
 (`RATE_REPORT_PER_HOUR`).
 
 `GET /reports` answers the open reports, newest first, to the host and the
-co-hosts; anybody else gets `FORBIDDEN`.
+co-hosts; anybody else gets `FORBIDDEN`. A report about a message on a board (#987) is
+in it only with `boards=true`, as in search and Media: an app from before boards would
+name the board as a place it doesn't have.
 
 A co-host never sees a report about themselves: their `GET /reports` leaves it out, and
 their `DELETE /reports/:id` on it is 404, as for one that doesn't exist. The person
@@ -1619,7 +1628,9 @@ knock's is "Just saying hi.".
 a follow (for that board, or every room) and a board chosen in `rooms` notify about its
 posts and replies as about a room's messages, and only a new post or reply does. A reply
 to somebody's post is not a reason of its own: it notifies them only as anything else
-would. `title` names the post, "Sam in “WoW dungeon guides”", `room_id` is the board, and
+would, and a mention is read from the message's words, never from a post's title.
+`title` names the post, "Sam in “WoW dungeon guides”", or "Sam in a deleted post" when
+its opening was deleted before the notification went out; `room_id` is the board, and
 `post_id` is the post, so a tap opens the post at that message. A board chosen as
 `every` goes quiet after one as a room does, until its owner's place in the post they were
 told about reaches that message (§4, "Read markers"), or 15 minutes pass.
@@ -2032,7 +2043,8 @@ the export follows (§7).
 A post's title is searched with its opening message's words, as if it were their first
 line, so it can be what a snippet shows, and a deleted post's title goes with it. Each hit
 on a board says which post it's in (`post_id`, `post_title`), and the app opens that post
-at that message. Without `boards=true` nothing on a board is a hit, which is what an app
+at that message. Without `boards=true` nothing on a board is a hit, and a `room_id` that
+names a board is `NOT_FOUND` as a room that isn't there is, which is what an app
 from before boards asks: it would call each one "in an archived room" (§9). A server from
 before boards ignores the parameter.
 
@@ -2117,8 +2129,10 @@ restart is `failed` from the next start, and the member can ask again.
 every room is, archived ones included. A board's page lists its posts in the order
 `GET /rooms/:id/posts` gives them (pinned first, then newest activity), each with its
 title, who started it and who replied last, and each post has a page of its own with its
-opening and its replies. The markdown follows the pages. In the data, a board's
-conversation says it is one (`kind: "board"`), and each of its messages carries the
+opening and its replies, in a folder named after the board (`rooms/<slug>/<post id>`).
+The markdown and the data follow the pages: each post has its own, and in the data a
+board's conversation says it is one (`kind: "board"`), the board's own file holds every
+message on it, and each message carries the
 `title` that opens a post or the `post_id` of the post it replies in, as on the wire. A
 deleted post's title is gone, as its words are.
 
@@ -2262,7 +2276,7 @@ alone (#496).
 |---|---|---|
 | `presence.update` | `{ state, away_message? }` | Where you are, and nothing about what you are doing (SPEC §4.3). `away_message` is held to `PATCH /me`'s rule, 240 characters; told at most `RATE_PRESENCE` times (below) |
 | `room.focus` | `{ room_id \| null }` | fires on focus; `null` = left the room. Told at most `RATE_ROOM_FOCUS` times (below) |
-| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored (#987) |
+| `typing.start` | `{ room_id, post_id? }` | server rate-limits to 1 per 4s per room, and on a board to 1 per 4s per post and 3 per 4s per board (`RATE_TYPING_PER_BOARD`), per person; ignored in an archived room, which takes no messages. On a board `post_id` names the post being replied in, and one without it there is ignored, as is one with `post_id` anywhere else (#987) |
 | `voice.join` | `{ room_id, controls?: { muted, deafened }, forwarding: true }` | join or update your own controls; moving leaves the old room. `forwarding` says this client takes voice through the server (#197); a join without it is refused (#306). At most `RATE_VOICE_SEAT` with `voice.leave` (below) |
 | `voice.leave` | `{}` | no room id: you are in at most one |
 | `voice.answer` | `{ sdp }` | the answer to the server's latest `voice.offer` |

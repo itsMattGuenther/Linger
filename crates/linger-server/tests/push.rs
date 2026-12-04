@@ -1358,3 +1358,189 @@ async fn switched_off_nothing_reaches_the_relay_and_no_phone_is_kept() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(relay.take_sent().is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Boards (#987)
+// ---------------------------------------------------------------------------
+
+/// A board, made by the host.
+async fn board(server: &common::TestServer, token: &str) -> Room {
+    let resp = http()
+        .post(server.url("/boards"))
+        .bearer_auth(token)
+        .json(&json!({ "slug": "guides", "name": "WoW guides" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "board: {}", resp.text().await.unwrap());
+    resp.json().await.unwrap()
+}
+
+/// Write on a board: a title starts a post, a `post_id` replies in one.
+async fn on_board(server: &common::TestServer, token: &str, board: RoomId, what: Value) -> Message {
+    let resp = http()
+        .post(server.url(&format!("/rooms/{board}/messages")))
+        .bearer_auth(token)
+        .json(&what)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "post: {}", resp.text().await.unwrap());
+    let message = resp.json().await.unwrap();
+    settled(server).await;
+    message
+}
+
+/// Say whether this phone's app knows boards, as an update of it does.
+async fn knows_boards(server: &common::TestServer, phone: &Phone, boards: bool) {
+    let resp = http()
+        .patch(server.url(&format!("/push/devices/{}", phone.id)))
+        .bearer_auth(&phone.auth.access_token)
+        .json(&json!({ "boards": boards }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "patch: {}", resp.text().await.unwrap());
+}
+
+/// A phone hears about a board only once its app says it knows boards
+/// (PROTOCOL §5): one from before them couldn't open it. When it does, the
+/// notification names the post and says which one to open.
+#[tokio::test]
+async fn a_board_reaches_only_a_phone_that_knows_boards_and_names_the_post() {
+    let (server, relay, host, _room) = server().await;
+    let jo = phone(
+        &server,
+        common::join_member(&server, &host.access_token, "jo").await,
+        defaults(),
+    )
+    .await;
+    let guides = board(&server, &host.access_token).await;
+
+    let post = on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "title": "Dungeon guides", "body": "@jo start here" }),
+    )
+    .await;
+    assert!(
+        relay.take_sent().is_empty(),
+        "a phone from before boards hears nothing from one"
+    );
+
+    knows_boards(&server, &jo, true).await;
+    let reply = on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "post_id": post.id, "body": "@jo and a reply" }),
+    )
+    .await;
+    let got = opened(&relay, &[&jo]);
+    assert_eq!(got.len(), 1);
+    let (_, payload) = &got[0];
+    assert_eq!(payload.kind, PushKind::Mention);
+    assert_eq!(payload.title, "Matt in “Dungeon guides”");
+    assert_eq!(payload.room_id, Some(guides.id));
+    assert_eq!(payload.message_id, Some(reply.id));
+    assert_eq!(payload.post_id, Some(post.id), "a tap opens the post");
+
+    // Registering again without saying it is saying no.
+    let resp = http()
+        .post(server.url("/push/devices"))
+        .bearer_auth(&jo.auth.access_token)
+        .json(&register_body(
+            &jo.auth,
+            &jo.key,
+            &jo.secret,
+            &jo.sealed,
+            defaults(),
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "post_id": post.id, "body": "@jo once more" }),
+    )
+    .await;
+    assert!(relay.take_sent().is_empty());
+}
+
+/// A board chosen as Every message goes quiet after one, as a room does,
+/// until its owner's place in the post they were told about reaches it
+/// (PROTOCOL §5): reading the board's list doesn't count.
+#[tokio::test]
+async fn every_message_on_a_board_waits_for_the_post_to_be_read() {
+    let (server, relay, host, _room) = server().await;
+    let guides = board(&server, &host.access_token).await;
+    let every = json!({ "mentions": true, "dms": true, "knocks": true, "follows": true,
+                        "rooms": [{ "room_id": guides.id, "choice": "every" }] });
+    let jo = phone(
+        &server,
+        common::join_member(&server, &host.access_token, "jo").await,
+        every,
+    )
+    .await;
+    knows_boards(&server, &jo, true).await;
+
+    let post = on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "title": "Raid comps", "body": "tuesday" }),
+    )
+    .await;
+    assert_eq!(relay.take_sent().len(), 1);
+    let second = on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "post_id": post.id, "body": "two" }),
+    )
+    .await;
+    assert!(relay.take_sent().is_empty(), "quiet until it's read");
+
+    // The board's own place moving is not reading the post.
+    let resp = http()
+        .put(server.url(&format!("/rooms/{}/read", guides.id)))
+        .bearer_auth(&jo.auth.access_token)
+        .json(&json!({ "last_read_id": second.id }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "post_id": post.id, "body": "three" }),
+    )
+    .await;
+    assert!(relay.take_sent().is_empty());
+
+    // Reading the post up to what it was told about is.
+    let resp = http()
+        .put(server.url(&format!("/rooms/{}/posts/{}/read", guides.id, post.id)))
+        .bearer_auth(&jo.auth.access_token)
+        .json(&json!({ "last_read_id": post.id }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let four = on_board(
+        &server,
+        &host.access_token,
+        guides.id,
+        json!({ "post_id": post.id, "body": "four" }),
+    )
+    .await;
+    let again = opened(&relay, &[&jo]);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].1.kind, PushKind::Room);
+    assert_eq!(again[0].1.message_id, Some(four.id));
+}

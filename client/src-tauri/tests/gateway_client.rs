@@ -151,6 +151,7 @@ fn ready_frame(session_id: &str) -> Value {
         emoji: None,
         reactions: None,
         deleted_users: None,
+        boards: None,
     };
     json!({ "op": "ready", "d": data, "s": 0 })
 }

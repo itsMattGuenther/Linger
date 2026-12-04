@@ -36,6 +36,8 @@ struct SearchQuery {
     author_id: Option<UserId>,
     before: Option<String>,
     limit: Option<u32>,
+    /// `true` from an app that knows boards (#987, PROTOCOL §6).
+    boards: Option<bool>,
 }
 
 async fn search(
@@ -50,6 +52,7 @@ async fn search(
     // An empty box asked for nothing, and answering it with every message on
     // the server is the one thing this endpoint must not do.
     let terms = Terms::parse(&raw).ok_or_else(|| ApiError::validation("Search for something."))?;
+    let boards = query.boards == Some(true);
 
     if let Err(retry_after_ms) = state
         .limiter
@@ -67,7 +70,12 @@ async fn search(
         // exists — the results would be empty either way, and `NOT_FOUND`
         // versus an empty page is the difference between "no such room" and
         // "nothing matched in that room".
-        repo::rooms::visible_to(&state.db.read, room_id, auth.id).await?;
+        let room = repo::rooms::visible_to(&state.db.read, room_id, auth.id).await?;
+        // A board is a room an app from before boards can't see (#987), so
+        // asking about one without `boards=true` is asking about nothing.
+        if room.is_board() && !boards {
+            return Err(ApiError::not_found("No such room on this server."));
+        }
     }
     if let Some(author_id) = query.author_id {
         repo::users::expect(&state.db.read, author_id).await?;
@@ -84,6 +92,7 @@ async fn search(
             .map(repo::search::parse_cursor)
             .transpose()?,
         limit: query.limit.unwrap_or(25).clamp(1, MAX_SEARCH_PAGE),
+        boards,
     };
     repo::search::page(&state.db.read, &request).await.map(Json)
 }

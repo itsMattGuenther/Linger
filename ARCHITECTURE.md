@@ -377,7 +377,7 @@ CREATE TABLE rooms (
   slug            TEXT NOT NULL UNIQUE,        -- [a-z0-9-]{1,32}; `dm-` reserved
   name            TEXT NOT NULL,
   topic           TEXT,
-  kind            TEXT NOT NULL DEFAULT 'room',-- room | dm (M11)
+  kind            TEXT NOT NULL DEFAULT 'room',-- room | dm (M11) | board (#987, 0029)
   member_key      TEXT UNIQUE,                 -- DMs: sorted member ids, canonical;
                                                -- NULL once somebody has left (#565)
   position        INTEGER NOT NULL,
@@ -421,10 +421,17 @@ CREATE TABLE messages (
                                                -- which poll; never last_message_id
   dm_left         INTEGER NOT NULL DEFAULT 0,  -- 1: the line saying somebody left a
                                                -- group DM (#565); never last_message_id
-  screen_share    INTEGER NOT NULL DEFAULT 0   -- 1: the line saying somebody shared
+  screen_share    INTEGER NOT NULL DEFAULT 0,  -- 1: the line saying somebody shared
                                                -- their screen (#746); never last_message_id
+  title           TEXT,                        -- on a board, the message that opens a post:
+                                               -- its title; '' once deleted (#987, 0029)
+  post_id         BLOB REFERENCES messages(id) -- on a board, a reply: the message that
+                                               -- opens its post (#987, 0029)
 );
 CREATE INDEX idx_messages_room ON messages(room_id, id DESC);
+CREATE INDEX idx_messages_post ON messages(post_id, id) WHERE post_id IS NOT NULL;
+CREATE INDEX idx_messages_post_live ON messages(post_id, id)   -- a post's newest reply
+  WHERE post_id IS NOT NULL AND deleted_at IS NULL;            -- still there, for `posts`
 CREATE INDEX idx_messages_pinned ON messages(room_id, pinned_at) WHERE pinned_at IS NOT NULL;
 CREATE INDEX idx_messages_voice_join ON messages(room_id, author_id, created_at) WHERE voice_join = 1;
 CREATE INDEX idx_messages_screen_share ON messages(room_id, author_id, created_at) WHERE screen_share = 1;
@@ -512,7 +519,9 @@ CREATE TABLE link_previews (
 -- (its words and its filenames both leave, the rule the export follows), and an
 -- edit replaces its row rather than adding to it. `filenames` joins the names
 -- with `char(31)`, which `validate::filename` guarantees cannot occur inside
--- one, so a hit can say which file it matched.
+-- one, so a hit can say which file it matched. A post's title is indexed as
+-- its opening's first line, `title || char(10) || body`, and an edited title
+-- replaces its row as an edited body does (#987, 0029).
 CREATE VIRTUAL TABLE message_fts USING fts5(
   body,
   filenames,
@@ -560,6 +569,38 @@ CREATE TABLE read_markers (
   PRIMARY KEY (user_id, room_id)
 );
 
+-- A board's posts (SPEC §4.21, PROTOCOL §4, #987, 0029): one row per post, for
+-- the board's list, newest activity first. `newest_id` is its newest message
+-- still there (a reply, or the opening's own id while it has none), and is kept
+-- by triggers on `messages` alone: a post's opening inserts the row, and every
+-- reply posted or deleted works it out again, so no path that deletes messages
+-- (a person, a host, a whole post, a deleted account) can leave it wrong.
+-- `pinned` is a copy of whether the opening is pinned, kept by a trigger the
+-- same way, so the list's pinned part and its unpinned part each walk
+-- `idx_posts_order` in order and stop at a page's end, never sorting the board.
+-- Everything else about a post is its opening's. A post is listed unless its
+-- opening is deleted and `newest_id` is the opening.
+CREATE TABLE posts (
+  id              BLOB PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  room_id         BLOB NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  newest_id       BLOB NOT NULL,
+  pinned          INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE INDEX idx_posts_order ON posts(room_id, pinned, newest_id);
+
+-- Each person's place in each post they've opened (#987, 0029), forward only.
+-- A post with no row for somebody counts from the newest message in it from
+-- before their account was made. A place is a message id, never a count.
+-- Deleting a post whole takes its rows, and deleting an account takes theirs.
+CREATE TABLE post_reads (
+  user_id         BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  post_id         BLOB NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  last_read_id    BLOB NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  PRIMARY KEY (user_id, post_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_post_reads_post ON post_reads(post_id);
+
 -- A post's one-time key (PROTOCOL §4, #524), a message's or a poll's: a retry
 -- whose key is here is answered with the message it posted rather than
 -- posting it twice. Written
@@ -598,13 +639,15 @@ CREATE TABLE push_devices (
   knocks          INTEGER NOT NULL,
   follows         INTEGER NOT NULL,
   created_at      INTEGER NOT NULL,
-  updated_at      INTEGER NOT NULL
+  updated_at      INTEGER NOT NULL,
+  boards          INTEGER NOT NULL DEFAULT 0   -- its app said it knows boards (#987, 0029)
 );
 CREATE INDEX idx_push_devices_user ON push_devices(user_id);
 
 -- The rooms a phone hears from: `wakes` or `every`; a room not here is off. For
 -- `every`, when the phone was last told and about which message: quiet until it's
--- read past that, or 15 minutes pass.
+-- read past that, or 15 minutes pass. A board is chosen here as a room is, and
+-- "read past" is its owner's place in that message's post (#987).
 CREATE TABLE push_rooms (
   device_id       BLOB NOT NULL REFERENCES push_devices(id) ON DELETE CASCADE,
   room_id         BLOB NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,

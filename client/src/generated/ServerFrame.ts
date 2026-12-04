@@ -2,6 +2,7 @@
 import type { CustomEmoji } from "./CustomEmoji";
 import type { Message } from "./Message";
 import type { MessageId } from "./MessageId";
+import type { Post } from "./Post";
 import type { PresenceEntry } from "./PresenceEntry";
 import type { ReadyData } from "./ReadyData";
 import type { Room } from "./Room";
@@ -23,4 +24,8 @@ replayed: number, } } | { "op": "invalid_session", "d": { reason: string, } } | 
 /**
  * Always null (#974), kept for older apps (PROTOCOL §9).
  */
-entrance_sound: string | null, } } | { "op": "room.leave", "d": { room_id: RoomId, user_id: UserId, } } | { "op": "user.update", "d": User } | { "op": "user.remove", "d": { user_id: UserId, deleted?: boolean, } } | { "op": "room.create", "d": Room } | { "op": "room.update", "d": Room } | { "op": "dm.remove", "d": { room_id: RoomId, } } | { "op": "typing", "d": { room_id: RoomId, user_id: UserId, } } | { "op": "voice.state", "d": { room_id: RoomId, peers: Array<VoicePeer>, } } | { "op": "voice.offer", "d": { sdp: string, tracks: Array<VoiceTrack>, bitrate?: number, } } | { "op": "voice.removed", "d": { room_id: RoomId, } } | { "op": "knock", "d": { from_user_id: UserId, } } | { "op": "block.update", "d": { user_id: UserId, blocked: boolean, } } | { "op": "read.update", "d": { room_id: RoomId, last_read_id: MessageId, } } | { "op": "reports.changed", "d": Record<string, never> } | { "op": "emoji.update", "d": { emoji: Array<CustomEmoji>, } });
+entrance_sound: string | null, } } | { "op": "room.leave", "d": { room_id: RoomId, user_id: UserId, } } | { "op": "user.update", "d": User } | { "op": "user.remove", "d": { user_id: UserId, deleted?: boolean, } } | { "op": "room.create", "d": Room } | { "op": "room.update", "d": Room } | { "op": "dm.remove", "d": { room_id: RoomId, } } | { "op": "typing", "d": { room_id: RoomId, user_id: UserId, 
+/**
+ * On a board, the post they're writing in (#987). Left out elsewhere.
+ */
+post_id?: MessageId, } } | { "op": "voice.state", "d": { room_id: RoomId, peers: Array<VoicePeer>, } } | { "op": "voice.offer", "d": { sdp: string, tracks: Array<VoiceTrack>, bitrate?: number, } } | { "op": "voice.removed", "d": { room_id: RoomId, } } | { "op": "knock", "d": { from_user_id: UserId, } } | { "op": "block.update", "d": { user_id: UserId, blocked: boolean, } } | { "op": "read.update", "d": { room_id: RoomId, last_read_id: MessageId, post_id?: MessageId, } } | { "op": "post.update", "d": Post } | { "op": "post.delete", "d": { id: MessageId, room_id: RoomId, } } | { "op": "reports.changed", "d": Record<string, never> } | { "op": "emoji.update", "d": { emoji: Array<CustomEmoji>, } });

@@ -386,7 +386,8 @@ pub struct Context<'a> {
 #[must_use]
 pub fn conversation_header(room: &Room, title: &str) -> String {
     let mut out = format!("<header>\n<h1>{}</h1>\n", escape(title));
-    if room.kind != RoomKind::Dm && room.name != room.slug {
+    // A board's title is its name already (#987).
+    if room.kind == RoomKind::Room && room.name != room.slug {
         let _ = writeln!(out, "<p class=\"sub\">{}</p>", escape(&room.name));
     }
     if let Some(topic) = room
@@ -398,22 +399,107 @@ pub fn conversation_header(room: &Room, title: &str) -> String {
         let _ = writeln!(out, "<p class=\"sub\">{}</p>", escape(topic));
     }
     if room.archived_at.is_some() {
-        out.push_str("<p class=\"note\">This room was archived.</p>\n");
+        out.push_str(if room.kind == RoomKind::Board {
+            "<p class=\"note\">This board was archived.</p>\n"
+        } else {
+            "<p class=\"note\">This room was archived.</p>\n"
+        });
     }
     out.push_str("<p class=\"note\">Times are UTC.</p>\n</header>\n");
     out
 }
 
+/// One post in a board's list (#987): where its page is, from the board's
+/// page, and what its row says.
+pub struct PostRow {
+    pub href: String,
+    /// "" once its opening is deleted.
+    pub title: String,
+    pub pinned: bool,
+    pub started_by: String,
+    /// Who replied last and when, while it has a reply.
+    pub last_reply: Option<(String, i64)>,
+}
+
+/// What a post is called in the archive: its title, or that it was deleted.
+#[must_use]
+pub fn post_title(title: &str) -> &str {
+    if title.is_empty() {
+        "Deleted post"
+    } else {
+        title
+    }
+}
+
+/// A board's posts, in the board's order (#987): each row is its title, who
+/// started it and who replied last, as the app's list says. Never how many
+/// replies it has.
+#[must_use]
+pub fn post_list(rows: &[PostRow]) -> String {
+    if rows.is_empty() {
+        return "<p class=\"empty\">Nobody started a post here.</p>\n".to_string();
+    }
+    let mut out = String::from("<ul class=\"rooms\">\n");
+    for row in rows {
+        let _ = write!(
+            out,
+            "<li><a href=\"{}\">{}</a>",
+            path_href(&row.href),
+            escape(post_title(&row.title))
+        );
+        if row.pinned {
+            out.push_str(" <span class=\"meta\">pinned</span>");
+        }
+        let mut said = format!("Started by {}.", escape(&row.started_by));
+        if let Some((who, at)) = &row.last_reply {
+            let _ = write!(said, " Last reply: {}, {}.", escape(who), long_date(*at));
+        }
+        let _ = writeln!(out, "<p class=\"sub\">{said}</p></li>");
+    }
+    out.push_str("</ul>\n");
+    out
+}
+
+/// The top of a post's page (#987): its title, and the board it's on.
+#[must_use]
+pub fn post_header(title: &str, board: &str, board_href: &str) -> String {
+    format!(
+        "<header>\n<h1>{}</h1>\n<p class=\"sub\">On <a href=\"{}\">{}</a></p>\n\
+         <p class=\"note\">Times are UTC.</p>\n</header>\n",
+        escape(post_title(title)),
+        path_href(board_href),
+        escape(board)
+    )
+}
+
 /// What was said so far on a page, for deciding where a run of messages from
 /// one person starts.
-#[derive(Default)]
 pub struct Run {
     day: Option<(i64, u32, u32)>,
     /// The author and time of the message above, if it was an ordinary one.
     last: Option<(UserId, i64)>,
+    /// How many folders down the page sits, for its links to `media/`: one
+    /// for a conversation, two for a post on a board (#987).
+    depth: usize,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Self::at(1)
+    }
 }
 
 impl Run {
+    /// A page `depth` folders down.
+    #[must_use]
+    pub fn at(depth: usize) -> Self {
+        Self {
+            day: None,
+            last: None,
+            depth,
+        }
+    }
+
     /// One message's HTML, with the day's heading first when it opens a day.
     pub fn message(
         &mut self,
@@ -553,7 +639,11 @@ impl Run {
             out.push_str("<div class=\"attach\">");
             for attachment in &message.attachments {
                 let file = ctx.names.get(&object_key_of(attachment));
-                out.push_str(&attachment_html(attachment, file.map(String::as_str), 1));
+                out.push_str(&attachment_html(
+                    attachment,
+                    file.map(String::as_str),
+                    self.depth,
+                ));
             }
             out.push_str("</div>");
         }
