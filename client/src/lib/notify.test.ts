@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GatewayState } from "./gateway";
+import { freshList } from "./boards";
 import type { Message } from "../generated/Message";
+import type { Post } from "../generated/Post";
 import type { Room } from "../generated/Room";
 
 const played: string[] = [];
@@ -227,4 +229,23 @@ it("on a board, a mention names the post, and only the post on screen stays quie
   considerFrame(server, { op: "message.create", s: 3, d: { ...opening, id: "p3" } }, onBoard);
   await vi.advanceTimersByTimeAsync(1200);
   expect(banners).toEqual([expect.objectContaining({ title: "someone in “Raid comps”" })]);
+});
+
+it("names a post somebody you blocked started by its board, never its title (PROTOCOL §4, Block)", async () => {
+  const board: Room = { ...room, id: "board", name: "WoW guides", slug: "wow-guides", kind: "board" };
+  const post: Post = { id: "p1", room_id: "board", title: "Cheap gold here", author_id: "troll", created_at: 0, pinned_at: null, deleted_at: null, newest_id: "p1", newest_author_id: "troll", newest_at: 0, cursor: "p1" };
+  const reply: Message = { ...message, id: "p1r", room_id: "board", post_id: "p1", body: "@me don't buy it" };
+  // Held both ways a window holds a post: its own answer, and its board's list.
+  const held: GatewayState = { ...snapshot, boards: [board], blocked: ["troll"], postHeld: { p1: post } };
+  const listed: GatewayState = { ...snapshot, boards: [board], blocked: ["troll"], posts: { board: { ...freshList(0), rows: [post] } } };
+  considerFrame(server, { op: "message.create", s: 1, d: reply }, held);
+  await vi.advanceTimersByTimeAsync(1200);
+  considerFrame(server, { op: "message.create", s: 2, d: { ...reply, id: "p1r2" } }, listed);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(banners).toEqual([expect.objectContaining({ title: "someone in WoW guides" }), expect.objectContaining({ title: "someone in WoW guides" })]);
+  // Not blocked, the same reply names the post.
+  banners.length = 0;
+  considerFrame(server, { op: "message.create", s: 3, d: { ...reply, id: "p1r3" } }, { ...held, blocked: [] });
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(banners).toEqual([expect.objectContaining({ title: "someone in “Cheap gold here”" })]);
 });

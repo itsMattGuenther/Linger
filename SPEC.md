@@ -1773,7 +1773,8 @@ don't change: nothing branches off a message said in a room (§2).
   as any post does: its header says the same line and when it was started, its opening
   is their grey line with Show (§4.15), and everybody else's replies read as usual. Its
   title isn't shown on the board or inside the post, not in the box's words and not once
-  the opening is shown. A deleted one says "Deleted post", as anybody's does.
+  the opening is shown, and a computer's notification of a reply in it names the board
+  instead ("Hana in WoW guides"). A deleted one says "Deleted post", as anybody's does.
 - **A quiet board reads as kept, not abandoned.** A post never closes, locks or archives
   itself for its age: a guide from last year is as good as new, and its row looks like
   any other. The list doesn't fade with age, though the messages inside a post do, as
