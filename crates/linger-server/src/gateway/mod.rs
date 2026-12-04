@@ -99,6 +99,16 @@ pub struct Gateway {
     /// start the server if it does, because the failure mode of an empty map is
     /// every DM on the server looking like a public room.
     dm_members: DashMap<RoomId, Arc<[UserId]>>,
+    /// Every board on the server (SPEC §4.21, #987). A board is everybody's,
+    /// as a room is, but only a session whose app said `boards: true` can
+    /// read one, so a frame naming one reaches no other (PROTOCOL §8, §9).
+    ///
+    /// In memory for the reason `dm_members` is: the fan-out isn't async. It
+    /// is loaded at startup ([`Gateway::load_boards`]), which is a hard
+    /// failure as the DMs' is, and a board is written into it as it is made
+    /// ([`Gateway::note_board`]), before its `room.create` goes out. Nothing
+    /// else changes it: a room never changes kind, and nothing deletes one.
+    boards: DashSet<RoomId>,
     /// Which voice room each session is in, if any (SPEC §4.14).
     ///
     /// Keyed by session rather than by person: each client has its own
@@ -410,6 +420,11 @@ fn room_of(event: &ServerEvent) -> Option<RoomId> {
         | ServerEvent::Typing { room_id, .. } => Some(*room_id),
         ServerEvent::RoomCreate(r) | ServerEvent::RoomUpdate(r) => Some(r.id),
 
+        // A post is about its board (#987): everybody's, and only for a
+        // session that knows boards (`visible_to`).
+        ServerEvent::PostUpdate(post) => Some(post.room_id),
+        ServerEvent::PostDelete { room_id, .. } => Some(*room_id),
+
         // Who is in voice is a fact about a room, so it reaches that room's
         // members and nobody else — a DM's voice room is as private as the DM
         // (SPEC §4.13, §4.14).
@@ -463,6 +478,9 @@ fn room_of(event: &ServerEvent) -> Option<RoomId> {
 struct SessionHandle {
     user_id: UserId,
     ctl: mpsc::Sender<Ctl>,
+    /// Its app said `boards: true` in `identify` (#987). Kept for the life of
+    /// the session, so every resume keeps it too.
+    boards: bool,
 }
 
 enum Ctl {
@@ -524,6 +542,7 @@ impl Gateway {
             focus_held: DashSet::new(),
             voice_held: DashMap::new(),
             dm_members: DashMap::new(),
+            boards: DashSet::new(),
             voice: DashMap::new(),
             screens: screens::Screens::default(),
             screens_allowed: std::sync::atomic::AtomicBool::new(true),
@@ -672,6 +691,57 @@ impl Gateway {
                 .collect();
             *members = staying.into();
         }
+    }
+
+    /// Load every board on the server (#987), at startup, before anything
+    /// can connect. `main` refuses to start if it fails, as it does for the
+    /// DMs: an empty list would send a board's frames to apps that can't
+    /// read them.
+    pub async fn load_boards(&self, db: &sqlx::SqlitePool) -> Result<(), crate::error::ApiError> {
+        for id in crate::repo::rooms::all_board_ids(db).await? {
+            self.boards.insert(id);
+        }
+        Ok(())
+    }
+
+    /// Note a board the moment it is made, before its `room.create` goes out:
+    /// that frame names the board, so the list has to know it first or the
+    /// announcement reaches every app that can't read it.
+    pub fn note_board(&self, room_id: RoomId) {
+        self.boards.insert(room_id);
+    }
+
+    /// Whether a room is a board.
+    #[must_use]
+    pub fn is_board(&self, room_id: RoomId) -> bool {
+        self.boards.contains(&room_id)
+    }
+
+    /// Whether this session's app said it knows boards (#987).
+    #[must_use]
+    pub fn session_knows_boards(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .is_some_and(|session| session.value().boards)
+    }
+
+    /// Whether a frame names a board, anywhere it could: the room it is
+    /// about, or the room an addressed frame names, which skips the room
+    /// check (`read.update` for a place on a board, #987). `presence.update`
+    /// is left alone on purpose: somebody in a board is told as in a room to
+    /// everybody, and an app that doesn't hold it shows them as around
+    /// (PROTOCOL §8, "Fan-out rules").
+    fn names_board(&self, fanout: &Fanout) -> bool {
+        let named = match &fanout.event {
+            ServerEvent::ReadUpdate { room_id, .. }
+            | ServerEvent::DmRemove { room_id }
+            | ServerEvent::VoiceRemoved { room_id } => Some(*room_id),
+            _ => None,
+        };
+        [fanout.room, named]
+            .into_iter()
+            .flatten()
+            .any(|room_id| self.is_board(room_id))
     }
 
     /// May this person see this room at all?
@@ -966,11 +1036,30 @@ impl Gateway {
     /// and one put away says `idle` (PROTOCOL §5, "Phone notifications").
     #[must_use]
     pub fn attending(&self, user_id: UserId) -> bool {
-        self.session_presence.get(&user_id).is_some_and(|sessions| {
-            sessions
-                .values()
-                .any(|session| session.sockets > 0 && session.state == PresenceState::Around)
-        })
+        self.attending_for(user_id, false)
+    }
+
+    /// The same, about something on a board (#987, PROTOCOL §5): only a
+    /// session whose app knows boards counts, since one from before them is
+    /// told nothing about a board, and the person's phone should hear of it.
+    #[must_use]
+    pub fn attending_for(&self, user_id: UserId, board: bool) -> bool {
+        // The sessions' ids are taken first and the map let go before
+        // `sessions` is asked: nothing holds one of these maps while it takes
+        // the other.
+        let around: Vec<String> = match self.session_presence.get(&user_id) {
+            Some(sessions) => sessions
+                .iter()
+                .filter(|(_, session)| {
+                    session.sockets > 0 && session.state == PresenceState::Around
+                })
+                .map(|(id, _)| id.clone())
+                .collect(),
+            None => return false,
+        };
+        around
+            .iter()
+            .any(|id| !board || self.session_knows_boards(id))
     }
 
     /// Presence snapshot for `ready`, as this person is allowed to see it.
@@ -1383,7 +1472,20 @@ impl Gateway {
     /// 3. `room.enter` narrows further, to clients standing in that room.
     /// 4. `presence.update` naming a room the receiver cannot see loses the
     ///    room and keeps the person.
-    fn visible_to(&self, receiver: UserId, session_id: &str, fanout: &Fanout) -> Option<EventJson> {
+    /// 5. Before any of those: a frame that names a board reaches only a
+    ///    session whose app said it knows boards (#987), addressed or not.
+    ///    It is decided here, before the session numbers the frame or keeps
+    ///    it for a resume, so a resume can't replay one either.
+    fn visible_to(
+        &self,
+        receiver: UserId,
+        session_id: &str,
+        knows_boards: bool,
+        fanout: &Fanout,
+    ) -> Option<EventJson> {
+        if !knows_boards && self.names_board(fanout) {
+            return None;
+        }
         if let Some(target) = &fanout.to_session {
             return (target == session_id)
                 .then(|| self.told(fanout).map(|told| told.json.clone()))
@@ -1471,7 +1573,15 @@ async fn resume_window_closes(detached_at: Option<Instant>) {
 }
 
 /// Spawn a session task; returns its control handle. See module docs for shape.
-fn spawn_session(gateway: Arc<Gateway>, session_id: String, user_id: UserId) -> mpsc::Sender<Ctl> {
+///
+/// `boards` is what its app said in `identify` (#987), and holds for the
+/// session's whole life, resumes included.
+fn spawn_session(
+    gateway: Arc<Gateway>,
+    session_id: String,
+    user_id: UserId,
+    boards: bool,
+) -> mpsc::Sender<Ctl> {
     let (ctl_tx, mut ctl_rx) = mpsc::channel::<Ctl>(16);
     let mut bus_rx = gateway.bus.subscribe();
 
@@ -1492,7 +1602,7 @@ fn spawn_session(gateway: Arc<Gateway>, session_id: String, user_id: UserId) -> 
             tokio::select! {
                 event = bus_rx.recv() => match event {
                     Ok(event) => {
-                        let Some(json) = gateway.visible_to(user_id, &session_id, &event) else {
+                        let Some(json) = gateway.visible_to(user_id, &session_id, boards, &event) else {
                             continue;
                         };
                         seq += 1;
@@ -1703,7 +1813,7 @@ mod tests {
     async fn a_busy_session_resumes_with_everything_it_missed_then_what_came_meanwhile() {
         let gateway = Arc::new(Gateway::new());
         let user = UserId::new();
-        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user);
+        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user, false);
         let socket = attach(&ctl, false).await;
         ctl.send(Ctl::Detach { from: socket.sink })
             .await
@@ -1739,7 +1849,7 @@ mod tests {
     async fn a_session_the_bus_laps_during_a_replay_ends_and_sends_no_hole() {
         let gateway = Arc::new(Gateway::new());
         let user = UserId::new();
-        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user);
+        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user, false);
         let socket = attach(&ctl, false).await;
         ctl.send(Ctl::Detach { from: socket.sink })
             .await
@@ -1769,7 +1879,7 @@ mod tests {
         let gateway = Arc::new(Gateway::new());
         gateway.keep_for_resume(3);
         let user = UserId::new();
-        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user);
+        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user, false);
         let mut still_there = attach(&ctl, false).await;
         publish_many(&gateway, user, 5).await;
 
@@ -1791,7 +1901,7 @@ mod tests {
         let gateway = Arc::new(Gateway::new());
         gateway.keep_for_resume(3);
         let user = UserId::new();
-        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user);
+        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), user, false);
         let _socket = attach(&ctl, false).await;
         publish_many(&gateway, user, 5).await;
 
@@ -1811,7 +1921,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_session_nobody_attaches_to_ends_with_the_resume_window() {
         let gateway = Arc::new(Gateway::new());
-        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), UserId::new());
+        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), UserId::new(), false);
         tokio::time::sleep(WINDOW - Duration::from_secs(1)).await;
         assert!(
             !ctl.is_closed(),
@@ -1827,7 +1937,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_resume_window_counts_only_while_detached() {
         let gateway = Arc::new(Gateway::new());
-        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), UserId::new());
+        let ctl = spawn_session(Arc::clone(&gateway), "s".into(), UserId::new(), false);
         let socket = attach(&ctl, false).await;
         tokio::time::sleep(WINDOW * 5).await;
         assert!(!ctl.is_closed(), "an attached session ended");

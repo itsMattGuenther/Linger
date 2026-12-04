@@ -78,6 +78,12 @@ impl AppState {
             .reload_dms(&db.read)
             .await
             .map_err(|_| anyhow::anyhow!("could not load DM membership from the database"))?;
+        // Every board, for the same reason (#987): without the list, a board's
+        // frames would reach apps from before boards, which can't read them.
+        gateway
+            .load_boards(&db.read)
+            .await
+            .map_err(|_| anyhow::anyhow!("could not load the boards from the database"))?;
         gateway.allow_screens(config.screens);
         gateway.keep_for_resume(config.resume_frames);
         // Voice through this server (#197), the only way it travels (#306). A

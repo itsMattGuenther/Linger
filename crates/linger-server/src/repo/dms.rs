@@ -299,10 +299,10 @@ async fn empty(tx: &mut sqlx::SqliteConnection, room_id: RoomId) -> Result<(), A
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query(
-        "UPDATE messages SET body = '', deleted_at = ?, pinned_at = NULL
-          WHERE room_id = ? AND deleted_at IS NULL",
-    )
+    sqlx::query(&format!(
+        "UPDATE messages SET {} WHERE room_id = ? AND deleted_at IS NULL",
+        repo::messages::TOMBSTONE
+    ))
     .bind(now_ms())
     .bind(room_id.to_vec())
     .execute(&mut *tx)

@@ -71,6 +71,9 @@ pub struct Query {
     pub author_id: Option<UserId>,
     pub before: Option<MessageId>,
     pub limit: u32,
+    /// The app asking knows boards (`boards=true`, #987): only then is
+    /// anything on a board a hit.
+    pub boards: bool,
 }
 
 /// The words somebody typed, ready to become an FTS5 `MATCH` expression.
@@ -156,7 +159,12 @@ pub(crate) fn page_sql(query: &Query) -> String {
     let mut sql = String::from(
         "SELECT m.id, m.room_id, m.author_id, m.created_at,
                 snippet(message_fts, 0, ?, ?, '…', ?) AS body_snippet,
-                highlight(message_fts, 1, ?, ?) AS marked_filenames
+                highlight(message_fts, 1, ?, ?) AS marked_filenames,
+                CASE WHEN m.title IS NOT NULL THEN m.id ELSE m.post_id END AS post_id,
+                CASE WHEN m.title IS NOT NULL THEN m.title
+                     WHEN m.post_id IS NOT NULL
+                       THEN (SELECT o.title FROM messages o WHERE o.id = m.post_id)
+                END AS post_title
          FROM message_fts
          JOIN messages m ON m.rowid = message_fts.rowid
          WHERE message_fts MATCH ?
@@ -171,7 +179,11 @@ pub(crate) fn page_sql(query: &Query) -> String {
     // only thing standing between a search box and somebody else's private
     // conversation, and it goes in before any of the optional filters so that
     // an unfiltered search is still a filtered one.
-    let _ = write!(sql, " AND {}", crate::repo::rooms::visible_rooms("m"));
+    let _ = write!(
+        sql,
+        " AND {}",
+        crate::repo::rooms::visible_rooms("m", query.boards)
+    );
     if query.room_id.is_some() {
         sql.push_str(" AND m.room_id = ?");
     }
@@ -182,7 +194,7 @@ pub(crate) fn page_sql(query: &Query) -> String {
         let _ = write!(
             sql,
             " AND message_fts.rowid < (SELECT c.rowid FROM messages c WHERE c.id = ? AND {})",
-            crate::repo::rooms::visible_rooms("c")
+            crate::repo::rooms::visible_rooms("c", query.boards)
         );
     }
     // Newest first, in the order the rows were written: see the module notes.
@@ -227,6 +239,12 @@ pub async fn page(db: &SqlitePool, query: &Query) -> Result<Vec<SearchHit>, ApiE
                 cursor: cursor_of(id),
                 snippet: split_marks(&row.get::<String, _>("body_snippet")),
                 matched_filenames: matched_filenames(&row.get::<String, _>("marked_filenames")),
+                post_id: row
+                    .get::<Option<Vec<u8>>, _>("post_id")
+                    .map(|bytes| MessageId::from_slice(&bytes))
+                    .transpose()
+                    .map_err(anyhow::Error::from)?,
+                post_title: row.get("post_title"),
             })
         })
         .collect()

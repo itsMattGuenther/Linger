@@ -83,7 +83,16 @@ async fn register(
         auth_secret: &auth_secret,
     };
     let mut tx = state.db.write.begin().await?;
-    let id = repo::push::register(&mut tx, auth.id, &family, &keys, &req.settings, now).await?;
+    let id = repo::push::register(
+        &mut tx,
+        auth.id,
+        &family,
+        &keys,
+        &req.settings,
+        req.boards == Some(true),
+        now,
+    )
+    .await?;
     tx.commit().await?;
     found(&state, auth, id).await.map(Json)
 }
@@ -117,6 +126,7 @@ async fn update(
         id,
         sealed_token,
         req.settings.as_ref(),
+        req.boards,
         now_ms(),
     )
     .await?;
@@ -193,7 +203,7 @@ async fn check_settings(state: &AppState, settings: &PushSettings) -> Result<(),
             return Err(ApiError::validation("That room is in the list twice."));
         }
         let is_room: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM rooms WHERE id = ? AND kind = 'room'")
+            sqlx::query_scalar("SELECT 1 FROM rooms WHERE id = ? AND kind IN ('room', 'board')")
                 .bind(room.room_id.to_vec())
                 .fetch_optional(&state.db.read)
                 .await?;

@@ -48,7 +48,24 @@ fn row_to_message(row: &SqliteRow) -> Result<Message, ApiError> {
                 question: String::new(),
                 winners: Vec::new(),
             }),
+        // A post's opening carries its title, `""` once deleted; a reply
+        // carries its post (#987). Neither anywhere but on a board.
+        title: row.get("title"),
+        post_id: row
+            .get::<Option<Vec<u8>>, _>("post_id")
+            .map(|id| MessageId::from_slice(&id))
+            .transpose()
+            .map_err(anyhow::Error::from)?,
     })
+}
+
+/// The post a message on a board is in: its own id when it opens one, the
+/// one it replies in otherwise, and `None` off a board (#987).
+#[must_use]
+pub fn post_of(message: &Message) -> Option<MessageId> {
+    message
+        .post_id
+        .or_else(|| message.title.is_some().then_some(message.id))
 }
 
 /// Attach reaction groups to a batch of messages: one per emoji, in the order
@@ -121,6 +138,15 @@ pub async fn expect(db: &SqlitePool, config: &Config, id: MessageId) -> Result<M
         .ok_or_else(|| ApiError::not_found(NO_SUCH_MESSAGE))
 }
 
+/// What deleting a message sets, as SQL for an `UPDATE messages SET`, with
+/// one bind for when (PROTOCOL §4): its words go, a post's title with them
+/// (#987), and it stops being pinned. A deleted opening keeps its title as
+/// `''` rather than none, so the tombstone still says it opened a post: its
+/// replies, its link and "Deleted post" all hang on that. Every path that
+/// deletes messages writes this, so none of them can leave a title behind.
+pub const TOMBSTONE: &str = "body = '', title = CASE WHEN title IS NOT NULL THEN '' END,
+                             deleted_at = ?, pinned_at = NULL";
+
 /// The one answer for a message somebody can't have (#993, PROTOCOL §4):
 /// never there, or in a DM they aren't in. Every route that takes a message
 /// id from the caller says this, word for word, for both.
@@ -150,15 +176,22 @@ pub async fn seen_by(
 
 /// A page of messages, newest-first (PROTOCOL §4). `before`/`after` are ids;
 /// UUIDv7 blobs compare chronologically so this is a pure range scan.
+///
+/// `post` narrows it to one post on a board (#987): its opening and its
+/// replies, which is how a post is read.
 pub async fn page(
     db: &SqlitePool,
     config: &Config,
     room_id: RoomId,
+    post: Option<MessageId>,
     before: Option<MessageId>,
     after: Option<MessageId>,
     limit: u32,
 ) -> Result<Vec<Message>, ApiError> {
     let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
+    if post.is_some() {
+        sql.push_str(" AND (id = ? OR post_id = ?)");
+    }
     if before.is_some() {
         sql.push_str(" AND id < ?");
     }
@@ -168,6 +201,9 @@ pub async fn page(
     sql.push_str(" ORDER BY id DESC LIMIT ?");
 
     let mut query = sqlx::query(&sql).bind(room_id.to_vec());
+    if let Some(post) = post {
+        query = query.bind(post.to_vec()).bind(post.to_vec());
+    }
     if let Some(b) = before {
         query = query.bind(b.to_vec());
     }
@@ -203,22 +239,32 @@ pub async fn page(
 /// The older half carries the target (`id <= around`) and gets the odd one when
 /// `limit` is odd, because scrollback above a message is what gives it context
 /// and the newer half is what a reader scrolls into next anyway.
+///
+/// On a board the window is the message's own post (`post`, #987), so a
+/// link to a reply opens among that post's replies and nothing else.
 pub async fn window(
     db: &SqlitePool,
     config: &Config,
     room_id: RoomId,
+    post: Option<MessageId>,
     around: MessageId,
     limit: u32,
 ) -> Result<Vec<Message>, ApiError> {
     let newer = limit / 2;
     let older = limit - newer;
 
+    // `?5` is the post, or NULL for the whole room: the same statement both
+    // ways, so one shape is all there is to get right.
     let sql = "SELECT * FROM (
-                 SELECT * FROM messages WHERE room_id = ? AND id <= ? ORDER BY id DESC LIMIT ?
+                 SELECT * FROM messages WHERE room_id = ?1 AND id <= ?2
+                   AND (?5 IS NULL OR id = ?5 OR post_id = ?5)
+                 ORDER BY id DESC LIMIT ?3
                )
                UNION ALL
                SELECT * FROM (
-                 SELECT * FROM messages WHERE room_id = ? AND id > ? ORDER BY id ASC LIMIT ?
+                 SELECT * FROM messages WHERE room_id = ?1 AND id > ?2
+                   AND (?5 IS NULL OR id = ?5 OR post_id = ?5)
+                 ORDER BY id ASC LIMIT ?4
                )
                ORDER BY id DESC";
 
@@ -226,9 +272,8 @@ pub async fn window(
         .bind(room_id.to_vec())
         .bind(around.to_vec())
         .bind(i64::from(older))
-        .bind(room_id.to_vec())
-        .bind(around.to_vec())
         .bind(i64::from(newer))
+        .bind(post.map(|post| post.to_vec()))
         .fetch_all(db)
         .await?;
 
@@ -249,20 +294,30 @@ pub async fn window(
 /// still orders by `id DESC` — which is the newest messages after a point, not
 /// the next ones. An archive reads the other way round, so it gets its own
 /// query rather than a flag on that one.
+///
+/// With `post`, only that post's messages on a board, its opening and its
+/// replies (#987): the export's page for one post.
 pub async fn batch_ascending(
     db: &SqlitePool,
     config: &Config,
     room_id: RoomId,
+    post: Option<MessageId>,
     after: Option<MessageId>,
     limit: u32,
 ) -> Result<Vec<Message>, ApiError> {
     let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
+    if post.is_some() {
+        sql.push_str(" AND (id = ? OR post_id = ?)");
+    }
     if after.is_some() {
         sql.push_str(" AND id > ?");
     }
     sql.push_str(" ORDER BY id ASC LIMIT ?");
 
     let mut query = sqlx::query(&sql).bind(room_id.to_vec());
+    if let Some(post) = post {
+        query = query.bind(post.to_vec()).bind(post.to_vec());
+    }
     if let Some(a) = after {
         query = query.bind(a.to_vec());
     }

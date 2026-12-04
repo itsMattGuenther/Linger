@@ -4,6 +4,15 @@ import type { MessageId } from "./MessageId";
 
 export type CreateMessageRequest = { body: string, reply_to: MessageId | null, attachment_ids: Array<AttachmentId> | null, 
 /**
+ * On a board, start a post with this title (SPEC §4.21, #987). Exactly
+ * one of this and `post_id` on a board, and neither anywhere else.
+ */
+title?: string, 
+/**
+ * On a board, reply in the post this message opens (#987).
+ */
+post_id?: MessageId, 
+/**
  * A one-time key the app makes up for this send, and sends again,
  * unchanged, with every retry of it (#524). When the same person already
  * posted with this key in the last week (`limits::NONCE_KEPT_MS`), the

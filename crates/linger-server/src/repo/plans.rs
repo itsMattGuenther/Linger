@@ -116,6 +116,7 @@ fn media_queries() -> Vec<(&'static str, media::Query, bool)> {
         until: None,
         leaving_before: None,
         limit: 60,
+        boards: true,
     };
     let cursor = Some(media::Cursor::parse(&format!("1700000500000:{}", "0".repeat(32))).unwrap());
     vec![
@@ -214,9 +215,17 @@ fn search_queries() -> Vec<(&'static str, search::Query)> {
         author_id: None,
         before: None,
         limit: 20,
+        boards: true,
     };
     vec![
         ("the first page", base.clone()),
+        (
+            "an app from before boards",
+            search::Query {
+                boards: false,
+                ..base.clone()
+            },
+        ),
         (
             "a later page",
             search::Query {

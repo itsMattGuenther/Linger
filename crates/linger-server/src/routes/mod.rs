@@ -18,6 +18,7 @@
 
 mod auth;
 mod blocks;
+mod boards;
 pub(crate) mod dms;
 mod emoji;
 mod export;
@@ -26,13 +27,13 @@ mod invites;
 mod knock;
 mod links;
 mod media;
-mod messages;
+pub(crate) mod messages;
 mod objects;
 mod pages;
 mod polls;
 mod push;
 mod reports;
-mod rooms;
+pub(crate) mod rooms;
 mod search;
 mod server;
 mod setup;
@@ -106,6 +107,7 @@ pub fn router(state: AppState) -> Router {
         .merge(sign_in_links::router())
         .merge(server::router())
         .merge(rooms::router())
+        .merge(boards::router())
         .merge(dms::router())
         .merge(messages::router())
         .merge(polls::router())

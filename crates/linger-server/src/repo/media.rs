@@ -61,6 +61,9 @@ pub struct Query {
     /// leave, so they're left out.
     pub leaving_before: Option<i64>,
     pub limit: u32,
+    /// The app asking knows boards (`boards=true`, #987): only then are
+    /// files and links posted on a board, and pinned posts, in the list.
+    pub boards: bool,
 }
 
 /// A decoded `before=` value.
@@ -201,6 +204,20 @@ fn excerpt(body: &str) -> Option<String> {
     Some(links::shorten(trimmed, MAX_MEDIA_EXCERPT_CHARS))
 }
 
+/// The post a message is in, as SQL on the alias given (#987): its own id
+/// when it opens one, its `post_id` when it's a reply, and NULL off a board.
+fn post_of(alias: &str) -> String {
+    format!("CASE WHEN {alias}.title IS NOT NULL THEN {alias}.id ELSE {alias}.post_id END")
+}
+
+/// Read what [`post_of`] gave back.
+fn post_id(row: &SqliteRow, column: &str) -> Result<Option<MessageId>, ApiError> {
+    row.get::<Option<Vec<u8>>, _>(column)
+        .map(|bytes| MessageId::from_slice(&bytes))
+        .transpose()
+        .map_err(|e| ApiError::from(anyhow::Error::from(e)))
+}
+
 /// The uploads query for one page.
 ///
 /// It reads files in the collection's own order (starred first, then newest)
@@ -214,11 +231,13 @@ pub(crate) fn attachment_sql(query: &Query, past_starred: bool) -> String {
     // An upload that is not on a message has not been shared with anybody yet,
     // and a message that was deleted took what it was carrying out of the room.
     let mut sql = format!(
-        "SELECT a.*, m.room_id AS msg_room_id, m.body AS msg_body
+        "SELECT a.*, m.room_id AS msg_room_id, m.body AS msg_body,
+                {post} AS msg_post_id
          FROM attachments a CROSS JOIN messages m ON m.id = a.message_id
          WHERE a.state = 'complete' AND m.deleted_at IS NULL
            AND {visible}",
-        visible = crate::repo::rooms::visible_rooms("m"),
+        post = post_of("m"),
+        visible = crate::repo::rooms::visible_rooms("m", query.boards),
     );
     if query.author.is_some() {
         sql.push_str(" AND a.uploader_id = ?");
@@ -315,6 +334,7 @@ fn attachment_group(row: &SqliteRow, config: &Config) -> Result<Group, ApiError>
         excerpt: excerpt(&body),
         link: None,
         attachment: Some(attachment),
+        post_id: post_id(row, "msg_post_id")?,
     };
     Ok(Group {
         starred: item.starred_at.is_some(),
@@ -338,7 +358,7 @@ pub(crate) fn link_sql(query: &Query) -> String {
     // draws links belonging to messages the inner one already refused.
     let mut filters = format!(
         "m.deleted_at IS NULL AND {}",
-        crate::repo::rooms::visible_rooms("m")
+        crate::repo::rooms::visible_rooms("m", query.boards)
     );
     if query.author.is_some() {
         filters.push_str(" AND m.author_id = ?");
@@ -355,7 +375,8 @@ pub(crate) fn link_sql(query: &Query) -> String {
 
     format!(
         "SELECT l.url, l.position, m.id AS message_id, m.room_id, m.author_id, m.body,
-                m.created_at, p.state AS preview_state, p.title, p.icon
+                m.created_at, p.state AS preview_state, p.title, p.icon,
+                {post} AS msg_post_id
          FROM message_links l
          JOIN messages m ON m.id = l.message_id
          LEFT JOIN link_previews p ON p.url = l.url
@@ -369,6 +390,7 @@ pub(crate) fn link_sql(query: &Query) -> String {
          ORDER BY m.created_at DESC, m.id DESC, l.position ASC",
         filters = filters,
         inner = filters.replace("m.", "m2."),
+        post = post_of("m"),
     )
 }
 
@@ -441,6 +463,7 @@ async fn link_groups(db: &SqlitePool, query: &Query) -> Result<Vec<Group>, ApiEr
                 },
                 url,
             }),
+            post_id: post_id(row, "msg_post_id")?,
         };
         match groups.last_mut() {
             Some(group)
@@ -467,11 +490,13 @@ async fn link_groups(db: &SqlitePool, query: &Query) -> Result<Vec<Group>, ApiEr
 
 async fn pin_groups(db: &SqlitePool, query: &Query) -> Result<Vec<Group>, ApiError> {
     let mut sql = format!(
-        "SELECT m.id, m.room_id, m.author_id, m.body, m.created_at
+        "SELECT m.id, m.room_id, m.author_id, m.body, m.created_at,
+                {post} AS msg_post_id
          FROM messages m
          WHERE m.pinned_at IS NOT NULL AND m.deleted_at IS NULL
            AND {visible}",
-        visible = crate::repo::rooms::visible_rooms("m"),
+        post = post_of("m"),
+        visible = crate::repo::rooms::visible_rooms("m", query.boards),
     );
     if query.author.is_some() {
         sql.push_str(" AND m.author_id = ?");
@@ -531,6 +556,7 @@ async fn pin_groups(db: &SqlitePool, query: &Query) -> Result<Vec<Group>, ApiErr
                     excerpt: excerpt(&row.get::<String, _>("body")),
                     attachment: None,
                     link: None,
+                    post_id: post_id(row, "msg_post_id")?,
                 }],
             })
         })
@@ -558,7 +584,9 @@ pub async fn set_star(
            AND message_id IN (
              SELECT m.id FROM messages m WHERE {visible}
            )",
-        visible = crate::repo::rooms::visible_rooms("m"),
+        // A board is everybody's (#987), and starring needs the file's id,
+        // which only an app that knows boards was ever shown.
+        visible = crate::repo::rooms::visible_rooms("m", true),
     ))
     .bind(starred_at)
     .bind(id.to_vec())

@@ -604,18 +604,24 @@ pub struct UpdateServerRequest {
     pub icon_key: Option<String>,
 }
 
-/// A room, or a DM (SPEC §4.13).
+/// A room, a DM (SPEC §4.13), or a board (SPEC §4.21).
 ///
-/// One type rather than two, because a DM *is* a room in every way except who
-/// it is fanned out to: same messages, same files, same reactions, same
-/// presence. A second type would mean a second code path through every surface
-/// that draws a conversation, and the second path is the one somebody forgets.
+/// One type rather than three, because a DM *is* a room in every way except
+/// who it is fanned out to, and a board is a room whose messages open posts
+/// and reply in them: same messages, same files, same reactions, same
+/// presence. A second type would mean a second code path through every
+/// surface that draws a conversation, and the second path is the one
+/// somebody forgets.
+///
+/// An app from before boards can't read `board` (PROTOCOL §9), so the server
+/// never sends one to an app that didn't say it knows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum RoomKind {
     Room,
     Dm,
+    Board,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -793,6 +799,69 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub screen_share: Option<bool>,
+    /// On a board, the message that opens a post (SPEC §4.21, #987): the
+    /// post's title, and its id is the post's id. `""` once the opening is
+    /// deleted, so a tombstone still says it opened a post. Left out on every
+    /// other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// On a board, a reply: the message that opens the post it's in (#987).
+    /// Left out on every other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_id: Option<MessageId>,
+}
+
+/// A post on a board (SPEC §4.21, PROTOCOL §4, #987): the message that opens
+/// it, and where it stands in the board's list.
+///
+/// **It has no count, and must never get one** (AGENTS rule 3): no replies
+/// counted, no people. `newest_id` is a position, as a room's
+/// `last_message_id` is, which an app compares with `read_id` to make a row
+/// bold.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Post {
+    /// The message that opens it.
+    pub id: MessageId,
+    /// Its board.
+    pub room_id: RoomId,
+    /// `""` once its opening is deleted.
+    pub title: String,
+    /// Who started it.
+    pub author_id: UserId,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number | null")]
+    pub pinned_at: Option<i64>,
+    /// Its opening was deleted; its replies stay.
+    #[ts(type = "number | null")]
+    pub deleted_at: Option<i64>,
+    /// Its newest message still there: a reply, or `id` while it has none.
+    /// What the board's order is by.
+    pub newest_id: MessageId,
+    pub newest_author_id: UserId,
+    #[ts(type = "number")]
+    pub newest_at: i64,
+    /// Opaque; hand it back as `before`.
+    pub cursor: String,
+    /// The asker's place in it: the newest message in the post they've read,
+    /// or, in a post they've never opened, the newest from before their
+    /// account was made, or `null`. Only in answers to `GET`, never in
+    /// `post.update`, which goes to everybody: where somebody has read to is
+    /// theirs alone.
+    //
+    // The outer `Option` is whether it was sent at all, the inner one the
+    // place, as `CreateInviteRequest::max_uses` reads `null` apart from
+    // left out.
+    #[serde(
+        default,
+        deserialize_with = "sent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub read_id: Option<Option<MessageId>>,
 }
 
 /// A poll (SPEC §4.18, #474): a question the host or a co-host asks a room,
@@ -871,6 +940,15 @@ pub struct CreateMessageRequest {
     pub body: String,
     pub reply_to: Option<MessageId>,
     pub attachment_ids: Option<Vec<AttachmentId>>,
+    /// On a board, start a post with this title (SPEC §4.21, #987). Exactly
+    /// one of this and `post_id` on a board, and neither anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// On a board, reply in the post this message opens (#987).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_id: Option<MessageId>,
     /// A one-time key the app makes up for this send, and sends again,
     /// unchanged, with every retry of it (#524). When the same person already
     /// posted with this key in the last week (`limits::NONCE_KEPT_MS`), the
@@ -886,10 +964,18 @@ pub struct CreateMessageRequest {
     pub nonce: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+/// `PATCH /messages/:id`. `body` and `title` may each be left out, but not
+/// both: `title` is only for the message that opens a post (#987), and an app
+/// from before boards always sends `body`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct EditMessageRequest {
-    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
 }
 
 /// `PUT /rooms/:id/read` body. There is no unread-count endpoint and one must
@@ -1048,6 +1134,11 @@ pub struct MediaItem {
     /// attachment can be starred — a link or a pin has no object to keep.
     #[ts(type = "number | null")]
     pub starred_at: Option<i64>,
+    /// On a board, the post it's in, so it opens there (#987). Left out
+    /// elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_id: Option<MessageId>,
 }
 
 /// `POST /links/preview` body: the URLs a client is about to draw cards for.
@@ -1100,6 +1191,14 @@ pub struct SearchHit {
     /// The filenames on the message, when the match was one of them. Lets a
     /// hit say *why* it is a hit when the words are not in the text.
     pub matched_filenames: Vec<String>,
+    /// On a board, the post it's in (#987). Left out elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_id: Option<MessageId>,
+    /// That post's title, `""` once it's deleted. Left out elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_title: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1335,6 +1434,11 @@ pub struct RegisterPushDeviceRequest {
     /// 16 bytes.
     pub auth_secret: String,
     pub settings: PushSettings,
+    /// The app knows boards (#987): only then does the phone hear about
+    /// them. Left out is no, which is every app from before boards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub boards: Option<bool>,
 }
 
 /// `PATCH /push/devices/{id}`: new switches, or a new sealed address when
@@ -1348,6 +1452,10 @@ pub struct UpdatePushDeviceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings: Option<PushSettings>,
+    /// Whether the app knows boards (#987). Left out, it stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub boards: Option<bool>,
 }
 
 /// A phone registered for notifications, as its owner sees it. Its keys and
@@ -1393,6 +1501,10 @@ pub struct PushPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub message_id: Option<MessageId>,
+    /// On a board, the post to open it in (#987). Left out elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub post_id: Option<MessageId>,
 }
 
 /// Which push service a phone's address belongs to (#887): Apple's, for an

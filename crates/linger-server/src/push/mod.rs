@@ -247,12 +247,26 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
         return Ok(());
     }
     let now = now_ms();
-    let Some((slug, dm)) = room(state, message.room_id).await? else {
+    let Some((slug, kind)) = room(state, message.room_id).await? else {
         return Ok(());
     };
-    let phones =
-        repo::push::for_message(&state.db.read, message.author_id, message.room_id, dm, now)
-            .await?;
+    let dm = kind == "dm";
+    // A board counts as a room in every rule (#987, PROTOCOL §5), and only
+    // phones whose app said it knows boards hear about one.
+    let board = kind == "board";
+    let post = repo::messages::post_of(message);
+    if board && post.is_none() {
+        return Ok(());
+    }
+    let phones = repo::push::for_message(
+        &state.db.read,
+        message.author_id,
+        message.room_id,
+        dm,
+        board,
+        now,
+    )
+    .await?;
     if phones.is_empty() {
         return Ok(());
     }
@@ -265,13 +279,16 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
     let name = display_name(state, message.author_id).await?;
     let title = if dm {
         name
+    } else if let Some(post) = post.filter(|_| board) {
+        // The post, not the board: "Sam in “WoW dungeon guides”".
+        format!("{name} in “{}”", post_title(state, message, post).await?)
     } else {
         format!("{name} in #{slug}")
     };
     let body = excerpt(&words(message));
 
     for phone in phones {
-        if state.gateway.attending(phone.user_id) {
+        if state.gateway.attending_for(phone.user_id, board) {
             continue;
         }
         let Some(kind) = reason(&phone, &mentioned, dm, wakes) else {
@@ -302,6 +319,7 @@ async fn for_message(state: &AppState, pusher: &Pusher, message: &Message) -> Re
             user_id: message.author_id,
             room_id: Some(message.room_id),
             message_id: Some(message.id),
+            post_id: post.filter(|_| board),
         };
         let collapse = (kind == PushKind::Room).then(|| collapse_key(&phone, message.room_id));
         send(state, pusher, &phone, &payload, PUSH_KEEP_SECS, collapse).await;
@@ -332,6 +350,7 @@ async fn for_knock(
         user_id: from,
         room_id: None,
         message_id: None,
+        post_id: None,
     };
     for phone in phones {
         // A person's next knock replaces their last, on every phone: an
@@ -351,13 +370,32 @@ async fn for_knock(
     Ok(())
 }
 
-/// A room's slug, and whether it's a DM.
-async fn room(state: &AppState, room_id: RoomId) -> Result<Option<(String, bool)>, ApiError> {
+/// A room's slug, and its kind as the table says it: `room`, `dm` or
+/// `board`.
+async fn room(state: &AppState, room_id: RoomId) -> Result<Option<(String, String)>, ApiError> {
     let row: Option<(String, String)> = sqlx::query_as("SELECT slug, kind FROM rooms WHERE id = ?")
         .bind(room_id.to_vec())
         .fetch_optional(&state.db.read)
         .await?;
-    Ok(row.map(|(slug, kind)| (slug, kind == "dm")))
+    Ok(row)
+}
+
+/// The title of the post a message on a board is in (#987): its own, when
+/// it opens the post, or its opening's.
+async fn post_title(
+    state: &AppState,
+    message: &Message,
+    post: linger_core::MessageId,
+) -> Result<String, ApiError> {
+    if let Some(title) = &message.title {
+        return Ok(title.clone());
+    }
+    let title: Option<Option<String>> =
+        sqlx::query_scalar("SELECT title FROM messages WHERE id = ?")
+            .bind(post.to_vec())
+            .fetch_optional(&state.db.read)
+            .await?;
+    Ok(title.flatten().unwrap_or_default())
 }
 
 async fn display_name(state: &AppState, user_id: UserId) -> Result<String, ApiError> {
@@ -440,7 +478,9 @@ async fn send(
     // Everything that let it through, asked again now that it's its turn
     // (#890): its owner may have signed out, turned the switch off, blocked
     // somebody or opened Linger elsewhere while it waited.
-    if state.gateway.attending(phone.user_id) {
+    // Only a message on a board carries `post_id` (#987).
+    let board = payload.post_id.is_some();
+    if state.gateway.attending_for(phone.user_id, board) {
         return;
     }
     let still = repo::push::Still {
@@ -450,6 +490,7 @@ async fn send(
         switch: switch(payload.kind),
         room_id: payload.room_id,
         from: payload.user_id,
+        board,
     };
     match repo::push::still_wanted(&state.db.read, &still, now_ms()).await {
         Ok(true) => {}

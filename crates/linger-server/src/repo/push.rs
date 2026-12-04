@@ -44,12 +44,18 @@ pub struct Keys<'a> {
 /// Register this sign-in's phone, or replace what it registered before: one
 /// phone per sign-in, keeping its id, so a phone asking again (new keys, a
 /// reinstall that kept the sign-in) never leaves a second copy behind.
+///
+/// `boards` is whether its app said it knows boards (#987, PROTOCOL §5),
+/// left out being no: registering again says it again, so an app updated
+/// past boards and one rolled back to before them are both taken at their
+/// word.
 pub async fn register(
     conn: &mut SqliteConnection,
     user_id: UserId,
     family: &[u8],
     keys: &Keys<'_>,
     settings: &PushSettings,
+    boards: bool,
     now: i64,
 ) -> Result<PushDeviceId, ApiError> {
     let fresh = PushDeviceId::new();
@@ -58,12 +64,14 @@ pub async fn register(
     // elsewhere could hand one person's phone row to another.
     let id: Option<(Vec<u8>,)> = sqlx::query_as(
         "INSERT INTO push_devices (id, user_id, family_id, sealed_token, public_key, auth_secret,
-                                   mentions, dms, knocks, follows, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   mentions, dms, knocks, follows, created_at, updated_at,
+                                   boards)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (family_id) DO UPDATE SET
            sealed_token = excluded.sealed_token, public_key = excluded.public_key,
            auth_secret = excluded.auth_secret, mentions = excluded.mentions, dms = excluded.dms,
-           knocks = excluded.knocks, follows = excluded.follows, updated_at = excluded.updated_at
+           knocks = excluded.knocks, follows = excluded.follows, updated_at = excluded.updated_at,
+           boards = excluded.boards
          WHERE push_devices.user_id = excluded.user_id
          RETURNING id",
     )
@@ -79,6 +87,7 @@ pub async fn register(
     .bind(settings.follows)
     .bind(now)
     .bind(now)
+    .bind(boards)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((id,)) = id else {
@@ -185,20 +194,26 @@ pub async fn get(
 
 /// Change one of this person's phones: its switches, its sealed address,
 /// or both. `false` when it isn't theirs or isn't there.
+///
+/// `boards` changes whether it hears about boards (#987) only when the app
+/// names it, as `settings` does.
 pub async fn update(
     conn: &mut SqliteConnection,
     user_id: UserId,
     id: PushDeviceId,
     sealed_token: Option<&str>,
     settings: Option<&PushSettings>,
+    boards: Option<bool>,
     now: i64,
 ) -> Result<bool, ApiError> {
     let found = sqlx::query(
-        "UPDATE push_devices SET updated_at = ?, sealed_token = COALESCE(?, sealed_token)
+        "UPDATE push_devices SET updated_at = ?, sealed_token = COALESCE(?, sealed_token),
+                boards = COALESCE(?, boards)
          WHERE id = ? AND user_id = ?",
     )
     .bind(now)
     .bind(sealed_token)
+    .bind(boards)
     .bind(id.to_vec())
     .bind(user_id.to_vec())
     .execute(&mut *conn)
@@ -265,6 +280,9 @@ pub struct Still<'a> {
     pub switch: &'static str,
     pub room_id: Option<RoomId>,
     pub from: UserId,
+    /// It's about something on a board (#987): the phone's app must still
+    /// say it knows boards.
+    pub board: bool,
 }
 
 /// Whether [`Still`] holds.
@@ -283,7 +301,8 @@ pub async fn still_wanted(db: &SqlitePool, still: &Still<'_>, now: i64) -> Resul
                        WHERE t.family_id = d.family_id AND t.revoked_at IS NULL AND t.expires_at > ?6)
            AND NOT EXISTS (SELECT 1 FROM blocks b
                            WHERE (b.user_id = d.user_id AND b.blocked_id = ?7)
-                              OR (b.user_id = ?7 AND b.blocked_id = d.user_id))",
+                              OR (b.user_id = ?7 AND b.blocked_id = d.user_id))
+           AND (?8 = 0 OR d.boards = 1)",
     )
     .bind(still.id.to_vec())
     .bind(still.sealed_token)
@@ -292,6 +311,7 @@ pub async fn still_wanted(db: &SqlitePool, still: &Still<'_>, now: i64) -> Resul
     .bind(still.room_id.map(|room| room.to_vec()))
     .bind(now)
     .bind(still.from.to_vec())
+    .bind(still.board)
     .fetch_optional(db)
     .await?;
     Ok(found.is_some())
@@ -346,11 +366,15 @@ pub struct Candidate {
 /// room, or a DM they're in), is still a member, and hasn't blocked the
 /// author or been blocked by them. Which of them actually do is
 /// `push::reason`'s call, from the switches this carries.
+///
+/// On a board (`board`, #987), only phones whose app said it knows boards:
+/// one from before them couldn't open what it was told about (PROTOCOL §5).
 pub async fn for_message(
     db: &SqlitePool,
     author: UserId,
     room_id: RoomId,
     dm: bool,
+    board: bool,
     now: i64,
 ) -> Result<Vec<Candidate>, ApiError> {
     let rows = sqlx::query(
@@ -369,12 +393,14 @@ pub async fn for_message(
                            WHERE (b.user_id = d.user_id AND b.blocked_id = ?1)
                               OR (b.user_id = ?1 AND b.blocked_id = d.user_id))
            AND (?4 = 0 OR EXISTS (SELECT 1 FROM room_members m
-                                  WHERE m.room_id = ?2 AND m.user_id = d.user_id))",
+                                  WHERE m.room_id = ?2 AND m.user_id = d.user_id))
+           AND (?5 = 0 OR d.boards = 1)",
     )
     .bind(author.to_vec())
     .bind(room_id.to_vec())
     .bind(now)
     .bind(dm)
+    .bind(board)
     .fetch_all(db)
     .await?;
     rows.iter().map(candidate).collect()
@@ -435,6 +461,10 @@ fn candidate(row: &sqlx::sqlite::SqliteRow) -> Result<Candidate, ApiError> {
 /// `quiet_ms` and hasn't read up to what it was told about since. One
 /// statement on the writer, so two messages arriving together can't both
 /// take it.
+///
+/// On a board, "read up to" is their place in the post they were told
+/// about (#987, PROTOCOL §5), not the board's own marker, which moves when
+/// its list is on screen and says nothing about what was read in a post.
 pub async fn claim_every(
     db: &SqlitePool,
     device: PushDeviceId,
@@ -448,8 +478,16 @@ pub async fn claim_every(
         "UPDATE push_rooms SET notified_at = ?1, notified_id = ?2
          WHERE device_id = ?3 AND room_id = ?4 AND choice = 'every'
            AND (notified_at IS NULL OR notified_at <= ?1 - ?5
-                OR notified_id <= (SELECT last_read_id FROM read_markers
-                                   WHERE user_id = ?6 AND room_id = ?4))",
+                OR notified_id <= (
+                     SELECT CASE
+                       WHEN nm.post_id IS NULL AND nm.title IS NULL
+                         THEN (SELECT last_read_id FROM read_markers
+                                WHERE user_id = ?6 AND room_id = ?4)
+                       ELSE (SELECT pr.last_read_id FROM post_reads pr
+                              WHERE pr.user_id = ?6
+                                AND pr.post_id = COALESCE(nm.post_id, nm.id))
+                     END
+                     FROM messages nm WHERE nm.id = push_rooms.notified_id))",
     )
     .bind(now)
     .bind(message.to_vec())

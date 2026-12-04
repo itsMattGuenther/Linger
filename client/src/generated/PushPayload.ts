@@ -29,4 +29,8 @@ user_id: UserId,
 /**
  * Where to open. Left out for a knock.
  */
-room_id?: RoomId, message_id?: MessageId, };
+room_id?: RoomId, message_id?: MessageId, 
+/**
+ * On a board, the post to open it in (#987). Left out elsewhere.
+ */
+post_id?: MessageId, };

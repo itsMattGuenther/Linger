@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use crate::id::{MessageId, RoomId, UserId};
 use crate::screen::ScreenShare;
-use crate::wire::{CustomEmoji, Message, PresenceEntry, PresenceState, Room, User};
+use crate::wire::{CustomEmoji, Message, Post, PresenceEntry, PresenceState, Room, User};
 
 // ---------------------------------------------------------------------------
 // Client → server
@@ -25,6 +25,13 @@ pub enum ClientFrame {
         token: String,
         /// e.g. "linger-desktop/0.1.0"
         client: String,
+        /// `true` from an app that knows boards (SPEC §4.21, #987). Only such
+        /// a session gets `ready.boards` and frames that name a board, and it
+        /// keeps that through every resume. Left out is no, which is every
+        /// app from before boards: it can't read a board (PROTOCOL §9).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        boards: Option<bool>,
     },
     Resume {
         session_id: String,
@@ -50,8 +57,15 @@ pub enum ClientFrame {
     /// left the room (unfocused, backgrounded, or idle).
     #[serde(rename = "room.focus")]
     RoomFocus { room_id: Option<RoomId> },
+    /// On a board `post_id` names the post being replied in, and one without
+    /// it there is ignored (#987).
     #[serde(rename = "typing.start")]
-    TypingStart { room_id: RoomId },
+    TypingStart {
+        room_id: RoomId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        post_id: Option<MessageId>,
+    },
     /// Turn your microphone on in a room you are already in (SPEC §4.14).
     /// Joining voice somewhere else leaves wherever you were.
     #[serde(rename = "voice.join")]
@@ -197,6 +211,13 @@ pub struct ReadyData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deleted_users: Option<Vec<UserId>>,
+    /// Every board on the server (SPEC §4.21, #987), `[]` when there are
+    /// none, and only for a session that said `boards: true` in `identify`.
+    /// Left out for any other, and by a server from before boards, which an
+    /// app reads as a server with no boards to offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub boards: Option<Vec<Room>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -207,7 +228,10 @@ pub enum ServerEvent {
         #[ts(type = "number")]
         heartbeat_interval_ms: u64,
     },
-    Ready(ReadyData),
+    /// Boxed, as the largest frame by far and sent once a connection: the
+    /// rest needn't each be as big as it (clippy's `large_enum_variant`).
+    /// The wire is the same either way.
+    Ready(Box<ReadyData>),
     Resumed {
         /// Number of frames replayed after the resume.
         #[ts(type = "number")]
@@ -295,6 +319,10 @@ pub enum ServerEvent {
     Typing {
         room_id: RoomId,
         user_id: UserId,
+        /// On a board, the post they're writing in (#987). Left out elsewhere.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        post_id: Option<MessageId>,
     },
     /// Who is in voice in a room (SPEC §4.14) — **the whole list, every time**.
     ///
@@ -357,10 +385,30 @@ pub enum ServerEvent {
     /// computer that stayed open. Where somebody has read to is theirs alone:
     /// this is not a read receipt and must never become one. A position,
     /// never a count (AGENTS rule 3).
+    ///
+    /// With `post_id`, it's their place in that post on a board (#987).
     #[serde(rename = "read.update")]
     ReadUpdate {
         room_id: RoomId,
         last_read_id: MessageId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        post_id: Option<MessageId>,
+    },
+    /// A post on a board as it now is (SPEC §4.21, #987), after each message
+    /// frame that changed it: a post started, a reply posted or deleted, the
+    /// title edited, the post pinned or unpinned, its opening deleted. Never
+    /// carries `read_id`, since it goes to everybody. Sent only to sessions
+    /// that said `boards: true`.
+    #[serde(rename = "post.update")]
+    PostUpdate(Post),
+    /// The host or a co-host deleted this post and every reply in it at once
+    /// (#987). No `message.delete` comes for its messages. Sent only to
+    /// sessions that said `boards: true`.
+    #[serde(rename = "post.delete")]
+    PostDelete {
+        id: MessageId,
+        room_id: RoomId,
     },
     /// The open reports changed: ask `GET /reports` again. Sent to the host's
     /// sessions and nobody else's, and with nothing in it: never a count
@@ -546,6 +594,89 @@ mod tests {
         assert_eq!(wire["s"], 9);
         let back: ServerFrame = serde_json::from_value(wire).unwrap();
         assert!(matches!(back.event, ServerEvent::DmRemove { room_id: id } if id == room_id));
+    }
+
+    /// Boards (#987) are additive: an app from before says nothing about
+    /// them in `identify` or `typing.start`, and that still reads; a frame
+    /// that names no post leaves `post_id` out on the wire.
+    #[test]
+    fn boards_are_additive_on_the_wire() {
+        let identify: ClientFrame = serde_json::from_value(serde_json::json!({
+            "op": "identify", "d": { "token": "t", "client": "linger-desktop/0.5.5" }
+        }))
+        .unwrap();
+        assert!(matches!(
+            identify,
+            ClientFrame::Identify { boards: None, .. }
+        ));
+        let room_id = RoomId::new();
+        let typing: ClientFrame = serde_json::from_value(serde_json::json!({
+            "op": "typing.start", "d": { "room_id": room_id }
+        }))
+        .unwrap();
+        assert!(matches!(
+            typing,
+            ClientFrame::TypingStart { post_id: None, .. }
+        ));
+
+        let typing = ServerFrame::sequenced(
+            ServerEvent::Typing {
+                room_id,
+                user_id: UserId::new(),
+                post_id: None,
+            },
+            3,
+        );
+        let wire = serde_json::to_value(&typing).unwrap();
+        assert!(wire["d"].get("post_id").is_none(), "{wire}");
+        let read = ServerFrame::sequenced(
+            ServerEvent::ReadUpdate {
+                room_id,
+                last_read_id: MessageId::new(),
+                post_id: None,
+            },
+            4,
+        );
+        let wire = serde_json::to_value(&read).unwrap();
+        assert!(wire["d"].get("post_id").is_none(), "{wire}");
+
+        let id = MessageId::new();
+        let gone = ServerFrame::sequenced(ServerEvent::PostDelete { id, room_id }, 5);
+        let wire = serde_json::to_value(&gone).unwrap();
+        assert_eq!(wire["op"], "post.delete");
+        assert_eq!(wire["d"]["id"], id.to_string());
+    }
+
+    /// `post.update` goes to everybody, so it never carries anybody's place
+    /// in the post (#987).
+    #[test]
+    fn a_post_update_carries_no_read_place() {
+        let id = MessageId::new();
+        let post = crate::wire::Post {
+            id,
+            room_id: RoomId::new(),
+            title: "WoW dungeon guides".into(),
+            author_id: UserId::new(),
+            created_at: 1,
+            pinned_at: None,
+            deleted_at: None,
+            newest_id: id,
+            newest_author_id: UserId::new(),
+            newest_at: 1,
+            cursor: "c".into(),
+            read_id: None,
+        };
+        let wire =
+            serde_json::to_value(ServerFrame::sequenced(ServerEvent::PostUpdate(post), 1)).unwrap();
+        assert_eq!(wire["op"], "post.update");
+        assert!(wire["d"].get("read_id").is_none(), "{wire}");
+        // In an answer to GET a place nobody has is `null`, not left out.
+        let mut answered: crate::wire::Post = serde_json::from_value(wire["d"].clone()).unwrap();
+        answered.read_id = Some(None);
+        let json = serde_json::to_value(&answered).unwrap();
+        assert!(json["read_id"].is_null() && json.get("read_id").is_some());
+        let back: crate::wire::Post = serde_json::from_value(json).unwrap();
+        assert_eq!(back.read_id, Some(None));
     }
 
     #[test]

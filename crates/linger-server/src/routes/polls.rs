@@ -111,6 +111,11 @@ async fn create(
 ) -> Result<Json<Message>, ApiError> {
     let nonce = req.nonce.as_deref().map(validate::nonce).transpose()?;
     let room = repo::rooms::expect(&state.db.read, room_id).await?;
+    // A board's messages are posts and replies (#987): a poll there would
+    // be a message that is neither.
+    if room.kind == RoomKind::Board {
+        return Err(ApiError::validation("Polls are for rooms."));
+    }
     if room.kind != RoomKind::Room {
         return Err(ApiError::not_found("No such room on this server."));
     }

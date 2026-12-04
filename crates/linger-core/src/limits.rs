@@ -68,6 +68,10 @@ pub const SCREEN_SHARE_LINE_AFTER_MS: u64 = 10_000;
 /// another window and sharing again doesn't add a second line.
 pub const SCREEN_SHARE_LINE_EVERY_MS: i64 = 10 * 60 * 1000;
 
+/// A post's title on a board, chars after trim (PROTOCOL §4, SPEC §4.21,
+/// #987): a row's worth in the board's list, where it is read whole.
+pub const MAX_POST_TITLE_CHARS: usize = 120;
+
 /// A poll's question, chars after trim (PROTOCOL §4, #474): as long as a
 /// message of the day, since it is read whole at the top of the card.
 pub const MAX_POLL_QUESTION_CHARS: usize = 300;

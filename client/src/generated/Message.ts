@@ -70,4 +70,16 @@ left?: boolean,
  * somebody joined voice it never makes a room look new, never notifies,
  * and can't be edited or reacted to.
  */
-screen_share?: boolean, };
+screen_share?: boolean, 
+/**
+ * On a board, the message that opens a post (SPEC §4.21, #987): the
+ * post's title, and its id is the post's id. `""` once the opening is
+ * deleted, so a tombstone still says it opened a post. Left out on every
+ * other message.
+ */
+title?: string, 
+/**
+ * On a board, a reply: the message that opens the post it's in (#987).
+ * Left out on every other message.
+ */
+post_id?: MessageId, };

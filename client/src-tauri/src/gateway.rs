@@ -437,6 +437,9 @@ impl<E: Events> Runner<E> {
                 ClientFrame::Identify {
                     token: token.value.clone(),
                     client: CLIENT_NAME.to_string(),
+                    // This app doesn't draw boards yet (#990), so it says
+                    // nothing, and the server leaves them out (PROTOCOL §9).
+                    boards: None,
                 }
             }
         };

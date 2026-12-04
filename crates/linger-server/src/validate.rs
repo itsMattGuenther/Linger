@@ -5,8 +5,9 @@
 
 use linger_core::limits::{
     MAX_ACCENT_MARKS_PER_LETTER, MAX_DISPLAY_NAME_CHARS, MAX_FILENAME_CHARS, MAX_MARKS_PER_LETTER,
-    MAX_MESSAGE_CHARS, MAX_MOTD_CHARS, MAX_NONCE_CHARS, MAX_STATUS_FIELDS, MAX_STATUS_FIELD_CHARS,
-    MAX_STATUS_LABEL_CHARS, MAX_STATUS_LINE_CHARS, MAX_TIME_ZONE_CHARS, MIN_PASSWORD_CHARS,
+    MAX_MESSAGE_CHARS, MAX_MOTD_CHARS, MAX_NONCE_CHARS, MAX_POST_TITLE_CHARS, MAX_STATUS_FIELDS,
+    MAX_STATUS_FIELD_CHARS, MAX_STATUS_LABEL_CHARS, MAX_STATUS_LINE_CHARS, MAX_TIME_ZONE_CHARS,
+    MIN_PASSWORD_CHARS,
 };
 use linger_core::wire::{Fill, StatusField, Style, UserStatus};
 use unicode_properties::{GeneralCategory, UnicodeEmoji, UnicodeGeneralCategory};
@@ -512,6 +513,25 @@ pub fn motd(s: &str) -> Result<String, ApiError> {
     if trimmed.chars().count() > MAX_MOTD_CHARS {
         return Err(ApiError::validation(format!(
             "A message of the day is at most {MAX_MOTD_CHARS} characters."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// A post's title on a board (PROTOCOL §4, #987): without the characters
+/// that turn text around (#488), trimmed, then 1 to `MAX_POST_TITLE_CHARS`
+/// characters with something visible in it, by the rule a body is held to.
+/// A title is what a board's list is made of, so one nobody can see would be
+/// a row with nothing in it.
+pub fn post_title(s: &str) -> Result<String, ApiError> {
+    let straight = without_direction_overrides(s);
+    let trimmed = straight.trim();
+    if !trimmed.chars().any(is_seen) {
+        return Err(ApiError::validation("Give the post a title."));
+    }
+    if trimmed.chars().count() > MAX_POST_TITLE_CHARS {
+        return Err(ApiError::validation(format!(
+            "A post's title is at most {MAX_POST_TITLE_CHARS} characters."
         )));
     }
     Ok(trimmed.to_string())
@@ -1086,6 +1106,33 @@ mod tests {
 
         assert_eq!(motd(" \u{202E}back at 8 ").unwrap(), "back at 8");
         assert!(motd(&format!("{}\u{202E}", "x".repeat(MAX_MOTD_CHARS))).is_ok());
+    }
+
+    /// A post's title (#987): trimmed, nothing that turns text around, and
+    /// something to see, at most 120 characters of it.
+    #[test]
+    fn a_post_title_is_short_and_has_something_in_it() {
+        assert_eq!(
+            post_title("  WoW dungeon guides ").unwrap(),
+            "WoW dungeon guides"
+        );
+        assert_eq!(post_title("raid\u{202E}comps").unwrap(), "raidcomps");
+        for blank in ["", "   ", "\u{200B}", "\u{202E}", "\u{3164}"] {
+            assert_eq!(
+                post_title(blank).unwrap_err().message,
+                "Give the post a title.",
+                "{blank:?}"
+            );
+        }
+        assert!(post_title(&"x".repeat(MAX_POST_TITLE_CHARS)).is_ok());
+        assert_eq!(
+            post_title(&"x".repeat(MAX_POST_TITLE_CHARS + 1))
+                .unwrap_err()
+                .message,
+            "A post's title is at most 120 characters."
+        );
+        // Counted after the controls come out, as a message of the day is.
+        assert!(post_title(&format!("{}\u{202E}", "x".repeat(MAX_POST_TITLE_CHARS))).is_ok());
         assert_eq!(room_name(" \u{2067}garage\u{2069} ").unwrap(), "garage");
         assert!(room_name("\u{202E}").is_err());
         assert_eq!(server_name("\u{202D}porch").unwrap(), "porch");

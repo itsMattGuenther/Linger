@@ -5,4 +5,8 @@ import type { PushSettings } from "./PushSettings";
  * `PATCH /push/devices/{id}`: new switches, or a new sealed address when
  * Apple or Google gave the phone a new one. Either or both.
  */
-export type UpdatePushDeviceRequest = { sealed_token?: string, settings?: PushSettings, };
+export type UpdatePushDeviceRequest = { sealed_token?: string, settings?: PushSettings, 
+/**
+ * Whether the app knows boards (#987). Left out, it stays as it was.
+ */
+boards?: boolean, };
