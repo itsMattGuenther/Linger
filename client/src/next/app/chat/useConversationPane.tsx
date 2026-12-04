@@ -352,13 +352,14 @@ export function useConversationPane({
   // another post's box, and isn't kept for one that never opened.
   const postRow = board !== null && state && postId !== null ? (state.postHeld[postId] ?? state.posts[board.id]?.rows.find((row) => row.id === postId)) : undefined;
   const postRefuses = postId !== null && (state?.postsGone[postId] === true || (postRow !== undefined && postRow.deleted_at !== null) || archivedNow);
-  const seedLands = seed !== null && seed.post !== null && !seed.landed && talkId === seed.conversation && postRow !== undefined && !postRefuses;
+  const seedLands = seed !== null && seed.post !== null && talkId === seed.conversation && postRow !== undefined && !postRefuses;
   useEffect(() => {
-    if (seed === null || seed.post === null || seed.landed) return;
+    if (seed === null || seed.post === null) return;
     if (opened.get(seed.tab) !== seed.post || (postId === seed.post && postRefuses)) setSeed(null);
-    else if (seedLands) setSeed({ ...seed, landed: true });
-  }, [seed, opened, postId, postRefuses, seedLands]);
-  const boxSeed = seed !== null && (seed.post === null || seed.landed || seedLands) ? seed : null;
+  }, [seed, opened, postId, postRefuses]);
+  const boxSeed = seed !== null && (seed.post === null || seedLands) ? seed : null;
+  // Taken by the box, it's gone: sent words never come back with it.
+  const onSeeded = useCallback((done: { conversation: string; text: string }) => setSeed((held) => (held === done ? null : held)), []);
   const newTitle = paneId !== null ? (newTitles.get(paneId) ?? "") : "";
   // Screens shared in its voice (#360): the one shown above it, Watch, Share.
   const screen = usePaneScreen({
@@ -549,6 +550,7 @@ export function useConversationPane({
       onTyping,
       focusRequest: onPhone() ? undefined : focusAsk,
       seed: boxSeed,
+      onSeeded,
       onDraft,
       keep,
       clipboardImage: clipboardImageReader(),
@@ -557,7 +559,7 @@ export function useConversationPane({
       poll: pollBox,
       prompt,
     }),
-    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, boxSeed, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
+    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, boxSeed, onSeeded, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
   );
 
   // A board's list of posts, asked for when it shows and this window
@@ -914,15 +916,13 @@ interface HeldSeed {
   text: string;
   tab: string;
   post: MessageId | null;
-  /** In its post's box: from here it's that box's own draft. */
-  landed: boolean;
 }
 
 /** The box's seed: a post's draft keyed to that post (`talkIdOf`), anything else to its conversation. Nothing typed, nothing to seed. */
 function seedFor(carried: Seed | null): HeldSeed | null {
   if (carried === null || carried.text.trim() === "") return null;
   const post = carried.post ?? null;
-  return { conversation: post === null ? carried.conversation : `${carried.conversation}>${post}`, text: carried.text, tab: carried.conversation, post, landed: false };
+  return { conversation: post === null ? carried.conversation : `${carried.conversation}>${post}`, text: carried.text, tab: carried.conversation, post };
 }
 
 /** A server's name and color, as its tab and header show them (MULTI-6). */

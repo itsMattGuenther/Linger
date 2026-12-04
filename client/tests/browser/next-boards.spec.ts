@@ -73,9 +73,12 @@ test("a reply goes into the post it's written in, and back on the board the post
   await page.keyboard.press("Enter");
   await expect(page.getByText("Still good this season.")).toBeVisible();
 
-  const replies = (await real.ask(real.sam, "GET", `/rooms/${id}/messages?post=${older}&limit=50`)) as { body: string; post_id?: string }[];
-  expect(replies.map((one) => one.body)).toContain("Still good this season.");
-  expect(replies.find((one) => one.body === "Still good this season.")?.post_id).toBe(older);
+  // The page shows a reply as it's sent, before the server has it: ask until it does.
+  const stored = async () => {
+    const replies = (await real.ask(real.sam, "GET", `/rooms/${id}/messages?post=${older}&limit=50`)) as { body: string; post_id?: string }[];
+    return replies.find((one) => one.body === "Still good this season.")?.post_id ?? null;
+  };
+  await expect.poll(stored).toBe(older);
 
   await page.getByRole("button", { name: "Back to Builds" }).click();
   const order = posts(page, "Builds").getByRole("button");
@@ -145,8 +148,15 @@ test("your own reply doesn't make the board bold for you, not even after Linger 
 
   // The board's own place moves to your reply too, as nothing else on it was
   // new (PROTOCOL §4, "Read markers"), within the five seconds a place waits.
-  const reply = (await real.ask(you, "GET", `/rooms/${id}/messages?post=${post}&limit=50`)) as { id: string; author_id: string }[];
-  const mine = reply.find((one) => one.author_id === you.id)?.id;
+  // Asked until the server has the reply: the page shows it as it's sent.
+  let mine: string | undefined;
+  await expect
+    .poll(async () => {
+      const reply = (await real.ask(you, "GET", `/rooms/${id}/messages?post=${post}&limit=50`)) as { id: string; author_id: string }[];
+      mine = reply.find((one) => one.author_id === you.id)?.id;
+      return mine;
+    })
+    .toBeDefined();
   await expect.poll(async () => ((await real.ask(you, "GET", "/read")) as Record<string, string>)[id], { timeout: 10_000 }).toBe(mine);
 
   await page.reload();
@@ -342,7 +352,38 @@ test("a board's tab back from its own window opens its post, and the draft is th
   await expect(box(page)).toHaveValue("");
 });
 
-test("a draft handed back to a post deleted whole is let go, not kept for it or shown in another", async ({ page, real }) => {
+test("carried words, once sent, don't come back when their post opens again", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Errands");
+  const post = await samPosts(real, id, "Groceries", "Milk?");
+  await open(page, real, you);
+  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+
+  await handBack(page, id, { text: "and eggs", post });
+  await boardRow(page, "Errands").click();
+  await expect(page.getByRole("heading", { name: "Groceries" })).toBeVisible();
+  await expect(box(page)).toHaveValue("and eggs");
+  await box(page).click();
+  await page.keyboard.press("Enter");
+  const log = page.getByRole("log", { name: "Messages in “Groceries”" });
+  await expect(log.getByText("and eggs")).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+
+  // The box is drawn again: after another tab, and when the post opens again. Still empty, here and on this computer.
+  await rooms(page).getByRole("button", { name: /^#general\b/ }).click();
+  await expect(page.getByRole("heading", { name: "Groceries" })).toHaveCount(0);
+  await boardRow(page, "Errands").click();
+  await expect(log.getByText("and eggs")).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+  await page.getByRole("button", { name: "Back to Errands" }).click();
+  await postRow(page, "Errands", "Groceries").click();
+  await expect(log.getByText("and eggs")).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+  const kept = await page.evaluate(() => Object.keys(JSON.parse(window.localStorage.getItem("linger.next.drafts") ?? "{}") as object));
+  expect(kept.filter((conversation) => conversation.endsWith(`>${post}`))).toEqual([]);
+});
+
+test("a draft handed back to a post deleted whole shows in no box, and isn't kept here for it", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Leftovers");
   const doomed = await samPosts(real, id, "Doomed", "Soon gone.");
@@ -357,7 +398,9 @@ test("a draft handed back to a post deleted whole is let go, not kept for it or 
   await postRow(page, "Leftovers", "Keeper").click();
   await expect(page.getByRole("heading", { name: "Keeper" })).toBeVisible();
   await expect(box(page)).toHaveValue("");
-  // Not kept on this computer for the deleted post either.
+  // This window doesn't keep the handed-back words for it. (Words the other
+  // window kept for the post as they were typed stay kept, and are never
+  // shown: a post that's gone has no box.)
   const kept = await page.evaluate(() => Object.keys(JSON.parse(window.localStorage.getItem("linger.next.drafts") ?? "{}") as object));
   expect(kept.filter((conversation) => conversation.endsWith(`>${doomed}`))).toEqual([]);
 });

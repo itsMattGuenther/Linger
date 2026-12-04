@@ -488,12 +488,17 @@ one.
   once and thrown away after a minute (`core/handoff.ts`). On a board, the
   post open in the tab goes too, in the same entry: the window it arrives in
   opens that post where you left off in it, and the draft goes in that
-  post's box and no other, once the post shows; if the tab leaves it first,
-  or it turns out deleted or archived, the draft is let go (#990). A post
+  post's box and no other, once the post shows. If the tab leaves the post
+  first, or it turns out deleted or archived, the carried copy is let go
+  (#990). The window it came from has already kept the words on this
+  computer under that post, like any half-typed message: they show when
+  that post opens, and never for one that's gone, which has no box. A post
   being started (New post) doesn't go: the new window opens on the board's
-  list, and the title stays in the window it was typed in. The first
-  message is kept on this computer like any half-typed message, so New
-  post on that board shows it again in any window.
+  list. Its title is held only in the window it was typed in, so it's lost
+  when that window closes (Back beside your list closes a window of its
+  own) or when the side beside the list closes with its last tab. The
+  first message is kept on this computer like any half-typed message, so
+  New post on that board shows it again in any window.
   Files waiting to be sent stay behind.
 - **Windows mode:** one window per conversation. A tiling desktop such as
   Hyprland places them. The choice is kept on this computer

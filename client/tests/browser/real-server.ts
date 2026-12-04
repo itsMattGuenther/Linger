@@ -126,7 +126,13 @@ export const test = base.extend<{ real: Real }, { server: Real | null }>({
           // Past the list, two of its names, so no two newcomers are alike.
           const first = names[at % names.length] ?? name;
           const shown = name === "Sam" ? name : at < names.length ? first : `${first} ${names[Math.floor(at / names.length) % names.length] ?? ""}`.trim();
-          invite ??= call(host.access, "POST", "/invites", { max_uses: null, expires_in_hours: 24 }).then((made) => (made as { code: string }).code);
+          // One that failed is asked for again by the next newcomer.
+          invite ??= call(host.access, "POST", "/invites", { max_uses: null, expires_in_hours: 24 })
+            .then((made) => (made as { code: string }).code)
+            .catch((error: unknown) => {
+              invite = null;
+              throw error;
+            });
           const code = await invite;
           return signedIn(await call(null, "POST", "/auth/register", { invite_code: code, username: `newcomer${at}`, display_name: shown, password: "a long enough password" }), shown);
         };

@@ -91,6 +91,12 @@ export interface ComposerProps {
    * conversation's box if it's empty; a new object each time one arrives.
    */
   seed?: { conversation: string; text: string } | null;
+  /**
+   * The seed has been dealt with: put in, or not because the box already
+   * held words. It's never put in twice, so the window lets go of it: a
+   * box drawn again later (after the words were sent) mustn't bring them back.
+   */
+  onSeeded?: (seed: { conversation: string; text: string }) => void;
   /** The box's text changed, for a window that has to carry it elsewhere. Called often: keep it cheap. */
   onDraft?: (conversation: string, text: string) => void;
   /**
@@ -179,6 +185,7 @@ export const Composer = memo(function Composer({
   onEditLast,
   focusRequest,
   seed,
+  onSeeded,
   onDraft,
   keep,
   mentionable = NOBODY,
@@ -264,6 +271,7 @@ export const Composer = memo(function Composer({
       keep?.save(seed.conversation, seed.text);
       return new Map(held).set(seed.conversation, seed.text);
     });
+    onSeeded?.(seed);
   }, [seed]);
 
   const say = (text: string | null, where = conversation) =>
