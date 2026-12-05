@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use linger_core::wire::{Message, PollClosed, ReactionGroup};
 use linger_core::{MessageId, RoomId, UserId};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::config::Config;
 use crate::error::ApiError;
@@ -182,12 +182,17 @@ pub async fn set_pinned<'e>(
     Ok(done.rows_affected() > 0)
 }
 
-/// Delete one message, only if nobody has yet. Two deletes at once would
+/// Delete one message, only if nobody has yet, and what hung off it: its
+/// reactions and the rows that record its links (#1004), which every other
+/// delete (a post, a DM, an account) takes too. Two deletes at once would
 /// otherwise both stamp the row, and its triggers and frames would go out
 /// twice. False when it was already deleted, so the second has nothing more
 /// to tell anybody or take away.
-pub async fn tombstone<'e>(
-    db: impl sqlx::SqliteExecutor<'e>,
+///
+/// Takes a connection so the caller runs it as one transaction: a delete
+/// that stamped the row and then failed must not leave the rest behind.
+pub async fn tombstone(
+    conn: &mut SqliteConnection,
     id: MessageId,
     now: i64,
 ) -> Result<bool, ApiError> {
@@ -196,9 +201,21 @@ pub async fn tombstone<'e>(
     ))
     .bind(now)
     .bind(id.to_vec())
-    .execute(db)
+    .execute(&mut *conn)
     .await?;
-    Ok(done.rows_affected() > 0)
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    for statement in [
+        "DELETE FROM reactions WHERE message_id = ?",
+        "DELETE FROM message_links WHERE message_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(id.to_vec())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(true)
 }
 
 /// What deleting a message sets, as SQL for an `UPDATE messages SET`, with

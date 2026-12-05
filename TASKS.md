@@ -69,6 +69,10 @@ empties the list (`docs/releasing.md`).
   a mention, bold words or a search's marked word right after it. It
   happened in the Linux app, and could on Mac and iPhone, which draw text
   with the same engine; Windows and Android drew it right.
+- **A deleted message takes its reactions and links with it** (#1004). They
+  used to stay in the server's database after the message was deleted, out
+  of sight. And an edit or a pin at the very moment a message is deleted can
+  no longer send its words out again after the delete (#1003).
 
 ## Written down, not planned
 
