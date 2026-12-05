@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use linger_core::wire::{Message, Poll, PollChoice};
 use linger_core::{MessageId, UserId};
-use sqlx::{Row, Sqlite, SqlitePool};
+use sqlx::{Row, Sqlite, SqliteConnection};
 
 use crate::error::ApiError;
 
@@ -24,7 +24,10 @@ fn id_of(bytes: &[u8]) -> Result<MessageId, ApiError> {
 /// # Errors
 ///
 /// The database's.
-pub async fn hydrate(db: &SqlitePool, messages: &mut [Message]) -> Result<(), ApiError> {
+pub async fn hydrate(
+    conn: &mut SqliteConnection,
+    messages: &mut [Message],
+) -> Result<(), ApiError> {
     let asked: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
     let closed_lines: Vec<MessageId> = messages
         .iter()
@@ -33,7 +36,7 @@ pub async fn hydrate(db: &SqlitePool, messages: &mut [Message]) -> Result<(), Ap
     if asked.is_empty() {
         return Ok(());
     }
-    let mut polls = load(db, &asked).await?;
+    let mut polls = load(&mut *conn, &asked).await?;
     for message in messages.iter_mut() {
         if let Some(poll) = polls.remove(&message.id) {
             message.poll = Some(poll);
@@ -42,7 +45,7 @@ pub async fn hydrate(db: &SqlitePool, messages: &mut [Message]) -> Result<(), Ap
     if closed_lines.is_empty() {
         return Ok(());
     }
-    let ended = load(db, &closed_lines).await?;
+    let ended = load(&mut *conn, &closed_lines).await?;
     for message in messages.iter_mut() {
         let Some(line) = message.poll_closed.as_mut() else {
             continue;
@@ -56,7 +59,10 @@ pub async fn hydrate(db: &SqlitePool, messages: &mut [Message]) -> Result<(), Ap
 }
 
 /// The polls carried by any of `ids`, whole.
-async fn load(db: &SqlitePool, ids: &[MessageId]) -> Result<HashMap<MessageId, Poll>, ApiError> {
+async fn load(
+    conn: &mut SqliteConnection,
+    ids: &[MessageId],
+) -> Result<HashMap<MessageId, Poll>, ApiError> {
     let marks = placeholders(ids.len());
     let sql = format!(
         "SELECT message_id, question, multi, closes_at, closed_at, closed_by
@@ -68,7 +74,9 @@ async fn load(db: &SqlitePool, ids: &[MessageId]) -> Result<HashMap<MessageId, P
         query = query.bind(id.to_vec());
     }
     let mut polls = HashMap::new();
-    for (id, question, multi, closes_at, closed_at, closed_by) in query.fetch_all(db).await? {
+    for (id, question, multi, closes_at, closed_at, closed_by) in
+        query.fetch_all(&mut *conn).await?
+    {
         let closed_by = closed_by
             .map(|by| UserId::from_slice(&by))
             .transpose()
@@ -97,7 +105,7 @@ async fn load(db: &SqlitePool, ids: &[MessageId]) -> Result<HashMap<MessageId, P
     for id in ids {
         query = query.bind(id.to_vec());
     }
-    for row in query.fetch_all(db).await? {
+    for row in query.fetch_all(&mut *conn).await? {
         if let Some(poll) = polls.get_mut(&id_of(&row.get::<Vec<u8>, _>("message_id"))?) {
             poll.choices.push(PollChoice {
                 text: row.get("text"),
@@ -114,7 +122,7 @@ async fn load(db: &SqlitePool, ids: &[MessageId]) -> Result<HashMap<MessageId, P
     for id in ids {
         query = query.bind(id.to_vec());
     }
-    for row in query.fetch_all(db).await? {
+    for row in query.fetch_all(&mut *conn).await? {
         let poll = polls.get_mut(&id_of(&row.get::<Vec<u8>, _>("message_id"))?);
         let position = usize::try_from(row.get::<i64, _>("position")).unwrap_or(usize::MAX);
         if let Some(choice) = poll.and_then(|poll| poll.choices.get_mut(position)) {

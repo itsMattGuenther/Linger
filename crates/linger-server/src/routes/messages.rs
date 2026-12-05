@@ -1,7 +1,8 @@
 //! Messages, reactions, and read markers (PROTOCOL §4).
 //!
-//! Deletes are tombstones — the row stays so reply chains survive, but the
-//! files on it go with the delete (#502). And per the AGENTS.md hard rule:
+//! Deletes are tombstones: the row stays so reply chains survive, but the
+//! files on it go with the delete (#502), and so do its reactions and link
+//! rows (#1004). And per the AGENTS.md hard rule:
 //! nothing here computes or returns an unread count, and nothing ever will.
 //!
 //! Files are uploaded first and attached second (PROTOCOL §6): by the time an
@@ -22,6 +23,7 @@ use linger_core::wire::{
 };
 use linger_core::{EmojiId, MessageId, RoomId, UserId};
 use serde::Deserialize;
+use sqlx::Connection;
 
 use crate::auth::{self, AuthedUser, Standing};
 use crate::db::now_ms;
@@ -327,8 +329,18 @@ async fn board_place(
 /// that fails here is logged rather than answered: the sender's message went
 /// through, and an error would have their app send it again.
 pub(crate) async fn publish_post(state: &AppState, post: Option<MessageId>) {
+    publish_post_through(&state.db.read, state, post).await;
+}
+
+/// [`publish_post`], read through `db`: the writer an edit, a pin or a
+/// delete holds until its frames are out (#1003).
+async fn publish_post_through<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    state: &AppState,
+    post: Option<MessageId>,
+) {
     let Some(post) = post else { return };
-    match repo::posts::as_it_is(&state.db.read, post).await {
+    match repo::posts::as_it_is(db, post).await {
         Ok(Some(post)) => state.gateway.publish(ServerEvent::PostUpdate(post)),
         Ok(None) => {}
         Err(err) => {
@@ -516,46 +528,39 @@ async fn edit(
         None => None,
     };
 
+    // The one writer, held from the write until the frames are out (#1003).
+    // Let go in between, a delete could write and announce in the gap, and
+    // this edit's frame would carry the deleted words after the delete's.
+    // Held, a delete waits until this edit has told everybody, and an edit
+    // that comes after a delete finds the message gone. Nothing below may ask
+    // the write pool for a connection: this is its only one. Nor the read
+    // pool: what is read back is read through this one, so a busy read pool
+    // never keeps every other write waiting.
+    let mut writer = state.db.write.acquire().await?;
+    let mut tx = writer.begin().await?;
     // Deleted since it was read above: answered as a deleted message is, and
     // nothing written into its tombstone.
-    if !repo::messages::edit(
-        &state.db.write,
-        id,
-        body.as_deref(),
-        title.as_deref(),
-        now_ms(),
-    )
-    .await?
-    {
+    if !repo::messages::edit(&mut *tx, id, body.as_deref(), title.as_deref(), now_ms()).await? {
         return Err(ApiError::not_found("That message is gone."));
     }
-    // Or deleted just after the edit was written: the delete has told
-    // everybody, so this neither puts its links back nor sends the words
-    // out again.
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
-    if message.deleted_at.is_some() {
-        return Err(ApiError::not_found("That message is gone."));
-    }
-
     // An edit that takes a link out takes its card out of the collection too.
     // The archive follows what the message says now, not what it once said.
+    // Same transaction, so a delete never finds links still to come.
     if let Some(body) = &body {
-        repo::links::replace_for_message(
-            &mut *state.db.write.acquire().await?,
-            id,
-            &crate::links::extract(body),
-        )
-        .await?;
+        repo::links::replace_for_message(&mut tx, id, &crate::links::extract(body)).await?;
     }
+    tx.commit().await?;
 
+    let message = repo::messages::expect_through(&mut writer, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
     // A new title is the post's (#987). Its body isn't, so editing that
     // moves nothing and tells nobody anything more.
     if title.is_some() {
-        publish_post(&state, repo::messages::post_of(&message)).await;
+        publish_post_through(&mut *writer, &state, repo::messages::post_of(&message)).await;
     }
+    drop(writer);
     Ok(Json(message))
 }
 
@@ -590,13 +595,20 @@ async fn delete(
 
     // Tombstone, not removal: body empties, the row (and reply chains) survive.
     // A post's opening loses its title with its words (#987), and its replies
-    // stay; the post takes no new one.
+    // stay; the post takes no new one. Its reactions and link rows go in the
+    // same transaction (#1004).
     // Another delete may have landed since the read above. That one told
     // everybody and takes the files, so this one is answered as a delete of
     // a deleted message is.
-    if !repo::messages::tombstone(&state.db.write, id, now_ms()).await? {
+    // The writer is held until the frames are out, as an edit holds it
+    // (#1003), and let go before the files are taken: that waits on the
+    // store, and writes on its own.
+    let mut writer = state.db.write.acquire().await?;
+    let mut tx = writer.begin().await?;
+    if !repo::messages::tombstone(&mut tx, id, now_ms()).await? {
         return Ok(StatusCode::NO_CONTENT);
     }
+    tx.commit().await?;
 
     state.gateway.publish(ServerEvent::MessageDelete {
         id,
@@ -604,7 +616,8 @@ async fn delete(
     });
     // A deleted reply stops counting, and a deleted opening empties the
     // title: either way the post is told as it now is (#987).
-    publish_post(&state, repo::messages::post_of(&message)).await;
+    publish_post_through(&mut *writer, &state, repo::messages::post_of(&message)).await;
+    drop(writer);
 
     // What it carried goes too, now rather than at the sweeper's next pass
     // (#502): bytes, poster and display copy, then the rows. The delete has
@@ -653,16 +666,20 @@ async fn set_pin(
     if message.post_id.is_some() {
         return Err(ApiError::validation("Pin the post instead."));
     }
+    // Held until the frames are out, as an edit holds it (#1003): a pin
+    // just ahead of a delete has told everybody before the delete writes.
+    let mut writer = state.db.write.acquire().await?;
     // Deleted since it was read above: as for an edit, nothing written into
     // its tombstone.
-    if !repo::messages::set_pinned(&state.db.write, id, pinned.then(now_ms)).await? {
+    if !repo::messages::set_pinned(&mut *writer, id, pinned.then(now_ms)).await? {
         return Err(ApiError::not_found("That message is gone."));
     }
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
+    let message = repo::messages::expect_through(&mut writer, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
-    publish_post(state, repo::messages::post_of(&message)).await;
+    publish_post_through(&mut *writer, state, repo::messages::post_of(&message)).await;
+    drop(writer);
     Ok(Json(message))
 }
 
@@ -732,24 +749,40 @@ async fn add_reaction(
 
     // At most six different emoji on a message (#485). The check and the write
     // are one statement, so two people adding a seventh at once can't both
-    // get in: SQLite runs one write at a time.
+    // get in: SQLite runs one write at a time. The same statement checks the
+    // message is still there: a delete that lands after the read above has
+    // taken its reactions (#1004), and this one must not come back after it.
+    // The writer is held until the frame is out, as an edit holds it (#1003),
+    // so a reaction just ahead of a delete is heard before the delete.
+    let mut writer = state.db.write.acquire().await?;
     let wrote = sqlx::query(
         "INSERT OR IGNORE INTO reactions (message_id, user_id, key, created_at)
          SELECT ?1, ?2, ?3, ?4
-         WHERE EXISTS (SELECT 1 FROM reactions WHERE message_id = ?1 AND key = ?3)
-            OR (SELECT COUNT(DISTINCT key) FROM reactions WHERE message_id = ?1) < ?5",
+         WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND deleted_at IS NULL)
+           AND (EXISTS (SELECT 1 FROM reactions WHERE message_id = ?1 AND key = ?3)
+                OR (SELECT COUNT(DISTINCT key) FROM reactions WHERE message_id = ?1) < ?5)",
     )
     .bind(id.to_vec())
     .bind(auth.id.to_vec())
     .bind(&key)
     .bind(now_ms())
     .bind(MAX_REACTIONS_PER_MESSAGE as i64)
-    .execute(&state.db.write)
+    .execute(&mut *writer)
     .await?
     .rows_affected();
     if wrote == 0 {
-        // Nothing written: either theirs was already there, which is fine, or
-        // the message is full.
+        drop(writer);
+        // Nothing written: the message was deleted since it was read, theirs
+        // was already there, which is fine, or the message is full. A delete
+        // is never undone, so the read pool has it by now.
+        let deleted: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM messages WHERE id = ? AND deleted_at IS NOT NULL")
+                .bind(id.to_vec())
+                .fetch_optional(&state.db.read)
+                .await?;
+        if deleted.is_some() {
+            return Err(ApiError::not_found("That message is gone."));
+        }
         let had: Option<i64> = sqlx::query_scalar(
             "SELECT 1 FROM reactions WHERE message_id = ? AND user_id = ? AND key = ?",
         )
@@ -766,7 +799,8 @@ async fn add_reaction(
         return Ok(StatusCode::NO_CONTENT);
     }
 
-    publish_reaction(&state, id, message.room_id, &key).await?;
+    publish_reaction(&mut *writer, &state, id, message.room_id, &key).await?;
+    drop(writer);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -782,18 +816,21 @@ async fn remove_reaction(
     // it, a non-member with an id could still make the server fan out a
     // `reaction.update` for a DM's message.
     let message = reachable(&state, id, auth.id).await?;
+    // Held until the frame is out, as putting one on holds it (#1003).
+    let mut writer = state.db.write.acquire().await?;
     let removed =
         sqlx::query("DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND key = ?")
             .bind(id.to_vec())
             .bind(auth.id.to_vec())
             .bind(&key)
-            .execute(&state.db.write)
+            .execute(&mut *writer)
             .await?
             .rows_affected();
 
     if removed > 0 {
-        publish_reaction(&state, id, message.room_id, &key).await?;
+        publish_reaction(&mut *writer, &state, id, message.room_id, &key).await?;
     }
+    drop(writer);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -802,13 +839,17 @@ async fn remove_reaction(
 /// frame rather than in it (`Gateway::publish_in`): a client that gets the
 /// frame is holding the message already, and a `room_id` on the wire would be a
 /// field that exists only to be got wrong.
-async fn publish_reaction(
+///
+/// The group is read through `db`, the writer the route holds until this
+/// frame is out (#1003).
+async fn publish_reaction<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
     state: &AppState,
     id: MessageId,
     room_id: RoomId,
     key: &str,
 ) -> Result<(), ApiError> {
-    let group = repo::messages::reaction_group(&state.db.read, id, key).await?;
+    let group = repo::messages::reaction_group(db, id, key).await?;
     state.gateway.publish_in(
         room_id,
         ServerEvent::ReactionUpdate {

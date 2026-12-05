@@ -837,7 +837,9 @@ async fn a_pin_or_a_delete_that_lands_after_a_delete_writes_nothing() {
         "a late unpin"
     );
     assert!(
-        !tombstone(db, raids.id, 1).await.unwrap(),
+        !tombstone(&mut db.acquire().await.unwrap(), raids.id, 1)
+            .await
+            .unwrap(),
         "a second delete"
     );
 

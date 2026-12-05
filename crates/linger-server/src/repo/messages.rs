@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use linger_core::wire::{Message, PollClosed, ReactionGroup};
 use linger_core::{MessageId, RoomId, UserId};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::config::Config;
 use crate::error::ApiError;
@@ -70,7 +70,10 @@ pub fn post_of(message: &Message) -> Option<MessageId> {
 
 /// Attach reaction groups to a batch of messages: one per emoji, in the order
 /// each was first left, and its people in the order they reacted (for hover).
-async fn hydrate_reactions(db: &SqlitePool, messages: &mut [Message]) -> Result<(), ApiError> {
+async fn hydrate_reactions<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    messages: &mut [Message],
+) -> Result<(), ApiError> {
     if messages.is_empty() {
         return Ok(());
     }
@@ -114,26 +117,59 @@ async fn hydrate_reactions(db: &SqlitePool, messages: &mut [Message]) -> Result<
     Ok(())
 }
 
+/// Everything a batch of messages carries besides its rows: reactions, polls
+/// and files, all read through the one connection.
+async fn hydrate(
+    conn: &mut SqliteConnection,
+    config: &Config,
+    messages: &mut [Message],
+) -> Result<(), ApiError> {
+    hydrate_reactions(&mut *conn, messages).await?;
+    crate::repo::polls::hydrate(&mut *conn, messages).await?;
+    crate::repo::attachments::hydrate(&mut *conn, config, messages).await
+}
+
 /// One fully assembled message.
 pub async fn by_id(
     db: &SqlitePool,
     config: &Config,
     id: MessageId,
 ) -> Result<Option<Message>, ApiError> {
+    by_id_through(&mut *db.acquire().await?, config, id).await
+}
+
+/// [`by_id`], read through a connection the caller holds: an edit, a pin
+/// or a delete reads its message back through the writer it keeps until its
+/// frames are out, so it never waits on the read pool while every other
+/// write waits on it (#1003).
+pub async fn by_id_through(
+    conn: &mut SqliteConnection,
+    config: &Config,
+    id: MessageId,
+) -> Result<Option<Message>, ApiError> {
     let row = sqlx::query("SELECT * FROM messages WHERE id = ?")
         .bind(id.to_vec())
-        .fetch_optional(db)
+        .fetch_optional(&mut *conn)
         .await?;
     let Some(row) = row else { return Ok(None) };
     let mut messages = vec![row_to_message(&row)?];
-    hydrate_reactions(db, &mut messages).await?;
-    crate::repo::polls::hydrate(db, &mut messages).await?;
-    crate::repo::attachments::hydrate(db, config, &mut messages).await?;
+    hydrate(conn, config, &mut messages).await?;
     Ok(messages.pop())
 }
 
+/// [`by_id`], answered as an id that names no message when there is none.
 pub async fn expect(db: &SqlitePool, config: &Config, id: MessageId) -> Result<Message, ApiError> {
-    by_id(db, config, id)
+    expect_through(&mut *db.acquire().await?, config, id).await
+}
+
+/// [`expect`], read through a connection the caller holds, as
+/// [`by_id_through`] is (#1003).
+pub async fn expect_through(
+    conn: &mut SqliteConnection,
+    config: &Config,
+    id: MessageId,
+) -> Result<Message, ApiError> {
+    by_id_through(conn, config, id)
         .await?
         .ok_or_else(|| ApiError::not_found(NO_SUCH_MESSAGE))
 }
@@ -182,12 +218,17 @@ pub async fn set_pinned<'e>(
     Ok(done.rows_affected() > 0)
 }
 
-/// Delete one message, only if nobody has yet. Two deletes at once would
+/// Delete one message, only if nobody has yet, and what hung off it: its
+/// reactions and the rows that record its links (#1004), which every other
+/// delete (a post, a DM, an account) takes too. Two deletes at once would
 /// otherwise both stamp the row, and its triggers and frames would go out
 /// twice. False when it was already deleted, so the second has nothing more
 /// to tell anybody or take away.
-pub async fn tombstone<'e>(
-    db: impl sqlx::SqliteExecutor<'e>,
+///
+/// Takes a connection so the caller runs it as one transaction: a delete
+/// that stamped the row and then failed must not leave the rest behind.
+pub async fn tombstone(
+    conn: &mut SqliteConnection,
     id: MessageId,
     now: i64,
 ) -> Result<bool, ApiError> {
@@ -196,9 +237,21 @@ pub async fn tombstone<'e>(
     ))
     .bind(now)
     .bind(id.to_vec())
-    .execute(db)
+    .execute(&mut *conn)
     .await?;
-    Ok(done.rows_affected() > 0)
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    for statement in [
+        "DELETE FROM reactions WHERE message_id = ?",
+        "DELETE FROM message_links WHERE message_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(id.to_vec())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(true)
 }
 
 /// What deleting a message sets, as SQL for an `UPDATE messages SET`, with
@@ -335,9 +388,9 @@ pub async fn page(
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
-    hydrate_reactions(db, &mut messages).await?;
-    crate::repo::polls::hydrate(db, &mut messages).await?;
-    crate::repo::attachments::hydrate(db, config, &mut messages).await?;
+    if !messages.is_empty() {
+        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    }
     Ok(messages)
 }
 
@@ -402,9 +455,9 @@ pub async fn window(
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
-    hydrate_reactions(db, &mut messages).await?;
-    crate::repo::polls::hydrate(db, &mut messages).await?;
-    crate::repo::attachments::hydrate(db, config, &mut messages).await?;
+    if !messages.is_empty() {
+        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    }
     Ok(messages)
 }
 
@@ -447,15 +500,17 @@ pub async fn batch_ascending(
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
-    hydrate_reactions(db, &mut messages).await?;
-    crate::repo::polls::hydrate(db, &mut messages).await?;
-    crate::repo::attachments::hydrate(db, config, &mut messages).await?;
+    if !messages.is_empty() {
+        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    }
     Ok(messages)
 }
 
 /// One reaction key's current state on a message, for `reaction.update` fan-out.
-pub async fn reaction_group(
-    db: &SqlitePool,
+/// Any executor, so a reaction reads it back through the writer it holds
+/// (#1003).
+pub async fn reaction_group<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
     message_id: MessageId,
     key: &str,
 ) -> Result<ReactionGroup, ApiError> {

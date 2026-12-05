@@ -741,6 +741,7 @@ your own twice is one, and taking back one you never left is `204` too.
 |---|---|
 | `422 VALIDATION_FAILED` "A reaction is one emoji." | the key is words, two emoji, a lone skin tone or joiner (the twelve names reactions had before #485 included) |
 | `404 NOT_FOUND` "That emoji isn't on this server." | `emoji:<id>` names no emoji this server has, or writes the id another way |
+| `404 NOT_FOUND` "That message is gone." | the message is deleted, or a delete landed just ahead of the reaction (#1004) |
 | `422 VALIDATION_FAILED` "Nobody can react to that line." | the line a closing poll leaves, or one saying somebody joined voice, left a group DM or shared their screen |
 | `403 FORBIDDEN` "Reactions are off in this room." | the host turned them off (§3); taking one back is still allowed |
 | `409 CONFLICT` "This message has six different reactions, the most it can hold. Add yours to one of them." | it has `MAX_REACTIONS_PER_MESSAGE` (6) different emoji already, and this isn't one of them |
@@ -818,7 +819,14 @@ a co-host, except that a co-host can't delete the host's messages (`FORBIDDEN`, 
 Deleted messages become tombstones; they are not removed, so reply chains survive.
 The files a deleted message carried are not kept (#502): the delete removes them, a
 tombstone's `attachments` is always empty, and their URLs answer `404` from the moment
-the delete does.
+the delete does. Its reactions and link cards go in the same transaction (#1004), as
+they do when a whole post, a DM or an account is deleted, and a reaction that arrives
+just behind the delete is `NOT_FOUND` "That message is gone." rather than one left on
+the tombstone. So is an edit or a pin just behind it. **Nothing `PATCH /messages/:id`,
+its pin or its reaction routes say about a message goes out after its
+`message.delete`** (#1003): each of them, and the delete, writes, reads back what it
+changed and sends its frames before the next write can start, so one a moment ahead of
+a delete is heard before it, never after.
 
 **Posts and replies** (SPEC §4.21, #987). On a board, every message is one of two
 things. A message with `title` **opens a post**, and its id is the post's id. A message

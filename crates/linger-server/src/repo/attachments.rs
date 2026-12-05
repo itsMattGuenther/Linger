@@ -108,9 +108,10 @@ pub(crate) fn hydrate_sql(count: usize) -> String {
     )
 }
 
-/// Hang each message's finished attachments off it, oldest first.
-pub async fn hydrate(
-    db: &SqlitePool,
+/// Hang each message's finished attachments off it, oldest first. Any
+/// executor, so a route holding the writer reads through it (#1003).
+pub async fn hydrate<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
     config: &Config,
     messages: &mut [Message],
 ) -> Result<(), ApiError> {
