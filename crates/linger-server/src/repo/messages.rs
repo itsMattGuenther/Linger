@@ -388,7 +388,9 @@ pub async fn page(
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
-    hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    if !messages.is_empty() {
+        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    }
     Ok(messages)
 }
 
@@ -453,7 +455,9 @@ pub async fn window(
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
-    hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    if !messages.is_empty() {
+        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    }
     Ok(messages)
 }
 
@@ -496,7 +500,9 @@ pub async fn batch_ascending(
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
-    hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    if !messages.is_empty() {
+        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+    }
     Ok(messages)
 }
 
