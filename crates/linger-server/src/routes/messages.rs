@@ -329,8 +329,18 @@ async fn board_place(
 /// that fails here is logged rather than answered: the sender's message went
 /// through, and an error would have their app send it again.
 pub(crate) async fn publish_post(state: &AppState, post: Option<MessageId>) {
+    publish_post_through(&state.db.read, state, post).await;
+}
+
+/// [`publish_post`], read through `db`: the writer an edit, a pin or a
+/// delete holds until its frames are out (#1003).
+async fn publish_post_through<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    state: &AppState,
+    post: Option<MessageId>,
+) {
     let Some(post) = post else { return };
-    match repo::posts::as_it_is(&state.db.read, post).await {
+    match repo::posts::as_it_is(db, post).await {
         Ok(Some(post)) => state.gateway.publish(ServerEvent::PostUpdate(post)),
         Ok(None) => {}
         Err(err) => {
@@ -523,7 +533,9 @@ async fn edit(
     // this edit's frame would carry the deleted words after the delete's.
     // Held, a delete waits until this edit has told everybody, and an edit
     // that comes after a delete finds the message gone. Nothing below may ask
-    // the write pool for a connection: this is its only one.
+    // the write pool for a connection: this is its only one. Nor the read
+    // pool: what is read back is read through this one, so a busy read pool
+    // never keeps every other write waiting.
     let mut writer = state.db.write.acquire().await?;
     let mut tx = writer.begin().await?;
     // Deleted since it was read above: answered as a deleted message is, and
@@ -539,14 +551,14 @@ async fn edit(
     }
     tx.commit().await?;
 
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
+    let message = repo::messages::expect_through(&mut writer, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
     // A new title is the post's (#987). Its body isn't, so editing that
     // moves nothing and tells nobody anything more.
     if title.is_some() {
-        publish_post(&state, repo::messages::post_of(&message)).await;
+        publish_post_through(&mut *writer, &state, repo::messages::post_of(&message)).await;
     }
     drop(writer);
     Ok(Json(message))
@@ -604,7 +616,7 @@ async fn delete(
     });
     // A deleted reply stops counting, and a deleted opening empties the
     // title: either way the post is told as it now is (#987).
-    publish_post(&state, repo::messages::post_of(&message)).await;
+    publish_post_through(&mut *writer, &state, repo::messages::post_of(&message)).await;
     drop(writer);
 
     // What it carried goes too, now rather than at the sweeper's next pass
@@ -662,11 +674,11 @@ async fn set_pin(
     if !repo::messages::set_pinned(&mut *writer, id, pinned.then(now_ms)).await? {
         return Err(ApiError::not_found("That message is gone."));
     }
-    let message = repo::messages::expect(&state.db.read, &state.config, id).await?;
+    let message = repo::messages::expect_through(&mut writer, &state.config, id).await?;
     state
         .gateway
         .publish(ServerEvent::MessageUpdate(message.clone()));
-    publish_post(state, repo::messages::post_of(&message)).await;
+    publish_post_through(&mut *writer, state, repo::messages::post_of(&message)).await;
     drop(writer);
     Ok(Json(message))
 }
@@ -740,6 +752,9 @@ async fn add_reaction(
     // get in: SQLite runs one write at a time. The same statement checks the
     // message is still there: a delete that lands after the read above has
     // taken its reactions (#1004), and this one must not come back after it.
+    // The writer is held until the frame is out, as an edit holds it (#1003),
+    // so a reaction just ahead of a delete is heard before the delete.
+    let mut writer = state.db.write.acquire().await?;
     let wrote = sqlx::query(
         "INSERT OR IGNORE INTO reactions (message_id, user_id, key, created_at)
          SELECT ?1, ?2, ?3, ?4
@@ -752,10 +767,11 @@ async fn add_reaction(
     .bind(&key)
     .bind(now_ms())
     .bind(MAX_REACTIONS_PER_MESSAGE as i64)
-    .execute(&state.db.write)
+    .execute(&mut *writer)
     .await?
     .rows_affected();
     if wrote == 0 {
+        drop(writer);
         // Nothing written: the message was deleted since it was read, theirs
         // was already there, which is fine, or the message is full. A delete
         // is never undone, so the read pool has it by now.
@@ -783,7 +799,8 @@ async fn add_reaction(
         return Ok(StatusCode::NO_CONTENT);
     }
 
-    publish_reaction(&state, id, message.room_id, &key).await?;
+    publish_reaction(&mut *writer, &state, id, message.room_id, &key).await?;
+    drop(writer);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -799,18 +816,21 @@ async fn remove_reaction(
     // it, a non-member with an id could still make the server fan out a
     // `reaction.update` for a DM's message.
     let message = reachable(&state, id, auth.id).await?;
+    // Held until the frame is out, as putting one on holds it (#1003).
+    let mut writer = state.db.write.acquire().await?;
     let removed =
         sqlx::query("DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND key = ?")
             .bind(id.to_vec())
             .bind(auth.id.to_vec())
             .bind(&key)
-            .execute(&state.db.write)
+            .execute(&mut *writer)
             .await?
             .rows_affected();
 
     if removed > 0 {
-        publish_reaction(&state, id, message.room_id, &key).await?;
+        publish_reaction(&mut *writer, &state, id, message.room_id, &key).await?;
     }
+    drop(writer);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -819,13 +839,17 @@ async fn remove_reaction(
 /// frame rather than in it (`Gateway::publish_in`): a client that gets the
 /// frame is holding the message already, and a `room_id` on the wire would be a
 /// field that exists only to be got wrong.
-async fn publish_reaction(
+///
+/// The group is read through `db`, the writer the route holds until this
+/// frame is out (#1003).
+async fn publish_reaction<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
     state: &AppState,
     id: MessageId,
     room_id: RoomId,
     key: &str,
 ) -> Result<(), ApiError> {
-    let group = repo::messages::reaction_group(&state.db.read, id, key).await?;
+    let group = repo::messages::reaction_group(db, id, key).await?;
     state.gateway.publish_in(
         room_id,
         ServerEvent::ReactionUpdate {

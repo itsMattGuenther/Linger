@@ -1,15 +1,19 @@
 //! Deleting one message (PROTOCOL §4): what goes with it (#1004), and that
-//! an edit, a pin or a reaction arriving just behind it can't bring any of
-//! it back or send its words out again (#1003).
+//! an edit, a pin or a reaction arriving just ahead of it or just behind it
+//! can't bring any of it back or say anything about the message after it
+//! (#1003).
 //!
 //! The races are made, not hoped for. The test holds the server's one
 //! writer (`Db::write`, a single connection) while two requests do their
 //! reads and queue for it in a known order, then lets go: they write one
-//! after the other, as two requests a few milliseconds apart do.
+//! after the other, as two requests a few milliseconds apart do. Every other
+//! round it also holds every read connection until the delete is heard, so
+//! anything sent before the delete was read through the writer its route
+//! held, never through the read pool while every other write waited.
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use linger_core::wire::Message;
@@ -21,11 +25,6 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-/// Long enough for a request to finish its reads and queue for the writer.
-/// Too short only makes a round weaker, never a pass a failure: the fixed
-/// server holds whichever order they come in.
-const PARK: Duration = Duration::from_millis(50);
 
 /// How many times each race runs.
 const ROUNDS: usize = 20;
@@ -111,6 +110,29 @@ fn start(request: reqwest::RequestBuilder) -> JoinHandle<u16> {
     tokio::spawn(async move { request.send().await.unwrap().status().as_u16() })
 }
 
+/// Wait until a request just started has done its reads and is queued for
+/// the writer the test holds: the read pool has every connection back, and
+/// keeps them for a while. A request between two of its reads holds none
+/// for a moment, which the while covers.
+async fn queued(server: &common::TestServer) {
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let read = &server.state.db.read;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut quiet = 0;
+    while quiet < 5 {
+        assert!(
+            Instant::now() < deadline,
+            "a request never queued for the writer"
+        );
+        if read.num_idle() == read.size() as usize {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 /// `first`, then `second`, queued for the writer in that order while the
 /// test holds it, then let go. Their statuses.
 async fn one_behind_the_other(
@@ -120,24 +142,69 @@ async fn one_behind_the_other(
 ) -> (u16, u16) {
     let writer = server.state.db.write.acquire().await.unwrap();
     let first = start(first);
-    tokio::time::sleep(PARK).await;
+    queued(server).await;
     let second = start(second);
-    tokio::time::sleep(PARK).await;
+    queued(server).await;
     drop(writer);
     (first.await.unwrap(), second.await.unwrap())
 }
 
-/// The frames about `id` up to the marker: a reaction put on or taken off
-/// `marker` once both requests have answered. Everything they announced went
-/// out before they answered, so it's all in by then.
-async fn frames_about(
-    ws: &mut Ws,
+/// Whether a frame is about this message.
+fn about(frame: &Value, id: &str) -> bool {
+    frame["d"]["id"] == id || frame["d"]["message_id"] == id
+}
+
+/// `first`, then a delete of `id` (`second`), raced as
+/// [`one_behind_the_other`] races them. With `hold_reads`, the test also
+/// takes every read connection before it lets the writer go, and keeps them
+/// until the delete is heard: a route that read through the read pool while
+/// it held the writer would stop everything, and the delete never comes.
+/// Their statuses, and every frame about `id` up to the marker: a reaction
+/// put on or taken off `marker` once both have answered. Everything they
+/// announced went out before they answered, so it's all in by then.
+#[allow(clippy::too_many_arguments)]
+async fn race_a_delete(
     server: &common::TestServer,
-    token: &str,
+    ws: &mut Ws,
+    host_token: &str,
     id: MessageId,
     marker: MessageId,
     round: usize,
-) -> Vec<Value> {
+    first: reqwest::RequestBuilder,
+    second: reqwest::RequestBuilder,
+) -> (u16, u16, Vec<Value>) {
+    let hold_reads = !round.is_multiple_of(2);
+    let id = id.to_string();
+    let writer = server.state.db.write.acquire().await.unwrap();
+    let first = start(first);
+    queued(server).await;
+    let second = start(second);
+    queued(server).await;
+    let mut reads = Vec::new();
+    if hold_reads {
+        let read = &server.state.db.read;
+        for _ in 0..read.options().get_max_connections() {
+            reads.push(read.acquire().await.unwrap());
+        }
+    }
+    drop(writer);
+
+    let mut frames = Vec::new();
+    if hold_reads {
+        loop {
+            let frame = recv_json(ws).await;
+            if about(&frame, &id) {
+                let deleted = frame["op"] == "message.delete";
+                frames.push(frame);
+                if deleted {
+                    break;
+                }
+            }
+        }
+        drop(reads);
+    }
+    let (first, second) = (first.await.unwrap(), second.await.unwrap());
+
     let url = reaction_url(server, marker, "👍");
     let client = reqwest::Client::new();
     let marked = if round.is_multiple_of(2) {
@@ -145,25 +212,22 @@ async fn frames_about(
     } else {
         client.delete(url)
     }
-    .bearer_auth(token)
+    .bearer_auth(host_token)
     .send()
     .await
     .unwrap();
     assert_eq!(marked.status(), 204);
-
-    let id = id.to_string();
     let marker = marker.to_string();
-    let mut about = Vec::new();
     loop {
         let frame = recv_json(ws).await;
-        let d = &frame["d"];
-        if frame["op"] == "reaction.update" && d["message_id"] == marker.as_str() {
-            return about;
+        if frame["op"] == "reaction.update" && frame["d"]["message_id"] == marker.as_str() {
+            break;
         }
-        if d["id"] == id.as_str() || d["message_id"] == id.as_str() {
-            about.push(frame);
+        if about(&frame, &id) {
+            frames.push(frame);
         }
     }
+    (first, second, frames)
 }
 
 /// Nothing about a message goes out after its `message.delete`, and the
@@ -235,6 +299,7 @@ async fn a_reaction_just_behind_a_delete_leaves_nothing() {
     let member = common::join_member(&server, &host.access_token, "sam").await;
     let client = reqwest::Client::new();
 
+    let mut refused = 0;
     for round in 0..ROUNDS {
         let id = plant(&server, room.id, member.user.id, "a message").await;
         let delete = client
@@ -245,13 +310,66 @@ async fn a_reaction_just_behind_a_delete_leaves_nothing() {
             .bearer_auth(&member.access_token);
         let (deleted, reacted) = one_behind_the_other(&server, delete, react).await;
         assert_eq!(deleted, 204, "round {round}");
-        assert_eq!(reacted, 404, "round {round}: the reaction is refused");
+        // Behind the delete, the reaction is refused. Were it ever ahead,
+        // the delete takes it. Either way, nothing is left.
+        assert!(reacted == 404 || reacted == 204, "round {round}: {reacted}");
+        if reacted == 404 {
+            refused += 1;
+        }
         assert_eq!(
             rows(&server, "reactions", id).await,
             0,
             "round {round}: no reaction left on the tombstone"
         );
     }
+    assert!(
+        refused > 0,
+        "no reaction came behind its delete: the race never ran"
+    );
+}
+
+#[tokio::test]
+async fn a_reaction_just_ahead_of_a_delete_never_speaks_after_it() {
+    let (server, host, room) = common::server_with_room("garage").await;
+    let member = common::join_member(&server, &host.access_token, "sam").await;
+    let marker = send(&server, &host.access_token, room.id, "marker")
+        .await
+        .id;
+    let mut ws = connect_ready(&server, &host.access_token).await;
+    let client = reqwest::Client::new();
+
+    let mut landed = 0;
+    for round in 0..ROUNDS {
+        let id = plant(&server, room.id, member.user.id, "a message").await;
+        let react = client
+            .put(reaction_url(&server, id, "🔥"))
+            .bearer_auth(&member.access_token);
+        let delete = client
+            .delete(server.url(&format!("/messages/{id}")))
+            .bearer_auth(&host.access_token);
+        let (reacted, deleted, frames) = race_a_delete(
+            &server,
+            &mut ws,
+            &host.access_token,
+            id,
+            marker,
+            round,
+            react,
+            delete,
+        )
+        .await;
+        assert!(reacted == 204 || reacted == 404, "round {round}: {reacted}");
+        assert_eq!(deleted, 204, "round {round}");
+        nothing_after_the_delete(&frames, "reaction", round);
+        if reacted == 204 {
+            landed += 1;
+        }
+        assert_eq!(rows(&server, "reactions", id).await, 0, "round {round}");
+    }
+    assert!(
+        landed > 0,
+        "no reaction landed ahead of its delete: the race never ran"
+    );
 }
 
 #[tokio::test]
@@ -274,13 +392,21 @@ async fn an_edit_just_ahead_of_a_delete_never_speaks_after_it() {
         let delete = client
             .delete(server.url(&format!("/messages/{id}")))
             .bearer_auth(&host.access_token);
-        let (edited, deleted) = one_behind_the_other(&server, edit, delete).await;
+        let (edited, deleted, frames) = race_a_delete(
+            &server,
+            &mut ws,
+            &host.access_token,
+            id,
+            marker,
+            round,
+            edit,
+            delete,
+        )
+        .await;
         // Ahead of the delete, the edit lands; just behind it, it's refused.
         // Either is right. What's wrong is its words after the delete.
         assert!(edited == 200 || edited == 404, "round {round}: {edited}");
         assert_eq!(deleted, 204, "round {round}");
-
-        let frames = frames_about(&mut ws, &server, &host.access_token, id, marker, round).await;
         nothing_after_the_delete(&frames, "edit", round);
         if edited == 200 {
             landed += 1;
@@ -326,11 +452,19 @@ async fn a_pin_just_ahead_of_a_delete_never_speaks_after_it() {
         let delete = client
             .delete(server.url(&format!("/messages/{id}")))
             .bearer_auth(&host.access_token);
-        let (pinned, deleted) = one_behind_the_other(&server, pin, delete).await;
+        let (pinned, deleted, frames) = race_a_delete(
+            &server,
+            &mut ws,
+            &host.access_token,
+            id,
+            marker,
+            round,
+            pin,
+            delete,
+        )
+        .await;
         assert!(pinned == 200 || pinned == 404, "round {round}: {pinned}");
         assert_eq!(deleted, 204, "round {round}");
-
-        let frames = frames_about(&mut ws, &server, &host.access_token, id, marker, round).await;
         nothing_after_the_delete(&frames, "pin", round);
         if pinned == 200 {
             landed += 1;

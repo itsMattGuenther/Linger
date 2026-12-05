@@ -246,8 +246,12 @@ pub async fn listed(
 
 /// A post as it now is, for `post.update` (PROTOCOL §8): nobody's place in
 /// it, and sent even once it is in no list, so an app takes its row out.
-/// `None` for an id that opens no post.
-pub async fn as_it_is(db: &SqlitePool, post_id: MessageId) -> Result<Option<Post>, ApiError> {
+/// `None` for an id that opens no post. Any executor, so a route holding the
+/// writer reads through it (#1003).
+pub async fn as_it_is<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    post_id: MessageId,
+) -> Result<Option<Post>, ApiError> {
     let row = sqlx::query(&format!("{POST_SELECT} WHERE p.id = ?2"))
         .bind(None::<Vec<u8>>)
         .bind(post_id.to_vec())

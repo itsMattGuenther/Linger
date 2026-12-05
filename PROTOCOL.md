@@ -822,10 +822,11 @@ tombstone's `attachments` is always empty, and their URLs answer `404` from the 
 the delete does. Its reactions and link cards go in the same transaction (#1004), as
 they do when a whole post, a DM or an account is deleted, and a reaction that arrives
 just behind the delete is `NOT_FOUND` "That message is gone." rather than one left on
-the tombstone. So is an edit or a pin just behind it, and **nothing about a message
-goes out after its `message.delete`** (#1003): an edit, a pin and a delete each write,
-read the message back and send their frames before the next of them can write, so an
-edit a moment ahead of a delete is heard first, never its words after the delete.
+the tombstone. So is an edit or a pin just behind it. **Nothing an edit, a pin or a
+reaction says about a message goes out after its `message.delete`** (#1003): each of
+them, and the delete, writes, reads back what it changed and sends its frames before
+the next write can start, so one a moment ahead of a delete is heard before it, never
+after.
 
 **Posts and replies** (SPEC §4.21, #987). On a board, every message is one of two
 things. A message with `title` **opens a post**, and its id is the post's id. A message
