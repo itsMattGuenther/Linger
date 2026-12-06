@@ -74,13 +74,15 @@ async function inBox(page, code) {
 
 /**
  * Whether nothing answers on `port` any more: refused, and only refused.
- * A try that hears nothing within a second, or another error, counts as
- * still there, so `waitFor` tries again and its own limit holds.
+ * Windows takes about 2 s to refuse a closed port on this computer (it
+ * tries again after the first refusal), so a try gives up after 5 s; one
+ * that hears nothing by then, or another error, counts as still there, and
+ * `waitFor` tries again within its own limit.
  */
 function refused(port) {
   return new Promise((settle) => {
     const socket = connect(port, "127.0.0.1");
-    socket.setTimeout(1000, () => {
+    socket.setTimeout(5000, () => {
       socket.destroy();
       settle(false);
     });
