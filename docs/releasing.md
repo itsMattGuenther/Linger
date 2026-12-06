@@ -183,6 +183,8 @@ and none to `api.github.com`. Replace the draft's text with the release
 notes whenever you like: the `draft` job sets it only when it makes the
 draft, so a job re-run keeps your edit (#828). Swap its short install section
 for the fuller download table and update steps the previous release used.
+The Windows job's run also holds the `microsoft-store-package` artifact
+(from 1.0): its step may fail without failing the run, so check it's there.
 
 **4. Publish it.** Publishing is what makes installed copies see the update, and
 it is a person's click on purpose. Linger updates itself (#772): a day after you
@@ -202,6 +204,10 @@ and it moves new servers on: `deploy/setup.sh` fetches its files from the
 newest release's tag (#507), and they go with that tag's image. So check the
 tag's `image` run went green first; until it does, `latest` is still the
 previous server, and a new server would get files ahead of it.
+
+**Then the Microsoft Store** (from 1.0, Matt 2026-12-06): upload that
+artifact in Partner Center the same day (*The Microsoft Store*, below). It's
+where Windows users are sent, so a release isn't done until it's submitted.
 
 **5. The website.** The site ([linger.im](https://linger.im),
 built from the private `itsMattGuenther/linger-site` repo) shows the version,

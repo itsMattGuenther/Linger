@@ -2677,9 +2677,13 @@ Google Play and the App Store) and the name "Linger" was reserved on
   to the Store, starts at sign-in through its package's startup task, and
   notifies under its package's name (ARCHITECTURE, "Windows gets a Microsoft
   Store package too").
-- **The download stays,** unsigned for now, with its updater. Signing it too
-  (Azure Artifact Signing, $10 a month, or SignPath, free with a
-  "SignPath Foundation" publisher) is undecided.
+- **Everybody on Windows is sent to the Store** (Matt, 2026-12-06), and the
+  download stays on GitHub, unsigned, with its updater, for a computer with
+  no Store (a work computer that blocks it, a stripped-down Windows, Windows
+  10 before 2004). Signing the download isn't worth its cost: Azure Artifact
+  Signing is $10 a month, and even signed, a new program still warns until
+  enough people have installed it. Submitting each release to the Store is a
+  step of the release (`docs/releasing.md`).
 - **Linger goes to the Store at 1.0** (Matt, 2026-12-06). The Store refuses
   a version that starts with 0, so the release after Google Play approves
   Linger is 1.0, and it's the first in the Store. The package's version is
