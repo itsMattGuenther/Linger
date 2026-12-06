@@ -24,7 +24,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { resolve } from "node:path";
 import { chromium } from "@playwright/test";
 import { seconds, waitFor } from "./webview2-wait.mjs";
@@ -70,6 +70,18 @@ async function inBox(page, code) {
     const box = [...document.querySelectorAll("input")].find((input) => input.value.includes(code));
     return box?.value ?? null;
   }, code, { timeout: 20_000, polling: 250 }).then((handle) => handle.jsonValue(), (error) => `none (${error.message.split("\n")[0]})`);
+}
+
+/** Whether nothing answers on `port` any more. */
+function refused(port) {
+  return new Promise((settle) => {
+    const socket = connect(port, "127.0.0.1");
+    socket.once("connect", () => {
+      socket.destroy();
+      settle(false);
+    });
+    socket.once("error", () => settle(true));
+  });
 }
 
 /** Runs one probe; a probe that throws is a failed step, and the rest still run. */
@@ -256,9 +268,11 @@ try {
     browser = undefined;
     ps(`Get-Process linger-client -ErrorAction SilentlyContinue | Stop-Process -Force`);
     // WebView2's own processes hold the debugging port and the data folder,
-    // and can outlive the app: the next copy needs both.
+    // and can outlive the app: the next copy needs both. Gone means none of
+    // them left, and nothing answering on the port.
     await waitFor("The closed copy's WebView2 stayed", () => ps(`@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*com.linger.desktop*' }).Count`) === "0",
       { within: 30_000, every: 250 });
+    await waitFor("The closed copy's debugging port still answered", () => refused(port), { within: 30_000, every: 250 });
     ps(`Start-Process 'linger://invite?server=linger.example&code=COLDSTART'`);
     const { got: started } = await waitFor("A link started no Linger", () => {
       const found = ps(`Get-CimInstance Win32_Process -Filter "Name = 'linger-client.exe'" | Select-Object -First 1 ProcessId, CommandLine | ConvertTo-Json -Compress`);

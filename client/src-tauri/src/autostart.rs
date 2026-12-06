@@ -213,6 +213,65 @@ fn approved(value: Option<&[u8]>) -> bool {
         .is_none_or(|first| first % 2 == 0)
 }
 
+/// What Windows says of the Store copy's startup task (#372), in Linger's
+/// terms: the API is Windows-only, and the choices made from it are tested
+/// on every platform.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Task {
+    Off,
+    OffByUser,
+    OffByPolicy,
+    On,
+    OnByPolicy,
+}
+
+#[cfg(any(windows, test))]
+impl Task {
+    fn on(self) -> bool {
+        matches!(self, Task::On | Task::OnByPolicy)
+    }
+}
+
+/// What turning it on came to. Switched off in Task Manager, Windows lets
+/// only the person turn it back on, there or in Settings, and doesn't ask
+/// them from here; a policy is said as one only when it is.
+#[cfg(any(windows, test))]
+fn after_enable(now: Task) -> io::Result<()> {
+    match now {
+        Task::On | Task::OnByPolicy => Ok(()),
+        Task::OffByUser => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "It was turned off in Task Manager's Startup tab. Turn it on there, or in Windows Settings under Apps, then Startup",
+        )),
+        Task::OffByPolicy => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "turned off by policy",
+        )),
+        Task::Off => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Windows didn't turn it on, and didn't say why",
+        )),
+    }
+}
+
+/// What turning it off came to: a policy can hold it on, whatever Linger
+/// asks, and the switch says so rather than staying on quietly.
+#[cfg(any(windows, test))]
+fn after_disable(now: Task) -> io::Result<()> {
+    match now {
+        Task::Off | Task::OffByUser | Task::OffByPolicy => Ok(()),
+        Task::OnByPolicy => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "This computer's settings keep it on, and only whoever manages the computer can change that",
+        )),
+        Task::On => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Windows didn't turn it off, and didn't say why",
+        )),
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use std::io;
@@ -301,6 +360,8 @@ mod store {
     use windows::core::HSTRING;
     use windows::ApplicationModel::{StartupTask, StartupTaskState};
 
+    use super::{after_disable, after_enable, Task};
+
     /// The manifest's `TaskId`.
     const TASK: &str = "LingerAtSignIn";
 
@@ -310,12 +371,27 @@ mod store {
             .map_err(io::Error::other)
     }
 
-    fn on(state: StartupTaskState) -> bool {
-        state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy
+    /// Windows' answer in Linger's terms; a state Windows adds later reads
+    /// as off.
+    fn read(state: StartupTaskState) -> Task {
+        if state == StartupTaskState::Enabled {
+            Task::On
+        } else if state == StartupTaskState::EnabledByPolicy {
+            Task::OnByPolicy
+        } else if state == StartupTaskState::DisabledByUser {
+            Task::OffByUser
+        } else if state == StartupTaskState::DisabledByPolicy {
+            Task::OffByPolicy
+        } else {
+            Task::Off
+        }
     }
 
     pub fn state() -> io::Result<bool> {
-        task()?.State().map(on).map_err(io::Error::other)
+        task()?
+            .State()
+            .map(|state| read(state).on())
+            .map_err(io::Error::other)
     }
 
     pub fn enable() -> io::Result<()> {
@@ -323,37 +399,13 @@ mod store {
             .RequestEnableAsync()
             .and_then(|asked| asked.join())
             .map_err(io::Error::other)?;
-        if on(now) {
-            return Ok(());
-        }
-        // Switched off in Task Manager: Windows lets only the person turn
-        // it back on, there or in Settings, and doesn't ask them from here.
-        Err(if now == StartupTaskState::DisabledByUser {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "It was turned off in Task Manager's Startup tab. Turn it on there, or in Windows Settings under Apps, then Startup",
-            )
-        } else if now == StartupTaskState::DisabledByPolicy {
-            io::Error::new(io::ErrorKind::PermissionDenied, "turned off by policy")
-        } else {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Windows didn't turn it on, and didn't say why",
-            )
-        })
+        after_enable(read(now))
     }
 
     pub fn disable() -> io::Result<()> {
         let task = task()?;
         task.Disable().map_err(io::Error::other)?;
-        // A policy can hold it on, whatever Linger asks.
-        if task.State().map_err(io::Error::other)? == StartupTaskState::EnabledByPolicy {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "This computer's settings keep it on, and only whoever manages the computer can change that",
-            ));
-        }
-        Ok(())
+        after_disable(read(task.State().map_err(io::Error::other)?))
     }
 }
 
@@ -563,6 +615,40 @@ StartupWMClass={WM_CLASS}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_store_copys_switch_names_what_windows_said() {
+        // On, by Linger or by a policy, is on.
+        assert!(after_enable(Task::On).is_ok());
+        assert!(after_enable(Task::OnByPolicy).is_ok());
+        assert!(Task::On.on() && Task::OnByPolicy.on());
+        assert!(!Task::Off.on() && !Task::OffByUser.on() && !Task::OffByPolicy.on());
+        // Off in Task Manager says where to turn it back on.
+        let user = after_enable(Task::OffByUser).unwrap_err();
+        assert!(in_words(&user).contains("Task Manager's Startup tab"));
+        // Only a policy is called one.
+        let policy = after_enable(Task::OffByPolicy).unwrap_err();
+        assert_eq!(in_words(&policy), "This computer didn't allow it.");
+        let plain = after_enable(Task::Off).unwrap_err();
+        assert_eq!(
+            in_words(&plain),
+            "Windows didn't turn it on, and didn't say why."
+        );
+    }
+
+    #[test]
+    fn turning_the_store_copys_switch_off_says_when_it_stayed_on() {
+        assert!(after_disable(Task::Off).is_ok());
+        assert!(after_disable(Task::OffByUser).is_ok());
+        assert!(after_disable(Task::OffByPolicy).is_ok());
+        let held = after_disable(Task::OnByPolicy).unwrap_err();
+        assert!(in_words(&held).contains("only whoever manages the computer"));
+        let stuck = after_disable(Task::On).unwrap_err();
+        assert_eq!(
+            in_words(&stuck),
+            "Windows didn't turn it off, and didn't say why."
+        );
+    }
 
     #[test]
     fn the_run_value_quotes_a_path_with_spaces() {

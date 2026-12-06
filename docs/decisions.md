@@ -2688,5 +2688,8 @@ Google Play and the App Store) and the name "Linger" was reserved on
   a version that starts with 0, so the release after Google Play approves
   Linger is 1.0, and it's the first in the Store. The package's version is
   Linger's with a fourth number of 0 (1.0.0.0), so the two never differ.
+  The name "Linger" is reserved only until about 2027-03-06, three months
+  after it was reserved, unless something is submitted: if Google Play
+  hasn't approved Linger by mid-February 2027, that's Matt's call.
 - **Public from the day it's published** (Matt, 2026-12-06): there are few
   people using Linger yet, so a private first audience buys little.

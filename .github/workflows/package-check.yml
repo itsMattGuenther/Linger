@@ -252,13 +252,15 @@ jobs:
           $failed = $null
           try { scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/not-a-folder/Linger.msix } catch { $failed = $_ }
           if (!$failed) { throw 'Packing under a file worked' }
-          # At its last step, putting the package in place, so all before it ran.
-          $last = (Select-String -Path scripts/windows-msix.ps1 -SimpleMatch 'GetFullPath($Output)').LineNumber
+          # At its last step, putting the package in place, so all before it
+          # ran: found by its one line, or this check stops.
+          $last = (Select-String -Path scripts/windows-msix.ps1 -SimpleMatch 'Split-Path -Parent $target').LineNumber
+          if ($last -isnot [int]) { throw "windows-msix.ps1 should have one line making the output's folder, not: $last" }
           $at = $failed.InvocationInfo
           if ($at.ScriptName -notlike '*windows-msix.ps1' -or $at.ScriptLineNumber -lt $last) {
             throw "Packing under a file should fail at its output (line $last), not at $($at.ScriptName):$($at.ScriptLineNumber): $failed"
           }
-          $left = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'linger-msix-*' -Directory)
+          $left = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'linger-msix-*' -Directory) + @(Get-ChildItem package-check -Filter '*.partial' -Recurse)
           if ($left.Count) { throw "A failed packing left $($left.FullName -join ', ')" }
           Write-Output 'PASS a failed packing leaves nothing behind'
           scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/store/Linger.msix

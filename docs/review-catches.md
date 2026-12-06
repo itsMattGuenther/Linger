@@ -190,9 +190,8 @@ to be right for every shape that window takes.
   the download updating itself. Caught by the review before ready.
   *Missed because* the call was read for its two documented answers, not
   for what else it can say. *Changed:* only the answer a packaged program
-  gets counts. The Store check proves the packaged side; the download's
-  side is checked by reading, since no Windows check asks the download
-  how it updates.
+  gets counts, decided by `packaged`, apart from the Windows call so a
+  test on every platform tries it with the other answers.
 
 - **#918 (2 catches): two base branches shared a review, and questions that
   couldn't be read went unsaid.** `release/foo` and `release_foo` made the
@@ -1197,11 +1196,13 @@ it, or another program, runs at the same time.
   temporary folder, and could leave a half-written package where the
   release keeps it.** `scripts/windows-msix.ps1` removed its staging folder
   only after `makeappx` worked, and wrote the package in place. Caught by
-  Greptile, then the review before ready. *Missed because* the question was
-  answered for the path that passes, again. *Changed:* it packs beside the
-  staging copy, moves the package into place only once whole, and removes
-  the rest in a `finally`; `package-check` makes a packing fail at its
-  last step and checks nothing is left.
+  Greptile, then the review before ready, twice: the first fix moved the
+  package from the temporary folder, which on GitHub's Windows machines is
+  on another drive, where a move is a copy. *Missed because* the question
+  was answered for the path that passes, again. *Changed:* it copies the
+  package in beside `$Output` under a name no `*.msix` matches, renames it
+  into place, and removes the rest in a `finally`; `package-check` makes a
+  packing fail at its last step and checks nothing is left.
 
 ## A doc step nobody tried
 

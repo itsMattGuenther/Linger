@@ -44,10 +44,16 @@ if (!(Test-Path $program)) { throw "No linger-client.exe in $Installed" }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "linger-msix-$PID"
 $stage = Join-Path $work 'package'
+# $Output as PowerShell reads it, and a name beside it that no *.msix
+# matches.
+$target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+$partial = "$target.partial"
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 # The staging copy goes whether packing works or not: it's the whole app.
-# The package is written beside it and moved to $Output only once whole, so
-# a failed packing never leaves a broken one where a release would keep it.
+# The package is packed beside it, copied in next to $Output, and renamed to
+# $Output only once whole: the temporary folder can be on another drive,
+# where a move is a copy, and a rename on one drive is whole or not at all.
+# So a failed packing never leaves a broken package where a release keeps it.
 try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item -Recurse (Join-Path $Installed '*') $stage
@@ -66,9 +72,11 @@ try {
     $packed = Join-Path $work 'Linger.msix'
     & $makeappx pack /d $stage /p $packed /o
     if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed: $LASTEXITCODE" }
-    New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Output))) | Out-Null
-    Move-Item -Force $packed $Output
+    New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
+    Copy-Item $packed $partial
+    Move-Item -Force $partial $target
 } finally {
+    Remove-Item -Force $partial -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 Write-Output "Packed Linger $Version as $packageVersion into $Output"

@@ -62,13 +62,28 @@ pub fn package_manager() -> Option<String> {
 /// itself. Nothing here can name another program's package.
 #[cfg(windows)]
 pub fn in_store_package() -> bool {
-    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
     let mut length = 0u32;
     // SAFETY: a valid length to write to, and no buffer, which the call
     // allows when the length is 0.
-    let code = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
-    code == ERROR_INSUFFICIENT_BUFFER
+    packaged(unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) })
+}
+
+/// Windows' `ERROR_INSUFFICIENT_BUFFER`: "here's how much room the name
+/// needs", which only a packaged program hears.
+#[cfg(any(windows, test))]
+const ROOM_NEEDED: u32 = 122;
+
+// The number is Windows' own, so it's checked against Windows' headers
+// wherever they're at hand.
+#[cfg(windows)]
+const _: () = assert!(ROOM_NEEDED == windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER);
+
+/// Whether `GetCurrentPackageFullName`'s answer, asked with no room, means
+/// a package. Kept apart from the call so every platform tests it.
+#[cfg(any(windows, test))]
+fn packaged(code: u32) -> bool {
+    code == ROOM_NEEDED
 }
 
 /// The name Windows knows the Store's Linger by (its app user model ID,
@@ -96,6 +111,17 @@ pub fn store_app_id() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_answer_a_package_gets_means_the_store() {
+        // A packaged program is told how much room its name needs.
+        assert!(packaged(122));
+        // Not packaged (APPMODEL_ERROR_NO_PACKAGE), and anything Windows
+        // doesn't document here, leave the download updating itself.
+        assert!(!packaged(15700));
+        assert!(!packaged(0));
+        assert!(!packaged(87));
+    }
 
     #[test]
     fn the_marker_sits_beside_the_program() {

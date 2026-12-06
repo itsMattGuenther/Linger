@@ -207,7 +207,8 @@ previous server, and a new server would get files ahead of it.
 
 **Then the Microsoft Store** (from 1.0, Matt 2026-12-06): upload that
 artifact in Partner Center the same day (*The Microsoft Store*, below). It's
-where Windows users are sent, so a release isn't done until it's submitted.
+where Windows users are sent, so every release goes, unless its run has no
+package; below says what then.
 
 **5. The website.** The site ([linger.im](https://linger.im),
 built from the private `itsMattGuenther/linger-site` repo) shows the version,
@@ -289,7 +290,10 @@ the app it installed and keeps it as the run's `microsoft-store-package`
 artifact, not a download: unsigned, Windows won't install it. The step may
 fail without failing the release, which the Store's package doesn't hold up:
 then the run shows a warning and the artifact is missing, and that version
-doesn't go to the Store.
+doesn't go to the Store. Don't re-run the job for it (it would upload the
+release's files again): fix what failed on a pull request, where
+`package-check` packs and installs the same package, and the next release
+goes to the Store. Store users meanwhile keep the version before.
 
 **Each release**, once the tag's release run is green:
 
