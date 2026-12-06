@@ -48,11 +48,24 @@ function verdict(step, ok, detail) {
   console.log(`${mark} ${step}${detail === undefined ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
 }
 
-/** Runs PowerShell, giving its output; throws with what it said on failure. */
-function ps(script) {
-  const run = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; ${script}`], { encoding: "utf8" });
+/**
+ * Runs PowerShell, giving its output; throws with what it said on failure.
+ * `windows` runs Windows PowerShell 5.1, the one that can load Windows'
+ * own (WinRT) types; PowerShell 7 can't.
+ */
+function ps(script, { windows = false } = {}) {
+  const run = spawnSync(windows ? "powershell" : "pwsh", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; ${script}`], { encoding: "utf8" });
   if (run.status !== 0) throw new Error(`PowerShell failed (${run.status}): ${(run.stderr || run.stdout).trim()}`);
   return run.stdout.trim();
+}
+
+/** Runs one probe; a probe that throws is a failed step, and the rest still run. */
+async function probe(step, run) {
+  try {
+    await run();
+  } catch (error) {
+    verdict(step, false, error.message);
+  }
 }
 
 const policyKeys = [];
@@ -132,55 +145,64 @@ try {
 
   // The Store updates a Store app; Linger's own updater would install the
   // download's setup.exe beside it.
-  const update = await invoke("update_check");
-  verdict("The updater leaves updating to the Store", update.value?.kind === "managed", update);
+  await probe("The updater leaves updating to the Store", async () => {
+    const update = await invoke("update_check");
+    verdict("The updater leaves updating to the Store", update.value?.kind === "managed", update);
+  });
 
   // Starting at sign-in: what Settings says, and what Windows will start.
-  const before = await invoke("autostart_state");
-  const on = await invoke("autostart_set", { on: true });
-  const runKey = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Linger"], { encoding: "utf8" });
-  const task = ps(`
-    $null = [Windows.ApplicationModel.Package, Windows.ApplicationModel, ContentType = WindowsRuntime]
-    Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue | Select-Object State | ConvertTo-Json -Compress`);
-  verdict("Turning on start-at-sign-in", null, { before, on, runValueSeenOutside: runKey.status === 0 ? runKey.stdout.trim() : "none", startupTask: task || "none" });
-  const off = await invoke("autostart_set", { on: false });
-  verdict("Turning it off again", null, off);
+  await probe("Start at sign-in", async () => {
+    const before = await invoke("autostart_state");
+    const on = await invoke("autostart_set", { on: true });
+    const runKey = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Linger"], { encoding: "utf8" });
+    const task = ps(`
+      Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue | Select-Object State | ConvertTo-Json -Compress`);
+    verdict("Turning on start-at-sign-in", null, { before, on, runValueSeenOutside: runKey.status === 0 ? runKey.stdout.trim() : "none", startupTask: task || "none" });
+    const off = await invoke("autostart_set", { on: false });
+    verdict("Turning it off again", null, off);
+  });
 
   // A notification, and whether Windows kept it for the package.
-  const shown = await invoke("show_notification", { title: "Linger", body: "The Store check's notification", open: null });
-  await sleep(2000);
-  const history = ps(`
-    $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-    $kept = @{}
-    foreach ($id in @('${aumid}', 'com.linger.desktop')) {
-      try { $kept[$id] = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id)).Count } catch { $kept[$id] = "error: $($_.Exception.Message)" }
-    }
-    $kept | ConvertTo-Json -Compress`);
-  verdict("A notification goes out", shown.error === undefined ? null : false, { shown, history });
+  await probe("A notification goes out", async () => {
+    const shown = await invoke("show_notification", { title: "Linger", body: "The Store check's notification", open: null });
+    await sleep(2000);
+    const history = ps(`
+      $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+      $kept = @{}
+      foreach ($id in @('${aumid}', 'com.linger.desktop')) {
+        try { $kept[$id] = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id)).Count } catch { $kept[$id] = "error: $($_.Exception.Message)" }
+      }
+      $kept | ConvertTo-Json -Compress`, { windows: true });
+    verdict("A notification goes out", shown.error === undefined ? null : false, { shown, history });
+  });
 
   // "Open in Linger": a link from a browser reaches the running app.
-  ps(`Start-Process 'linger://invite?server=linger.example&code=STORECHECK'`);
-  const linked = await waitFor("The link never reached the app", async () => {
-    const offered = await invoke("link_offered");
-    return offered.value ?? null;
-  }, { within: 20_000, every: 500, check: alive }).then(({ got }) => got, (error) => `none (${error.message})`);
-  verdict("A linger:// link reaches it", linked === "https://linger.example/invite/STORECHECK", linked);
-  const copies = ps(`@(Get-Process linger-client -ErrorAction SilentlyContinue).Count`);
-  verdict("One copy runs after the link", copies === "1", copies);
+  await probe("A linger:// link reaches it", async () => {
+    ps(`Start-Process 'linger://invite?server=linger.example&code=STORECHECK'`);
+    const linked = await waitFor("The link never reached the app", async () => {
+      const offered = await invoke("link_offered");
+      return offered.value ?? null;
+    }, { within: 20_000, every: 500, check: alive }).then(({ got }) => got, (error) => `none (${error.message})`);
+    verdict("A linger:// link reaches it", linked === "https://linger.example/invite/STORECHECK", linked);
+    const copies = ps(`@(Get-Process linger-client -ErrorAction SilentlyContinue).Count`);
+    verdict("One copy runs after the link", copies === "1", copies);
+  });
 
   // Where its files went: the package's own folder, or the user's.
-  const files = ps(`
-    $places = [ordered]@{
-      roaming = "$env:APPDATA\\com.linger.desktop"
-      local = "$env:LOCALAPPDATA\\com.linger.desktop"
-      package = "$env:LOCALAPPDATA\\Packages\\${family}"
-    }
-    $found = [ordered]@{}
-    foreach ($place in $places.GetEnumerator()) {
-      $found[$place.Key] = if (Test-Path $place.Value) { @(Get-ChildItem $place.Value -Recurse -Depth 3 -Name | Select-Object -First 25) } else { 'missing' }
-    }
-    $found | ConvertTo-Json -Depth 4 -Compress`);
-  verdict("Where its files are", null, JSON.parse(files));
+  await probe("Where its files are", async () => {
+    const files = ps(`
+      $places = [ordered]@{
+        roaming = "$env:APPDATA\\com.linger.desktop"
+        local = "$env:LOCALAPPDATA\\com.linger.desktop"
+        package = "$env:LOCALAPPDATA\\Packages\\${family}"
+      }
+      $found = [ordered]@{}
+      foreach ($place in $places.GetEnumerator()) {
+        $found[$place.Key] = if (Test-Path $place.Value) { @(Get-ChildItem $place.Value -Recurse -Depth 3 -Name | Select-Object -First 25) } else { 'missing' }
+      }
+      $found | ConvertTo-Json -Depth 4 -Compress`);
+    verdict("Where its files are", null, JSON.parse(files));
+  });
 } catch (error) {
   verdict("The check ran to the end", false, error.message);
 } finally {
