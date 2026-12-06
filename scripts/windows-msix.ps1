@@ -12,10 +12,10 @@ param(
 # list of files of its own, keeps the Store's Linger the same program as the
 # download's. The uninstaller stays out: Windows removes a package itself.
 #
-# The package is unsigned. The Store signs what it accepts; a check that
-# installs it (windows-store-check.ps1) signs a copy with a throwaway
-# certificate first. Needs the Windows SDK's makeappx and makepri, which
-# GitHub's Windows runners have.
+# The package is unsigned. The Store signs what it accepts; the check that
+# installs it (client/scripts/windows-store-check.mjs) signs a copy with a
+# throwaway certificate first. Needs the Windows SDK's makeappx and
+# makepri, which GitHub's Windows runners have.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $msix = Join-Path $root 'client/src-tauri/windows/msix'
