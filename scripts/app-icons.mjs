@@ -34,6 +34,10 @@ const PORCH_SQUARE = join(ROOT, "assets/logo/Linger Pixel Porch Icon Square.png"
 const TAURI = join(ROOT, "client/node_modules/@tauri-apps/cli/tauri.js");
 const ICONS = join(ROOT, "client/src-tauri/icons");
 const DESKTOP_ICONS = ["32x32.png", "128x128.png", "128x128@2x.png", "icon.png", "icon.ico", "icon.icns"];
+// The Microsoft Store package's logos (#372): the desktop icon's door, in the
+// sizes its manifest names (`client/src-tauri/windows/msix/`).
+const STORE_LOGOS = join(ROOT, "client/src-tauri/windows/msix/Assets");
+const STORE_ICONS = ["Square44x44Logo.png", "Square150x150Logo.png", "StoreLogo.png"];
 const ANDROID_RES = join(ROOT, "client/src-tauri/gen/android/app/src/main/res");
 const DENSITIES = ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"];
 const IOS_ASSETS = join(ROOT, "client/src-tauri/gen/apple/Assets.xcassets");
@@ -230,6 +234,7 @@ try {
   // The computer apps.
   const desktop = tauri("desktop", { "icon.svg": DESKTOP }, "icon.svg");
   for (const name of DESKTOP_ICONS) keep(join(desktop, name), join(ICONS, name), "Desktop icon");
+  for (const name of STORE_ICONS) keep(join(desktop, name), join(STORE_LOGOS, name), "Store logo");
 
   for (const look of LOOKS) {
     const art = artwork(look);

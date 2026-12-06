@@ -1,0 +1,66 @@
+param(
+    # The folder the NSIS installer put Linger in (`setup.exe /S /D=<folder>`).
+    [Parameter(Mandatory=$true)][string]$Installed,
+    # The .msix to write.
+    [Parameter(Mandatory=$true)][string]$Output,
+    # Linger's version, as tauri.conf.json has it; read from there when left out.
+    [string]$Version
+)
+# Packs Linger for the Microsoft Store (#372): the program and files the NSIS
+# installer puts on a computer, with the manifest and logos in
+# client/src-tauri/windows/msix/. Packing what NSIS installed, rather than a
+# list of files of its own, keeps the Store's Linger the same program as the
+# download's. The uninstaller stays out: Windows removes a package itself.
+#
+# The package is unsigned. The Store signs what it accepts; a check that
+# installs it (windows-store-check.ps1) signs a copy with a throwaway
+# certificate first. Needs the Windows SDK's makeappx and makepri, which
+# GitHub's Windows runners have.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$msix = Join-Path $root 'client/src-tauri/windows/msix'
+
+if (!$Version) {
+    $Version = (Get-Content (Join-Path $root 'client/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+}
+if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "Not a plain version: $Version" }
+# The Store refuses a package version that starts with 0, and keeps the
+# fourth number for itself. Until Linger reaches 1.0, its version goes to the
+# Store one up in the first number: 0.5.6 is 1.5.6.0. (A placeholder: which
+# numbering to keep for good is Matt's call, #372.)
+$packageVersion = '{0}.{1}.{2}.0' -f ([int]$Matches[1] + 1), $Matches[2], $Matches[3]
+
+function Sdk-Tool([string]$name) {
+    $found = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\$name" -ErrorAction SilentlyContinue |
+        Sort-Object { [version]($_.Directory.Parent.Name) } -Descending | Select-Object -First 1
+    if (!$found) { throw "The Windows SDK's $name is missing" }
+    $found.FullName
+}
+$makeappx = Sdk-Tool 'makeappx.exe'
+$makepri = Sdk-Tool 'makepri.exe'
+
+$program = Join-Path $Installed 'linger-client.exe'
+if (!(Test-Path $program)) { throw "No linger-client.exe in $Installed" }
+
+$work = Join-Path ([IO.Path]::GetTempPath()) "linger-msix-$PID"
+$stage = Join-Path $work 'package'
+Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item -Recurse (Join-Path $Installed '*') $stage
+Remove-Item -Force (Join-Path $stage 'uninstall.exe') -ErrorAction SilentlyContinue
+Copy-Item -Recurse (Join-Path $msix 'Assets') $stage
+$manifest = (Get-Content (Join-Path $msix 'AppxManifest.xml') -Raw).Replace('{{VERSION}}', $packageVersion)
+[IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding $false))
+
+# resources.pri: the index Windows reads the logos through.
+$config = Join-Path $work 'priconfig.xml'
+& $makepri createconfig /cf $config /dq en-US /pv 10.0.0 /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed: $LASTEXITCODE" }
+& $makepri new /pr $stage /cf $config /mn (Join-Path $stage 'AppxManifest.xml') /of (Join-Path $stage 'resources.pri') /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makepri new failed: $LASTEXITCODE" }
+
+New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Output))) | Out-Null
+& $makeappx pack /d $stage /p $Output /o
+if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed: $LASTEXITCODE" }
+Remove-Item -Recurse -Force $work
+Write-Output "Packed Linger $Version as $packageVersion into $Output"

@@ -1,0 +1,198 @@
+// The Microsoft Store's Linger, installed and opened the way Windows runs it
+// (#372).
+//
+// A Store app runs inside its package: Windows gives it an identity, keeps
+// what it writes to its own folders and registry apart, and gives it links,
+// sign-in starts and notifications only through what the package declares.
+// So the same program can behave differently from the download's. This
+// installs the package (signed with a throwaway certificate made here, since
+// the Store signs the real one), starts it as the Start menu would, and,
+// over WebView2's debugging port, asks it what a person would:
+//
+// - it runs as the package, with the package's identity;
+// - its updater leaves updating to the Store;
+// - Settings' "start Linger when I sign in" reaches what Windows starts;
+// - a `linger://` link from a browser reaches it;
+// - a notification goes out;
+// - where its files land.
+//
+// Each step's verdict is printed and kept, and the check fails at the end if
+// any failed. Runs on a disposable Windows runner only, with no account and
+// no server, after the download's copy has been uninstalled (two copies
+// would both answer `linger://`). Usage:
+//   node client/scripts/windows-store-check.mjs <package.msix> <evidence dir>
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+import { chromium } from "@playwright/test";
+import { seconds, waitFor } from "./webview2-wait.mjs";
+
+assert.equal(process.platform, "win32", "Run this check on an ephemeral Windows runner");
+assert.equal(process.env.GITHUB_ACTIONS, "true", "This check installs a package and trusts a certificate on a disposable runner only");
+const [msix, outputArg] = process.argv.slice(2);
+assert(msix && outputArg, "Supply the .msix and an empty evidence directory");
+const output = resolve(outputArg);
+await mkdir(output, { recursive: true });
+
+const sleep = (ms) => new Promise((settle) => setTimeout(settle, ms));
+const PROGRAM = "linger-client.exe";
+const NAME = "MattGuenther.Linger";
+
+/** Each step's verdict: true passed, false failed, null only recorded. */
+const results = [];
+function verdict(step, ok, detail) {
+  results.push({ step, ok, detail });
+  const mark = ok === null ? "NOTE" : ok ? "PASS" : "FAIL";
+  console.log(`${mark} ${step}${detail === undefined ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+}
+
+/** Runs PowerShell, giving its output; throws with what it said on failure. */
+function ps(script) {
+  const run = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; ${script}`], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`PowerShell failed (${run.status}): ${(run.stderr || run.stdout).trim()}`);
+  return run.stdout.trim();
+}
+
+const policyKeys = [];
+let browser;
+let installed;
+try {
+  // Sign a copy with a certificate whose subject is the Store's publisher,
+  // trusted on this runner only, and install it.
+  installed = JSON.parse(ps(`
+    $subject = 'CN=DC7DC41E-DAA5-46EF-B3F2-0F1BFDAB68EE'
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $subject -KeyUsage DigitalSignature -FriendlyName 'Linger Store check, throwaway' -CertStoreLocation Cert:\\CurrentUser\\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+    $secret = ConvertTo-SecureString -String 'throwaway' -Force -AsPlainText
+    Export-PfxCertificate -Cert $cert -FilePath '${output}\\check.pfx' -Password $secret | Out-Null
+    Export-Certificate -Cert $cert -FilePath '${output}\\check.cer' | Out-Null
+    Import-Certificate -FilePath '${output}\\check.cer' -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople | Out-Null
+    $signtool = (Get-ChildItem "\${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin\\*\\x64\\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1).FullName
+    Copy-Item '${resolve(msix)}' '${output}\\signed.msix'
+    & $signtool sign /q /fd SHA256 /f '${output}\\check.pfx' /p throwaway '${output}\\signed.msix' | Out-Null
+    if ($LASTEXITCODE) { throw "signtool failed: $LASTEXITCODE" }
+    Add-AppxPackage '${output}\\signed.msix'
+    Get-AppxPackage ${NAME} | Select-Object PackageFamilyName, PackageFullName, InstallLocation, @{n='Version';e={$_.Version.ToString()}} | ConvertTo-Json`));
+  verdict("The package installs", Boolean(installed?.PackageFamilyName), installed);
+  const family = installed.PackageFamilyName;
+  const aumid = `${family}!Linger`;
+
+  // WebView2's debugging port, by machine policy for this program only
+  // (as windows-hidden-check.mjs: an elevated app ignores WEBVIEW2_*
+  // variables, and a packaged one doesn't see this shell's anyway).
+  const listener = createServer();
+  await new Promise((settle) => listener.listen(0, "127.0.0.1", settle));
+  const port = listener.address().port;
+  await new Promise((settle) => listener.close(settle));
+  const key = "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+  assert.notEqual(spawnSync("reg", ["query", key, "/v", PROGRAM], { stdio: "ignore" }).status, 0,
+    `Refusing to replace an existing WebView2 policy for ${PROGRAM}`);
+  const set = spawnSync("reg", ["add", key, "/v", PROGRAM, "/t", "REG_SZ", "/d", `--remote-debugging-port=${port}`, "/f"], { encoding: "utf8" });
+  assert.equal(set.status, 0, set.stderr);
+  policyKeys.push(key);
+
+  // Started as the Start menu starts it.
+  ps(`Start-Process 'shell:AppsFolder\\${aumid}'`);
+  const { got: pid } = await waitFor("The packaged app never started", () => {
+    const found = ps(`Get-Process linger-client -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '${installed.InstallLocation}*' } | Select-Object -First 1 -ExpandProperty Id`);
+    return found ? Number(found) : null;
+  }, { within: 60_000, every: 500 });
+  const identity = ps(`
+    Add-Type -Namespace Linger -Name Package -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetPackageFullName(IntPtr process, ref uint length, System.Text.StringBuilder name);'
+    $process = Get-Process -Id ${pid}
+    $length = [uint32]0
+    [Linger.Package]::GetPackageFullName($process.Handle, [ref]$length, $null) | Out-Null
+    $name = New-Object System.Text.StringBuilder ([int]$length)
+    $code = [Linger.Package]::GetPackageFullName($process.Handle, [ref]$length, $name)
+    if ($code -eq 0) { $name.ToString() } else { "none ($code)" }`);
+  verdict("It runs as the package", identity === installed.PackageFullName, identity);
+
+  const alive = () => {
+    if (!ps(`Get-Process -Id ${pid} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id`)) {
+      throw new Error("The packaged app exited");
+    }
+  };
+  const answered = await waitFor("The packaged app's WebView2 debugging port didn't answer",
+    () => chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1000 }), { check: alive });
+  browser = answered.got;
+  console.log(`WebView2 answered after ${seconds(answered.took)}`);
+  const context = browser.contexts()[0];
+  const { got: page } = await waitFor("The list window's page is missing",
+    () => context.pages().find((candidate) => candidate.url().startsWith("http://tauri.localhost") && !candidate.url().includes("window=")),
+    { check: alive });
+  await page.waitForLoadState("domcontentloaded");
+  await page.waitForFunction(() => Boolean(window.__TAURI_INTERNALS__?.invoke), null, { timeout: 30_000 });
+  verdict("The list window opens", true, page.url());
+
+  const invoke = (command, args = {}) => page.evaluate(
+    ([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args)
+      .then((value) => ({ value }), (error) => ({ error: String(error?.message ?? error) })),
+    [command, args]);
+
+  // The Store updates a Store app; Linger's own updater would install the
+  // download's setup.exe beside it.
+  const update = await invoke("update_check");
+  verdict("The updater leaves updating to the Store", update.value?.kind === "managed", update);
+
+  // Starting at sign-in: what Settings says, and what Windows will start.
+  const before = await invoke("autostart_state");
+  const on = await invoke("autostart_set", { on: true });
+  const runKey = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Linger"], { encoding: "utf8" });
+  const task = ps(`
+    $null = [Windows.ApplicationModel.Package, Windows.ApplicationModel, ContentType = WindowsRuntime]
+    Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue | Select-Object State | ConvertTo-Json -Compress`);
+  verdict("Turning on start-at-sign-in", null, { before, on, runValueSeenOutside: runKey.status === 0 ? runKey.stdout.trim() : "none", startupTask: task || "none" });
+  const off = await invoke("autostart_set", { on: false });
+  verdict("Turning it off again", null, off);
+
+  // A notification, and whether Windows kept it for the package.
+  const shown = await invoke("show_notification", { title: "Linger", body: "The Store check's notification", open: null });
+  await sleep(2000);
+  const history = ps(`
+    $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+    $kept = @{}
+    foreach ($id in @('${aumid}', 'com.linger.desktop')) {
+      try { $kept[$id] = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id)).Count } catch { $kept[$id] = "error: $($_.Exception.Message)" }
+    }
+    $kept | ConvertTo-Json -Compress`);
+  verdict("A notification goes out", shown.error === undefined ? null : false, { shown, history });
+
+  // "Open in Linger": a link from a browser reaches the running app.
+  ps(`Start-Process 'linger://invite?server=linger.example&code=STORECHECK'`);
+  const linked = await waitFor("The link never reached the app", async () => {
+    const offered = await invoke("link_offered");
+    return offered.value ?? null;
+  }, { within: 20_000, every: 500, check: alive }).then(({ got }) => got, (error) => `none (${error.message})`);
+  verdict("A linger:// link reaches it", linked === "https://linger.example/invite/STORECHECK", linked);
+  const copies = ps(`@(Get-Process linger-client -ErrorAction SilentlyContinue).Count`);
+  verdict("One copy runs after the link", copies === "1", copies);
+
+  // Where its files went: the package's own folder, or the user's.
+  const files = ps(`
+    $places = [ordered]@{
+      roaming = "$env:APPDATA\\com.linger.desktop"
+      local = "$env:LOCALAPPDATA\\com.linger.desktop"
+      package = "$env:LOCALAPPDATA\\Packages\\${family}"
+    }
+    $found = [ordered]@{}
+    foreach ($place in $places.GetEnumerator()) {
+      $found[$place.Key] = if (Test-Path $place.Value) { @(Get-ChildItem $place.Value -Recurse -Depth 3 -Name | Select-Object -First 25) } else { 'missing' }
+    }
+    $found | ConvertTo-Json -Depth 4 -Compress`);
+  verdict("Where its files are", null, JSON.parse(files));
+} catch (error) {
+  verdict("The check ran to the end", false, error.message);
+} finally {
+  await browser?.close().catch(() => {});
+  spawnSync("pwsh", ["-NoProfile", "-Command", "Get-Process linger-client -ErrorAction SilentlyContinue | Stop-Process -Force"], { stdio: "ignore" });
+  for (const key of policyKeys) spawnSync("reg", ["delete", key, "/v", PROGRAM, "/f"], { stdio: "ignore" });
+  if (installed?.PackageFullName) spawnSync("pwsh", ["-NoProfile", "-Command", `Remove-AppxPackage '${installed.PackageFullName}'`], { stdio: "inherit" });
+  await writeFile(resolve(output, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
+}
+
+const failed = results.filter((result) => result.ok === false);
+if (failed.length) {
+  console.error(`${failed.length} step(s) failed: ${failed.map((result) => result.step).join("; ")}`);
+  process.exit(1);
+}
