@@ -67,6 +67,12 @@ describe("updateLead (#772)", () => {
       "Your system installed this copy of Linger, and updates it along with everything else.",
     );
   });
+
+  it("tells the Microsoft Store's copy that the Store updates it (#372)", () => {
+    expect(updateLead({ kind: "managed", by: "microsoft-store", newer: null })).toBe(
+      "This copy of Linger came from the Microsoft Store, which updates it.",
+    );
+  });
 });
 
 describe("releaseNotesUrl", () => {
@@ -103,6 +109,12 @@ describe("a copy the system updates", () => {
   it("names any other manager", () => {
     expect(updateLine({ kind: "managed", by: "dnf", newer: { version: "0.5.4", line: null } }, false)).toBe(
       "Linger 0.5.4 is out. It comes with your next system update, through dnf.",
+    );
+  });
+
+  it("tells the Store's copy the Store brings it, without promising it's there yet (#372)", () => {
+    expect(updateLine({ kind: "managed", by: "microsoft-store", newer: { version: "0.5.7", line: null } }, false)).toBe(
+      "Linger 0.5.7 is out. The Microsoft Store brings it, usually within a few days.",
     );
   });
 });

@@ -127,6 +127,7 @@ export function onUpdateDownloaded(listener: () => void): () => void {
  * kind of copy has words a test can read.
  */
 export function updateLead(check: UpdateCheck | null): string {
+  if (check?.kind === "managed" && check.by === MICROSOFT_STORE) return "This copy of Linger came from the Microsoft Store, which updates it.";
   if (check?.kind === "managed") return "Your system installed this copy of Linger, and updates it along with everything else.";
   const silent = check?.kind === "newer" || check?.kind === "current" ? check.silent : true;
   if (!silent) {
@@ -166,11 +167,17 @@ export function updateLine(check: UpdateCheck | null, busy: boolean, now = Date.
   }
 }
 
+/** What the shell names the Microsoft Store when it installed this copy (#372, `packaging.rs`). */
+export const MICROSOFT_STORE = "microsoft-store";
+
 /**
  * How a copy the system owns gets a new version, in words true on any system
- * that installs it that way: never a menu only one desktop has (#772).
+ * that installs it that way: never a menu only one desktop has (#772). The
+ * Store's copy waits on the Store, which checks each release before it
+ * offers it, so not "now" there either (#372).
  */
 export function systemUpdate(by: string): string {
+  if (by === MICROSOFT_STORE) return "The Microsoft Store brings it, usually within a few days.";
   return by === "pacman" ? "It comes with your next system update (sudo pacman -Syu)." : `It comes with your next system update, through ${by}.`;
 }
 

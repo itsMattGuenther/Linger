@@ -9,8 +9,18 @@
 //! The marker sits beside the program rather than at a fixed path, so the same
 //! build finds it wherever the package puts it, and a dev build or an AppImage,
 //! which have no such file, is left alone.
+//!
+//! On Windows, the Microsoft Store installs Linger as an app package (#372),
+//! around the very program the download's installer puts on a computer, and
+//! updates it itself. Windows gives a program running from a package an
+//! identity, so that is what tells the two copies apart: the download's
+//! updater would install a second Linger beside the Store's.
 
 use std::path::{Path, PathBuf};
+
+/// What [`package_manager`] names the Microsoft Store (#372), for the page to
+/// say how this copy updates (`lib/updates.ts`).
+pub const MICROSOFT_STORE: &str = "microsoft-store";
 
 /// Where the marker would be for a program at `exe`: `<prefix>/share/linger/`
 /// for `<prefix>/bin/linger-client`.
@@ -28,11 +38,53 @@ pub fn read_marker(path: &Path) -> Option<String> {
 
 /// The package manager that installed this running copy, if any.
 pub fn package_manager() -> Option<String> {
-    if !cfg!(target_os = "linux") {
+    #[cfg(windows)]
+    return in_store_package().then(|| MICROSOFT_STORE.to_string());
+    #[cfg(not(windows))]
+    {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let exe = std::env::current_exe().ok()?;
+        read_marker(&marker_for(&exe)?)
+    }
+}
+
+/// Whether this program runs from an app package, as the Store's Linger
+/// does. Asked for its own package's name with no room to write it, a
+/// packaged program hears how much room the name needs; any other hears
+/// that it has no package. Nothing here can name another program's package.
+#[cfg(windows)]
+pub fn in_store_package() -> bool {
+    use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    let mut length = 0u32;
+    // SAFETY: a valid length to write to, and no buffer, which the call
+    // allows when the length is 0.
+    let code = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+    code != APPMODEL_ERROR_NO_PACKAGE
+}
+
+/// The name Windows knows the Store's Linger by (its app user model ID,
+/// `<package family>!Linger`), or `None` outside a package. A notification
+/// from a packaged program goes out under it; the download's goes out under
+/// the identifier its Start menu shortcut carries (`notifications.rs`).
+#[cfg(windows)]
+pub fn store_app_id() -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentApplicationUserModelId;
+    let mut length = 0u32;
+    // SAFETY: as in `in_store_package`: no buffer, so Windows only says how
+    // long the name is, counting the closing zero.
+    unsafe { GetCurrentApplicationUserModelId(&mut length, std::ptr::null_mut()) };
+    if length == 0 {
         return None;
     }
-    let exe = std::env::current_exe().ok()?;
-    read_marker(&marker_for(&exe)?)
+    let mut name = vec![0u16; length as usize];
+    // SAFETY: `name` holds `length` characters, as the call is told.
+    let code = unsafe { GetCurrentApplicationUserModelId(&mut length, name.as_mut_ptr()) };
+    let written = (length as usize).saturating_sub(1).min(name.len());
+    (code == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&name[..written]))
 }
 
 #[cfg(test)]

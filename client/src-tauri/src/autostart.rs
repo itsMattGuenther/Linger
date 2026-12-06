@@ -12,6 +12,9 @@
 //!   purpose: Tauri's NSIS uninstaller deletes exactly that value (and keeps
 //!   it through an update). Task Manager and Settings → Apps → Startup switch
 //!   an entry off in `…\Explorer\StartupApproved\Run`, so that counts too.
+//!   The Microsoft Store's Linger (#372) uses the startup task its package
+//!   declares instead, the only way Windows starts a packaged program at
+//!   sign-in (`store` below).
 //! - **Linux:** an XDG autostart entry, `com.linger.desktop.desktop` in
 //!   `$XDG_CONFIG_HOME/autostart` (`~/.config/autostart`). It starts the
 //!   AppImage file rather than its temporary mount, or the package's
@@ -152,16 +155,25 @@ fn ignored_by() -> Option<String> {
 
 #[cfg(windows)]
 fn state() -> io::Result<Option<bool>> {
+    if crate::packaging::in_store_package() {
+        return store::state().map(Some);
+    }
     windows::state().map(Some)
 }
 
 #[cfg(windows)]
 fn enable() -> io::Result<()> {
+    if crate::packaging::in_store_package() {
+        return store::enable();
+    }
     windows::enable(&run_command(&std::env::current_exe()?))
 }
 
 #[cfg(windows)]
 fn disable() -> io::Result<()> {
+    if crate::packaging::in_store_package() {
+        return store::disable();
+    }
     windows::disable()
 }
 
@@ -273,6 +285,61 @@ mod windows {
             Err(error) if missing(&error) => Ok(()),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// The Microsoft Store's Linger (#372). Windows starts a program from a
+/// package at sign-in only through the startup task the package declares
+/// (`windows/msix/AppxManifest.xml`): a `Run` value it wrote would land in
+/// the package's own copy of the registry, which nothing reads at sign-in.
+/// The task is Windows' record, so Settings still reads the computer's
+/// state, including Task Manager's Startup tab.
+#[cfg(windows)]
+mod store {
+    use std::io;
+
+    use windows::core::HSTRING;
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+
+    /// The manifest's `TaskId`.
+    const TASK: &str = "LingerAtSignIn";
+
+    fn task() -> io::Result<StartupTask> {
+        StartupTask::GetAsync(&HSTRING::from(TASK))
+            .and_then(|asked| asked.join())
+            .map_err(io::Error::other)
+    }
+
+    fn on(state: StartupTaskState) -> bool {
+        state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy
+    }
+
+    pub fn state() -> io::Result<bool> {
+        task()?.State().map(on).map_err(io::Error::other)
+    }
+
+    pub fn enable() -> io::Result<()> {
+        let now = task()?
+            .RequestEnableAsync()
+            .and_then(|asked| asked.join())
+            .map_err(io::Error::other)?;
+        if on(now) {
+            return Ok(());
+        }
+        // Switched off in Task Manager: Windows lets only the person turn
+        // it back on, there or in Settings, and doesn't ask them from here.
+        Err(if now == StartupTaskState::DisabledByUser {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "It was turned off in Task Manager's Startup tab. Turn it on there, or in Windows Settings under Apps, then Startup",
+            )
+        } else {
+            io::Error::new(io::ErrorKind::PermissionDenied, "turned off by policy")
+        })
+    }
+
+    pub fn disable() -> io::Result<()> {
+        task()?.Disable().map_err(io::Error::other)
     }
 }
 

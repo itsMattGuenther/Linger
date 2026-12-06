@@ -220,7 +220,7 @@ export function classify(paths, { read = fromDisk, before = null } = {}) {
     else if (path === "scripts/https-front.test.mjs") continue;
     else if (path.startsWith("client/")) add("web", "packages", "ios");
     else if (path.startsWith("assets/logo/")) add("web", "packages");
-    else if (/^scripts\/(.*audio.*|.*icon.*|windows-update-check\.ps1|video-runtime-probe\.js|fixtures\/tone-h264-aac\.mp4|appimage-.*|bundle-retry(-test)?\.sh)$/.test(path)) add("packages");
+    else if (/^scripts\/(.*audio.*|.*icon.*|windows-update-check\.ps1|windows-msix\.ps1|video-runtime-probe\.js|fixtures\/tone-h264-aac\.mp4|appimage-.*|bundle-retry(-test)?\.sh)$/.test(path)) add("packages");
     else if (path.startsWith("deploy/")) add("rust", "s3", "coturn");
     else if (path.startsWith("push-relay/")) add("relay");
     else add(...domains);

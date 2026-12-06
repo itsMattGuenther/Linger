@@ -151,29 +151,49 @@ try {
   });
 
   // Starting at sign-in: what Settings says, and what Windows will start.
+  // A packaged program's Run value would land in the package's own copy of
+  // the registry, which nothing reads at sign-in; Windows starts it through
+  // the startup task its manifest declares, whose state (2 on, 0 off) it
+  // keeps under the package's SystemAppData.
   await probe("Start at sign-in", async () => {
+    const task = () => {
+      const said = ps(`Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty State`);
+      return said === "" ? null : Number(said);
+    };
     const before = await invoke("autostart_state");
+    verdict("Settings starts with start-at-sign-in off", before.value?.on === false && task() !== 2, { settings: before, task: task() });
     const on = await invoke("autostart_set", { on: true });
-    const runKey = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Linger"], { encoding: "utf8" });
-    const task = ps(`
-      Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue | Select-Object State | ConvertTo-Json -Compress`);
-    verdict("Turning on start-at-sign-in", null, { before, on, runValueSeenOutside: runKey.status === 0 ? runKey.stdout.trim() : "none", startupTask: task || "none" });
+    verdict("Turning it on reaches the startup task Windows starts", on.value?.on === true && task() === 2, { settings: on, task: task() });
     const off = await invoke("autostart_set", { on: false });
-    verdict("Turning it off again", null, off);
+    verdict("Turning it off again", off.value?.on === false && task() !== 2, { settings: off, task: task() });
+    const runKey = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Linger"], { encoding: "utf8" });
+    verdict("No Run value left behind", runKey.status !== 0, runKey.status === 0 ? runKey.stdout.trim() : "none");
   });
 
-  // A notification, and whether Windows kept it for the package.
+  // A notification, and whether Windows kept it for the package: the
+  // package's own app ID is the only one a packaged program's notification
+  // goes out under. Windows PowerShell's own first, to tell a runner that
+  // keeps no notifications from a notification that went nowhere.
   await probe("A notification goes out", async () => {
+    const kept = (id) => Number(ps(`
+      $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+      @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('${id}')).Count`, { windows: true }));
+    const POWERSHELL = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe";
+    ps(`
+      $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+      $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+      $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+      $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Baseline</text></binding></visual></toast>')
+      [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${POWERSHELL}').Show((New-Object Windows.UI.Notifications.ToastNotification $xml))`, { windows: true });
     const shown = await invoke("show_notification", { title: "Linger", body: "The Store check's notification", open: null });
     await sleep(2000);
-    const history = ps(`
-      $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-      $kept = @{}
-      foreach ($id in @('${aumid}', 'com.linger.desktop')) {
-        try { $kept[$id] = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id)).Count } catch { $kept[$id] = "error: $($_.Exception.Message)" }
-      }
-      $kept | ConvertTo-Json -Compress`, { windows: true });
-    verdict("A notification goes out", shown.error === undefined ? null : false, { shown, history });
+    const baseline = kept(POWERSHELL);
+    const linger = kept(aumid);
+    if (baseline === 0) {
+      verdict("A notification goes out (this runner keeps none, so only that it raised no error)", shown.error === undefined, { shown, baseline, linger });
+    } else {
+      verdict("A notification goes out under the package's app ID", shown.error === undefined && linger > 0, { shown, baseline, linger });
+    }
   });
 
   // "Open in Linger": a link from a browser reaches the running app.

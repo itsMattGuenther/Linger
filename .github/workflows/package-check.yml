@@ -237,6 +237,20 @@ jobs:
         # minimized; then the real picker, opened by a press and closed with
         # Escape. Read over WebView2's debugging port; no server.
         run: node client/scripts/windows-screen-check.mjs package-check/installed/linger-client.exe package-check/screen
+      - name: The Microsoft Store's package installs and runs (#372)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # Packed from the app windows-icon-check.ps1 installed, as the release
+        # packs it for the Store. That copy is uninstalled first (two copies
+        # would both answer linger:// links), then the package is installed,
+        # started from its Start menu entry and asked, over WebView2's
+        # debugging port, what a person would (windows-store-check.mjs).
+        run: |
+          scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/store/Linger.msix
+          $install = (Resolve-Path package-check/installed).Path
+          $run = Start-Process (Join-Path $install 'uninstall.exe') -ArgumentList @('/S', "_?=$install") -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "Uninstaller failed: $($run.ExitCode)" }
+          node client/scripts/windows-store-check.mjs package-check/store/Linger.msix package-check/store
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -255,6 +269,7 @@ jobs:
             package-check/next-*/result.json
             package-check/screen/result.json
             package-check/screen/picker.png
+            package-check/store/results.json
             package-check/audio-*/*.log
             package-check/audio-*/*.json
             package-check/audio-*/*.f32

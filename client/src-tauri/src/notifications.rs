@@ -126,9 +126,13 @@ pub async fn show_notification(
         if waits {
             clickable(&mut notification);
         }
+        // Windows sends a notification under the name it knows the app by:
+        // the Store's Linger by its package's (#372), the download's by the
+        // identifier its Start menu shortcut carries.
         #[cfg(target_os = "windows")]
         if !tauri::is_dev() {
-            notification.app_id(&identifier);
+            let id = crate::packaging::store_app_id().unwrap_or_else(|| identifier.clone());
+            notification.app_id(&id);
         }
         #[cfg(target_os = "macos")]
         let _ = notify_rust::set_application(if tauri::is_dev() {
