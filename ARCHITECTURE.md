@@ -258,11 +258,11 @@ artifact, not a download, since an unsigned MSIX won't install
 updater never installs the setup.exe beside it, starts at sign-in through the
 startup task its manifest declares rather than the `Run` key (a packaged
 program's writes there land in the package's own copy of the registry), and
-notifies under its package's app ID. Windows keeps what it creates in the
-package's own folder (`%LOCALAPPDATA%\Packages\<family>\LocalCache`), but where
-the download already made `%LOCALAPPDATA%\com.linger.desktop`, the Store's copy
-uses that one (the Store check saw it), so moving to the Store keeps a
-computer's settings. `client/scripts/windows-store-check.mjs` installs the package on a
+notifies under its package's app ID. Windows keeps the files it creates in the
+package's own folder (`%LOCALAPPDATA%\Packages\<family>\LocalCache`), but
+opens ones the download already made in place: the Store check saw it use the
+download's WebView2 folder. Whether somebody moving from the download keeps
+their settings and sign-ins hasn't been tried. `client/scripts/windows-store-check.mjs` installs the package on a
 GitHub Windows runner and checks each of these.
 
 ---

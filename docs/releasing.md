@@ -280,7 +280,10 @@ The Store's Linger (#372) is the setup.exe's program packed as an MSIX
 (`scripts/windows-msix.ps1`), which the Store signs once it accepts it, so it
 installs with no SmartScreen warning. The release's Windows job packs it from
 the app it installed and keeps it as the run's `microsoft-store-package`
-artifact, not a download: unsigned, Windows won't install it.
+artifact, not a download: unsigned, Windows won't install it. The step may
+fail without failing the release, which the Store's package doesn't hold up:
+then the run shows a warning and the artifact is missing, and that version
+doesn't go to the Store.
 
 **Each release**, once the tag's release run is green:
 
@@ -316,8 +319,8 @@ certification with a sign-in for the reviewer (the review server Google
 Play's reviewer uses, typed in by Matt).
 
 **Somebody moving from the download to the Store** uninstalls the download
-first, since both would answer `linger://` links. Uninstalling leaves the
-download's folder of settings, and the Store's copy uses it.
+first, since both would answer `linger://` links. Whether they keep their
+settings and sign-ins hasn't been tried yet (#372).
 
 ## Google Play
 

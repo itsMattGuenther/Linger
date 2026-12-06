@@ -58,8 +58,11 @@
           </uap3:Protocol>
         </uap3:Extension>
         <!-- Starting Linger at sign-in (#228, autostart.rs). Off until the
-             person turns it on in Settings. -->
-        <uap5:Extension Category="windows.startupTask">
+             person turns it on in Settings. A desktop program's startup task
+             names the program and its entry point (the StartupTask class's
+             docs); it starts with no arguments, as the download's Run value
+             does. -->
+        <uap5:Extension Category="windows.startupTask" Executable="linger-client.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:StartupTask TaskId="LingerAtSignIn" Enabled="false" DisplayName="Linger" />
         </uap5:Extension>
       </Extensions>

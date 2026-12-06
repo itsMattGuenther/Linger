@@ -176,7 +176,7 @@ try {
     const before = await invoke("autostart_state");
     verdict("Settings starts with start-at-sign-in off", before.value?.on === false && task() !== 2, { settings: before, task: task() });
     const on = await invoke("autostart_set", { on: true });
-    verdict("Turning it on reaches the startup task Windows starts", on.value?.on === true && task() === 2, { settings: on, task: task() });
+    verdict("Turning it on enables the package's startup task", on.value?.on === true && task() === 2, { settings: on, task: task() });
     const off = await invoke("autostart_set", { on: false });
     verdict("Turning it off again", off.value?.on === false && task() !== 2, { settings: off, task: task() });
     const runKey = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Linger"], { encoding: "utf8" });
