@@ -274,6 +274,51 @@ touching the real repository, run the workflow from the Actions tab (or
 delete the test release. `packaging/arch/build-repo.sh` does the same build
 locally, given a signing key.
 
+## The Microsoft Store
+
+The Store's Linger (#372) is the setup.exe's program packed as an MSIX
+(`scripts/windows-msix.ps1`), which the Store signs once it accepts it, so it
+installs with no SmartScreen warning. The release's Windows job packs it from
+the app it installed and keeps it as the run's `microsoft-store-package`
+artifact, not a download: unsigned, Windows won't install it.
+
+**Each release**, once the tag's release run is green:
+
+1. Download the artifact (the run's page, Artifacts), which holds
+   `Linger_<version>_x64.msix`.
+2. In Partner Center, Apps and games, Linger: start an update (or open the
+   submission waiting there), and upload it under Packages. Partner Center
+   checks the package's identity against the reserved name.
+3. Under Store listings, "What's new in this version" from the release notes'
+   first lines, then submit. Certification takes from a few hours to a few
+   days, and then the Store updates every copy itself. The Store's copy
+   tells people a new version comes through the Store, usually within a few
+   days, so it never promises one before certification.
+
+**The package's version.** The Store refuses a version that starts with 0
+and keeps the fourth number for itself, so Linger 0.5.6 goes as 1.5.6.0 (the
+first number one up). That is a placeholder until Matt decides (#372). Once a
+version is in the Store, the next one has to be higher, or installed copies
+won't update to it.
+
+**Once** (done 2026-12-06): the Partner Center account, an individual one
+published as "Matt Guenther", and the reserved name "Linger" (Store ID
+`9P54QTHWHKQC`). The identity in `client/src-tauri/windows/msix/AppxManifest.xml`
+is copied from Product management, Product identity; the Store refuses a
+package whose identity differs by a character. The reservation lapses if
+nothing is submitted within three months of it.
+
+**Before the first submission** also: Pricing and availability (free, and
+who can see it), Properties (category, the privacy policy
+https://linger.im/privacy, support hello@linger.im), the age rating
+questionnaire, the listing's description and screenshots, and Notes for
+certification with a sign-in for the reviewer (the review server Google
+Play's reviewer uses, typed in by Matt).
+
+**Somebody moving from the download to the Store** uninstalls the download
+first, since both would answer `linger://` links. Uninstalling leaves the
+download's folder of settings, and the Store's copy uses it.
+
 ## Google Play
 
 Google Play takes an Android App Bundle (`.aab`), not the release's `.apk`,

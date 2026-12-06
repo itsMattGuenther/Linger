@@ -45,7 +45,7 @@
     <Application Id="Linger" Executable="linger-client.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Linger"
-        Description="Group chat and voice for friends, on a server you run."
+        Description="A small, self-hosted place for a group of friends to hang out."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />

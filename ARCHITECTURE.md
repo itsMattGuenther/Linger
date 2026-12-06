@@ -248,6 +248,23 @@ Debian's installer), and startup removes a stale AppImage menu entry, which
 would otherwise shadow the package's own launcher
 (`client/src-tauri/src/packaging.rs`).
 
+Windows gets a Microsoft Store package too (#372): an MSIX that
+`scripts/windows-msix.ps1` packs around the very files the setup.exe installs,
+with the manifest and logos in `client/src-tauri/windows/msix/`. The Store signs
+it, so it installs with no SmartScreen warning. The release builds it as a run
+artifact, not a download, since an unsigned MSIX won't install
+(`docs/releasing.md`). The program asks Windows whether it runs from a package
+(`packaging.rs`); the Store's copy reports the Store as what updates it, so the
+updater never installs the setup.exe beside it, starts at sign-in through the
+startup task its manifest declares rather than the `Run` key (a packaged
+program's writes there land in the package's own copy of the registry), and
+notifies under its package's app ID. Windows keeps what it creates in the
+package's own folder (`%LOCALAPPDATA%\Packages\<family>\LocalCache`), but where
+the download already made `%LOCALAPPDATA%\com.linger.desktop`, the Store's copy
+uses that one (the Store check saw it), so moving to the Store keeps a
+computer's settings. `client/scripts/windows-store-check.mjs` installs the package on a
+GitHub Windows runner and checks each of these.
+
 ---
 
 ## 3. Repository layout
@@ -879,7 +896,7 @@ E2EE launders a false promise, which is worse than an honest limitation.
    next start or after half an hour with nobody using Linger. The list window
    decides when, never in voice or while sharing a screen. The .deb, .rpm and
    .msi need a password to install, so they download but wait for Update; a
-   copy a package manager owns is never touched.
+   copy a package manager or the Microsoft Store owns is never touched.
    **The Arch package is signed too, by a separate key.** The package and the
    repository database are signed with the Linger packages OpenPGP key
    (`packaging/arch/linger.asc`, fingerprint

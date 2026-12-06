@@ -2652,3 +2652,35 @@ first said:
   one board in its `ready` would leave it looking connected to an empty
   server. So the server leaves boards out for any app that doesn't say it
   knows them, and the oldest app a server works with stays where it is.
+
+## Decided: Windows through the Microsoft Store (#372)
+
+**Matt, 2026-12-05 and 2026-12-06.** The Windows download isn't code-signed,
+so everybody who installs it sees "Windows protected your PC" and has to
+click past it, and a computer with Smart App Control on refuses it outright.
+Of the ways out (Microsoft's comparison, checked again 2026-12-05), only the
+Microsoft Store removes the warning from the first install, and it's free: a
+certificate, from $10 a month to a few hundred dollars a year, still warns on
+each new version until enough people have installed it. Matt made the Partner
+Center account (an individual one, published as "Matt Guenther", as on
+Google Play and the App Store) and the name "Linger" was reserved on
+2026-12-06.
+
+- **An MSIX, which the Store signs.** The Store signs an EXE or MSI only if it
+  arrives signed already, which is the certificate again. Tauri makes no
+  MSIX, so `scripts/windows-msix.ps1` packs the files the setup.exe installs
+  around a manifest of its own. Same program, so nothing drifts between the
+  two.
+- **One program that asks where it runs.** The Store's copy is the same
+  `linger-client.exe`; Windows gives a program running from a package an
+  identity, and the program asks for it (`packaging.rs`). It leaves updating
+  to the Store, starts at sign-in through its package's startup task, and
+  notifies under its package's name (ARCHITECTURE, "Windows gets a Microsoft
+  Store package too").
+- **The download stays,** unsigned for now, with its updater. Signing it too
+  (Azure Artifact Signing, $10 a month, or SignPath, free with a
+  "SignPath Foundation" publisher) is undecided.
+- **Still Matt's call:** the Store's version number, since it can't start
+  with 0 (0.5.6 goes as 1.5.6.0 for now, and once one is in the Store, the
+  next has to be higher), and whether the listing is public or only for
+  people Matt adds.

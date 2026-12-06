@@ -59,6 +59,19 @@ function ps(script, { windows = false } = {}) {
   return run.stdout.trim();
 }
 
+/**
+ * What the sign-in screen's "Server or link" box holds once a link with
+ * `code` in it arrives: the list window takes an offered link itself and
+ * puts it there (core/offeredLink.ts), so asking the shell for it afterwards
+ * finds nothing. "none" if it never comes.
+ */
+async function inBox(page, code) {
+  return page.waitForFunction((code) => {
+    const box = [...document.querySelectorAll("input")].find((input) => input.value.includes(code));
+    return box?.value ?? null;
+  }, code, { timeout: 20_000, polling: 250 }).then((handle) => handle.jsonValue(), (error) => `none (${error.message.split("\n")[0]})`);
+}
+
 /** Runs one probe; a probe that throws is a failed step, and the rest still run. */
 async function probe(step, run) {
   try {
@@ -214,11 +227,8 @@ try {
       }
       $seen | ConvertTo-Json -Compress`);
     verdict("What a link starts", null, { declared, started: JSON.parse(started || "{}") });
-    const linked = await waitFor("The link never reached the app", async () => {
-      const offered = await invoke("link_offered");
-      return offered.value ?? null;
-    }, { within: 20_000, every: 500, check: alive }).then(({ got }) => got, (error) => `none (${error.message})`);
-    verdict("A linger:// link reaches it", linked === "https://linger.example/invite/STORECHECK", linked);
+    const linked = await inBox(page, "STORECHECK");
+    verdict("A linger:// link reaches the running app, in the sign-in box", linked === "https://linger.example/invite/STORECHECK", linked);
     const copies = ps(`@(Get-Process linger-client -ErrorAction SilentlyContinue).Count`);
     verdict("One copy runs after the link", copies === "1", copies);
   });
@@ -237,6 +247,27 @@ try {
       }
       $found | ConvertTo-Json -Depth 4 -Compress`);
     verdict("Where its files are", null, JSON.parse(files));
+  });
+
+  // A link with Linger closed: Windows starts it, and what it hands over.
+  await probe("A linger:// link starts it when it's closed", async () => {
+    await browser.close().catch(() => {});
+    browser = undefined;
+    ps(`Get-Process linger-client -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2`);
+    ps(`Start-Process 'linger://invite?server=linger.example&code=COLDSTART'`);
+    const { got: started } = await waitFor("A link started no Linger", () => {
+      const found = ps(`Get-CimInstance Win32_Process -Filter "Name = 'linger-client.exe'" | Select-Object -First 1 ProcessId, CommandLine | ConvertTo-Json -Compress`);
+      return found ? JSON.parse(found) : null;
+    }, { within: 30_000, every: 250 });
+    verdict("What the link started with", null, started);
+    const { got: again } = await waitFor("The started copy's WebView2 debugging port didn't answer",
+      () => chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1000 }));
+    browser = again;
+    const { got: page } = await waitFor("The started copy's list window is missing",
+      () => browser.contexts()[0]?.pages().find((candidate) => candidate.url().startsWith("http://tauri.localhost") && !candidate.url().includes("window=")));
+    await page.waitForFunction(() => Boolean(window.__TAURI_INTERNALS__?.invoke), null, { timeout: 30_000 });
+    const offered = await inBox(page, "COLDSTART");
+    verdict("A link starts Linger with it, in the sign-in box", offered === "https://linger.example/invite/COLDSTART", offered);
   });
 } catch (error) {
   verdict("The check ran to the end", false, error.message);
