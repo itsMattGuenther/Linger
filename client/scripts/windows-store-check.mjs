@@ -178,7 +178,22 @@ try {
 
   // "Open in Linger": a link from a browser reaches the running app.
   await probe("A linger:// link reaches it", async () => {
-    ps(`Start-Process 'linger://invite?server=linger.example&code=STORECHECK'`);
+    // What the package told Windows, and every copy of the program the link
+    // starts, with what it was given, while the second copy hands it over.
+    const declared = ps(`
+      $manifest = Get-AppxPackage ${NAME} | Get-AppxPackageManifest
+      @($manifest.Package.Applications.Application.Extensions.Extension | ForEach-Object { $_.Category }) -join ', '`);
+    const started = ps(`
+      Start-Process 'linger://invite?server=linger.example&code=STORECHECK'
+      $seen = @{}
+      foreach ($tick in 1..60) {
+        foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'linger-client.exe'")) {
+          $seen[[string]$process.ProcessId] = $process.CommandLine
+        }
+        Start-Sleep -Milliseconds 100
+      }
+      $seen | ConvertTo-Json -Compress`);
+    verdict("What a link starts", null, { declared, started: JSON.parse(started || "{}") });
     const linked = await waitFor("The link never reached the app", async () => {
       const offered = await invoke("link_offered");
       return offered.value ?? null;
