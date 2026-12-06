@@ -245,8 +245,8 @@ fn after_enable(now: Task) -> io::Result<()> {
             "It was turned off in Task Manager's Startup tab. Turn it on there, or in Windows Settings under Apps, then Startup",
         )),
         Task::OffByPolicy => Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "turned off by policy",
+            io::ErrorKind::InvalidData,
+            "This computer's settings keep it off, and only whoever manages the computer can change that",
         )),
         Task::Off => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -256,19 +256,17 @@ fn after_enable(now: Task) -> io::Result<()> {
 }
 
 /// What turning it off came to: a policy can hold it on, whatever Linger
-/// asks, and the switch says so rather than staying on quietly.
+/// asks, and the switch says so rather than staying on quietly. Plain on
+/// right after `Disable` isn't taken as a failure: Windows may not have
+/// caught up yet, and the switch reads the state again anyway.
 #[cfg(any(windows, test))]
 fn after_disable(now: Task) -> io::Result<()> {
     match now {
-        Task::Off | Task::OffByUser | Task::OffByPolicy => Ok(()),
         Task::OnByPolicy => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "This computer's settings keep it on, and only whoever manages the computer can change that",
         )),
-        Task::On => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Windows didn't turn it off, and didn't say why",
-        )),
+        Task::Off | Task::OffByUser | Task::OffByPolicy | Task::On => Ok(()),
     }
 }
 
@@ -626,9 +624,9 @@ mod tests {
         // Off in Task Manager says where to turn it back on.
         let user = after_enable(Task::OffByUser).unwrap_err();
         assert!(in_words(&user).contains("Task Manager's Startup tab"));
-        // Only a policy is called one.
+        // A policy says who can change it.
         let policy = after_enable(Task::OffByPolicy).unwrap_err();
-        assert_eq!(in_words(&policy), "This computer didn't allow it.");
+        assert!(in_words(&policy).contains("only whoever manages the computer"));
         let plain = after_enable(Task::Off).unwrap_err();
         assert_eq!(
             in_words(&plain),
@@ -641,13 +639,10 @@ mod tests {
         assert!(after_disable(Task::Off).is_ok());
         assert!(after_disable(Task::OffByUser).is_ok());
         assert!(after_disable(Task::OffByPolicy).is_ok());
+        // Windows may still say plain on a moment after.
+        assert!(after_disable(Task::On).is_ok());
         let held = after_disable(Task::OnByPolicy).unwrap_err();
         assert!(in_words(&held).contains("only whoever manages the computer"));
-        let stuck = after_disable(Task::On).unwrap_err();
-        assert_eq!(
-            in_words(&stuck),
-            "Windows didn't turn it off, and didn't say why."
-        );
     }
 
     #[test]

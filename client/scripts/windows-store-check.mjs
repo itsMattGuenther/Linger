@@ -72,15 +72,23 @@ async function inBox(page, code) {
   }, code, { timeout: 20_000, polling: 250 }).then((handle) => handle.jsonValue(), (error) => `none (${error.message.split("\n")[0]})`);
 }
 
-/** Whether nothing answers on `port` any more. */
+/**
+ * Whether nothing answers on `port` any more: refused, and only refused.
+ * A try that hears nothing within a second, or another error, counts as
+ * still there, so `waitFor` tries again and its own limit holds.
+ */
 function refused(port) {
   return new Promise((settle) => {
     const socket = connect(port, "127.0.0.1");
+    socket.setTimeout(1000, () => {
+      socket.destroy();
+      settle(false);
+    });
     socket.once("connect", () => {
       socket.destroy();
       settle(false);
     });
-    socket.once("error", () => settle(true));
+    socket.once("error", (error) => settle(error.code === "ECONNREFUSED"));
   });
 }
 

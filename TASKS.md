@@ -21,9 +21,7 @@ empties the list (`docs/releasing.md`).
   Matt, 2026-12-06). It waits for Google Play to approve Linger. The release
   pull request bumps the version to 1.0.0 (not 0.5.6), and once the tag is
   built, its Store package goes to Partner Center (`docs/releasing.md`, "The
-  Microsoft Store"), public from the start. The Store keeps the name
-  "Linger" only until about 2027-03-06 unless something is submitted: if
-  Play's approval hasn't come by mid-February 2027, ask Matt. Once the listing is live, the
+  Microsoft Store"), public from the start. Once the listing is live, the
   README and the user guide point Windows users to it, and the notes say how
   somebody on the download moves over.
 
