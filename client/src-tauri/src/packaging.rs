@@ -36,33 +36,39 @@ pub fn read_marker(path: &Path) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// The package manager that installed this running copy, if any.
+/// The package manager that installed this running copy, if any. On
+/// Windows that's the Store, for a copy running from its package.
+#[cfg(windows)]
 pub fn package_manager() -> Option<String> {
-    #[cfg(windows)]
-    return in_store_package().then(|| MICROSOFT_STORE.to_string());
-    #[cfg(not(windows))]
-    {
-        if !cfg!(target_os = "linux") {
-            return None;
-        }
-        let exe = std::env::current_exe().ok()?;
-        read_marker(&marker_for(&exe)?)
+    in_store_package().then(|| MICROSOFT_STORE.to_string())
+}
+
+/// The package manager that installed this running copy, if any: on Linux,
+/// the one the marker beside the program names.
+#[cfg(not(windows))]
+pub fn package_manager() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
     }
+    let exe = std::env::current_exe().ok()?;
+    read_marker(&marker_for(&exe)?)
 }
 
 /// Whether this program runs from an app package, as the Store's Linger
 /// does. Asked for its own package's name with no room to write it, a
 /// packaged program hears how much room the name needs; any other hears
-/// that it has no package. Nothing here can name another program's package.
+/// that it has no package. Only that first answer counts as packaged: an
+/// error Windows doesn't document here must not stop the download updating
+/// itself. Nothing here can name another program's package.
 #[cfg(windows)]
 pub fn in_store_package() -> bool {
-    use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
     let mut length = 0u32;
     // SAFETY: a valid length to write to, and no buffer, which the call
     // allows when the length is 0.
     let code = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
-    code != APPMODEL_ERROR_NO_PACKAGE
+    code == ERROR_INSUFFICIENT_BUFFER
 }
 
 /// The name Windows knows the Store's Linger by (its app user model ID,

@@ -102,10 +102,10 @@ describe("the foot's update lines (#772)", () => {
     expect(JSON.stringify(notes)).not.toMatch(/Omarchy/);
   });
 
-  it("tell the Microsoft Store's copy it's out and the Store brings it, with no button (#372)", () => {
+  it("tell the Microsoft Store's copy it's out and the Store brings new versions, with no button (#372)", () => {
     const notes = updateNotes(state({ kind: "managed", by: "microsoft-store", newer: { version: "0.5.7", line: null } }));
     expect(notes).toEqual([
-      { kind: "release", version: "0.5.7", words: "Linger 0.5.7 is out", line: null, detail: "The Microsoft Store brings it, usually within a few days.", password: false, problem: null },
+      { kind: "release", version: "0.5.7", words: "Linger 0.5.7 is out", line: null, detail: "The Microsoft Store brings new versions once it has checked them.", password: false, problem: null },
     ]);
   });
 

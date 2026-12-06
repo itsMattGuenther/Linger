@@ -295,8 +295,8 @@ doesn't go to the Store.
 3. Under Store listings, "What's new in this version" from the release notes'
    first lines, then submit. Certification takes from a few hours to a few
    days, and then the Store updates every copy itself. The Store's copy
-   tells people a new version comes through the Store, usually within a few
-   days, so it never promises one before certification.
+   tells people the Store brings new versions once it has checked them, so
+   it never promises a version the Store hasn't taken.
 
 **The package's version.** The Store refuses a version that starts with 0
 and keeps the fourth number for itself, so Linger 0.5.6 goes as 1.5.6.0 (the

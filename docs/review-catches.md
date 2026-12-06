@@ -184,6 +184,16 @@ to be right for every shape that window takes.
 
 ## A fallback wider than the case it's for
 
+- **#372: any error asking Windows for the app's package counted as being
+  the Store's copy.** `in_store_package` treated every answer but "no
+  package" as packaged, so an error it didn't expect would have stopped
+  the download updating itself. Caught by the review before ready.
+  *Missed because* the call was read for its two documented answers, not
+  for what else it can say. *Changed:* only the answer a packaged program
+  gets counts. The Store check proves the packaged side; the download's
+  side is checked by reading, since no Windows check asks the download
+  how it updates.
+
 - **#918 (2 catches): two base branches shared a review, and questions that
   couldn't be read went unsaid.** `release/foo` and `release_foo` made the
   same record name; and a failure reading the project's questions reviewed
@@ -1184,11 +1194,14 @@ it, or another program, runs at the same time.
   itself (`kept::Book`); tested with the write failing, and failing with
   the owing taken out.
 - **#372: a failed Store packing left a copy of the whole app in the
-  temporary folder.** `scripts/windows-msix.ps1` removed its staging folder
-  only after `makeappx` worked. Caught by Greptile. *Missed because* the
-  question was answered for the path that passes, again. *Changed:* the
-  staging and packing sit in a `try` whose `finally` removes the folder;
-  checked by reading, since the script runs only on Windows.
+  temporary folder, and could leave a half-written package where the
+  release keeps it.** `scripts/windows-msix.ps1` removed its staging folder
+  only after `makeappx` worked, and wrote the package in place. Caught by
+  Greptile, then the review before ready. *Missed because* the question was
+  answered for the path that passes, again. *Changed:* it packs beside the
+  staging copy, moves the package into place only once whole, and removes
+  the rest in a `finally`; `package-check` makes a packing fail at its
+  last step and checks nothing is left.
 
 ## A doc step nobody tried
 

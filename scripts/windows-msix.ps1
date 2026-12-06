@@ -46,6 +46,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "linger-msix-$PID"
 $stage = Join-Path $work 'package'
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 # The staging copy goes whether packing works or not: it's the whole app.
+# The package is written beside it and moved to $Output only once whole, so
+# a failed packing never leaves a broken one where a release would keep it.
 try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item -Recurse (Join-Path $Installed '*') $stage
@@ -61,9 +63,11 @@ try {
     & $makepri new /pr $stage /cf $config /mn (Join-Path $stage 'AppxManifest.xml') /of (Join-Path $stage 'resources.pri') /o | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "makepri new failed: $LASTEXITCODE" }
 
-    New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Output))) | Out-Null
-    & $makeappx pack /d $stage /p $Output /o
+    $packed = Join-Path $work 'Linger.msix'
+    & $makeappx pack /d $stage /p $packed /o
     if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed: $LASTEXITCODE" }
+    New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Output))) | Out-Null
+    Move-Item -Force $packed $Output
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }

@@ -246,6 +246,15 @@ jobs:
         # started from its Start menu entry and asked, over WebView2's
         # debugging port, what a person would (windows-store-check.mjs).
         run: |
+          # A packing that fails at the last step leaves nothing behind: not
+          # its staging copy of the app, and no package a release would keep.
+          New-Item -ItemType File -Force package-check/not-a-folder | Out-Null
+          $failed = ''
+          try { scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/not-a-folder/Linger.msix } catch { $failed = "$_" }
+          if ($failed -notmatch 'not-a-folder') { throw "Packing under a file should fail at its output, not: '$failed'" }
+          $left = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'linger-msix-*' -Directory)
+          if ($left.Count) { throw "A failed packing left $($left.FullName -join ', ')" }
+          Write-Output 'PASS a failed packing leaves nothing behind'
           scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/store/Linger.msix
           $install = (Resolve-Path package-check/installed).Path
           $run = Start-Process (Join-Path $install 'uninstall.exe') -ArgumentList @('/S', "_?=$install") -Wait -PassThru

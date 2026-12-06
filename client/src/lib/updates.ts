@@ -174,10 +174,11 @@ export const MICROSOFT_STORE = "microsoft-store";
  * How a copy the system owns gets a new version, in words true on any system
  * that installs it that way: never a menu only one desktop has (#772). The
  * Store's copy waits on the Store, which checks each release before it
- * offers it, so not "now" there either (#372).
+ * offers it, and a release may never go there, so the words promise new
+ * versions rather than this one (#372).
  */
 export function systemUpdate(by: string): string {
-  if (by === MICROSOFT_STORE) return "The Microsoft Store brings it, usually within a few days.";
+  if (by === MICROSOFT_STORE) return "The Microsoft Store brings new versions once it has checked them.";
   return by === "pacman" ? "It comes with your next system update (sudo pacman -Syu)." : `It comes with your next system update, through ${by}.`;
 }
 

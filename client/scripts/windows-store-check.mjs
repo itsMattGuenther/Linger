@@ -170,7 +170,8 @@ try {
   // keeps under the package's SystemAppData.
   await probe("Start at sign-in", async () => {
     const task = () => {
-      const said = ps(`Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty State`);
+      // The key can be there before its State value is: no value reads as none.
+      const said = ps(`(Get-ItemProperty 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${family}\\LingerAtSignIn' -ErrorAction SilentlyContinue).State`);
       return said === "" ? null : Number(said);
     };
     const before = await invoke("autostart_state");
@@ -253,7 +254,11 @@ try {
   await probe("A linger:// link starts it when it's closed", async () => {
     await browser.close().catch(() => {});
     browser = undefined;
-    ps(`Get-Process linger-client -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2`);
+    ps(`Get-Process linger-client -ErrorAction SilentlyContinue | Stop-Process -Force`);
+    // WebView2's own processes hold the debugging port and the data folder,
+    // and can outlive the app: the next copy needs both.
+    await waitFor("The closed copy's WebView2 stayed", () => ps(`@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*com.linger.desktop*' }).Count`) === "0",
+      { within: 30_000, every: 250 });
     ps(`Start-Process 'linger://invite?server=linger.example&code=COLDSTART'`);
     const { got: started } = await waitFor("A link started no Linger", () => {
       const found = ps(`Get-CimInstance Win32_Process -Filter "Name = 'linger-client.exe'" | Select-Object -First 1 ProcessId, CommandLine | ConvertTo-Json -Compress`);

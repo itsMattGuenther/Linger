@@ -114,7 +114,7 @@ describe("a copy the system updates", () => {
 
   it("tells the Store's copy the Store brings it, without promising it's there yet (#372)", () => {
     expect(updateLine({ kind: "managed", by: "microsoft-store", newer: { version: "0.5.7", line: null } }, false)).toBe(
-      "Linger 0.5.7 is out. The Microsoft Store brings it, usually within a few days.",
+      "Linger 0.5.7 is out. The Microsoft Store brings new versions once it has checked them.",
     );
   });
 });

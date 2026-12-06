@@ -333,13 +333,27 @@ mod store {
                 io::ErrorKind::InvalidData,
                 "It was turned off in Task Manager's Startup tab. Turn it on there, or in Windows Settings under Apps, then Startup",
             )
-        } else {
+        } else if now == StartupTaskState::DisabledByPolicy {
             io::Error::new(io::ErrorKind::PermissionDenied, "turned off by policy")
+        } else {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Windows didn't turn it on, and didn't say why",
+            )
         })
     }
 
     pub fn disable() -> io::Result<()> {
-        task()?.Disable().map_err(io::Error::other)
+        let task = task()?;
+        task.Disable().map_err(io::Error::other)?;
+        // A policy can hold it on, whatever Linger asks.
+        if task.State().map_err(io::Error::other)? == StartupTaskState::EnabledByPolicy {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "This computer's settings keep it on, and only whoever manages the computer can change that",
+            ));
+        }
+        Ok(())
     }
 }
 

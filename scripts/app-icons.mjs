@@ -38,6 +38,20 @@ const DESKTOP_ICONS = ["32x32.png", "128x128.png", "128x128@2x.png", "icon.png",
 // sizes its manifest names (`client/src-tauri/windows/msix/`).
 const STORE_LOGOS = join(ROOT, "client/src-tauri/windows/msix/Assets");
 const STORE_ICONS = ["Square44x44Logo.png", "Square150x150Logo.png", "StoreLogo.png"];
+// The Store's Linger takes its taskbar, Start and Alt+Tab icons from these,
+// not from its program: each size Windows asks for, without the plate it
+// would otherwise draw behind a small logo, and the larger logos at twice
+// the size for screens scaled to 200%. makepri finds them by their names.
+const STORE_SIZES = {
+  16: "Square44x44Logo.targetsize-16_altform-unplated.png",
+  24: "Square44x44Logo.targetsize-24_altform-unplated.png",
+  32: "Square44x44Logo.targetsize-32_altform-unplated.png",
+  48: "Square44x44Logo.targetsize-48_altform-unplated.png",
+  256: "Square44x44Logo.targetsize-256_altform-unplated.png",
+  88: "Square44x44Logo.scale-200.png",
+  300: "Square150x150Logo.scale-200.png",
+  100: "StoreLogo.scale-200.png",
+};
 const ANDROID_RES = join(ROOT, "client/src-tauri/gen/android/app/src/main/res");
 const DENSITIES = ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"];
 const IOS_ASSETS = join(ROOT, "client/src-tauri/gen/apple/Assets.xcassets");
@@ -235,6 +249,8 @@ try {
   const desktop = tauri("desktop", { "icon.svg": DESKTOP }, "icon.svg");
   for (const name of DESKTOP_ICONS) keep(join(desktop, name), join(ICONS, name), "Desktop icon");
   for (const name of STORE_ICONS) keep(join(desktop, name), join(STORE_LOGOS, name), "Store logo");
+  const sizes = tauri("store", { "icon.svg": DESKTOP }, "icon.svg", ["--png", Object.keys(STORE_SIZES).join(",")]);
+  for (const [size, name] of Object.entries(STORE_SIZES)) keep(join(sizes, `${size}x${size}.png`), join(STORE_LOGOS, name), "Store logo");
 
   for (const look of LOOKS) {
     const art = artwork(look);
