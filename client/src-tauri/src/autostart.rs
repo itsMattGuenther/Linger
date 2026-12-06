@@ -255,21 +255,18 @@ fn after_enable(now: Task) -> io::Result<()> {
     }
 }
 
-/// What turning it off came to, read fresh from Windows as the switch then
-/// shows it: still on, the switch says why rather than snapping back on
-/// with nothing said. (The Store check saw a fresh read say off at once.)
+/// What turning it off came to. Only a reason Windows names is said: a
+/// policy holding it on. Anything else isn't judged from one moment's read,
+/// since `autostart_set` reads the state again and the switch shows that,
+/// so it never claims a result the switch beside it contradicts.
 #[cfg(any(windows, test))]
 fn after_disable(now: Task) -> io::Result<()> {
     match now {
-        Task::Off | Task::OffByUser | Task::OffByPolicy => Ok(()),
         Task::OnByPolicy => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "This computer's settings keep it on, and only whoever manages the computer can change that",
         )),
-        Task::On => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Windows didn't turn it off, and didn't say why",
-        )),
+        Task::Off | Task::OffByUser | Task::OffByPolicy | Task::On => Ok(()),
     }
 }
 
@@ -404,9 +401,9 @@ mod store {
     }
 
     pub fn disable() -> io::Result<()> {
-        task()?.Disable().map_err(io::Error::other)?;
-        // Asked afresh, as `state` asks when the switch draws.
-        after_disable(read(task()?.State().map_err(io::Error::other)?))
+        let task = task()?;
+        task.Disable().map_err(io::Error::other)?;
+        after_disable(read(task.State().map_err(io::Error::other)?))
     }
 }
 
@@ -642,13 +639,10 @@ mod tests {
         assert!(after_disable(Task::Off).is_ok());
         assert!(after_disable(Task::OffByUser).is_ok());
         assert!(after_disable(Task::OffByPolicy).is_ok());
+        // Plain on is left to the switch's own read, which comes next.
+        assert!(after_disable(Task::On).is_ok());
         let held = after_disable(Task::OnByPolicy).unwrap_err();
         assert!(in_words(&held).contains("only whoever manages the computer"));
-        let stuck = after_disable(Task::On).unwrap_err();
-        assert_eq!(
-            in_words(&stuck),
-            "Windows didn't turn it off, and didn't say why."
-        );
     }
 
     #[test]
