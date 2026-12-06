@@ -2680,7 +2680,9 @@ Google Play and the App Store) and the name "Linger" was reserved on
 - **The download stays,** unsigned for now, with its updater. Signing it too
   (Azure Artifact Signing, $10 a month, or SignPath, free with a
   "SignPath Foundation" publisher) is undecided.
-- **Still Matt's call:** the Store's version number, since it can't start
-  with 0 (0.5.6 goes as 1.5.6.0 for now, and once one is in the Store, the
-  next has to be higher), and whether the listing is public or only for
-  people Matt adds.
+- **Linger goes to the Store at 1.0** (Matt, 2026-12-06). The Store refuses
+  a version that starts with 0, so the release after Google Play approves
+  Linger is 1.0, and it's the first in the Store. The package's version is
+  Linger's with a fourth number of 0 (1.0.0.0), so the two never differ.
+- **Public from the day it's published** (Matt, 2026-12-06): there are few
+  people using Linger yet, so a private first audience buys little.

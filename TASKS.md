@@ -17,6 +17,14 @@ A merged change that needs a line in the next release's notes adds it here.
 The release pull request moves these into `docs/releases/<version>.md` and
 empties the list (`docs/releasing.md`).
 
+- **The next release is 1.0, and Linger is in the Microsoft Store** (#372,
+  Matt, 2026-12-06). It waits for Google Play to approve Linger. The release
+  pull request bumps the version to 1.0.0 (not 0.5.6), and once the tag is
+  built, its Store package goes to Partner Center (`docs/releasing.md`, "The
+  Microsoft Store"), public from the start. Once the listing is live, the
+  README and the user guide point Windows users to it, and the notes say how
+  somebody on the download moves over.
+
 - **The door is the app icon, and phones pick one of six looks** (#961, SPEC
   §4.15). The icon is the door everywhere now, Settings › Appearance › App
   icon picks a look, and on Android the first change closes Linger once (an

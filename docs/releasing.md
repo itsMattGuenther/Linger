@@ -298,11 +298,12 @@ doesn't go to the Store.
    tells people the Store brings new versions once it has checked them, so
    it never promises a version the Store hasn't taken.
 
-**The package's version.** The Store refuses a version that starts with 0
-and keeps the fourth number for itself, so Linger 0.5.6 goes as 1.5.6.0 (the
-first number one up). That is a placeholder until Matt decides (#372). Once a
-version is in the Store, the next one has to be higher, or installed copies
-won't update to it.
+**The package's version** is Linger's, with a fourth number of 0, which the
+Store keeps for itself: 1.0.0 goes as 1.0.0.0. The Store refuses a version
+that starts with 0, so the first one in the Store is 1.0, the release after
+Google Play approves Linger (Matt, 2026-12-06, #372); a 0.x release's
+package is for the checks only. Once a version is in the Store, the next one
+has to be higher, or installed copies won't update to it.
 
 **Once** (done 2026-12-06): the Partner Center account, an individual one
 published as "Matt Guenther", and the reserved name "Linger" (Store ID

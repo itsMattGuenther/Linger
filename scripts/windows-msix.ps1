@@ -24,11 +24,11 @@ if (!$Version) {
     $Version = (Get-Content (Join-Path $root 'client/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
 }
 if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "Not a plain version: $Version" }
-# The Store refuses a package version that starts with 0, and keeps the
-# fourth number for itself. Until Linger reaches 1.0, its version goes to the
-# Store one up in the first number: 0.5.6 is 1.5.6.0. (A placeholder: which
-# numbering to keep for good is Matt's call, #372.)
-$packageVersion = '{0}.{1}.{2}.0' -f ([int]$Matches[1] + 1), $Matches[2], $Matches[3]
+# The package's version is Linger's, with the fourth number, which the Store
+# keeps for itself, at 0: 1.0.0 goes as 1.0.0.0 (Matt, 2026-12-06, #372).
+# The Store refuses a version that starts with 0, so Linger goes there from
+# 1.0; Windows itself installs a 0.x package, which the checks use until then.
+$packageVersion = '{0}.{1}.{2}.0' -f $Matches[1], $Matches[2], $Matches[3]
 
 function Sdk-Tool([string]$name) {
     $found = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\$name" -ErrorAction SilentlyContinue |
