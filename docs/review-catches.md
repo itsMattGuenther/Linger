@@ -1183,6 +1183,12 @@ it, or another program, runs at the same time.
   isn't saved is owed, and the next change to the keys saves it with
   itself (`kept::Book`); tested with the write failing, and failing with
   the owing taken out.
+- **#372: a failed Store packing left a copy of the whole app in the
+  temporary folder.** `scripts/windows-msix.ps1` removed its staging folder
+  only after `makeappx` worked. Caught by Greptile. *Missed because* the
+  question was answered for the path that passes, again. *Changed:* the
+  staging and packing sit in a `try` whose `finally` removes the folder;
+  checked by reading, since the script runs only on Windows.
 
 ## A doc step nobody tried
 

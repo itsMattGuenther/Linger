@@ -45,22 +45,26 @@ if (!(Test-Path $program)) { throw "No linger-client.exe in $Installed" }
 $work = Join-Path ([IO.Path]::GetTempPath()) "linger-msix-$PID"
 $stage = Join-Path $work 'package'
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item -Recurse (Join-Path $Installed '*') $stage
-Remove-Item -Force (Join-Path $stage 'uninstall.exe') -ErrorAction SilentlyContinue
-Copy-Item -Recurse (Join-Path $msix 'Assets') $stage
-$manifest = (Get-Content (Join-Path $msix 'AppxManifest.xml') -Raw).Replace('{{VERSION}}', $packageVersion)
-[IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding $false))
+# The staging copy goes whether packing works or not: it's the whole app.
+try {
+    New-Item -ItemType Directory -Force $stage | Out-Null
+    Copy-Item -Recurse (Join-Path $Installed '*') $stage
+    Remove-Item -Force (Join-Path $stage 'uninstall.exe') -ErrorAction SilentlyContinue
+    Copy-Item -Recurse (Join-Path $msix 'Assets') $stage
+    $manifest = (Get-Content (Join-Path $msix 'AppxManifest.xml') -Raw).Replace('{{VERSION}}', $packageVersion)
+    [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding $false))
 
-# resources.pri: the index Windows reads the logos through.
-$config = Join-Path $work 'priconfig.xml'
-& $makepri createconfig /cf $config /dq en-US /pv 10.0.0 /o | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed: $LASTEXITCODE" }
-& $makepri new /pr $stage /cf $config /mn (Join-Path $stage 'AppxManifest.xml') /of (Join-Path $stage 'resources.pri') /o | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "makepri new failed: $LASTEXITCODE" }
+    # resources.pri: the index Windows reads the logos through.
+    $config = Join-Path $work 'priconfig.xml'
+    & $makepri createconfig /cf $config /dq en-US /pv 10.0.0 /o | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed: $LASTEXITCODE" }
+    & $makepri new /pr $stage /cf $config /mn (Join-Path $stage 'AppxManifest.xml') /of (Join-Path $stage 'resources.pri') /o | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "makepri new failed: $LASTEXITCODE" }
 
-New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Output))) | Out-Null
-& $makeappx pack /d $stage /p $Output /o
-if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed: $LASTEXITCODE" }
-Remove-Item -Recurse -Force $work
+    New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Output))) | Out-Null
+    & $makeappx pack /d $stage /p $Output /o
+    if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed: $LASTEXITCODE" }
+} finally {
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+}
 Write-Output "Packed Linger $Version as $packageVersion into $Output"
