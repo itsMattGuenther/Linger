@@ -237,6 +237,38 @@ jobs:
         # minimized; then the real picker, opened by a press and closed with
         # Escape. Read over WebView2's debugging port; no server.
         run: node client/scripts/windows-screen-check.mjs package-check/installed/linger-client.exe package-check/screen
+      - name: The Microsoft Store's package installs and runs (#372)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # Packed from the app windows-icon-check.ps1 installed, as the release
+        # packs it for the Store. That copy is uninstalled first (two copies
+        # would both answer linger:// links), then the package is installed,
+        # started from its Start menu entry and asked, over WebView2's
+        # debugging port, what a person would (windows-store-check.mjs).
+        run: |
+          # A packing that fails at the last step leaves nothing behind: not
+          # its staging copy of the app, and no package a release would keep.
+          New-Item -ItemType File -Force package-check/not-a-folder | Out-Null
+          $failed = $null
+          try { scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/not-a-folder/Linger.msix } catch { $failed = $_ }
+          if (!$failed) { throw 'Packing under a file worked' }
+          # At its last step, putting the package in place, so all before it
+          # ran: found by its one line, or this check stops.
+          $found = @(Select-String -Path scripts/windows-msix.ps1 -SimpleMatch 'Split-Path -Parent $target')
+          if ($found.Count -ne 1) { throw "windows-msix.ps1 should have one line making the output's folder, not $($found.Count)" }
+          $last = $found[0].LineNumber
+          $at = $failed.InvocationInfo
+          if ($at.ScriptName -notlike '*windows-msix.ps1' -or $at.ScriptLineNumber -lt $last) {
+            throw "Packing under a file should fail at its output (line $last), not at $($at.ScriptName):$($at.ScriptLineNumber): $failed"
+          }
+          $left = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'linger-msix-*' -Directory) + @(Get-ChildItem package-check -Filter '*.partial' -Recurse)
+          if ($left.Count) { throw "A failed packing left $($left.FullName -join ', ')" }
+          Write-Output 'PASS a failed packing leaves nothing behind'
+          scripts/windows-msix.ps1 -Installed package-check/installed -Output package-check/store/Linger.msix
+          $install = (Resolve-Path package-check/installed).Path
+          $run = Start-Process (Join-Path $install 'uninstall.exe') -ArgumentList @('/S', "_?=$install") -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "Uninstaller failed: $($run.ExitCode)" }
+          node client/scripts/windows-store-check.mjs package-check/store/Linger.msix package-check/store
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -255,6 +287,7 @@ jobs:
             package-check/next-*/result.json
             package-check/screen/result.json
             package-check/screen/picker.png
+            package-check/store/results.json
             package-check/audio-*/*.log
             package-check/audio-*/*.json
             package-check/audio-*/*.f32

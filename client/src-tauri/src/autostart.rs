@@ -12,6 +12,9 @@
 //!   purpose: Tauri's NSIS uninstaller deletes exactly that value (and keeps
 //!   it through an update). Task Manager and Settings → Apps → Startup switch
 //!   an entry off in `…\Explorer\StartupApproved\Run`, so that counts too.
+//!   The Microsoft Store's Linger (#372) uses the startup task its package
+//!   declares instead, the only way Windows starts a packaged program at
+//!   sign-in (`store` below).
 //! - **Linux:** an XDG autostart entry, `com.linger.desktop.desktop` in
 //!   `$XDG_CONFIG_HOME/autostart` (`~/.config/autostart`). It starts the
 //!   AppImage file rather than its temporary mount, or the package's
@@ -152,16 +155,25 @@ fn ignored_by() -> Option<String> {
 
 #[cfg(windows)]
 fn state() -> io::Result<Option<bool>> {
+    if crate::packaging::in_store_package() {
+        return store::state().map(Some);
+    }
     windows::state().map(Some)
 }
 
 #[cfg(windows)]
 fn enable() -> io::Result<()> {
+    if crate::packaging::in_store_package() {
+        return store::enable();
+    }
     windows::enable(&run_command(&std::env::current_exe()?))
 }
 
 #[cfg(windows)]
 fn disable() -> io::Result<()> {
+    if crate::packaging::in_store_package() {
+        return store::disable();
+    }
     windows::disable()
 }
 
@@ -199,6 +211,63 @@ fn approved(value: Option<&[u8]>) -> bool {
     value
         .and_then(|bytes| bytes.first())
         .is_none_or(|first| first % 2 == 0)
+}
+
+/// What Windows says of the Store copy's startup task (#372), in Linger's
+/// terms: the API is Windows-only, and the choices made from it are tested
+/// on every platform.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Task {
+    Off,
+    OffByUser,
+    OffByPolicy,
+    On,
+    OnByPolicy,
+}
+
+#[cfg(any(windows, test))]
+impl Task {
+    fn on(self) -> bool {
+        matches!(self, Task::On | Task::OnByPolicy)
+    }
+}
+
+/// What turning it on came to. Switched off in Task Manager, Windows lets
+/// only the person turn it back on, there or in Settings, and doesn't ask
+/// them from here; a policy is said as one only when it is.
+#[cfg(any(windows, test))]
+fn after_enable(now: Task) -> io::Result<()> {
+    match now {
+        Task::On | Task::OnByPolicy => Ok(()),
+        Task::OffByUser => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "It was turned off in Task Manager's Startup tab. Turn it on there, or in Windows Settings under Apps, then Startup",
+        )),
+        Task::OffByPolicy => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "This computer's settings keep it off, and only whoever manages the computer can change that",
+        )),
+        Task::Off => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Windows didn't turn it on, and didn't say why",
+        )),
+    }
+}
+
+/// What turning it off came to. Only a reason Windows names is said: a
+/// policy holding it on. Anything else isn't judged from one moment's read,
+/// since `autostart_set` reads the state again and the switch shows that,
+/// so it never claims a result the switch beside it contradicts.
+#[cfg(any(windows, test))]
+fn after_disable(now: Task) -> io::Result<()> {
+    match now {
+        Task::OnByPolicy => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "This computer's settings keep it on, and only whoever manages the computer can change that",
+        )),
+        Task::Off | Task::OffByUser | Task::OffByPolicy | Task::On => Ok(()),
+    }
 }
 
 #[cfg(windows)]
@@ -273,6 +342,68 @@ mod windows {
             Err(error) if missing(&error) => Ok(()),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// The Microsoft Store's Linger (#372). Windows starts a program from a
+/// package at sign-in only through the startup task the package declares
+/// (`windows/msix/AppxManifest.xml`): a `Run` value it wrote would land in
+/// the package's own copy of the registry, which nothing reads at sign-in.
+/// The task is Windows' record, so Settings still reads the computer's
+/// state, including Task Manager's Startup tab.
+#[cfg(windows)]
+mod store {
+    use std::io;
+
+    use windows::core::HSTRING;
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+
+    use super::{after_disable, after_enable, Task};
+
+    /// The manifest's `TaskId`.
+    const TASK: &str = "LingerAtSignIn";
+
+    fn task() -> io::Result<StartupTask> {
+        StartupTask::GetAsync(&HSTRING::from(TASK))
+            .and_then(|asked| asked.join())
+            .map_err(io::Error::other)
+    }
+
+    /// Windows' answer in Linger's terms; a state Windows adds later reads
+    /// as off.
+    fn read(state: StartupTaskState) -> Task {
+        if state == StartupTaskState::Enabled {
+            Task::On
+        } else if state == StartupTaskState::EnabledByPolicy {
+            Task::OnByPolicy
+        } else if state == StartupTaskState::DisabledByUser {
+            Task::OffByUser
+        } else if state == StartupTaskState::DisabledByPolicy {
+            Task::OffByPolicy
+        } else {
+            Task::Off
+        }
+    }
+
+    pub fn state() -> io::Result<bool> {
+        task()?
+            .State()
+            .map(|state| read(state).on())
+            .map_err(io::Error::other)
+    }
+
+    pub fn enable() -> io::Result<()> {
+        let now = task()?
+            .RequestEnableAsync()
+            .and_then(|asked| asked.join())
+            .map_err(io::Error::other)?;
+        after_enable(read(now))
+    }
+
+    pub fn disable() -> io::Result<()> {
+        let task = task()?;
+        task.Disable().map_err(io::Error::other)?;
+        after_disable(read(task.State().map_err(io::Error::other)?))
     }
 }
 
@@ -482,6 +613,37 @@ StartupWMClass={WM_CLASS}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_store_copys_switch_names_what_windows_said() {
+        // On, by Linger or by a policy, is on.
+        assert!(after_enable(Task::On).is_ok());
+        assert!(after_enable(Task::OnByPolicy).is_ok());
+        assert!(Task::On.on() && Task::OnByPolicy.on());
+        assert!(!Task::Off.on() && !Task::OffByUser.on() && !Task::OffByPolicy.on());
+        // Off in Task Manager says where to turn it back on.
+        let user = after_enable(Task::OffByUser).unwrap_err();
+        assert!(in_words(&user).contains("Task Manager's Startup tab"));
+        // A policy says who can change it.
+        let policy = after_enable(Task::OffByPolicy).unwrap_err();
+        assert!(in_words(&policy).contains("only whoever manages the computer"));
+        let plain = after_enable(Task::Off).unwrap_err();
+        assert_eq!(
+            in_words(&plain),
+            "Windows didn't turn it on, and didn't say why."
+        );
+    }
+
+    #[test]
+    fn turning_the_store_copys_switch_off_says_when_it_stayed_on() {
+        assert!(after_disable(Task::Off).is_ok());
+        assert!(after_disable(Task::OffByUser).is_ok());
+        assert!(after_disable(Task::OffByPolicy).is_ok());
+        // Plain on is left to the switch's own read, which comes next.
+        assert!(after_disable(Task::On).is_ok());
+        let held = after_disable(Task::OnByPolicy).unwrap_err();
+        assert!(in_words(&held).contains("only whoever manages the computer"));
+    }
 
     #[test]
     fn the_run_value_quotes_a_path_with_spaces() {

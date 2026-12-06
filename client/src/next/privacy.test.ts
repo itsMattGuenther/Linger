@@ -116,13 +116,21 @@ describe("privacy, from the source", () => {
     expect(uses(RUST, ASKING)).toEqual([]);
     const crates = readFileSync(join(SHELL, "Cargo.toml"), "utf8");
     expect(crates).not.toMatch(/^(active-win|active-win-pos-rs|x-win|x11rb|xcb|x11|x11-dl|sysinfo|objc2-app-kit)\s*=/m);
-    // `windows-sys` only to ask whether the one talk key is down (#500):
-    // none of Windows' windows, processes or hooks.
-    expect(featuresOf(crates, "windows-sys")).toEqual(["Win32_UI_Input_KeyboardAndMouse"]);
+    // `windows-sys` only to ask whether the one talk key is down (#500),
+    // and whether Linger itself runs from the Store's package (#372): none
+    // of Windows' windows, processes or hooks, and never another program's
+    // package, which would name what it is.
+    expect(featuresOf(crates, "windows-sys")).toEqual(["Win32_Storage_Packaging_Appx", "Win32_UI_Input_KeyboardAndMouse"]);
+    expect([...new Set(uses(RUST, /\bGet(Current)?(Package|Application)\w*\(/).map((line) => line.replace(/:\d+:.*/, "")))]).toEqual(["src-tauri/src/packaging.rs"]);
+    expect(uses(RUST, /\bGet(Package|ApplicationUserModelId|PackageFamilyName)\w*\(|PackageManager|AppDiagnosticInfo|FindPackages|OpenPackageInfo/)).toEqual([]);
+    expect(uses(RUST, /ApplicationModel/).map((line) => line.replace(/:\d+:/, ":"))).toEqual(["src-tauri/src/autostart.rs: use windows::ApplicationModel::{StartupTask, StartupTaskState};"]);
     // `windows` only for the computer's sound in a share (#736): Windows'
     // audio and the COM and threading it runs on, never its windows or
-    // anything that lists or reads another program.
+    // anything that lists or reads another program. And the Store's Linger
+    // starting at sign-in through its own package's startup task (#372),
+    // the one part of ApplicationModel it uses.
     expect(featuresOf(crates, "windows")).toEqual([
+      "ApplicationModel",
       "Win32_Foundation",
       "Win32_Media_Audio",
       "Win32_Security",

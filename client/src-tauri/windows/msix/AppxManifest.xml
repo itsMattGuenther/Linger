@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Microsoft Store package's manifest (#372). scripts/windows-msix.ps1
+  fills in the version and packs it around the files the NSIS installer puts
+  on a computer, so the Store's Linger runs the same program as the
+  download's.
+
+  Identity, Publisher and PublisherDisplayName are the Store's, from Partner
+  Center (Product management, Product identity): the Store refuses a package
+  whose identity differs by a character. The Store signs the package itself,
+  so nothing here or in CI holds a certificate for it.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 rescap">
+
+  <Identity
+    Name="MattGuenther.Linger"
+    Publisher="CN=DC7DC41E-DAA5-46EF-B3F2-0F1BFDAB68EE"
+    Version="{{VERSION}}"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Linger</DisplayName>
+    <PublisherDisplayName>Matt Guenther</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <!-- Windows 10 2004 and later. WebView2 comes with Windows 11 and with an
+       up-to-date Windows 10; the package can't fetch it the way the
+       download's installer does. -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Linger" Executable="linger-client.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Linger"
+        Description="A small, self-hosted place for a group of friends to hang out."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- "Open in Linger" on an invite page (#607, deep_link.rs). The link
+             arrives as the program's argument, as it does from the download. -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="linger" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Linger</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+        <!-- Starting Linger at sign-in (#228, autostart.rs). Off until the
+             person turns it on in Settings. A desktop program's startup task
+             names the program and its entry point (the StartupTask class's
+             docs); it starts with no arguments, as the download's Run value
+             does. -->
+        <uap5:Extension Category="windows.startupTask" Executable="linger-client.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="LingerAtSignIn" Enabled="false" DisplayName="Linger" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

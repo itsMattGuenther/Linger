@@ -355,6 +355,28 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: scripts/windows-icon-check.ps1 -Bundle client/src-tauri/target/release/bundle -Output package-check
+      - name: The Microsoft Store's package (#372)
+        # Packed from the app windows-icon-check.ps1 installed: the same
+        # program as the setup.exe, around the Store's manifest. Unsigned,
+        # because the Store signs what it accepts, so it's kept out of the
+        # release's downloads, where Windows would refuse it: it waits in
+        # this run's artifacts for Partner Center (docs/releasing.md).
+        # Allowed to fail: the release, and the Android build after this job,
+        # don't wait on the Store (docs/releasing.md).
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $version = (Get-Content client/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          scripts/windows-msix.ps1 -Installed package-check/installed -Output "package-check/store/Linger_${version}_x64.msix"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        with:
+          name: microsoft-store-package
+          path: package-check/store/*.msix
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

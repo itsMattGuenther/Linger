@@ -192,18 +192,23 @@ keyring = { version = "3", features = ["windows-native"] }
 # uses it at build time), over the same windows-sys the rest links.
 winreg = "0.55"
 # The talk key with another app in front (#500, `talk_key/mod.rs`): Windows
-# says whether one key is down (`GetAsyncKeyState`). Already in the tree for
-# Windows builds. This feature and nothing else: `privacy.test.ts` refuses any
-# other, so the shell can't ask what window is in front or hook the keyboard.
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+# says whether one key is down (`GetAsyncKeyState`). And whether Linger runs
+# from the Microsoft Store's package (#372, `packaging.rs`), from its own
+# package's name (`GetCurrentPackageFullName`). Already in the tree for
+# Windows builds. These features and nothing else: `privacy.test.ts` refuses
+# any other, so the shell can't ask what window is in front or hook the
+# keyboard, and refuses asking any other program's package.
+windows-sys = { version = "0.61", features = ["Win32_Storage_Packaging_Appx", "Win32_UI_Input_KeyboardAndMouse"] }
 # The computer's sound in a screen share (#736, `screen_sound/windows.rs`):
 # WASAPI's process loopback, which captures everything played except Linger
 # and the processes it started. The same `windows` release, with the same
 # audio, COM and threading parts, that cpal already builds for voice, so it
-# adds no crate and next to nothing to the app. These features and nothing
-# else: `privacy.test.ts` refuses any other, and refuses the code naming any
+# adds no crate and next to nothing to the app. And `ApplicationModel` for
+# the Microsoft Store's Linger (#372) to start at sign-in through its own
+# package's startup task (`autostart.rs`). These features and nothing else:
+# `privacy.test.ts` refuses any other, and refuses the code naming any
 # process but Linger's own, listing processes, or reading audio sessions.
-windows = { version = "0.62", default-features = false, features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"] }
+windows = { version = "0.62", default-features = false, features = ["ApplicationModel", "Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"] }
 # What `windows`' `#[implement]` builds the loopback's completion handler on.
 windows-core = { version = "0.62", default-features = false, features = ["std"] }
 

@@ -183,6 +183,8 @@ and none to `api.github.com`. Replace the draft's text with the release
 notes whenever you like: the `draft` job sets it only when it makes the
 draft, so a job re-run keeps your edit (#828). Swap its short install section
 for the fuller download table and update steps the previous release used.
+The Windows job's run also holds the `microsoft-store-package` artifact
+(from 1.0): its step may fail without failing the run, so check it's there.
 
 **4. Publish it.** Publishing is what makes installed copies see the update, and
 it is a person's click on purpose. Linger updates itself (#772): a day after you
@@ -202,6 +204,11 @@ and it moves new servers on: `deploy/setup.sh` fetches its files from the
 newest release's tag (#507), and they go with that tag's image. So check the
 tag's `image` run went green first; until it does, `latest` is still the
 previous server, and a new server would get files ahead of it.
+
+**Then the Microsoft Store** (from 1.0, Matt 2026-12-06): upload that
+artifact in Partner Center the same day (*The Microsoft Store*, below). It's
+where Windows users are sent, so every release goes, unless its run has no
+package; below says what then.
 
 **5. The website.** The site ([linger.im](https://linger.im),
 built from the private `itsMattGuenther/linger-site` repo) shows the version,
@@ -273,6 +280,58 @@ touching the real repository, run the workflow from the Actions tab (or
 `gh workflow run arch-repo.yml -f version=0.3.6 -f repository=arch-test`), then
 delete the test release. `packaging/arch/build-repo.sh` does the same build
 locally, given a signing key.
+
+## The Microsoft Store
+
+The Store's Linger (#372) is the setup.exe's program packed as an MSIX
+(`scripts/windows-msix.ps1`), which the Store signs once it accepts it, so it
+installs with no SmartScreen warning. The release's Windows job packs it from
+the app it installed and keeps it as the run's `microsoft-store-package`
+artifact, not a download: unsigned, Windows won't install it. The step may
+fail without failing the release, which the Store's package doesn't hold up:
+then the run shows a warning and the artifact is missing, and that version
+doesn't go to the Store. Don't re-run the job for it (it would upload the
+release's files again): fix what failed on a pull request, where
+`package-check` packs and installs the same package, and the next release
+goes to the Store. Store users meanwhile keep the version before.
+
+**Each release**, once the tag's release run is green:
+
+1. Download the artifact (the run's page, Artifacts), which holds
+   `Linger_<version>_x64.msix`.
+2. In Partner Center, Apps and games, Linger: start an update (or open the
+   submission waiting there), and upload it under Packages. Partner Center
+   checks the package's identity against the reserved name.
+3. Under Store listings, "What's new in this version" from the release notes'
+   first lines, then submit. Certification takes from a few hours to a few
+   days, and then the Store updates every copy itself. The Store's copy
+   tells people the Store brings new versions once it has checked them, so
+   it never promises a version the Store hasn't taken.
+
+**The package's version** is Linger's, with a fourth number of 0, which the
+Store keeps for itself: 1.0.0 goes as 1.0.0.0. The Store refuses a version
+that starts with 0, so the first one in the Store is 1.0, the release after
+Google Play approves Linger (Matt, 2026-12-06, #372); a 0.x release's
+package is for the checks only. Once a version is in the Store, the next one
+has to be higher, or installed copies won't update to it.
+
+**Once** (done 2026-12-06): the Partner Center account, an individual one
+published as "Matt Guenther", and the reserved name "Linger" (Store ID
+`9P54QTHWHKQC`). The identity in `client/src-tauri/windows/msix/AppxManifest.xml`
+is copied from Product management, Product identity; the Store refuses a
+package whose identity differs by a character. The reservation lapses if
+nothing is submitted within three months of it.
+
+**Before the first submission** also: Pricing and availability (free, and
+who can see it), Properties (category, the privacy policy
+https://linger.im/privacy, support hello@linger.im), the age rating
+questionnaire, the listing's description and screenshots, and Notes for
+certification with a sign-in for the reviewer (the review server Google
+Play's reviewer uses, typed in by Matt).
+
+**Somebody moving from the download to the Store** uninstalls the download
+first, since both would answer `linger://` links. Whether they keep their
+settings and sign-ins hasn't been tried yet (#372).
 
 ## Google Play
 
