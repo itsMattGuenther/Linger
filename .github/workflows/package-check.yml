@@ -254,8 +254,9 @@ jobs:
           if (!$failed) { throw 'Packing under a file worked' }
           # At its last step, putting the package in place, so all before it
           # ran: found by its one line, or this check stops.
-          $last = (Select-String -Path scripts/windows-msix.ps1 -SimpleMatch 'Split-Path -Parent $target').LineNumber
-          if ($last -isnot [int]) { throw "windows-msix.ps1 should have one line making the output's folder, not: $last" }
+          $found = @(Select-String -Path scripts/windows-msix.ps1 -SimpleMatch 'Split-Path -Parent $target')
+          if ($found.Count -ne 1) { throw "windows-msix.ps1 should have one line making the output's folder, not $($found.Count)" }
+          $last = $found[0].LineNumber
           $at = $failed.InvocationInfo
           if ($at.ScriptName -notlike '*windows-msix.ps1' -or $at.ScriptLineNumber -lt $last) {
             throw "Packing under a file should fail at its output (line $last), not at $($at.ScriptName):$($at.ScriptLineNumber): $failed"
