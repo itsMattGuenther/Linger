@@ -37,7 +37,9 @@ import { keyOf, type TabKey } from "../../core/tabs";
  * Nor is a room whose history a jump landed in after it couldn't reach its
  * message (`RoomStream.missed`, #1006): leaving it after it's shown lets go
  * of that, so one still marked is a jump's landing not yet seen. It's shown
- * as it is, saying so, rather than opened afresh at your place.
+ * as it is, saying so, rather than opened afresh at your place. Its newest
+ * page asked for again (it gave up) or joined back to the live end keeps
+ * saying so too.
  */
 export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: GatewayState | null): { ready: boolean; at: "left-off" | "end" } {
   const readLoaded = state?.readLoaded ?? false;
@@ -67,7 +69,7 @@ export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: 
     } else {
       void (async () => {
         if (target !== null) await openAround(api, roomId, target);
-        else if (stream && !stream.atEnd && !missed) await leaveWindow(api, roomId);
+        else if (stream && !stream.atEnd) await leaveWindow(api, roomId, stream.missed);
         else await openRoom(api, roomId);
         landed();
       })();
@@ -122,9 +124,20 @@ export function usePostLanding(
         if (alive) setLand({ key: here, ready: true, at: "start" });
       });
     } else if (held && held.missed !== null) {
-      // A jump's landing, shown as the jump left it, saying so.
+      // A jump's landing, shown as the jump left it, saying so. A newest
+      // page that gave up is asked for again, and one let go of at its newer
+      // end joins the live end again, both still saying so.
       void lookUpPost(api, board, post);
-      setLand({ key: here, ready: true, at: "start" });
+      enterPost(server, post);
+      const ready = () => {
+        if (alive) setLand({ key: here, ready: true, at: "start" });
+      };
+      if (held.loaded && held.atEnd) ready();
+      else {
+        if (held.atEnd) void openRoom(api, { board, post });
+        else void leaveWindow(api, { board, post }, held.missed);
+        stopWaiting = whenOpened(server, post, ready);
+      }
     } else {
       void (async () => {
         const now = await lookUpPost(api, board, post);

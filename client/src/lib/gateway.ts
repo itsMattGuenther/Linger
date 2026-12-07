@@ -2121,7 +2121,9 @@ const FIRST_PAGE_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
  * starts over rather than doing nothing.
  *
  * `missed` is the message a jump couldn't reach, when this opening is the
- * newest page it fell back to (`RoomStream.missed`, #1006).
+ * newest page it fell back to (`RoomStream.missed`, #1006). Starting again
+ * after giving up, the room keeps what it said of that, as it's still the
+ * same landing.
  */
 export async function openRoom(api: AuthedApi, where: Where, missed: MessageId | null = null): Promise<void> {
   if (linkFor(api) === null) return;
@@ -2131,7 +2133,7 @@ export async function openRoom(api: AuthedApi, where: Where, missed: MessageId |
   const server = api.baseUrl;
   const opened = ++openings;
   // A send made into the empty room is still on its way; it stays in sight.
-  putStream(server, roomId, { messages: [], atStart: false, atEnd: true, loading: true, loaded: false, pending: held?.pending ?? [], opened, missed });
+  putStream(server, roomId, { messages: [], atStart: false, atEnd: true, loading: true, loaded: false, pending: held?.pending ?? [], opened, missed: missed ?? held?.missed ?? null });
   // `loading` stays set between tries, so nothing else asks for a page meanwhile.
   for (const wait of [...FIRST_PAGE_RETRY_MS, null]) {
     await fetchPage(api, where, null, opened, wait !== null);

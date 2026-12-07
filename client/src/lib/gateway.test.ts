@@ -913,6 +913,17 @@ describe("a room opened on a search hit", () => {
     expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
   });
 
+  it("keeps saying so when the landing joins the live end again (#1006)", async () => {
+    const api = refusing();
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    await openAround(api, "r-garage", id(HIT), () => true);
+    // A visit coming back to a landing let go of at its newer end (`useLanding`).
+    await leaveWindow(api, "r-garage", serverState(HOME).streams["r-garage"]?.missed ?? null);
+    expect(serverState(HOME).streams["r-garage"]?.atEnd).toBe(true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
+  });
+
   it("says nothing when the newest page holds the message after all (#1006)", async () => {
     const api = refusing();
     await connect(api);
@@ -1452,6 +1463,30 @@ describe("a room whose first page didn't come (#468)", () => {
     await opening;
     expect(held()).toHaveLength(30);
     expect(serverState(HOME).streams["r-garage"]?.loading).toBe(false);
+  });
+
+  it("asked again after giving up, keeps saying a jump couldn't reach its message there (#1006)", async () => {
+    vi.useFakeTimers();
+    const { api, down } = wakingRoom();
+    await connect(api);
+    arrive(HOME, ready({ user: kyle }));
+
+    // The history around the message fails, and so does every try at the
+    // newest page the jump falls back to.
+    down.now = true;
+    const jump = openAround(api, "r-garage", id(500), () => true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await jump;
+    expect(held()).toEqual([]);
+    expect(serverState(HOME).streams["r-garage"]?.loading).toBe(false);
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBe(id(500));
+
+    // Coming back to it asks again (`useLanding`), with the network back:
+    // still the jump's landing, still saying so.
+    down.now = false;
+    await openRoom(api, "r-garage");
+    expect(held()).toHaveLength(30);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
   });
 
   it("opening the room again tries again, rather than taking an empty room for a loaded one", async () => {
