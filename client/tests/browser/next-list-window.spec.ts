@@ -634,6 +634,8 @@ test("a board's jump whose message can't be found says so on its list, but not o
   await jump();
   await expect(line).toHaveCount(0);
   await page.evaluate((server) => window.core?.restart(server, {}), HOME);
+  // Started over while the lookup was still out, or this proves nothing.
+  expect(await answered()).toBe(1);
   await expect.poll(answered).toBe(2);
   await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 500)));
   await expect(page.getByRole("tab", { name: "WoW guides", selected: true })).toHaveCount(1);

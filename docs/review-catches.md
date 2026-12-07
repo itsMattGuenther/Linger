@@ -244,16 +244,6 @@ to be right for every shape that window takes.
 
 ## Checked when asked, not when it happens
 
-- **#1016: a board jump's old miss outlived a fresh session.** "Couldn't
-  load that message." was kept with the session it failed in, so a fresh
-  `ready` let it go; but a board's message lookup that failed after a fresh
-  `ready` was kept with the new session, and showed on the reloaded board.
-  Caught by Greptile. *Missed because* the session was read when the failure
-  came, not when the jump was asked. *Changed:* a jump keeps the session it
-  was asked in and tells a miss only in that one (`tell` in `goingTo`),
-  with a test that starts the session over while a slow lookup is out
-  (`?slowlink`), which fails with the old reading.
-
 - **#918: a pull request pushed to during its review would have merged
   unreviewed.** The gate looked up the head, reviewed it for minutes, then
   let `gh pr merge` go, which merges whatever the head is by then. Caught
@@ -479,20 +469,24 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
-- **#1016 (5 catches): "Couldn't load that message." tested on one jump at a
+- **#1016 (6 catches): "Couldn't load that message." tested on one jump at a
   time.** An older jump that landed late cleared a newer jump's line; a
   board's jump showed it after a sign-out; one that missed while another tab
   showed greeted the person with it later; and a message held for another
   room took a board to its list with the line, though nothing failed to load.
   The fix for the third then dropped a miss quicker than its tab could show.
-  Caught by the fresh review, in two rounds. *Missed because* each test asked
-  one jump and watched it land, in the tab on screen. *Changed:* the room's
-  jump lands only if it's still the newest ask (tested with
-  `?aroundslow=<id>`, one hit's refusal slow), a board's says nothing
-  without a session, only the tab showing or about to show is told (leaving
-  it tested with `?aroundslow`; a miss beating its tab to the screen only
-  read, as the test page can't make one), and a message not on the board is
-  left alone, as before.
+  And a board's lookup that failed after a fresh `ready` showed the line on
+  the reloaded board, the session read when the failure came. Caught by the
+  fresh review, in two rounds, and Greptile. *Missed because* each test asked
+  one jump and watched it land, in the tab on screen, in one session.
+  *Changed:* the room's jump lands only if it's still the newest ask (tested
+  with `?aroundslow=<id>`, one hit's refusal slow); only the tab showing or
+  about to show is told (leaving it tested with `?aroundslow`; a miss
+  beating its tab to the screen only read, as the test page can't make one);
+  a jump says a miss only in the session its read was asked in, which covers
+  a sign-in gone (`tell`, tested by starting the session over while a slow
+  lookup is out, `?slowlink`); and a message not on the board is left alone,
+  as before.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab

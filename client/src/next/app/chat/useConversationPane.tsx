@@ -952,9 +952,10 @@ export function useConversationPane({
  * A message whose history couldn't be loaded (the connection, or a server
  * that couldn't answer) lands at the newest, or on a board at its list, and
  * says so there (`missIn`, #1006) as soon as that's known, as long as the
- * tab hasn't moved, and the tab is the one showing or about to show. Should
- * the newest page hold it after all, the jump reaches it and that's let go
- * of (`onWentTo`).
+ * tab hasn't moved, the tab is the one showing or about to show, and the
+ * session is the one the read was asked in (`tell`). Should the newest
+ * page hold it after all, the jump reaches it and that's let go of
+ * (`onWentTo`).
  * A message that isn't on the board it was asked for is left alone: it was
  * loaded, just not there.
  */
@@ -971,12 +972,12 @@ function goingTo(
     const key = keyOf(tab);
     const state = serverState(tab.server);
     const still = () => movesOf(key) === asked;
-    // A miss is told only in the session the jump was asked in: a fresh
+    // A miss is told only in the session its read was asked in: a fresh
     // `ready` since loads the conversation again, and a sign-in gone has
     // nobody to tell.
     const session = state.sessionId;
-    const tell = (post: MessageId | null) => {
-      if (still() && serverState(tab.server).sessionId === session) missIn({ tab: key, post, session });
+    const tell = (post: MessageId | null, askedIn: string | null = session) => {
+      if (still() && serverState(tab.server).sessionId === askedIn) missIn({ tab: key, post, session: askedIn });
     };
     if (!state.boards.some((board) => board.id === tab.roomId)) {
       const held = state.streams[tab.roomId];
@@ -994,8 +995,10 @@ function goingTo(
       if (post === null || message.room_id !== tab.roomId) return;
       // Opened around the message before the post shows, always, so the
       // post's own opening waits for this one rather than starting over
-      // around your place in it (`usePostLanding`).
-      void openAround(api, { board: tab.roomId, post }, id, () => tell(post)).then(() => {
+      // around your place in it (`usePostLanding`). Its read is asked in
+      // the session it's in now, which a slow lookup may have outlasted.
+      const askedIn = serverState(tab.server).sessionId;
+      void openAround(api, { board: tab.roomId, post }, id, () => tell(post, askedIn)).then(() => {
         if (still()) setGoTo({ tab: key, id });
       });
       openIn(key, post);
