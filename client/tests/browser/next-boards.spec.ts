@@ -742,9 +742,14 @@ test("a reply's link, copied in its post and pasted in a room, is a card naming 
   await boardRow(page, lore).click();
   await postRow(page, lore, "Long story").click();
   const row = page.locator(`[data-message="${zeppelin}"]`);
-  await row.scrollIntoViewIfNeeded();
-  await row.hover();
-  await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
+  // The post's own landing (on "you left off here") can still be scrolling
+  // when the reply is reached, and moving closes its menu: open it again.
+  await expect(async () => {
+    await row.scrollIntoViewIfNeeded();
+    await row.hover();
+    await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
+    await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await page.getByRole("menuitem", { name: "Copy link" }).click();
   await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(linkTo(page, zeppelin));
   const copied = (await page.evaluate(() => document.body.dataset.copied)) ?? "";
