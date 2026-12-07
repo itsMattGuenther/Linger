@@ -1066,16 +1066,6 @@ struct Files<'a> {
     data: &'a mut Sink,
 }
 
-/// The messages of one conversation, or of one post on a board (`post`,
-/// #987), in the order they were said, into its files at once: the markdown
-/// and the page, when given, and the data. `depth` is how many folders down
-/// the files sit. Answers whether anything was written. Read through
-/// `conn`, which the caller holds: a board's is its one read transaction
-/// (#1005).
-///
-/// Walks forward in batches rather than loading the room, because "every
-/// message" includes the room with four years in it, and writes each batch
-/// out before reading the next.
 /// Where a transcript's batches are read from. A room borrows a connection
 /// per batch, so a long export leaves the read pool free between them; a
 /// board's are all read through the one connection holding its moment
@@ -1085,6 +1075,16 @@ enum Reader<'c> {
     Held(&'c mut SqliteConnection),
 }
 
+/// The messages of one conversation, or of one post on a board (`post`,
+/// #987), in the order they were said, into its files at once: the markdown
+/// and the page, when given, and the data. `depth` is how many folders down
+/// the files sit. Answers whether anything was written. Read through
+/// `reader`: a room's from the pool, a board's through its one read
+/// transaction (#1005).
+///
+/// Walks forward in batches rather than loading the room, because "every
+/// message" includes the room with four years in it, and writes each batch
+/// out before reading the next.
 async fn write_messages(
     mut reader: Reader<'_>,
     config: &Config,

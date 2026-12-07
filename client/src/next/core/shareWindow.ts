@@ -76,7 +76,7 @@ export type ShareStatus = "ready" | "old" | "none";
 export interface ShareWindowConversation {
   room_id: string;
   kind: "room" | "group" | "dm";
-  /** As the list names it: a room's name, a group's people, a DM's person. */
+  /** As the list names it: a room's name as drawn after its "#" (`markedName`, #1008), a group's people, a DM's person. */
   name: string;
   /** People's colours, `#rrggbbaa`: a DM's person, a group's first three; none for a room. */
   colors: string[];

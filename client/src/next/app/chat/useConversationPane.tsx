@@ -300,11 +300,14 @@ export function useConversationPane({
   // asks for another message or sends one there, or the server says
   // `ready` again (the room loads again then).
   const [missed, setMissed] = useState<Missed | null>(null);
-  // The tab on screen: a jump that misses in a tab not showing says nothing,
-  // rather than greet the person with it later.
+  // The tab on screen, and the tab a jump was asked for that hasn't shown
+  // yet (it's opened as it's asked, and a quick miss can beat it to the
+  // screen). A jump that misses in a tab the person has left says nothing,
+  // rather than greet them with it when they come back.
   const shown = useRef<string | null>(null);
+  const coming = useRef<string | null>(null);
   const missIn = useCallback((miss: Missed) => {
-    if (miss.tab === shown.current) setMissed(miss);
+    if (miss.tab === shown.current || miss.tab === coming.current) setMissed(miss);
   }, []);
   // On a board, which post each tab has open, or New post (SPEC §4.21), by
   // the tab's id. A board's tab is the board; which post shows in it is the
@@ -376,6 +379,7 @@ export function useConversationPane({
     (tab: TabKey, id: MessageId) => {
       const asked = moved(keyOf(tab));
       setMissed(null);
+      coming.current = keyOf(tab) === shown.current ? null : keyOf(tab);
       if (serverState(tab.server).sessionId === null) waitingGo.current = { tab, id, asked };
       else going(tab, id, asked);
     },
@@ -423,6 +427,7 @@ export function useConversationPane({
   // showing another tab lets go of them (#1006).
   useLayoutEffect(() => {
     shown.current = paneId;
+    if (coming.current === paneId) coming.current = null;
   }, [paneId]);
   useEffect(() => setMissed((held) => (held === null || held.tab === paneId ? held : null)), [paneId]);
   const missedHere =

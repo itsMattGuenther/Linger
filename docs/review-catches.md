@@ -469,16 +469,19 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
-- **#1016 (4 catches): "Couldn't load that message." tested on one jump at a
+- **#1016 (5 catches): "Couldn't load that message." tested on one jump at a
   time.** An older jump that landed late cleared a newer jump's line; a
   board's jump showed it after a sign-out; one that missed while another tab
   showed greeted the person with it later; and a message held for another
   room took a board to its list with the line, though nothing failed to load.
-  Caught by the fresh review. *Missed because* each test asked one jump and
-  watched it land, in the tab on screen. *Changed:* the room's jump lands only
-  if it's still the newest ask, a board's says nothing without a session,
-  only the tab showing is told (with a test using `?aroundslow`), and a
-  message not on the board is left alone, as before.
+  The fix for the third then dropped a miss quicker than its tab could show.
+  Caught by the fresh review, in two rounds. *Missed because* each test asked
+  one jump and watched it land, in the tab on screen. *Changed:* the room's
+  jump lands only if it's still the newest ask (tested with
+  `?aroundslow=<id>`, one hit's refusal slow), a board's says nothing
+  without a session, only the tab showing or about to show is told (tested
+  with `?aroundslow`), and a message not on the board is left alone, as
+  before.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab

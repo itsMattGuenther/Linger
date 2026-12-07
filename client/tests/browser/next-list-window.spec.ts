@@ -574,6 +574,29 @@ test("a search hit whose history can't be loaded lands at the newest and says so
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 
+test("an older search hit found late doesn't take the place of a newer one that missed (#1006)", async ({ page }) => {
+  // The first hit's message is on the newest page, but the history around it
+  // takes a second to be refused; the second hit's is refused at once.
+  await open(page, "?one&many=600&aroundfail&aroundslow=l0000590");
+  const hit = (id: string) =>
+    page.evaluate(
+      (messageId) => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId }),
+      id,
+    );
+  await hit("l0000590");
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  await expect.poll(async () => (await did(page)).includes("history r-general?around=l0000590&limit=100")).toBe(true);
+  await hit("l0000040");
+  const panel = page.getByRole("tabpanel", { name: "#general" });
+  const line = panel.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect(line).toBeVisible();
+  // The first hit's answer comes, after the newest page holding its message.
+  await expect.poll(async () => (await did(page)).includes("refused around=l0000590"), { timeout: 5_000 }).toBe(true);
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 300)));
+  await expect(line).toBeVisible();
+  await expect(panel.locator('[data-flash="yes"]')).toHaveCount(0);
+});
+
 test("a search hit that misses while another conversation is showing says nothing when you come back (#1006)", async ({ page }) => {
   await open(page, "?one&many=600&aroundfail&aroundslow");
   await page.evaluate(() =>
