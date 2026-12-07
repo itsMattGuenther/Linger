@@ -114,6 +114,12 @@ describe("the list the share window picks from", () => {
     expect(list).toEqual(expected);
   });
 
+  it("names a room as drawn after its #, so one named \"#music\" has one (#1008)", () => {
+    const hashed = model({ rooms: [{ id: "r-music", name: "#music", fresh: false, people: [], voice: false, screen: false }] });
+    const list = shareWindowList([{ id: "https://good.example", name: "G", model: hashed }], new Map(), THEME, colorOf, 0);
+    expect(list.servers[0]?.conversations).toEqual([{ room_id: "r-music", kind: "room", name: "music", colors: [] }]);
+  });
+
   it("is `none` for a server whose sign-in nobody has said", () => {
     const list = shareWindowList([{ id: "https://good.example", name: "G", model: good }], new Map(), THEME, colorOf, 0);
     expect(list.servers[0]?.share).toBe("none");

@@ -1004,7 +1004,11 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     note(`history ${decodeURIComponent(messagesOf[1] ?? "")}${url.search}`);
     // `?aroundfail`: the history around a message can't be had, as from a
     // server that can't answer just then; the newest page can (#1006).
-    if (query.has("aroundfail") && url.searchParams.has("around")) return refuse(500, "INTERNAL", "The server couldn't answer just now.");
+    // `?aroundslow` has it take a second to say so.
+    if (query.has("aroundfail") && url.searchParams.has("around")) {
+      if (query.has("aroundslow")) await new Promise((settle) => window.setTimeout(settle, 1_000));
+      return refuse(500, "INTERNAL", "The server couldn't answer just now.");
+    }
     return json(server === SERVER ? page(decodeURIComponent(messagesOf[1] ?? ""), url.searchParams) : []);
   }
   if (messagesOf && method === "POST") {

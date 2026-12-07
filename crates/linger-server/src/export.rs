@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use linger_core::limits::CUSTOM_REACTION_PREFIX;
 use linger_core::wire::{ExportJob, ExportState, Message, Room, RoomKind, User};
 use linger_core::{ExportId, MessageId, RoomId, UserId};
-use sqlx::{Row, SqliteConnection};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::config::{Config, Storage};
 use crate::db::now_ms;
@@ -1027,11 +1027,10 @@ async fn write_conversation(
     html.put(&page::conversation_header(room, &heading)).await?;
     data.put(&json::open(room, &title)).await?;
 
-    // One read connection for the room, without a transaction: a room's
-    // export reads each batch as it is when it gets there, as it always has.
-    let mut conn = state.db.read.acquire().await?;
+    // A room reads each batch as it is when it gets there, as it always has,
+    // borrowing a read connection for each one and none between.
     let wrote_any = write_messages(
-        &mut conn,
+        Reader::Pool(&state.db.read),
         &state.config,
         room.id,
         None,
@@ -1077,8 +1076,17 @@ struct Files<'a> {
 /// Walks forward in batches rather than loading the room, because "every
 /// message" includes the room with four years in it, and writes each batch
 /// out before reading the next.
+/// Where a transcript's batches are read from. A room borrows a connection
+/// per batch, so a long export leaves the read pool free between them; a
+/// board's are all read through the one connection holding its moment
+/// (#1005), or a post could disagree with the list it's on.
+enum Reader<'c> {
+    Pool(&'c SqlitePool),
+    Held(&'c mut SqliteConnection),
+}
+
 async fn write_messages(
-    conn: &mut SqliteConnection,
+    mut reader: Reader<'_>,
     config: &Config,
     room_id: RoomId,
     post: Option<MessageId>,
@@ -1103,10 +1111,20 @@ async fn write_messages(
     let mut said: HashMap<MessageId, Said> = HashMap::new();
 
     loop {
-        let batch =
-            crate::repo::messages::batch_ascending(&mut *conn, config, room_id, post, after, BATCH)
+        let batch = match &mut reader {
+            Reader::Pool(pool) => {
+                let mut conn = pool.acquire().await?;
+                crate::repo::messages::batch_ascending(
+                    &mut conn, config, room_id, post, after, BATCH,
+                )
                 .await
-                .map_err(anyhowed)?;
+            }
+            Reader::Held(conn) => {
+                crate::repo::messages::batch_ascending(conn, config, room_id, post, after, BATCH)
+                    .await
+            }
+        }
+        .map_err(anyhowed)?;
         if batch.is_empty() {
             break;
         }
@@ -1253,7 +1271,16 @@ async fn write_board(
         html: None,
         data: &mut data,
     };
-    write_messages(&mut *board, config, room.id, None, ctx, only_data, 1).await?;
+    write_messages(
+        Reader::Held(&mut *board),
+        config,
+        room.id,
+        None,
+        ctx,
+        only_data,
+        1,
+    )
+    .await?;
     data.put(json::close()).await?;
     md.finish().await?;
     html.finish().await?;
@@ -1284,7 +1311,7 @@ async fn write_board(
         .await?;
         data.put(&json::open(room, shown)).await?;
         write_messages(
-            &mut *board,
+            Reader::Held(&mut *board),
             config,
             room.id,
             Some(post.id),

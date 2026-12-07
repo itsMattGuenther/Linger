@@ -1,4 +1,4 @@
-import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Attachment } from "../../../generated/Attachment";
 import type { CreatePollRequest } from "../../../generated/CreatePollRequest";
 import type { CustomEmoji } from "../../../generated/CustomEmoji";
@@ -300,6 +300,12 @@ export function useConversationPane({
   // asks for another message or sends one there, or the server says
   // `ready` again (the room loads again then).
   const [missed, setMissed] = useState<Missed | null>(null);
+  // The tab on screen: a jump that misses in a tab not showing says nothing,
+  // rather than greet the person with it later.
+  const shown = useRef<string | null>(null);
+  const missIn = useCallback((miss: Missed) => {
+    if (miss.tab === shown.current) setMissed(miss);
+  }, []);
   // On a board, which post each tab has open, or New post (SPEC §4.21), by
   // the tab's id. A board's tab is the board; which post shows in it is the
   // tab's own, and isn't kept between runs.
@@ -364,7 +370,7 @@ export function useConversationPane({
   // board can't be told from a room yet, and `ready` replaces any history
   // loaded before it. It goes once the server is ready, if the tab hasn't
   // moved since.
-  const going = useMemo(() => goingTo(apis, setGoTo, setMissed, openIn, movesOf), [apis, openIn, movesOf]);
+  const going = useMemo(() => goingTo(apis, setGoTo, missIn, openIn, movesOf), [apis, missIn, openIn, movesOf]);
   const waitingGo = useRef<{ tab: TabKey; id: MessageId; asked: number } | null>(null);
   const goToMessage = useCallback(
     (tab: TabKey, id: MessageId) => {
@@ -415,6 +421,9 @@ export function useConversationPane({
   const postId = open !== null && open !== "new" ? open : null;
   // A missed jump's words, in the tab and the post (or list) it landed in;
   // showing another tab lets go of them (#1006).
+  useLayoutEffect(() => {
+    shown.current = paneId;
+  }, [paneId]);
   useEffect(() => setMissed((held) => (held === null || held.tab === paneId ? held : null)), [paneId]);
   const missedHere =
     missed !== null && missed.tab === paneId && open !== "new" && missed.post === postId && missed.session === (state?.sessionId ?? null) ? MISSED_WORDS : null;
@@ -936,8 +945,10 @@ export function useConversationPane({
  * A message whose history couldn't be loaded (the connection, or a server
  * that couldn't answer) lands at the newest, or on a board at its list, and
  * says so there (`missIn`, #1006) as soon as that's known, as long as the
- * tab hasn't moved. Should the newest page hold it after all, the jump
- * reaches it and that's let go of (`onWentTo`).
+ * tab hasn't moved, and the tab is the one showing. Should the newest page
+ * hold it after all, the jump reaches it and that's let go of (`onWentTo`).
+ * A message that isn't on the board it was asked for is left alone: it was
+ * loaded, just not there.
  */
 function goingTo(
   apis: ReadonlyMap<string, AuthedApi>,
@@ -961,21 +972,14 @@ function goingTo(
       const missed = () => {
         if (still()) missIn({ tab: key, post: null, session: serverState(tab.server).sessionId });
       };
-      void openAround(api, tab.roomId, id, missed).then(() => setGoTo({ tab: key, id }));
+      void openAround(api, tab.roomId, id, missed).then(() => {
+        if (still()) setGoTo({ tab: key, id });
+      });
       return;
     }
-    // Not a message on this board after all: its list, and why.
-    const notHere = () => {
-      if (!still()) return;
-      openIn(key, null);
-      missIn({ tab: key, post: null, session: serverState(tab.server).sessionId });
-    };
     const land = (message: Message) => {
       const post = postOf(message);
-      if (post === null || message.room_id !== tab.roomId) {
-        notHere();
-        return;
-      }
+      if (post === null || message.room_id !== tab.roomId) return;
       // Opened around the message before the post shows, always, so the
       // post's own opening waits for this one rather than starting over
       // around your place in it (`usePostLanding`).
@@ -998,8 +1002,14 @@ function goingTo(
         if (still()) land(message);
       },
       // Gone, not one this person can see, or no answer: the board's list,
-      // as it is, and that the message couldn't be loaded.
-      notHere,
+      // as it is, and that the message couldn't be loaded, unless the
+      // sign-in went meanwhile (nobody to tell, as `openAround`).
+      () => {
+        if (!still()) return;
+        openIn(key, null);
+        const session = serverState(tab.server).sessionId;
+        if (session !== null) missIn({ tab: key, post: null, session });
+      },
     );
   };
 }

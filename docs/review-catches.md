@@ -53,6 +53,13 @@ to be right for every shape that window takes.
 
 ## A rule the code doesn't check
 
+- **#1016: the iPhone share sheet still read "##music".** #1008 put every
+  room's name through `placeWords` or `markedName`, but the list written for
+  the share extension sent the raw name, and its Swift adds a "#" of its own.
+  Caught by the fresh review. *Missed because* the search for a "#" glued to
+  a name covered TypeScript and Rust, not the Swift the list is handed to.
+  *Changed:* `shareWindowList` sends `markedName`, with a test.
+
 - **#792: shared files could reach iCloud backups.** SPEC §4.15 keeps the
   phone app out of them; Android's `allowBackup="false"` covers its files,
   but an iPhone backs up an App Group's folder unless it's marked. *Missed
@@ -461,6 +468,17 @@ on a world that has changed.
   outran it. *Changed:* each rewritten in the commit after.
 
 ## Tests written from the case in mind, not from the ways things fail
+
+- **#1016 (4 catches): "Couldn't load that message." tested on one jump at a
+  time.** An older jump that landed late cleared a newer jump's line; a
+  board's jump showed it after a sign-out; one that missed while another tab
+  showed greeted the person with it later; and a message held for another
+  room took a board to its list with the line, though nothing failed to load.
+  Caught by the fresh review. *Missed because* each test asked one jump and
+  watched it land, in the tab on screen. *Changed:* the room's jump lands only
+  if it's still the newest ask, a board's says nothing without a session,
+  only the tab showing is told (with a test using `?aroundslow`), and a
+  message not on the board is left alone, as before.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab

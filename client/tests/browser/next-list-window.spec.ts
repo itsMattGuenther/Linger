@@ -574,6 +574,24 @@ test("a search hit whose history can't be loaded lands at the newest and says so
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 
+test("a search hit that misses while another conversation is showing says nothing when you come back (#1006)", async ({ page }) => {
+  await open(page, "?one&many=600&aroundfail&aroundslow");
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
+  );
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  // Elsewhere before the server says it can't.
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-listening", conversation: "room" }));
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2), { timeout: 10_000 }).toEqual([
+    "history r-general?around=l0000040&limit=100",
+    "history r-general?limit=100",
+  ]);
+  await page.getByRole("tab", { name: "#general" }).click();
+  await expect(page.getByRole("tabpanel", { name: "#general" }).getByRole("log")).toBeVisible();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
 test("a search hit whose history can't be loaded, but whose message the newest page holds, reaches it and says nothing (#1006)", async ({ page }) => {
   await open(page, "?one&aroundfail");
   await expect

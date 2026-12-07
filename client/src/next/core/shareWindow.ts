@@ -20,6 +20,7 @@
  */
 import type { User } from "../../generated/User";
 import { ApiError } from "../../lib/api";
+import { markedName } from "../../lib/boards";
 import { paletteKey } from "../../lib/names";
 import type { ListModel } from "./list";
 
@@ -123,7 +124,11 @@ export function shareWindowList(
     theme,
     servers: listings.map(({ id, name, model }): ShareWindowServer => {
       // A board takes a post, with a title, not a shared file on its own (SPEC §4.21).
-      const rooms = model.rooms.filter((room) => room.board !== true).map((room): ShareWindowConversation => ({ room_id: room.id, kind: "room", name: room.name, colors: [] }));
+      // A room's name goes as it's drawn after its "#", which the share
+      // window puts before it: a room named "#music" has one (#1008).
+      const rooms = model.rooms
+        .filter((room) => room.board !== true)
+        .map((room): ShareWindowConversation => ({ room_id: room.id, kind: "room", name: markedName({ kind: "room", name: room.name }), colors: [] }));
       const groups = model.groups
         .filter((group) => !group.last)
         .map((group): ShareWindowConversation => ({ room_id: group.id, kind: "group", name: group.label, colors: colorsOf(group.people.map((one) => one.user)) }));
