@@ -977,7 +977,7 @@ function goingTo(
     // nobody to tell.
     const session = state.sessionId;
     const tell = (post: MessageId | null, askedIn: string | null = session) => {
-      if (still() && serverState(tab.server).sessionId === askedIn) missIn({ tab: key, post, session: askedIn });
+      if (askedIn !== null && still() && serverState(tab.server).sessionId === askedIn) missIn({ tab: key, post, session: askedIn });
     };
     if (!state.boards.some((board) => board.id === tab.roomId)) {
       const held = state.streams[tab.roomId];
