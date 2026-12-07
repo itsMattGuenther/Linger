@@ -9,6 +9,7 @@ import type { ServerInfo } from "../../../generated/ServerInfo";
 import type { User } from "../../../generated/User";
 import { displayNameRequest, lookAlikeIn, type NameSaid } from "../../../lib/account";
 import { ApiError, type AuthedApi, PublicApi, TransportError } from "../../../lib/api";
+import { placeWords } from "../../../lib/boards";
 import { change as changePush, onPhonePush, phonePush, pushSupport, turnOff as pushOff, turnOn as pushOn } from "../../../lib/push";
 import { emojiPicture } from "../../../lib/emoji/picture";
 import { uploadFile } from "../../../lib/upload";
@@ -998,7 +999,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
                       nameless: (userId) => nameless(userId, new Set(state.deletedUsers), "somebody"),
                       placeOf: (roomId) => {
                         const room = state.rooms.find((one) => one.id === roomId);
-                        if (room) return `#${room.name}`;
+                        if (room) return placeWords(room);
                         // A board is said by its name, as the list says it (SPEC §4.21).
                         const board = state.boards.find((one) => one.id === roomId);
                         return board ? board.name : "a DM";

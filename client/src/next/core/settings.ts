@@ -11,6 +11,7 @@ import type { NotifyRule } from "../../generated/NotifyRule";
 import type { ServerHealth } from "../../generated/ServerHealth";
 import type { Room } from "../../generated/Room";
 import type { UserId } from "../../generated/UserId";
+import { placeWords } from "../../lib/boards";
 import { QUIET_STEP_MINUTES, type SoundCategory, type SoundCue } from "../../lib/sound";
 import { setWhen } from "../../lib/time";
 
@@ -290,7 +291,7 @@ export function ruleSummary(rules: readonly NotifyRule[], person: UserId, rooms:
   if (theirs.some((rule) => rule.room_id === null)) return "everywhere";
   const named = rooms.filter((room) => theirs.some((rule) => rule.room_id === room.id));
   // A board is said by its name, without the # (SPEC §4.21).
-  return named.length === 0 ? "only mentions" : named.map((room) => (room.kind === "board" ? room.name : `#${room.name}`)).join(", ");
+  return named.length === 0 ? "only mentions" : named.map(placeWords).join(", ");
 }
 
 // ---------------------------------------------------------------------------

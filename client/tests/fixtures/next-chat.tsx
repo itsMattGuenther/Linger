@@ -68,6 +68,8 @@
  * - `?gone`: somebody whose account was deleted (#650) said the newest thing
  *   in #general, which Sam answers, and somebody the host removed said the
  *   one before, as did a third person neither: the app doesn't know them.
+ * - `?hashed`: #general is named with a # of its own, "#general", as the
+ *   server allows (#1008).
  *
  * `window.chat` lets a test make things happen: a message arriving, someone
  * typing, somebody leaving voice. What the page was asked to do is written to
@@ -89,6 +91,7 @@ import { voiceStartProblem } from "../../src/lib/voice";
 import { setWatchSoundOn, setWatchVolume, shareSoundOn, useWatchSoundOn, useWatchVolume } from "../../src/lib/screen/sound";
 import { closeTab, keyOf, openTab, selectTab, type TabKey, type Tabs } from "../../src/next/core/tabs";
 import { markerOf, type TabItem } from "../../src/next/kit";
+import { markedName, placeWords } from "../../src/lib/boards";
 import { customKey, toggled, withGroup } from "../../src/lib/reactions";
 import type { ReactionKit } from "../../src/next/app/chat/Reactions";
 import "../../src/next/styles/app.css";
@@ -118,7 +121,8 @@ const everyone: ReadonlyMap<string, User> = new Map(
   ]),
 );
 const me = people.matt;
-const byRoom = new Map([rooms.general, rooms.listening, rooms.plans, dms.jules, dms.eliSam].map((room) => [room.id, room]));
+const general = query.has("hashed") ? { ...rooms.general, name: "#general" } : rooms.general;
+const byRoom = new Map([general, rooms.listening, rooms.plans, dms.jules, dms.eliSam].map((room) => [room.id, room]));
 const tabOf = (roomId: string): TabKey => ({ server: SERVER, roomId });
 
 /** Who's in each room, and who's in voice there, as the evening has it. */
@@ -547,8 +551,8 @@ function Fixture() {
     const [only] = dm;
     return {
       id: keyOf(tab),
-      title: room?.kind === "dm" ? dmLabel(room) : (room?.name ?? "?"),
-      label: room?.kind === "dm" ? `DM with ${dmLabel(room)}` : `#${room?.name ?? "?"}`,
+      title: room?.kind === "dm" ? dmLabel(room) : room ? markedName(room) : "?",
+      label: room?.kind === "dm" ? `DM with ${dmLabel(room)}` : room ? placeWords(room) : "#?",
       lead: room?.kind !== "dm" ? { kind: "room" } : dm.length === 1 && only ? { kind: "person", person: markerOf(only, stateOf(only)) } : undefined,
       fresh: fresh.has(tab.roomId),
       // A DM with something new is lit as well, as tabModel draws it (#291).

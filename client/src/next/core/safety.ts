@@ -6,6 +6,7 @@
 import type { GatewayState } from "../../lib/gateway";
 import { canTakeOut, sendReport, setBlocked, setCohost } from "../../lib/gateway";
 import { ApiError, type AuthedApi, TransportError } from "../../lib/api";
+import { placeWords } from "../../lib/boards";
 import { mayActOn } from "../../lib/host";
 import type { User } from "../../generated/User";
 
@@ -25,7 +26,8 @@ export interface CardSafety {
   report: (note: string | null) => Promise<string | null>;
   /**
    * Take them out of the room's voice they're in, as the host or a co-host
-   * (#423, #424): the room's name, and the request. Left out unless you can
+   * (#423, #424): the room in words, "#general" (`placeWords`), and the
+   * request. Left out unless you can
    * and they're in a room's voice, and for a co-host, on the host's card.
    */
   takeOut?: { room: string; act: () => Promise<string | null> };
@@ -93,7 +95,7 @@ export function cardSafety(api: AuthedApi, state: GatewayState, user: User): Car
     ...(voiceRoom
       ? {
           takeOut: {
-            room: voiceRoom.name,
+            room: placeWords(voiceRoom),
             act: () => said(api.takeOutOfVoice(voiceRoom.id, user.id), `Couldn't take ${user.display_name} out of voice.`),
           },
         }

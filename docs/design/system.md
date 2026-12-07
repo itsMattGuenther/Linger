@@ -385,6 +385,11 @@ from #259 is gone, and so is the lift that put it on the name's line.
 - **`HashMark`** is a room's `#`, the same color for every room (Matt,
   2026-09-25). **`BookMark`** is a board's open book in the same slot, the
   same color (SPEC §4.21, #990).
+- **A room named with a `#` of its own** ("#music", which the server allows)
+  has one `#` wherever it's named (#1008): beside its mark it drops its own
+  (`markedName` in `lib/boards.ts`), and in words it's "#music", never
+  "##music" (`placeWords`). Every place that names a room goes through one of
+  the two.
 - **`MarkerCluster`** is a short run of small markers for who's in a room: five by
   default, sixteen in a room's row and a folded server's header (#197), so a full raid
   looks full. Never a number.

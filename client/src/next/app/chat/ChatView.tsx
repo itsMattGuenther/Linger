@@ -5,6 +5,7 @@ import type { Message } from "../../../generated/Message";
 import type { MessageId } from "../../../generated/MessageId";
 import type { Motd } from "../../../generated/Motd";
 import type { User } from "../../../generated/User";
+import { placeWords } from "../../../lib/boards";
 import { nameless } from "../../../lib/gone";
 import type { MentionPerson } from "../../core/chat/mentions";
 import { lastEditable } from "../../core/chat/rows";
@@ -264,7 +265,7 @@ function useStage(shown: boolean) {
 /** "#general", a board's name, or the people in a DM: what the box and the log are named by. */
 function titleOf(header: PaneHeaderProps): string {
   if (header.kind === "board") return header.name;
-  return header.kind === "room" ? `#${header.name}` : header.label;
+  return header.kind === "room" ? placeWords({ kind: "room", name: header.name }) : header.label;
 }
 
 /**

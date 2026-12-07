@@ -214,7 +214,11 @@ describe("where a share can go", () => {
         id: "https://porch.example",
         name: "The Porch",
         model: model({
-          rooms: [{ id: "r-general", name: "general", fresh: false, people: [], voice: false, screen: false }],
+          rooms: [
+            { id: "r-general", name: "general", fresh: false, people: [], voice: false, screen: false },
+            // Drawn after a # mark: its own # comes off (#1008).
+            { id: "r-music", name: "#music", fresh: false, people: [], voice: false, screen: false },
+          ],
           groups: [
             { id: "g-trip", label: "Eli and Sam", people: [], memberIds: [], fresh: false, leavable: true, last: false },
             { id: "g-empty", label: "Dave", people: [], memberIds: [], fresh: false, leavable: true, last: true },
@@ -230,6 +234,7 @@ describe("where a share can go", () => {
         name: "The Porch",
         targets: [
           { server: "https://porch.example", roomId: "r-general", label: "general", kind: "room" },
+          { server: "https://porch.example", roomId: "r-music", label: "music", kind: "room" },
           { server: "https://porch.example", roomId: "g-trip", label: "Eli and Sam", kind: "group" },
           { server: "https://porch.example", roomId: "d-eli", label: "Eli", kind: "dm" },
           { server: "https://porch.example", roomId: "d-jules", label: "Jules", kind: "dm" },

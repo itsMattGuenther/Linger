@@ -21,7 +21,17 @@ import type { Room } from "../generated/Room";
  * "#music", never "##music".
  */
 export function placeWords(room: Pick<Room, "kind" | "name">): string {
-  return room.kind === "board" ? room.name : `#${room.name.replace(/^#/, "")}`;
+  return room.kind === "board" ? room.name : `#${markedName(room)}`;
+}
+
+/**
+ * A room's name as it's drawn after its # mark (a tab, a row in the list,
+ * the conversation's header): one # of its own is taken off, so a room named
+ * "#music" reads "#music" there too, never "##music" (#1008). A board's mark
+ * is its book, so its name is whole.
+ */
+export function markedName(room: Pick<Room, "kind" | "name">): string {
+  return room.kind === "board" ? room.name : room.name.replace(/^#/, "");
 }
 
 /**

@@ -17,6 +17,7 @@
  * meanwhile can't mix with it or be deleted with it (#792).
  */
 import type { RoomId } from "../../generated/RoomId";
+import { markedName } from "../../lib/boards";
 import { type Ask, type DroppedFile, readHandoff } from "../../lib/shellDrops";
 import type { Bus } from "./bus";
 import type { ListModel } from "./list";
@@ -150,7 +151,7 @@ export function shareTargets(servers: readonly { id: string; name: string; model
   return servers
     .map(({ id, name, model }) => {
       // A board takes a post, with a title, not a shared file on its own (SPEC §4.21).
-      const rooms = model.rooms.filter((room) => room.board !== true).map((room): ShareTarget => ({ server: id, roomId: room.id, label: room.name, kind: "room" }));
+      const rooms = model.rooms.filter((room) => room.board !== true).map((room): ShareTarget => ({ server: id, roomId: room.id, label: markedName({ kind: "room", name: room.name }), kind: "room" }));
       const groups = model.groups.filter((group) => !group.last).map((group): ShareTarget => ({ server: id, roomId: group.id, label: group.label, kind: "group" }));
       const people = [...model.people.here, ...model.people.away, ...model.people.offline];
       const dms = people.flatMap((row): ShareTarget[] => (row.dm === null ? [] : [{ server: id, roomId: row.dm, label: row.user.display_name, kind: "dm" }]));

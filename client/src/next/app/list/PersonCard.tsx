@@ -165,7 +165,7 @@ export function PersonCard({ user, state, note, anchor, onMessage, onKnock, onEd
           : [
               {
                 id: "take-out",
-                label: `Take out of voice in #${takeOut.room}`,
+                label: `Take out of voice in ${takeOut.room}`,
                 icon: "leave" as const,
                 onSelect: () => {
                   setMenu(null);

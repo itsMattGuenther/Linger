@@ -83,6 +83,9 @@ describe("the voice bar's contents", () => {
   it("names the room and lists everyone in voice there, you included", () => {
     const model = voiceModel(inVoice(), new Set());
     expect(model?.where).toBe("#general");
+    // A room named with its own # has one (#1008).
+    const hashed = inVoice();
+    expect(voiceModel({ ...hashed, rooms: [room("r-general", "#general")] }, new Set())?.where).toBe("#general");
     expect(model?.people.map(({ user, you }) => [user.display_name, you])).toEqual([
       ["Matt", true],
       ["Eli", false],

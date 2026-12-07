@@ -6,6 +6,7 @@ import type { PresenceState } from "../../../generated/PresenceState";
 import type { Report } from "../../../generated/Report";
 import type { Room } from "../../../generated/Room";
 import type { RoomId } from "../../../generated/RoomId";
+import { markedName, placeWords } from "../../../lib/boards";
 import type { ServerHealth } from "../../../generated/ServerHealth";
 import type { User } from "../../../generated/User";
 import { EMOJI_NAME_RULE, emojiNameFrom, emojiNameOk, MAX_CUSTOM_EMOJI } from "../../../lib/emoji/names";
@@ -66,7 +67,7 @@ export interface HostRoomsProps {
 
 /** "#general", or a board by its name (SPEC §4.21): how a row and its buttons say it. */
 function said(room: Room): string {
-  return room.kind === "board" ? room.name : `#${room.name}`;
+  return placeWords(room);
 }
 
 export function RoomsSection({ rooms, boards = false, create, update, move, archive }: HostRoomsProps) {
@@ -100,7 +101,7 @@ export function RoomsSection({ rooms, boards = false, create, update, move, arch
                   <>
                     <div className="nx-set-item-line">
                       {room.kind === "board" ? <BookMark /> : <HashMark />}
-                      <span className="nx-set-item-name">{room.name}</span>
+                      <span className="nx-set-item-name">{markedName(room)}</span>
                       <span className="nx-set-item-sub">{room.topic ?? ""}</span>
                       {asking === room.id ? null : (
                         <span className="nx-set-item-buttons">

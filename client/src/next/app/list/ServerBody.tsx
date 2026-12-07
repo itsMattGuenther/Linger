@@ -3,7 +3,7 @@ import type { CardSafety } from "../../core/safety";
 import type { PushRoomChoice } from "../../../generated/PushRoomChoice";
 import type { RoomId } from "../../../generated/RoomId";
 import type { User } from "../../../generated/User";
-import { placeWords } from "../../../lib/boards";
+import { markedName, placeWords } from "../../../lib/boards";
 import { hostsHere } from "../../../lib/host";
 import { type DmRow, type ListModel, type PersonRow, type RoomRow, splitPeople, splitRooms } from "../../core/list";
 import { onPhone } from "../../core/phone";
@@ -680,7 +680,7 @@ const RoomItem = memo(function RoomItem({
       }
       lead={room.board ? { kind: "board" } : { kind: "room" }}
       lines="one"
-      title={room.name}
+      title={markedName({ kind: room.board ? "board" : "room", name: room.name })}
       fresh={room.fresh}
       selected={selected}
       label={roomLabel(room, room.people.length, room.voice, room.screen)}
@@ -790,7 +790,7 @@ const GroupItem = memo(function GroupItem({
  */
 function roomLabel(room: RoomRow, people: number, voice: boolean, screen: boolean): string {
   // A board is its name with no #, and says it's a board (SPEC §4.21).
-  const parts = [room.board ? `${room.name}, a board` : `#${room.name}`];
+  const parts = [room.board ? `${room.name}, a board` : placeWords({ kind: "room", name: room.name })];
   if (people === 1) parts.push("one person in it");
   else if (people > 1) parts.push(`${people} people in it`);
   if (voice) parts.push("voice on");

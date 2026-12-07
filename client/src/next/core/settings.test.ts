@@ -189,6 +189,10 @@ describe("notify rules, in words", () => {
     const board: Room = { ...room("b-guides", "WoW guides"), kind: "board" };
     expect(ruleSummary([{ target_user_id: "u-eli", room_id: "b-guides" }], "u-eli", [...rooms, board])).toBe("WoW guides");
   });
+
+  it("names a room named with its own # with one (#1008)", () => {
+    expect(ruleSummary([{ target_user_id: "u-eli", room_id: "r-music" }], "u-eli", [room("r-music", "#music")])).toBe("#music");
+  });
 });
 
 describe("text limits", () => {

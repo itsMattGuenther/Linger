@@ -13,6 +13,7 @@
  */
 import type { PresenceState } from "../../generated/PresenceState";
 import type { User } from "../../generated/User";
+import { placeWords } from "../../lib/boards";
 import { type GatewayState, voicePeersIn } from "../../lib/gateway";
 import { anyDmFresh, type ListModel, type PersonRow, type Present } from "./list";
 
@@ -33,7 +34,7 @@ export function seatsWords(inVoice: number): string | null {
 
 /** A folded server's one line. Names are users, so the list draws them in their own faces. */
 export type FoldedLine =
-  /** Somebody is talking in a room: up to two by name, or just the room when it's more. */
+  /** Somebody is talking in a room: up to two by name, or just the room when it's more. `room` is in words, "#general" (`placeWords`). */
   | { kind: "voice"; room: string; people: User[]; seats: string | null }
   /** Nobody's talking, but people are in a room: up to two by name. */
   | { kind: "room"; room: string; people: User[]; more: boolean }
@@ -84,14 +85,14 @@ function foldedOf(state: GatewayState, model: ListModel): FoldedLine {
     const ids = [...new Set(voicePeersIn(state, room.id).map((peer) => peer.user_id))];
     const others = ids.filter((id) => id !== meId).flatMap((id) => byId.get(id) ?? []);
     if (others.length === 0) continue;
-    return { kind: "voice", room: room.name, people: others.length <= 2 ? others : [], seats: seatsWords(ids.length) };
+    return { kind: "voice", room: placeWords({ kind: room.board ? "board" : "room", name: room.name }), people: others.length <= 2 ? others : [], seats: seatsWords(ids.length) };
   }
 
   // People in a room: the first room (in list order) with somebody in it.
   for (const room of model.rooms) {
     const inIt = room.people.filter((user) => user.id !== meId);
     if (inIt.length === 0) continue;
-    return { kind: "room", room: room.name, people: inIt.slice(0, 2), more: inIt.length > 2 };
+    return { kind: "room", room: placeWords({ kind: room.board ? "board" : "room", name: room.name }), people: inIt.slice(0, 2), more: inIt.length > 2 };
   }
 
   const up = model.people.here.filter((row) => row.state === "around" || row.state === "idle").map((row) => row.user);
@@ -131,11 +132,11 @@ export function namesText(people: readonly User[], more: boolean): string {
 export function foldedText(line: FoldedLine): string {
   switch (line.kind) {
     case "voice": {
-      const lead = line.people.length > 0 ? `${namesText(line.people, false)} in #${line.room}` : `#${line.room} in voice`;
+      const lead = line.people.length > 0 ? `${namesText(line.people, false)} in ${line.room}` : `${line.room} in voice`;
       return line.seats ? `${lead} · ${line.seats}` : lead;
     }
     case "room":
-      return `${namesText(line.people, line.more)} in #${line.room}`;
+      return `${namesText(line.people, line.more)} in ${line.room}`;
     case "quiet": {
       if (line.up.length === 0) return "quiet";
       const who = namesText(line.up, line.more);

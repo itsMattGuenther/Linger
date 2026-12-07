@@ -9,6 +9,7 @@ import type { PresenceState } from "../../../generated/PresenceState";
 import type { Room } from "../../../generated/Room";
 import type { RoomId } from "../../../generated/RoomId";
 import type { User } from "../../../generated/User";
+import { markedName, placeWords } from "../../../lib/boards";
 import { dmLabel, peopleIn } from "../../../lib/dm";
 import { type GatewayState, hasNewActivity, typistsIn, voicePeersIn } from "../../../lib/gateway";
 import { occupantsOf } from "../../../lib/occupancy";
@@ -62,14 +63,14 @@ export function tabModel(tab: TabKey, state: GatewayState, showing: boolean, tal
   const dm = room.kind === "dm";
   const others = dm ? dmPeople(state, room) : [];
   const [only] = others;
-  const title = dm ? dmLabel(room, state.users, state.me?.id ?? null, new Set(state.deletedUsers)) : room.name;
+  const title = dm ? dmLabel(room, state.users, state.me?.id ?? null, new Set(state.deletedUsers)) : markedName(room);
   // A group somebody left is a group however few are left in it (#565): no lead.
   const single = others.length === 1 && only && room.someone_left !== true ? only : null;
   const board = room.kind === "board";
   return {
     id: keyOf(tab),
     title,
-    label: dm ? `DM with ${title}` : board ? `${room.name}, a board` : `#${room.name}`,
+    label: dm ? `DM with ${title}` : board ? `${room.name}, a board` : placeWords(room),
     lead: board ? { kind: "board" } : !dm ? { kind: "room" } : single ? { kind: "person", user: single.user, state: single.state } : null,
     fresh: !showing && hasNewActivity(state, room.id),
     lit: dm && !showing && hasNewActivity(state, room.id),

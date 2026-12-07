@@ -3,6 +3,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import type { PresenceState } from "../../../generated/PresenceState";
 import type { User } from "../../../generated/User";
+import { markedName, placeWords } from "../../../lib/boards";
 import { sentencesOf } from "../../core/knock";
 import { onPhone } from "../../core/phone";
 import { BookMark, Button, GroupMarker, HashMark, Marker, MARKER_WORDS, MarkerCluster, markerOf, markerStateOf, Name, Popover } from "../../kit";
@@ -120,12 +121,12 @@ export const PaneHeader = memo(function PaneHeader({ place = "row", ...props }: 
       <Box className="nx-pane-head" data-kind="room" data-place={place}>
         <span className="nx-pane-name">
           <HashMark />
-          <h2 className="nx-pane-title">{props.name}</h2>
+          <h2 className="nx-pane-title">{markedName({ kind: "room", name: props.name })}</h2>
         </span>
         {props.people.length > 0 ? <MarkerCluster people={props.people.map((user) => markerOf(user, "in_room"))} /> : null}
         {tag}
         {props.topic ? (
-          <WholeLine text={props.topic} label={`The topic of #${props.name}`} />
+          <WholeLine text={props.topic} label={`The topic of ${placeWords({ kind: "room", name: props.name })}`} />
         ) : (
           <span className="nx-pane-fill" />
         )}

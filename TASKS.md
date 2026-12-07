@@ -81,6 +81,9 @@ empties the list (`docs/releasing.md`).
   used to stay in the server's database after the message was deleted, out
   of sight. And an edit or a pin at the very moment a message is deleted can
   no longer send its words out again after the delete (#1003).
+- **A room named "#music" has one #** (#1008). A host can start a room's
+  name with a #, and the conversation's title, its tab and a few other
+  places showed two, "##music". It's "#music" everywhere now.
 
 ## Written down, not planned
 
