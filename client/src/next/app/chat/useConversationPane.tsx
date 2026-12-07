@@ -971,16 +971,20 @@ function goingTo(
     const key = keyOf(tab);
     const state = serverState(tab.server);
     const still = () => movesOf(key) === asked;
+    // A miss is told only in the session the jump was asked in: a fresh
+    // `ready` since loads the conversation again, and a sign-in gone has
+    // nobody to tell.
+    const session = state.sessionId;
+    const tell = (post: MessageId | null) => {
+      if (still() && serverState(tab.server).sessionId === session) missIn({ tab: key, post, session });
+    };
     if (!state.boards.some((board) => board.id === tab.roomId)) {
       const held = state.streams[tab.roomId];
       if (held?.messages.some((one) => one.id === id)) {
         setGoTo({ tab: key, id });
         return;
       }
-      const missed = () => {
-        if (still()) missIn({ tab: key, post: null, session: serverState(tab.server).sessionId });
-      };
-      void openAround(api, tab.roomId, id, missed).then(() => {
+      void openAround(api, tab.roomId, id, () => tell(null)).then(() => {
         if (still()) setGoTo({ tab: key, id });
       });
       return;
@@ -991,10 +995,7 @@ function goingTo(
       // Opened around the message before the post shows, always, so the
       // post's own opening waits for this one rather than starting over
       // around your place in it (`usePostLanding`).
-      const missed = () => {
-        if (still()) missIn({ tab: key, post, session: serverState(tab.server).sessionId });
-      };
-      void openAround(api, { board: tab.roomId, post }, id, missed).then(() => {
+      void openAround(api, { board: tab.roomId, post }, id, () => tell(post)).then(() => {
         if (still()) setGoTo({ tab: key, id });
       });
       openIn(key, post);
@@ -1010,13 +1011,11 @@ function goingTo(
         if (still()) land(message);
       },
       // Gone, not one this person can see, or no answer: the board's list,
-      // as it is, and that the message couldn't be loaded, unless the
-      // sign-in went meanwhile (nobody to tell, as `openAround`).
+      // as it is, and that the message couldn't be loaded (`tell`).
       () => {
         if (!still()) return;
         openIn(key, null);
-        const session = serverState(tab.server).sessionId;
-        if (session !== null) missIn({ tab: key, post: null, session });
+        tell(null);
       },
     );
   };

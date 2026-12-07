@@ -616,6 +616,30 @@ test("a search hit that misses while another conversation is showing says nothin
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 
+test("a board's jump whose message can't be found says so on its list, but not once the session has started over (#1006)", async ({ page }) => {
+  await open(page, "?one&board&msglinks&slowlink");
+  const missing = "0".repeat(31) + "1";
+  const answered = async () => (await did(page)).filter((line) => line === `answered ${missing}`).length;
+  const jump = () =>
+    page.evaluate(([server, messageId]) => window.core?.ask("next:intent", { kind: "open", server, roomId: "b-wow", conversation: "room", messageId }), [HOME, missing]);
+  await jump();
+  await expect(page.getByRole("tab", { name: "WoW guides", selected: true })).toHaveCount(1);
+  const panel = page.getByRole("tabpanel", { name: "WoW guides" });
+  const line = panel.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect.poll(answered).toBe(1);
+  await expect(line).toBeVisible();
+
+  // Asked again, and the session starts over while the server looks: the
+  // board loads again, and the old ask has nobody to tell.
+  await jump();
+  await expect(line).toHaveCount(0);
+  await page.evaluate((server) => window.core?.restart(server, {}), HOME);
+  await expect.poll(answered).toBe(2);
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 500)));
+  await expect(page.getByRole("tab", { name: "WoW guides", selected: true })).toHaveCount(1);
+  await expect(line).toHaveCount(0);
+});
+
 test("a search hit whose history can't be loaded, but whose message the newest page holds, reaches it and says nothing (#1006)", async ({ page }) => {
   await open(page, "?one&aroundfail");
   await expect

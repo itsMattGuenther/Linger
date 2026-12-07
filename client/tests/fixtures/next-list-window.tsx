@@ -1110,6 +1110,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     const found = Object.values(history)
       .flat()
       .find((message) => message.id === oneMessage[1]);
+    // Written down once it's answered, so a spec can wait for a slow one (#1006).
+    if (query.has("slowlink")) note(`answered ${oneMessage[1]}`);
     return found ? json(found) : refuse(404, "NOT_FOUND", "No such message on this server.");
   }
   // Media and Search beside the list (#337), from the same finds as their own windows' page.

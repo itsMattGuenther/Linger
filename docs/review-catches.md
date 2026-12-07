@@ -244,6 +244,16 @@ to be right for every shape that window takes.
 
 ## Checked when asked, not when it happens
 
+- **#1016: a board jump's old miss outlived a fresh session.** "Couldn't
+  load that message." was kept with the session it failed in, so a fresh
+  `ready` let it go; but a board's message lookup that failed after a fresh
+  `ready` was kept with the new session, and showed on the reloaded board.
+  Caught by Greptile. *Missed because* the session was read when the failure
+  came, not when the jump was asked. *Changed:* a jump keeps the session it
+  was asked in and tells a miss only in that one (`tell` in `goingTo`),
+  with a test that starts the session over while a slow lookup is out
+  (`?slowlink`), which fails with the old reading.
+
 - **#918: a pull request pushed to during its review would have merged
   unreviewed.** The gate looked up the head, reviewed it for minutes, then
   let `gh pr merge` go, which merges whatever the head is by then. Caught
