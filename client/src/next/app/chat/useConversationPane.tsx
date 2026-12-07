@@ -425,9 +425,11 @@ export function useConversationPane({
   const postId = open !== null && open !== "new" ? open : null;
   // A missed jump's words, in the tab and the post (or list) it landed in;
   // showing another tab lets go of them (#1006).
+  // Any tab shown after the ask settles it: the one asked for is showing
+  // now, or the person went somewhere else first.
   useLayoutEffect(() => {
     shown.current = paneId;
-    if (coming.current === paneId) coming.current = null;
+    coming.current = null;
   }, [paneId]);
   useEffect(() => setMissed((held) => (held === null || held.tab === paneId ? held : null)), [paneId]);
   const missedHere =
@@ -950,8 +952,9 @@ export function useConversationPane({
  * A message whose history couldn't be loaded (the connection, or a server
  * that couldn't answer) lands at the newest, or on a board at its list, and
  * says so there (`missIn`, #1006) as soon as that's known, as long as the
- * tab hasn't moved, and the tab is the one showing or about to show. Should the newest page
- * hold it after all, the jump reaches it and that's let go of (`onWentTo`).
+ * tab hasn't moved, and the tab is the one showing or about to show. Should
+ * the newest page hold it after all, the jump reaches it and that's let go
+ * of (`onWentTo`).
  * A message that isn't on the board it was asked for is left alone: it was
  * loaded, just not there.
  */
