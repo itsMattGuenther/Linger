@@ -420,18 +420,20 @@ test("a link's jump made while coming back to a post's missed jump is left where
     answer = settle;
   });
   let lookups = 0;
-  const lookedUp = new Promise<void>((asked) => {
-    void page.route(
-      (url) => url.pathname.endsWith(`/rooms/${id}/posts/${post}`),
-      async (route) => {
-        lookups += 1;
-        if (lookups > 1) return route.fallback();
-        asked();
-        await held;
-        await route.fallback();
-      },
-    );
+  let asked = (): void => undefined;
+  const lookedUp = new Promise<void>((settle) => {
+    asked = settle;
   });
+  await page.route(
+    (url) => url.pathname.endsWith(`/rooms/${id}/posts/${post}`),
+    async (route) => {
+      lookups += 1;
+      if (lookups > 1) return route.fallback();
+      asked();
+      await held;
+      await route.fallback();
+    },
+  );
   await page.getByRole("tab", { name: /^Lore/ }).click();
   await lookedUp;
   const log = page.getByRole("log", { name: "Messages in “Long story”" });

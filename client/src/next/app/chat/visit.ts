@@ -124,29 +124,26 @@ export function usePostLanding(
         if (alive) setLand({ key: here, ready: true, at: "start" });
       });
     } else if (held && held.missed !== null) {
-      // A jump's landing, shown as the jump left it, saying so. As on any
-      // visit, your place is pinned once the post's own answer has it, and
-      // only then is it ready, so nothing read meanwhile moves the line. A
-      // newest page that gave up is asked for again, and one let go of at
-      // its newer end joins the live end again, both still saying so. Unless
-      // the post was opened afresh while its answer was out (another jump in
-      // it): that opening is yours now, and is left as it is.
-      const landing = held.opened;
+      // A jump's landing not yet seen, shown as the jump left it, saying so.
+      // What its history needs is decided now, from what's held, and never
+      // after a wait: anything may open the post meanwhile (another jump in
+      // it), and that opening is yours. A newest page that gave up is asked
+      // for again, and one let go of at its newer end joins the live end
+      // again, both still saying so. Then, as on any visit, your place is
+      // pinned once the post's own answer has it, and only then is it ready.
+      const missed = held.missed;
+      if (!held.loading && !held.loaded) void openRoom(api, { board, post }, missed);
+      else if (!held.loading && !held.atEnd) void leaveWindow(api, { board, post }, missed);
       void (async () => {
         await lookUpPost(api, board, post);
         if (!alive) return;
         enterPost(server, post);
-        const ready = () => {
+        // Let go of meanwhile (the side pane letting go of rooms it's done
+        // with), it's opened again: nothing else is held to replace.
+        if (serverState(server).streams[post] === undefined) void openRoom(api, { board, post }, missed);
+        stopWaiting = whenOpened(server, post, () => {
           if (alive) setLand({ key: here, ready: true, at: "start" });
-        };
-        const now = serverState(server).streams[post];
-        if (now !== undefined && now.opened !== landing) stopWaiting = whenOpened(server, post, ready);
-        else if (now !== undefined && now.loaded && now.atEnd) ready();
-        else {
-          if (now === undefined || now.atEnd) void openRoom(api, { board, post });
-          else void leaveWindow(api, { board, post }, now.missed);
-          stopWaiting = whenOpened(server, post, ready);
-        }
+        });
       })();
     } else {
       void (async () => {
