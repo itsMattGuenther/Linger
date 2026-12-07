@@ -124,22 +124,26 @@ export function usePostLanding(
         if (alive) setLand({ key: here, ready: true, at: "start" });
       });
     } else if (held && held.missed !== null) {
-      // A jump's landing, shown as the jump left it, saying so. A newest
-      // page that gave up is asked for again, and one let go of at its newer
-      // end joins the live end again, both still saying so.
-      // Your place pinned once the post's own answer has it, as on any visit.
-      void lookUpPost(api, board, post).then(() => {
-        if (alive) enterPost(server, post);
-      });
-      const ready = () => {
-        if (alive) setLand({ key: here, ready: true, at: "start" });
-      };
-      if (held.loaded && held.atEnd) ready();
-      else {
-        if (held.atEnd) void openRoom(api, { board, post });
-        else void leaveWindow(api, { board, post }, held.missed);
-        stopWaiting = whenOpened(server, post, ready);
-      }
+      // A jump's landing, shown as the jump left it, saying so. As on any
+      // visit, your place is pinned once the post's own answer has it, and
+      // only then is it ready, so nothing read meanwhile moves the line. A
+      // newest page that gave up is asked for again, and one let go of at
+      // its newer end joins the live end again, both still saying so.
+      void (async () => {
+        await lookUpPost(api, board, post);
+        if (!alive) return;
+        enterPost(server, post);
+        const ready = () => {
+          if (alive) setLand({ key: here, ready: true, at: "start" });
+        };
+        const now = serverState(server).streams[post];
+        if (now !== undefined && now.loaded && now.atEnd) ready();
+        else {
+          if (now === undefined || now.atEnd) void openRoom(api, { board, post });
+          else void leaveWindow(api, { board, post }, now.missed);
+          stopWaiting = whenOpened(server, post, ready);
+        }
+      })();
     } else {
       void (async () => {
         const now = await lookUpPost(api, board, post);
