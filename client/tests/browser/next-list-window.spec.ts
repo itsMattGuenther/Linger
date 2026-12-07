@@ -607,7 +607,7 @@ test("an older search hit found late doesn't take the place of a newer one that 
   await expect(panel.locator('[data-flash="yes"]')).toHaveCount(0);
 });
 
-test("a search hit that misses while another conversation is showing says so when you come back, until you leave again (#1006)", async ({ page }) => {
+test("a search hit that misses while another conversation is showing says so when you come back, unread or not, until you leave again (#1006)", async ({ page }) => {
   await open(page, "?one&many=600&aroundfail&aroundslow");
   await page.evaluate(() =>
     window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
@@ -620,6 +620,15 @@ test("a search hit that misses while another conversation is showing says so whe
     "history r-general?around=l0000040&limit=100",
     "history r-general?limit=100",
   ]);
+  // Something new there meanwhile: an ordinary visit would open at your place.
+  await page.evaluate(
+    (server) =>
+      window.core?.frame(server, {
+        op: "message.create",
+        d: { id: "m999999", room_id: "r-general", author_id: "u-eli", body: "said while you were away", reply_to: null, attachments: [], reactions: [], pinned_at: null, edited_at: null, deleted_at: null, created_at: Date.now() },
+      } as never),
+    HOME,
+  );
   await page.getByRole("tab", { name: "#general" }).click();
   const line = page.getByRole("tabpanel", { name: "#general" }).getByRole("status").filter({ hasText: "Couldn't load that message." });
   await expect(line).toBeVisible();

@@ -312,6 +312,51 @@ test("a search hit in a post whose history can't be loaded opens the post and sa
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 
+test("a search hit in a post that misses while another tab shows says so when you come back to it (#1006)", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Lore");
+  const post = await samPosts(real, id, "Long story", "Chapter one.");
+  await samReplies(real, id, post, "And then the zeppelin arrived.");
+  await open(page, real, you);
+  await openGeneral(page);
+  const ofPost = (url: URL) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post;
+  // The history around the hit is refused, a second late.
+  await page.route(
+    (url) => ofPost(url) && url.searchParams.has("around"),
+    async (route) => {
+      await new Promise((settle) => setTimeout(settle, 1_500));
+      await route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } });
+    },
+  );
+  // And the newest page doesn't reach the hit, as in a long post: here it
+  // holds nothing at all.
+  await page.route(
+    (url) => ofPost(url) && !url.searchParams.has("around"),
+    (route) => (route.request().method() === "GET" ? route.fulfill({ status: 200, json: [] }) : route.continue()),
+  );
+  const newest = page.waitForResponse((response) => ofPost(new URL(response.url())) && !new URL(response.url()).searchParams.has("around"));
+  let arounds = 0;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && ofPost(url) && url.searchParams.has("around")) arounds += 1;
+  });
+  await (await search(page, "zeppelin")).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  // Elsewhere before the server says it can't.
+  await page.getByRole("tab", { name: /^#?general/ }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  expect((await newest).status()).toBe(200);
+  await page.getByRole("tab", { name: /^Lore/ }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  const line = page.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect(line).toBeVisible();
+  // And it stays: the post isn't opened afresh at your place, which would let
+  // go of it. Time for that to start, were it going to.
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 1_000)));
+  expect(arounds).toBe(1);
+  await expect(line).toBeVisible();
+});
+
 test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Builds");
