@@ -630,6 +630,42 @@ test("a search hit that misses while another conversation is showing says so whe
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 
+test("a search hit whose tab is closed, unseen or before it misses, says nothing when the room opens again (#1006)", async ({ page }) => {
+  await open(page, "?one&many=600&aroundfail&aroundslow");
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
+  );
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-listening", conversation: "room" }));
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2), { timeout: 10_000 }).toEqual([
+    "history r-general?around=l0000040&limit=100",
+    "history r-general?limit=100",
+  ]);
+  // Closed from the other tab, never having said so (its close shows on hover).
+  await page.getByRole("tab", { name: "#general" }).hover();
+  await page.getByRole("button", { name: /^Close #general/ }).click();
+  await expect(page.getByRole("tab", { name: "#general" })).toHaveCount(0);
+  const reopen = async () => {
+    await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room" }));
+    await expect(page.getByRole("tabpanel", { name: "#general" }).getByRole("log")).toBeVisible();
+  };
+  await reopen();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+
+  // Closed before the server says it can't: the jump goes with its tab.
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000041" }),
+  );
+  await expect.poll(async () => (await did(page)).includes("history r-general?around=l0000041&limit=100")).toBe(true);
+  await page.getByRole("button", { name: /^Close #general/ }).click();
+  await expect(page.getByRole("tab", { name: "#general" })).toHaveCount(0);
+  await expect.poll(async () => (await did(page)).includes("refused around=l0000041"), { timeout: 5_000 }).toBe(true);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).at(-1)).toBe("history r-general?limit=100");
+  await reopen();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
 test("a board's jump whose message can't be found says so on its list, the session started over meanwhile or not (#1006)", async ({ page }) => {
   await open(page, "?one&board&msglinks&slowlink");
   const missing = "0".repeat(31) + "1";

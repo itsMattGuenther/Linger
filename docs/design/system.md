@@ -1059,7 +1059,7 @@ line's edge (`.nx-pane-missed`, `role="status"`). It says so as soon as the
 history fails, not after the newest page's own tries. It's kept with the
 history it landed in (the store's `RoomStream.missed`, or a board list's
 `PostList.missed`), so it goes with that history: when the person leaves it
-(another tab, another post, Back), asks for another message there or sends
+(another tab, another post, Back, closing its tab), asks for another message there or sends
 one there, when the history is loaded afresh (a fresh `ready`, the
 conversation opened again at their place), or once a page brings the
 message in after all. A miss that lands while the person is elsewhere says

@@ -190,8 +190,12 @@ export interface ConversationPane {
   seedDraft: (seed: Seed) => void;
   /** On a board, show this post in the tab: it came with the tab from another window, and opens where you left off. */
   showPost: (tab: TabKey, post: MessageId) => void;
-  /** Forget which post a board's tab had open: the tab closed, or moved to another window. */
-  forgetPost: (tab: string) => void;
+  /**
+   * A tab closed, or moved to another window: forget which post a board's
+   * tab had open, and let go of what its history says about a jump that
+   * missed there (#1006), which may never have been shown.
+   */
+  forgetTab: (tab: TabKey) => void;
   /** What a conversation's box holds right now, so it can go along to another window: for a board's tab, the box of the post open in it. */
   draftOf: (conversation: string) => string;
   /** On a board, the post open in a tab (by the tab's id), or null: it goes along with the tab to another window. */
@@ -331,7 +335,20 @@ export function useConversationPane({
     [moved, openIn],
   );
   const showPost = useCallback((tab: TabKey, post: MessageId) => openIn(keyOf(tab), post), [openIn]);
-  const forgetPost = useCallback((tab: string) => moveTo(tab, null), [moveTo]);
+  // Moving on from a jump that missed in a tab (#1006): what the room's
+  // history says, or the board's list's and its open post's.
+  const letGoIn = useCallback((tab: TabKey) => {
+    letGoOfMissed(tab.server, tab.roomId);
+    const post = openedNow.current.get(keyOf(tab));
+    if (post !== undefined && post !== "new") letGoOfMissed(tab.server, post);
+  }, []);
+  const forgetTab = useCallback(
+    (tab: TabKey) => {
+      letGoIn(tab);
+      moveTo(keyOf(tab), null);
+    },
+    [letGoIn, moveTo],
+  );
   // The phone's Back (SPEC §4.15): from a post, or New post, it's the
   // board's posts, before it's whatever is under the board (#992).
   // What it asks is updated at once, not at the next drawing: a second
@@ -360,15 +377,12 @@ export function useConversationPane({
   const goToMessage = useCallback(
     (tab: TabKey, id: MessageId) => {
       const asked = moved(keyOf(tab));
-      // Asking for another message is moving on from one that missed in
-      // this tab (#1006): the room's, or the board's list's and its post's.
-      letGoOfMissed(tab.server, tab.roomId);
-      const post = openedNow.current.get(keyOf(tab));
-      if (post !== undefined && post !== "new") letGoOfMissed(tab.server, post);
+      // Asking for another message is moving on from one that missed here.
+      letGoIn(tab);
       if (serverState(tab.server).sessionId === null) waitingGo.current = { tab, id, asked };
       else going(tab, id, asked);
     },
-    [going, moved],
+    [going, moved, letGoIn],
   );
   useEffect(() => {
     const waiting = waitingGo.current;
@@ -916,7 +930,7 @@ export function useConversationPane({
 
   // On a board, the post open in the showing tab: what the window reports
   // it shows, so a message there stays quiet and one elsewhere doesn't.
-  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, postShown: postId, backIn };
+  return { pane, card: cardView, servers, several, serverTag, tabItem, goToMessage, watchShare, askFocus, seedDraft, showPost, forgetTab, draftOf, postOf, postShown: postId, backIn };
 }
 
 // The pane's functions are made by the functions below, never inside the

@@ -123,17 +123,21 @@ export const SidePane = memo(function SidePane({ apis, intend, tabs, setTabs, fi
   const tabServers = tabs.open.flatMap((tab) => (isTool(tab) ? [] : [tab.server])).join(" ");
   const among = useMemo(() => (tabServers === "" ? [] : [...new Set(tabServers.split(" "))]), [tabServers]);
   const view = useConversationPane({ apis, intend, active: conversation, find, show, firstSeed, firstPost, firstMessage, firstWatch, voiceControl, onTyped, among });
-  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetPost, draftOf, postOf, tabItem, postShown, backIn } = view;
+  const { goToMessage, watchShare, askFocus, seedDraft, showPost, forgetTab, draftOf, postOf, tabItem, postShown, backIn } = view;
 
   // A board's tab that closes, or moves to a window of its own, forgets the
   // post it had open: opened again here, it's the board's list (SPEC §4.21).
+  // Any tab that goes lets go of a jump's "Couldn't load that message." in
+  // it, never seen or not (#1006).
   const tabIds = tabs.open.map((tab) => keyOf(tab)).join("\n");
-  const heldIds = useRef<readonly string[]>([]);
+  const openNow = useRef(tabs.open);
+  openNow.current = tabs.open;
+  const heldTabs = useRef<readonly SideTab[]>([]);
   useEffect(() => {
     const now = tabIds === "" ? [] : tabIds.split("\n");
-    for (const id of heldIds.current) if (!now.includes(id)) forgetPost(id);
-    heldIds.current = now;
-  }, [tabIds, forgetPost]);
+    for (const tab of heldTabs.current) if (!isTool(tab) && !now.includes(keyOf(tab))) forgetTab(tab);
+    heldTabs.current = openNow.current;
+  }, [tabIds, forgetTab]);
 
   // A conversation opened while the side is out: to the message before its
   // tab, so the room opens once, around it (#266), then the cursor.
