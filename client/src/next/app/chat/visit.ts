@@ -128,7 +128,10 @@ export function usePostLanding(
       // visit, your place is pinned once the post's own answer has it, and
       // only then is it ready, so nothing read meanwhile moves the line. A
       // newest page that gave up is asked for again, and one let go of at
-      // its newer end joins the live end again, both still saying so.
+      // its newer end joins the live end again, both still saying so. Unless
+      // the post was opened afresh while its answer was out (another jump in
+      // it): that opening is yours now, and is left as it is.
+      const landing = held.opened;
       void (async () => {
         await lookUpPost(api, board, post);
         if (!alive) return;
@@ -137,7 +140,8 @@ export function usePostLanding(
           if (alive) setLand({ key: here, ready: true, at: "start" });
         };
         const now = serverState(server).streams[post];
-        if (now !== undefined && now.loaded && now.atEnd) ready();
+        if (now !== undefined && now.opened !== landing) stopWaiting = whenOpened(server, post, ready);
+        else if (now !== undefined && now.loaded && now.atEnd) ready();
         else {
           if (now === undefined || now.atEnd) void openRoom(api, { board, post });
           else void leaveWindow(api, { board, post }, now.missed);

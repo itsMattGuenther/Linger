@@ -357,6 +357,90 @@ test("a search hit in a post that misses while another tab shows says so when yo
   await expect(line).toBeVisible();
 });
 
+test("a link's jump made while coming back to a post's missed jump is left where it lands (#1006)", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Lore");
+  const post = await samPosts(real, id, "Long story", "Chapter one.");
+  const hitId = await samReplies(real, id, post, "And then the zeppelin arrived.");
+  await open(page, real, you);
+  await real.ask(real.sam, "POST", `/rooms/${id}/messages`, { post_id: post, body: `What a twist: ${linkTo(page, hitId)}` });
+  await openGeneral(page);
+  const ofPost = (url: URL) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post;
+  // The search hit's history is refused, a second late. The link's comes,
+  // once let through.
+  let arounds = 0;
+  let through = (): void => undefined;
+  const letThrough = new Promise<void>((settle) => {
+    through = settle;
+  });
+  let linkAsked = (): void => undefined;
+  const linkAsks = new Promise<void>((asked) => {
+    linkAsked = asked;
+  });
+  await page.route(
+    (url) => ofPost(url) && url.searchParams.has("around"),
+    async (route) => {
+      arounds += 1;
+      if (arounds > 1) {
+        linkAsked();
+        await letThrough;
+        return route.fallback();
+      }
+      await new Promise((settle) => setTimeout(settle, 1_500));
+      await route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } });
+    },
+  );
+  // The newest page doesn't reach the hit, as in a long post: it holds the
+  // reply linking to it.
+  await page.route(
+    (url) => ofPost(url) && !url.searchParams.has("around"),
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const asked = new URL(route.request().url());
+      const page = (await real.ask(you, "GET", `${asked.pathname.replace(/^\/api\/v1/, "")}${asked.search}`)) as { id: string }[];
+      await route.fulfill({ status: 200, json: page.filter((one) => one.id !== hitId) });
+    },
+  );
+  const newest = page.waitForResponse((response) => ofPost(new URL(response.url())) && !new URL(response.url()).searchParams.has("around"));
+  await (await search(page, "zeppelin")).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  // Elsewhere before the server says it can't.
+  await page.getByRole("tab", { name: /^#?general/ }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  expect((await newest).status()).toBe(200);
+  // Coming back, the post's own answer is slow, and the reply's link to the
+  // hit is clicked before it comes. That jump's history is still on its way when
+  // the answer comes.
+  let answer = (): void => undefined;
+  const held = new Promise<void>((settle) => {
+    answer = settle;
+  });
+  let lookups = 0;
+  const lookedUp = new Promise<void>((asked) => {
+    void page.route(
+      (url) => url.pathname.endsWith(`/rooms/${id}/posts/${post}`),
+      async (route) => {
+        lookups += 1;
+        if (lookups > 1) return route.fallback();
+        asked();
+        await held;
+        await route.fallback();
+      },
+    );
+  });
+  await page.getByRole("tab", { name: /^Lore/ }).click();
+  await lookedUp;
+  const log = page.getByRole("log", { name: "Messages in “Long story”" });
+  await log.locator(`.nx-linkcard[title="${linkTo(page, hitId)}"]`).click();
+  await linkAsks;
+  answer();
+  // Time for the visit to open the post again at its newest, were it going
+  // to, before the jump's history comes.
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 1_000)));
+  through();
+  await expect(log.locator(`[data-message="${hitId}"]`)).toHaveAttribute("data-flash", "yes");
+});
+
 test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Builds");
