@@ -123,9 +123,10 @@ export function usePostLanding(
     setLand({ key: here, ready: false, at: "start" });
     releaseOtherRooms(server, post);
     const held = serverState(server).streams[post];
-    // A jump's landing not yet seen opens as any visit does, without its line.
+    // A jump's landing not yet seen opens as any visit does, without its
+    // line: afresh at your place, even while its newest page is still trying.
     if (held !== undefined && held.missed !== null) letGoOfMissed(server, post);
-    if (held && held.loading && held.messages.length === 0) {
+    if (held && held.loading && held.messages.length === 0 && held.missed === null) {
       // Its header still needs the post itself: opened from a search hit, a
       // Media item, a banner or a link, the board's list may not hold its row.
       void lookUpPost(api, board, post);

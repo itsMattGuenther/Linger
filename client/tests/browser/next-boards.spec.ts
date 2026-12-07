@@ -371,12 +371,56 @@ test("a search hit in a post that misses while another tab shows says nothing wh
   await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
   const line = page.getByRole("status").filter({ hasText: "Couldn't load that message." });
   expect(await line.count()).toBe(0);
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 500)));
+  expect(await line.count()).toBe(0);
   answer();
   await expect.poll(() => arounds).toBe(2);
   // The fresh opening's history is refused too, a second late: that isn't a
   // jump, so it says nothing either.
   await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 2_000)));
   await expect(line).toHaveCount(0);
+});
+
+test("a search hit in a post whose newest page is still trying when you come back opens it afresh at your place (#1006)", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Lore");
+  const word = ownWord();
+  const post = await samPosts(real, id, "Long story", "Chapter one.");
+  await samReplies(real, id, post, `And then the ${word} arrived.`);
+  await open(page, real, you);
+  await openGeneral(page);
+  const ofPost = (url: URL) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post;
+  // Every history around a message is refused, a second late, and the
+  // newest page fails too, so the jump's fallback keeps trying.
+  let arounds = 0;
+  await page.route(
+    (url) => ofPost(url) && url.searchParams.has("around"),
+    async (route) => {
+      arounds += 1;
+      await new Promise((settle) => setTimeout(settle, 1_500));
+      await route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } });
+    },
+  );
+  await page.route(
+    (url) => ofPost(url) && !url.searchParams.has("around"),
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } })
+        : route.fallback(),
+  );
+  const newest = page.waitForResponse((response) => ofPost(new URL(response.url())) && !new URL(response.url()).searchParams.has("around"));
+  await (await search(page, word)).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  await page.getByRole("tab", { name: /^#?general/ }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  // The fallback's first try failed; its next is seconds away.
+  expect((await newest).status()).toBe(500);
+  await page.getByRole("tab", { name: /^Lore/ }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  // The visit asks for the post at your place itself, rather than waiting on
+  // the jump's fallback, and nothing says the jump missed.
+  await expect.poll(() => arounds).toBe(2);
+  await expect(page.getByRole("status").filter({ hasText: "Couldn't load that message." })).toHaveCount(0);
 });
 
 test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {

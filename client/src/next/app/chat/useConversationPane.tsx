@@ -428,7 +428,8 @@ export function useConversationPane({
   const shownKey = active === null ? null : board === null ? active.roomId : open === "new" ? null : (postId ?? board.id);
   // What it says about a jump that couldn't reach its message there
   // (#1006), which leaving it lets go of: another tab, another post, Back.
-  // A jump that missed while the person was elsewhere says so when they come back.
+  // A jump into a room that missed while the person was elsewhere says so
+  // when they come back; a board's post opens afresh without it (visit.ts).
   const shownServer = active?.server ?? null;
   useEffect(() => {
     if (shownServer === null || shownKey === null) return;
