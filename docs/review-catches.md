@@ -496,7 +496,7 @@ on a world that has changed.
   five review rounds in a row found something in it, all from one
   assumption, that the visit could wait for the post's own answer and then
   decide what its history needed. Each fix moved the gap, so a post now
-  opens as any visit to it does, without the line. Opening it afresh at
+  lets go of the line and is visited as before. Opening it afresh at
   your place even while the jump's page was still trying was tried too, and
   let that jump land seconds later.
 
