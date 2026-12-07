@@ -315,8 +315,10 @@ test("a search hit in a post whose history can't be loaded opens the post and sa
 test("a search hit in a post that misses while another tab shows says so when you come back to it (#1006)", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Lore");
+  // A word of its own: runs that share a server see each other's posts.
+  const word = ownWord();
   const post = await samPosts(real, id, "Long story", "Chapter one.");
-  await samReplies(real, id, post, "And then the zeppelin arrived.");
+  await samReplies(real, id, post, `And then the ${word} arrived.`);
   await open(page, real, you);
   await openGeneral(page);
   const ofPost = (url: URL) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post;
@@ -340,7 +342,7 @@ test("a search hit in a post that misses while another tab shows says so when yo
     const url = new URL(request.url());
     if (request.method() === "GET" && ofPost(url) && url.searchParams.has("around")) arounds += 1;
   });
-  await (await search(page, "zeppelin")).click();
+  await (await search(page, word)).click();
   await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
   // Elsewhere before the server says it can't.
   await page.getByRole("tab", { name: /^#?general/ }).click();
@@ -360,8 +362,10 @@ test("a search hit in a post that misses while another tab shows says so when yo
 test("a link's jump made while coming back to a post's missed jump is left where it lands (#1006)", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Lore");
+  // A word of its own: runs that share a server see each other's posts.
+  const word = ownWord();
   const post = await samPosts(real, id, "Long story", "Chapter one.");
-  const hitId = await samReplies(real, id, post, "And then the zeppelin arrived.");
+  const hitId = await samReplies(real, id, post, `And then the ${word} arrived.`);
   await open(page, real, you);
   await real.ask(real.sam, "POST", `/rooms/${id}/messages`, { post_id: post, body: `What a twist: ${linkTo(page, hitId)}` });
   await openGeneral(page);
@@ -402,7 +406,7 @@ test("a link's jump made while coming back to a post's missed jump is left where
     },
   );
   const newest = page.waitForResponse((response) => ofPost(new URL(response.url())) && !new URL(response.url()).searchParams.has("around"));
-  await (await search(page, "zeppelin")).click();
+  await (await search(page, word)).click();
   await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
   // Elsewhere before the server says it can't.
   await page.getByRole("tab", { name: /^#?general/ }).click();
@@ -705,6 +709,9 @@ async function clipboardKept(page: Page) {
 let named = 0;
 /** A board name no other test on this server has. */
 const ownName = (name: string) => `${name} ${(named += 1)}`;
+
+/** A word no other test's message has, for a search to find only this one: `zeppelin` and letters. */
+const ownWord = () => `zeppelin${Date.now().toString(36)}${(named += 1).toString(36)}`;
 
 /** A message's link, as Copy link makes it: on the address the app signed in with, which is the page's. */
 const linkTo = (page: Page, id: string) => `${new URL(page.url()).origin}/message/${id}`;
