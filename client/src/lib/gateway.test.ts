@@ -811,6 +811,66 @@ describe("a room opened on a search hit", () => {
     expect(stream?.messages.some((held) => held.id === id(HIT))).toBe(false);
   });
 
+  it("says at once when the history around the message can't be had, then opens the newest (#1006)", async () => {
+    // A server that can't answer for the history around a message, but can
+    // for the newest page.
+    const room = history();
+    const api = fakeApi(HOME, (path: string) => {
+      if (path.includes("around=")) throw new Error("the server couldn't answer");
+      return room(path);
+    });
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+
+    let told = 0;
+    const landing = openAround(api, "r-garage", id(HIT), () => {
+      told += 1;
+      // Before the newest page is in: with the server out of reach, its
+      // tries would take most of a minute.
+      expect(serverState(HOME).streams["r-garage"]?.loaded).toBe(false);
+    });
+    await landing;
+    expect(told).toBe(1);
+    const stream = serverState(HOME).streams["r-garage"];
+    expect(stream?.atEnd).toBe(true);
+    expect(stream?.messages.at(-1)?.id).toBe(id(NEWEST));
+
+    // Signed out meanwhile: nobody to tell.
+    await disconnect(HOME);
+    await openAround(api, "r-garage", id(HIT), () => (told += 1));
+    expect(told).toBe(1);
+
+    // A server that answers: nothing missed.
+    const answers = fakeApi(HOME, history());
+    await connect(answers);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    await openAround(answers, "r-garage", id(HIT), () => (told += 1));
+    expect(told).toBe(1);
+  });
+
+  it("says nothing of a failed read once the room was opened again while it waited (#1006)", async () => {
+    // Each read waits until the test answers it, or fails it.
+    const room = history();
+    const waiting = new Map<string, (fail: boolean) => void>();
+    const api = fakeApi(
+      HOME,
+      (path: string) => new Promise((resolve, reject) => waiting.set(path, (fail) => (fail ? reject(new Error("the server couldn't answer")) : resolve(room(path))))),
+    );
+    const settleRead = (part: string, fail: boolean) => [...waiting].find(([path]) => path.includes(part))?.[1](fail);
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    let told = 0;
+    const first = openAround(api, "r-garage", id(HIT), () => (told += 1));
+    const second = openAround(api, "r-garage", id(HIT + 500), () => (told += 1));
+    settleRead(`around=${id(HIT)}`, true);
+    settleRead(`around=${id(HIT + 500)}`, false);
+    await first;
+    await second;
+    // The first failed, but the second opening is the one on screen, and it landed.
+    expect(told).toBe(0);
+    expect(serverState(HOME).streams["r-garage"]?.messages.some((held) => held.id === id(HIT + 500))).toBe(true);
+  });
+
   /**
    * The room's history, with every read held until the test answers it, so
    * the test decides the order two reads on the wire together come back in.

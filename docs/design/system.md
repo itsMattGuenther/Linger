@@ -1051,6 +1051,16 @@ from the row's left edge, with a 2px rule, the quoted person's name and an excer
 It is a button that jumps to the quoted message and marks it for a moment.
 When the quoted message isn't loaded it says "an earlier message".
 
+**A jump that can't reach its message** (#1006): a search hit, a message's
+link or a Media item whose history couldn't be loaded lands at the newest (or
+its post, or a board's list) and says "Couldn't load that message." in one
+`--text-secondary` meta line at the foot of the conversation, on the typing
+line's edge (`.nx-pane-missed`, `role="status"`). It says so as soon as the
+history fails, not after the newest page's own tries, and goes when the person
+moves in that tab, shows another, asks for another message or sends one
+there, when the server says `ready` afresh (the room loads again), or when
+the newest page held the message after all and the jump reached it.
+
 **Lines as typed** (#289, #985). A message's words keep the lines someone
 typed: a single line break is a new line, with its indentation, and an empty
 line is an empty line, `--line-body` tall. A run of three is three lines,

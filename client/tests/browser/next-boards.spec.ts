@@ -288,6 +288,27 @@ const search = async (page: Page, words: string) => {
   return page.getByRole("tabpanel", { name: "Search" }).getByRole("button", { name: new RegExp(words) });
 };
 
+test("a search hit in a post whose history can't be loaded opens the post and says so (#1006)", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Lore");
+  const post = await samPosts(real, id, "Long story", "Chapter one.");
+  await samReplies(real, id, post, "And then the zeppelin arrived.");
+  await open(page, real, you);
+  // The server can't answer for the post's history just now.
+  await page.route(
+    (url) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post,
+    (route) => route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } }),
+  );
+  await (await search(page, "zeppelin")).click();
+
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Couldn't load that message." })).toBeVisible();
+  // Back to the board's posts lets it go.
+  await page.getByRole("button", { name: "Back to Lore" }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
 test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Builds");

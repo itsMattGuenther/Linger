@@ -526,6 +526,72 @@ test("a search hit asked for from another window opens beside the list, at that 
   await expect(page.locator('[data-message="m000005"]')).toHaveAttribute("data-flash", "yes");
 });
 
+test("a search hit whose history can't be loaded lands at the newest and says so, until you move (#1006)", async ({ page }) => {
+  await open(page, "?one&many=600&aroundfail");
+  const hit = () =>
+    page.evaluate(() =>
+      window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
+    );
+  await expect
+    .poll(async () => {
+      await hit();
+      return page.getByRole("tab", { name: "#general", selected: true }).count();
+    })
+    .toBe(1);
+  const panel = page.getByRole("tabpanel", { name: "#general" });
+  // Asked around it, refused, then the newest page.
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2)).toEqual([
+    "history r-general?around=l0000040&limit=100",
+    "history r-general?limit=100",
+  ]);
+  const line = panel.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect(line).toBeVisible();
+  await expect(panel.locator('[data-message="l0000040"]')).toHaveCount(0);
+  // Saying something there lets it go.
+  const box = panel.getByRole("combobox", { name: /^Message/ });
+  await box.fill("back at the newest");
+  await box.press("Enter");
+  await expect(line).toHaveCount(0);
+  // Sent, not still on its way: its answer puts the room back at the newest
+  // (a message can't go into an older window), which would overtake the jump.
+  await expect(panel.locator("[data-message]").filter({ hasText: "back at the newest" })).not.toHaveAttribute("data-pending", "yes");
+  // Asked again, it says so again, until a fresh session loads the room again.
+  const newest = async () => (await did(page)).filter((said) => said === "history r-general?limit=100").length;
+  await hit();
+  await expect(line).toBeVisible();
+  const before = await newest();
+  await page.evaluate((server) => window.core?.restart(server, {}), HOME);
+  await expect.poll(newest).toBeGreaterThan(before);
+  await expect(line).toHaveCount(0);
+  // And again: showing another conversation lets it go, and it isn't there
+  // to come back to.
+  await hit();
+  await expect(line).toBeVisible();
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-listening", conversation: "room" }));
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
+  await page.getByRole("tab", { name: "#general" }).click();
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
+test("a search hit whose history can't be loaded, but whose message the newest page holds, reaches it and says nothing (#1006)", async ({ page }) => {
+  await open(page, "?one&aroundfail");
+  await expect
+    .poll(async () => {
+      await page.evaluate(() =>
+        window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "m000005" }),
+      );
+      return page.getByRole("tab", { name: "#general", selected: true }).count();
+    })
+    .toBe(1);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2)).toEqual([
+    "history r-general?around=m000005&limit=100",
+    "history r-general?limit=100",
+  ]);
+  await expect(page.locator('[data-message="m000005"]')).toHaveAttribute("data-flash", "yes");
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
 test.describe("a message's link (#993)", () => {
   const GOOD = "https://good-company.example";
   const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";

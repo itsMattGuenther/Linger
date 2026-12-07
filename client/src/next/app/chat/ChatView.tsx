@@ -142,6 +142,11 @@ export interface ChatPane {
   /** A board's list, New post or one post (SPEC §4.21). Left out for a room or a DM. */
   board?: ChatBoard;
   /**
+   * A jump to a message that couldn't reach it, said where it landed
+   * (#1006): "Couldn't load that message." Null when there's nothing to say.
+   */
+  missed?: string | null;
+  /**
    * What's talked in, when it isn't the tab itself: on a board, the post
    * open in it, or the one being started. A reply being written, an edit,
    * the conversation's place and the box's draft are each this one's.
@@ -507,6 +512,11 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
                 empty={pane.header.kind === "dm" ? `This is the start of your DM with ${pane.header.label}.` : pane.board ? "" : `Nothing's been said in ${titleOf(pane.header)} yet.`}
                 actions={actions}
               />
+            ) : null}
+            {pane.missed ? (
+              <p className="nx-pane-missed" role="status">
+                {pane.missed}
+              </p>
             ) : null}
             {pane.board?.view === "list" ? null : <Typing typing={pane.typing} />}
             {pane.board?.view === "list" ? null : pane.board?.view === "post" && pane.board.closed !== null ? (

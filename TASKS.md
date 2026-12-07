@@ -88,6 +88,10 @@ empties the list (`docs/releasing.md`).
   deleted while an export was building could be on the board's list but
   missing from its data, or the other way round. The export now reads a
   board as one moment of it.
+- **A jump that can't reach its message says so** (#1006). A search hit, a
+  message's link or a Media item whose history couldn't be loaded used to
+  open at the newest messages without a word. It now says "Couldn't load
+  that message." where it lands.
 
 ## Written down, not planned
 

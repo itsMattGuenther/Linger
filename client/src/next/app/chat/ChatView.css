@@ -54,6 +54,19 @@
   min-height: 0;
 }
 
+/* A jump to a message that couldn't reach it says so where it landed
+   (#1006): one quiet line at the foot of the conversation, or of a board's
+   posts, on the typing line's edge. Never a warning's color: nothing broke
+   that the person has to fix. */
+.nx-pane-missed {
+  flex: none;
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+  color: var(--text-secondary);
+}
+
 /* Why your share from this window ended by itself (#360), under the voice
    line where its box was, as the list's voice bar says it. */
 .nx-pane-share-stopped {

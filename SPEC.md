@@ -862,6 +862,11 @@ the text somebody wrote around it, which is theirs.
 - Clicking a hit opens that room and goes to that message. A hit on a board says which
   post it's in, and opens that post at that message (§4.21); a post's title is found
   as its words are.
+- A hit whose history can't be loaded (the connection dropped, or the server couldn't
+  answer just then) opens its room at the newest, or its post, or on a board its list,
+  and says "Couldn't load that message." there (#1006). So does a message's link or a
+  Media item that can't reach its message. It says so until you move (another tab,
+  another post, Back, another hit), say something there, or the app reconnects afresh.
 - Rate limit: 30 searches per person per minute.
 
 ### 4.13 DMs and group DMs
