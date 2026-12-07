@@ -81,6 +81,17 @@ empties the list (`docs/releasing.md`).
   used to stay in the server's database after the message was deleted, out
   of sight. And an edit or a pin at the very moment a message is deleted can
   no longer send its words out again after the delete (#1003).
+- **A room named "#music" has one #** (#1008). A host can start a room's
+  name with a #, and the conversation's title, its tab and a few other
+  places showed two, "##music". It's "#music" everywhere now.
+- **A board's export agrees with itself** (#1005). A post started or
+  deleted while an export was building could be on the board's list but
+  missing from its data, or the other way round. The export now reads a
+  board as one moment of it.
+- **A jump that can't reach its message says so** (#1006). A search hit, a
+  message's link or a Media item whose history couldn't be loaded used to
+  open at the newest messages without a word. It now says "Couldn't load
+  that message." where it lands.
 
 ## Written down, not planned
 

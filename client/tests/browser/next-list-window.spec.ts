@@ -526,6 +526,140 @@ test("a search hit asked for from another window opens beside the list, at that 
   await expect(page.locator('[data-message="m000005"]')).toHaveAttribute("data-flash", "yes");
 });
 
+test("a search hit whose history can't be loaded lands at the newest and says so, until you move (#1006)", async ({ page }) => {
+  await open(page, "?one&many=600&aroundfail");
+  const hit = () =>
+    page.evaluate(() =>
+      window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
+    );
+  await expect
+    .poll(async () => {
+      await hit();
+      return page.getByRole("tab", { name: "#general", selected: true }).count();
+    })
+    .toBe(1);
+  const panel = page.getByRole("tabpanel", { name: "#general" });
+  // Asked around it, refused, then the newest page.
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2)).toEqual([
+    "history r-general?around=l0000040&limit=100",
+    "history r-general?limit=100",
+  ]);
+  const line = panel.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect(line).toBeVisible();
+  await expect(panel.locator('[data-message="l0000040"]')).toHaveCount(0);
+  // Saying something there lets it go.
+  const box = panel.getByRole("combobox", { name: /^Message/ });
+  await box.fill("back at the newest");
+  await box.press("Enter");
+  await expect(line).toHaveCount(0);
+  // Sent, not still on its way: its answer puts the room back at the newest
+  // (a message can't go into an older window), which would overtake the jump.
+  await expect(panel.locator("[data-message]").filter({ hasText: "back at the newest" })).not.toHaveAttribute("data-pending", "yes");
+  // Asked again, it says so again, until a fresh session loads the room again.
+  const newest = async () => (await did(page)).filter((said) => said === "history r-general?limit=100").length;
+  await hit();
+  await expect(line).toBeVisible();
+  const before = await newest();
+  await page.evaluate((server) => window.core?.restart(server, {}), HOME);
+  await expect.poll(newest).toBeGreaterThan(before);
+  await expect(line).toHaveCount(0);
+  // And again: showing another conversation lets it go, and it isn't there
+  // to come back to.
+  await hit();
+  await expect(line).toBeVisible();
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-listening", conversation: "room" }));
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
+  await page.getByRole("tab", { name: "#general" }).click();
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
+test("an older search hit found late doesn't take the place of a newer one that missed (#1006)", async ({ page }) => {
+  // The first hit's message is on the newest page, but the history around it
+  // takes a second to be refused; the second hit's is refused at once.
+  await open(page, "?one&many=600&aroundfail&aroundslow=l0000590");
+  const hit = (id: string) =>
+    page.evaluate(
+      (messageId) => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId }),
+      id,
+    );
+  await hit("l0000590");
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  await expect.poll(async () => (await did(page)).includes("history r-general?around=l0000590&limit=100")).toBe(true);
+  await hit("l0000040");
+  const panel = page.getByRole("tabpanel", { name: "#general" });
+  const line = panel.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect(line).toBeVisible();
+  // The first hit's answer comes, after the newest page holding its message.
+  await expect.poll(async () => (await did(page)).includes("refused around=l0000590"), { timeout: 5_000 }).toBe(true);
+  // Time for it to land, were it going to: it takes a few milliseconds.
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 1_000)));
+  await expect(line).toBeVisible();
+  await expect(panel.locator('[data-flash="yes"]')).toHaveCount(0);
+});
+
+test("a search hit that misses while another conversation is showing says nothing when you come back (#1006)", async ({ page }) => {
+  await open(page, "?one&many=600&aroundfail&aroundslow");
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
+  );
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  // Elsewhere before the server says it can't.
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-listening", conversation: "room" }));
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2), { timeout: 10_000 }).toEqual([
+    "history r-general?around=l0000040&limit=100",
+    "history r-general?limit=100",
+  ]);
+  await page.getByRole("tab", { name: "#general" }).click();
+  await expect(page.getByRole("tabpanel", { name: "#general" }).getByRole("log")).toBeVisible();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
+test("a board's jump whose message can't be found says so on its list, but not once the session has started over (#1006)", async ({ page }) => {
+  await open(page, "?one&board&msglinks&slowlink");
+  const missing = "0".repeat(31) + "1";
+  const answered = async () => (await did(page)).filter((line) => line === `answered ${missing}`).length;
+  const jump = () =>
+    page.evaluate(([server, messageId]) => window.core?.ask("next:intent", { kind: "open", server, roomId: "b-wow", conversation: "room", messageId }), [HOME, missing]);
+  await jump();
+  await expect(page.getByRole("tab", { name: "WoW guides", selected: true })).toHaveCount(1);
+  const panel = page.getByRole("tabpanel", { name: "WoW guides" });
+  const line = panel.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect.poll(answered).toBe(1);
+  await expect(line).toBeVisible();
+
+  // Asked again, and the session starts over while the server looks: the
+  // board loads again, and the old ask has nobody to tell.
+  await jump();
+  await expect(line).toHaveCount(0);
+  await page.evaluate((server) => window.core?.restart(server, {}), HOME);
+  // Started over while the lookup was still out, or this proves nothing.
+  expect(await answered()).toBe(1);
+  await expect.poll(answered).toBe(2);
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 500)));
+  await expect(page.getByRole("tab", { name: "WoW guides", selected: true })).toHaveCount(1);
+  await expect(line).toHaveCount(0);
+});
+
+test("a search hit whose history can't be loaded, but whose message the newest page holds, reaches it and says nothing (#1006)", async ({ page }) => {
+  await open(page, "?one&aroundfail");
+  await expect
+    .poll(async () => {
+      await page.evaluate(() =>
+        window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "m000005" }),
+      );
+      return page.getByRole("tab", { name: "#general", selected: true }).count();
+    })
+    .toBe(1);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2)).toEqual([
+    "history r-general?around=m000005&limit=100",
+    "history r-general?limit=100",
+  ]);
+  await expect(page.locator('[data-message="m000005"]')).toHaveAttribute("data-flash", "yes");
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
 test.describe("a message's link (#993)", () => {
   const GOOD = "https://good-company.example";
   const LINKED = "0193f5a1b2c37d4e8f90a1b2c3d4e5f6";

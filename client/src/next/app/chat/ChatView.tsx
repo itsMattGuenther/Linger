@@ -5,6 +5,7 @@ import type { Message } from "../../../generated/Message";
 import type { MessageId } from "../../../generated/MessageId";
 import type { Motd } from "../../../generated/Motd";
 import type { User } from "../../../generated/User";
+import { placeWords } from "../../../lib/boards";
 import { nameless } from "../../../lib/gone";
 import type { MentionPerson } from "../../core/chat/mentions";
 import { lastEditable } from "../../core/chat/rows";
@@ -141,6 +142,11 @@ export interface ChatPane {
   /** A board's list, New post or one post (SPEC §4.21). Left out for a room or a DM. */
   board?: ChatBoard;
   /**
+   * A jump to a message that couldn't reach it, said where it landed
+   * (#1006): "Couldn't load that message." Null when there's nothing to say.
+   */
+  missed?: string | null;
+  /**
    * What's talked in, when it isn't the tab itself: on a board, the post
    * open in it, or the one being started. A reply being written, an edit,
    * the conversation's place and the box's draft are each this one's.
@@ -264,7 +270,7 @@ function useStage(shown: boolean) {
 /** "#general", a board's name, or the people in a DM: what the box and the log are named by. */
 function titleOf(header: PaneHeaderProps): string {
   if (header.kind === "board") return header.name;
-  return header.kind === "room" ? `#${header.name}` : header.label;
+  return header.kind === "room" ? placeWords({ kind: "room", name: header.name }) : header.label;
 }
 
 /**
@@ -506,6 +512,11 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
                 empty={pane.header.kind === "dm" ? `This is the start of your DM with ${pane.header.label}.` : pane.board ? "" : `Nothing's been said in ${titleOf(pane.header)} yet.`}
                 actions={actions}
               />
+            ) : null}
+            {pane.missed ? (
+              <p className="nx-pane-missed" role="status">
+                {pane.missed}
+              </p>
             ) : null}
             {pane.board?.view === "list" ? null : <Typing typing={pane.typing} />}
             {pane.board?.view === "list" ? null : pane.board?.view === "post" && pane.board.closed !== null ? (

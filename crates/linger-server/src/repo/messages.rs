@@ -323,8 +323,8 @@ pub(crate) fn in_post_sql(bounds: &[&str], newest_first: bool) -> String {
 }
 
 /// The rows of [`in_post_sql`], bound in its order.
-async fn in_post(
-    db: &SqlitePool,
+async fn in_post<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
     room_id: RoomId,
     post: MessageId,
     bounds: &[(&str, MessageId)],
@@ -471,8 +471,13 @@ pub async fn window(
 ///
 /// With `post`, only that post's messages on a board, its opening and its
 /// replies (#987): the export's page for one post.
+///
+/// Read through `conn`, which the caller holds, the messages and what
+/// hangs off them alike: the export reads a whole board in one read
+/// transaction, so its list of posts, its data and each post's pages agree
+/// (#1005).
 pub async fn batch_ascending(
-    db: &SqlitePool,
+    conn: &mut SqliteConnection,
     config: &Config,
     room_id: RoomId,
     post: Option<MessageId>,
@@ -481,7 +486,7 @@ pub async fn batch_ascending(
 ) -> Result<Vec<Message>, ApiError> {
     let rows = if let Some(post) = post {
         let bounds: Vec<(&str, MessageId)> = after.map(|a| ("id > ", a)).into_iter().collect();
-        in_post(db, room_id, post, &bounds, false, limit).await?
+        in_post(&mut *conn, room_id, post, &bounds, false, limit).await?
     } else {
         let mut sql = String::from("SELECT * FROM messages WHERE room_id = ?");
         if after.is_some() {
@@ -494,14 +499,14 @@ pub async fn batch_ascending(
             query = query.bind(a.to_vec());
         }
         query = query.bind(i64::from(limit));
-        query.fetch_all(db).await?
+        query.fetch_all(&mut *conn).await?
     };
     let mut messages = rows
         .iter()
         .map(row_to_message)
         .collect::<Result<Vec<_>, _>>()?;
     if !messages.is_empty() {
-        hydrate(&mut *db.acquire().await?, config, &mut messages).await?;
+        hydrate(conn, config, &mut messages).await?;
     }
     Ok(messages)
 }

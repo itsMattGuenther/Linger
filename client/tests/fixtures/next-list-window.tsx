@@ -1002,6 +1002,19 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   const messagesOf = /^\/rooms\/([^/]+)\/messages$/.exec(path);
   if (messagesOf && method === "GET") {
     note(`history ${decodeURIComponent(messagesOf[1] ?? "")}${url.search}`);
+    // `?aroundfail`: the history around a message can't be had, as from a
+    // server that can't answer just then; the newest page can (#1006).
+    // `?aroundslow` has it take a second to say so, and `?aroundslow=<id>`
+    // only around that message.
+    if (query.has("aroundfail") && url.searchParams.has("around")) {
+      const slow = query.get("aroundslow");
+      const around = url.searchParams.get("around") ?? "";
+      if (slow === "" || (slow !== null && slow === around)) {
+        await new Promise((settle) => window.setTimeout(settle, 1_000));
+        note(`refused around=${around}`);
+      }
+      return refuse(500, "INTERNAL", "The server couldn't answer just now.");
+    }
     return json(server === SERVER ? page(decodeURIComponent(messagesOf[1] ?? ""), url.searchParams) : []);
   }
   if (messagesOf && method === "POST") {
@@ -1097,6 +1110,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     const found = Object.values(history)
       .flat()
       .find((message) => message.id === oneMessage[1]);
+    // Written down once it's answered, so a spec can wait for a slow one (#1006).
+    if (query.has("slowlink")) note(`answered ${oneMessage[1]}`);
     return found ? json(found) : refuse(404, "NOT_FOUND", "No such message on this server.");
   }
   // Media and Search beside the list (#337), from the same finds as their own windows' page.

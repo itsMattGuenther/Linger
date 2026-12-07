@@ -150,15 +150,17 @@ pub async fn page(
     Ok(posts)
 }
 
-/// Every post listed on a board, in its order, read as one snapshot. The
-/// export reads it this way because paging through a list that moves while
-/// it's read could list a post twice or miss one.
+/// Every post listed on a board, in its order, in one read. The export
+/// reads it this way because paging through a list that moves while it's
+/// read could list a post twice or miss one. Read through `conn`, the read
+/// transaction the export holds for the whole board, so the list and every
+/// post's messages are one snapshot of it (#1005).
 pub async fn every(
-    db: &SqlitePool,
+    conn: &mut SqliteConnection,
     room_id: RoomId,
     viewer: UserId,
 ) -> Result<Vec<Post>, ApiError> {
-    page(db, room_id, viewer, None, u32::MAX).await
+    page_on(conn, room_id, viewer, None, u32::MAX).await
 }
 
 async fn page_on(

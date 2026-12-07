@@ -133,7 +133,7 @@ describe("a server's header in the list", () => {
 describe("a folded server's one line", () => {
   it("names the room with voice on, and just the room once more than two are talking", () => {
     const line = header(guild()).folded;
-    expect(line).toMatchObject({ kind: "voice", room: "raid-night", people: [] });
+    expect(line).toMatchObject({ kind: "voice", room: "#raid-night", people: [] });
     expect(foldedText(line)).toBe("#raid-night in voice");
   });
 
@@ -155,6 +155,12 @@ describe("a folded server's one line", () => {
     expect(seats([...crowd, "u-halden"])).toBe("#raid-night in voice · room for two more");
     expect(seats([...crowd, "u-halden", "u-me"])).toBe("#raid-night in voice · room for one more");
     expect(seats([...crowd, "u-halden", "u-me", "u-tansy"])).toBe("#raid-night in voice · full");
+  });
+
+  it("says a room named with its own # with one (#1008)", () => {
+    const named = { rooms: [room("r-raid", "#raid-night", 0), room("r-loot", "#loot-council", 1)] };
+    expect(foldedText(header(guild(named)).folded)).toBe("#raid-night in voice");
+    expect(foldedText(header(guild({ ...named, voice: {} })).folded)).toBe("Bramble, Kestrel and others in #raid-night");
   });
 
   it("isn't about voice when you're the only one in it", () => {

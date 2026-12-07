@@ -58,7 +58,10 @@ describe("taking somebody out of voice, from their card (#423)", () => {
   it("is offered to the host, for somebody in a room's voice, and names the room", async () => {
     const asked: string[] = [];
     const safety = cardSafety(api(asked), state(matt, inGeneral), eli);
-    expect(safety?.takeOut?.room).toBe("general");
+    expect(safety?.takeOut?.room).toBe("#general");
+    // A room named with its own # has one (#1008).
+    const hashed = { ...state(matt, inGeneral), rooms: [room("r-general", "#general")] };
+    expect(cardSafety(api([]), hashed, eli)?.takeOut?.room).toBe("#general");
     expect(await safety?.takeOut?.act()).toBeNull();
     expect(asked).toEqual(["r-general u-eli"]);
   });
@@ -71,7 +74,7 @@ describe("taking somebody out of voice, from their card (#423)", () => {
   });
 
   it("is offered to a co-host too, but never on the host's card (#424)", () => {
-    expect(cardSafety(api([]), state(dave, inGeneral), eli)?.takeOut?.room).toBe("general");
+    expect(cardSafety(api([]), state(dave, inGeneral), eli)?.takeOut?.room).toBe("#general");
     const hostInVoice = { "r-general": [{ session_id: "s-matt", user_id: "u-matt" }] };
     expect(cardSafety(api([]), state(dave, hostInVoice), matt)?.takeOut).toBeUndefined();
   });

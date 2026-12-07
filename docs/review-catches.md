@@ -53,6 +53,13 @@ to be right for every shape that window takes.
 
 ## A rule the code doesn't check
 
+- **#1016: the iPhone share sheet still read "##music".** #1008 put every
+  room's name through `placeWords` or `markedName`, but the list written for
+  the share extension sent the raw name, and its Swift adds a "#" of its own.
+  Caught by the fresh review. *Missed because* the search for a "#" glued to
+  a name covered TypeScript and Rust, not the Swift the list is handed to.
+  *Changed:* `shareWindowList` sends `markedName`, with a test.
+
 - **#792: shared files could reach iCloud backups.** SPEC §4.15 keeps the
   phone app out of them; Android's `allowBackup="false"` covers its files,
   but an iPhone backs up an App Group's folder unless it's marked. *Missed
@@ -461,6 +468,25 @@ on a world that has changed.
   outran it. *Changed:* each rewritten in the commit after.
 
 ## Tests written from the case in mind, not from the ways things fail
+
+- **#1016 (6 catches): "Couldn't load that message." tested on one jump at a
+  time.** An older jump that landed late cleared a newer jump's line; a
+  board's jump showed it after a sign-out; one that missed while another tab
+  showed greeted the person with it later; and a message held for another
+  room took a board to its list with the line, though nothing failed to load.
+  The fix for the third then dropped a miss quicker than its tab could show.
+  And a board's lookup that failed after a fresh `ready` showed the line on
+  the reloaded board, the session read when the failure came. Caught by the
+  fresh review, in two rounds, and Greptile. *Missed because* each test asked
+  one jump and watched it land, in the tab on screen, in one session.
+  *Changed:* the room's jump lands only if it's still the newest ask (tested
+  with `?aroundslow=<id>`, one hit's refusal slow); only the tab showing or
+  about to show is told (leaving it tested with `?aroundslow`; a miss
+  beating its tab to the screen only read, as the test page can't make one);
+  a jump says a miss only in the session its read was asked in, which covers
+  a sign-in gone (`tell`, tested by starting the session over while a slow
+  lookup is out, `?slowlink`); and a message not on the board is left alone,
+  as before.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab

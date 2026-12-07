@@ -23,7 +23,7 @@ export interface ArrivalCard {
   id: string;
   at: number;
   who: User | null;
-  /** The room's name, without its #. */
+  /** The room in words, "#general" (`placeWords`), or "a room". */
   room: string;
   serverName: string | null;
 }
@@ -71,7 +71,7 @@ function OneArrival({ card, onGone }: { card: ArrivalCard; onGone?: (id: string)
   }, [id, at, onGone]);
   return (
     <Notice icon="door" tag={card.serverName ? <span className="nx-knock-server">{card.serverName}</span> : undefined}>
-      {card.who ? <Name person={card.who} size="inline" shine="open" /> : "Somebody"} came into #{card.room}.
+      {card.who ? <Name person={card.who} size="inline" shine="open" /> : "Somebody"} came into {card.room}.
     </Notice>
   );
 }

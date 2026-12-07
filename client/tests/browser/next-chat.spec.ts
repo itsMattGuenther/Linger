@@ -446,6 +446,18 @@ test.describe("built on the system", () => {
   });
 });
 
+test("a room named with a # of its own has one #, beside its mark and in words (#1008)", async ({ page }) => {
+  await open(page, "?hashed");
+  const tab = page.getByRole("tablist", { name: "Conversations" }).getByRole("tab").first();
+  await expect(tab).toHaveAccessibleName("#general");
+  await expect(tab).toHaveText("#general");
+  const panel = page.getByRole("tabpanel", { name: "#general" });
+  await expect(panel.locator(".nx-pane-name")).toHaveText("#general");
+  await expect(log(page)).toHaveAccessibleName("Messages in #general");
+  await expect(box(page)).toHaveAccessibleName("Message in #general");
+  await expect(box(page)).toHaveAttribute("placeholder", "Say something in #general");
+});
+
 test.describe("the keyboard", () => {
   test.beforeEach(async ({ page }) => open(page));
 

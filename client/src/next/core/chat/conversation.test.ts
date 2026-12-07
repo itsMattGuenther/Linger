@@ -77,6 +77,11 @@ describe("what the chat window shows about a conversation", () => {
     expect(tabModel(tab("r-missing"), state, true, new Set())).toBeNull();
   });
 
+  it("names a room named with its own # with one, beside its # mark and in words (#1008)", () => {
+    const music = evening({ rooms: [room("r-music", "#music")] });
+    expect(tabModel(tab("r-music"), music, true, new Set())).toMatchObject({ title: "music", label: "#music", lead: { kind: "room" } });
+  });
+
   it("is bold only for something new in a tab that isn't showing", () => {
     const state = evening({ newest: { "r-general": "m2" }, read: { "r-general": "m1" } });
     expect(tabModel(tab("r-general"), state, false, new Set())?.fresh).toBe(true);

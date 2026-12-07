@@ -2129,11 +2129,18 @@ export async function openRoom(api: AuthedApi, where: Where): Promise<void> {
  * is whole again. `openRoom` after that does nothing, because the room is
  * already loaded — going back to the newest means dropping the room first,
  * which is what `leaveWindow` is for.
+ *
+ * `missed`, when given, is told the moment the history around the message
+ * can't be had, so a jump can say so where it lands (#1006). That's before
+ * the newest page is asked for, whose own tries take most of a minute while
+ * the server is out of reach. It isn't told for an opening that went stale
+ * (the room opened again meanwhile) or a sign-in that's gone.
  */
 export async function openAround(
   api: AuthedApi,
   where: Where,
   around: MessageId,
+  missed?: () => void,
 ): Promise<void> {
   if (linkFor(api) === null) return;
   const roomId = keyOfWhere(where);
@@ -2152,7 +2159,9 @@ export async function openAround(
   // showing its newest page than an empty window nobody can get out of. A
   // "stale" landing is left alone: the room was opened again meanwhile, and
   // that opening is the one on screen.
-  if (landed === "failed") await leaveWindow(api, where);
+  if (landed !== "failed") return;
+  if (linkFor(api) !== null) missed?.();
+  await leaveWindow(api, where);
 }
 
 /** The last card's ask's number: each one's own, so only an answer whose number still counts is kept. */

@@ -385,6 +385,11 @@ from #259 is gone, and so is the lift that put it on the name's line.
 - **`HashMark`** is a room's `#`, the same color for every room (Matt,
   2026-09-25). **`BookMark`** is a board's open book in the same slot, the
   same color (SPEC §4.21, #990).
+- **A room named with a `#` of its own** ("#music", which the server allows)
+  has one `#` wherever it's named (#1008): beside its mark it drops its own
+  (`markedName` in `lib/boards.ts`), and in words it's "#music", never
+  "##music" (`placeWords`). Every place that names a room goes through one of
+  the two.
 - **`MarkerCluster`** is a short run of small markers for who's in a room: five by
   default, sixteen in a room's row and a folded server's header (#197), so a full raid
   looks full. Never a number.
@@ -1045,6 +1050,16 @@ space above it, which also keeps it off the message before (#181).
 from the row's left edge, with a 2px rule, the quoted person's name and an excerpt.
 It is a button that jumps to the quoted message and marks it for a moment.
 When the quoted message isn't loaded it says "an earlier message".
+
+**A jump that can't reach its message** (#1006): a search hit, a message's
+link or a Media item whose history couldn't be loaded lands at the newest (or
+its post, or a board's list) and says "Couldn't load that message." in one
+`--text-secondary` meta line at the foot of the conversation, on the typing
+line's edge (`.nx-pane-missed`, `role="status"`). It says so as soon as the
+history fails, not after the newest page's own tries, and goes when the person
+moves in that tab, shows another, asks for another message or sends one
+there, when the server says `ready` afresh (the room loads again), or when
+the newest page held the message after all and the jump reached it.
 
 **Lines as typed** (#289, #985). A message's words keep the lines someone
 typed: a single line break is a new line, with its indentation, and an empty

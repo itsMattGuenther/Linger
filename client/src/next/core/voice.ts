@@ -5,6 +5,7 @@
  */
 import type { RoomId } from "../../generated/RoomId";
 import type { User } from "../../generated/User";
+import { placeWords } from "../../lib/boards";
 import { dmLabel } from "../../lib/dm";
 import { type GatewayState, voicePeersIn, waitingForKey } from "../../lib/gateway";
 import { microphoneLine } from "../../lib/voice";
@@ -89,7 +90,7 @@ export function voiceModel(state: GatewayState, speaking: ReadonlySet<string>, t
  */
 export function voiceWhere(state: GatewayState, roomId: string): string {
   const room = state.rooms.find((held) => held.id === roomId);
-  if (room) return `#${room.name}`;
+  if (room) return placeWords(room);
   const dm = state.dms.find((held) => held.id === roomId);
   return dm && state.me ? dmLabel(dm, state.users, state.me.id, new Set(state.deletedUsers)) : "a room";
 }

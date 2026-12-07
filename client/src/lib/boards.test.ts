@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Post } from "../generated/Post";
-import { boardOrder, freshList, inNoList, laterPlace, placeWords, postIsNew, postOf, streamKeyOf, withoutPost, withPage, withPostFrame } from "./boards";
+import { boardOrder, freshList, inNoList, laterPlace, markedName, placeWords, postIsNew, postOf, streamKeyOf, withoutPost, withPage, withPostFrame } from "./boards";
 
 /** An id that sorts like a real one (UUIDv7 compares as time). */
 function id(at: number): string {
@@ -32,6 +32,13 @@ describe("a room or a board in words (#992)", () => {
     expect(placeWords({ kind: "room", name: "#music" })).toBe("#music");
     expect(placeWords({ kind: "board", name: "WoW guides" })).toBe("WoW guides");
     expect(placeWords({ kind: "board", name: "#tips" })).toBe("#tips");
+  });
+
+  it("drops a room's own # after its # mark, and keeps a board's name whole (#1008)", () => {
+    expect(markedName({ kind: "room", name: "general" })).toBe("general");
+    expect(markedName({ kind: "room", name: "#music" })).toBe("music");
+    expect(markedName({ kind: "room", name: "##music" })).toBe("#music");
+    expect(markedName({ kind: "board", name: "#tips" })).toBe("#tips");
   });
 });
 

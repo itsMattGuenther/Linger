@@ -90,6 +90,7 @@ import {
   type VoiceControlQuestion,
   type WindowOpener,
 } from "../../core/share";
+import { placeWords as roomWords } from "../../../lib/boards";
 import { desktopOf, firstTimeInTray, loadCloseList, placeWords, trayNotice, type VoicePlace } from "../../core/closing";
 import { cardSafety } from "../../core/safety";
 import { BACKGROUND_GRACE_MS, onIPhone, onPhone, thisDevice, watchBackground, watchNetwork } from "../../core/phone";
@@ -1567,7 +1568,7 @@ function Servers({
       where.current.set(session.baseUrl, { session: state.sessionId, where: nowWhere });
       if (!before || before.session !== state.sessionId || quiet.has(session.baseUrl)) continue;
       // Rooms only: a server from before 0.4.1 still says who is in which DM.
-      const rooms = new Map(state.rooms.filter((room) => room.kind === "room").map((room) => [room.id as string, room.name]));
+      const rooms = new Map(state.rooms.filter((room) => room.kind === "room").map((room) => [room.id as string, roomWords(room)]));
       for (const { userId, roomId } of arrivalsBetween(before.where, nowWhere, state.me.id, new Set(rooms.keys()))) {
         const key = `${session.baseUrl} ${userId}`;
         if (cardsOn && due(lastCard.current.get(key), now, CARD_EVERY_MS)) {

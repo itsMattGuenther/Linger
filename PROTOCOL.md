@@ -2156,7 +2156,9 @@ The markdown and the data follow the pages: each post has its own, and in the da
 board's conversation says it is one (`kind: "board"`), the board's own file holds every
 message on it, and each message carries the
 `title` that opens a post or the `post_id` of the post it replies in, as on the wire. A
-deleted post's title is gone, as its words are.
+deleted post's title is gone, as its words are. A board is read as one moment of it
+(#1005): a post started, replied to or deleted while the archive builds is in all of the
+board's files or in none of them.
 
 `POST /export` is refused with `QUOTA_EXCEEDED` (HTTP 507) when the server's
 disk can't hold the archive, with a `message` that says so in words; nothing is

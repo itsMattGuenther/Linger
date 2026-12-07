@@ -304,11 +304,11 @@ function Folded({ line }: { line: FoldedLine }) {
         <>
           {line.people.length > 0 ? (
             <>
-              <Names people={line.people} more={false} /> in <b className="nx-srv-room">#{line.room}</b>
+              <Names people={line.people} more={false} /> in <b className="nx-srv-room">{line.room}</b>
             </>
           ) : (
             <>
-              <b className="nx-srv-room">#{line.room}</b> in voice
+              <b className="nx-srv-room">{line.room}</b> in voice
             </>
           )}
           {line.seats ? (
@@ -322,7 +322,7 @@ function Folded({ line }: { line: FoldedLine }) {
     case "room":
       return (
         <>
-          <Names people={line.people} more={line.more} /> in <b className="nx-srv-room">#{line.room}</b>
+          <Names people={line.people} more={line.more} /> in <b className="nx-srv-room">{line.room}</b>
         </>
       );
     case "quiet":
