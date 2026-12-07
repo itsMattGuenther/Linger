@@ -99,7 +99,7 @@ export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: 
  *
  * Unlike a room, a post a jump landed in after it couldn't reach its message,
  * while you were elsewhere, isn't kept as the jump left it (`useLanding`,
- * #1006): it opens afresh at your place, and doesn't say so. Keeping it meant
+ * #1006): it opens as any visit to it does, and doesn't say so. Keeping it meant
  * deciding what its history needed before the post's own answer came, and
  * holding to that through the visit starting over; every review of that found
  * another way for it to go wrong, for a line in a rare case.
@@ -123,10 +123,9 @@ export function usePostLanding(
     setLand({ key: here, ready: false, at: "start" });
     releaseOtherRooms(server, post);
     const held = serverState(server).streams[post];
-    // A jump's landing not yet seen opens as any visit does, without its
-    // line: afresh at your place, even while its newest page is still trying.
+    // A jump's landing not yet seen opens as any visit does, without its line.
     if (held !== undefined && held.missed !== null) letGoOfMissed(server, post);
-    if (held && held.loading && held.messages.length === 0 && held.missed === null) {
+    if (held && held.loading && held.messages.length === 0) {
       // Its header still needs the post itself: opened from a search hit, a
       // Media item, a banner or a link, the board's list may not hold its row.
       void lookUpPost(api, board, post);

@@ -869,7 +869,7 @@ the text somebody wrote around it, which is theirs.
   another post, Back), ask for another message there, say something there, or that
   history is loaded afresh (the app reconnects afresh, or the conversation opens again
   at your place). If you went elsewhere before it was known, a room says so when you
-  come back; a board's post opens afresh at your place instead, without it. Should the message turn up after all, the jump reaches it and nothing is said.
+  come back; a board's post doesn't. Should the message turn up after all, the jump reaches it and nothing is said.
 - Rate limit: 30 searches per person per minute.
 
 ### 4.13 DMs and group DMs

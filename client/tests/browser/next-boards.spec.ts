@@ -381,48 +381,6 @@ test("a search hit in a post that misses while another tab shows says nothing wh
   await expect(line).toHaveCount(0);
 });
 
-test("a search hit in a post whose newest page is still trying when you come back opens it afresh at your place (#1006)", async ({ page, real }) => {
-  const you = await real.join("Robin");
-  const id = await board(real, "Lore");
-  const word = ownWord();
-  const post = await samPosts(real, id, "Long story", "Chapter one.");
-  await samReplies(real, id, post, `And then the ${word} arrived.`);
-  await open(page, real, you);
-  await openGeneral(page);
-  const ofPost = (url: URL) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post;
-  // Every history around a message is refused, a second late, and the
-  // newest page fails too, so the jump's fallback keeps trying.
-  let arounds = 0;
-  await page.route(
-    (url) => ofPost(url) && url.searchParams.has("around"),
-    async (route) => {
-      arounds += 1;
-      await new Promise((settle) => setTimeout(settle, 1_500));
-      await route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } });
-    },
-  );
-  await page.route(
-    (url) => ofPost(url) && !url.searchParams.has("around"),
-    (route) =>
-      route.request().method() === "GET"
-        ? route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } })
-        : route.fallback(),
-  );
-  const newest = page.waitForResponse((response) => ofPost(new URL(response.url())) && !new URL(response.url()).searchParams.has("around"));
-  await (await search(page, word)).click();
-  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
-  await page.getByRole("tab", { name: /^#?general/ }).click();
-  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
-  // The fallback's first try failed; its next is seconds away.
-  expect((await newest).status()).toBe(500);
-  await page.getByRole("tab", { name: /^Lore/ }).click();
-  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
-  // The visit asks for the post at your place itself, rather than waiting on
-  // the jump's fallback, and nothing says the jump missed.
-  await expect.poll(() => arounds).toBe(2);
-  await expect(page.getByRole("status").filter({ hasText: "Couldn't load that message." })).toHaveCount(0);
-});
-
 test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {
   const you = await real.join("Robin");
   const id = await board(real, "Builds");
@@ -743,14 +701,17 @@ test("a reply's link, copied in its post and pasted in a room, is a card naming 
   await postRow(page, lore, "Long story").click();
   const row = page.locator(`[data-message="${zeppelin}"]`);
   // The post's own landing (on "you left off here") can still be scrolling
-  // when the reply is reached, and moving closes its menu: open it again.
+  // when the reply is reached, and moving closes its menu: open it again
+  // until Copy link is pressed, never pressing Actions on an open menu.
+  const copy = page.getByRole("menuitem", { name: "Copy link" });
   await expect(async () => {
-    await row.scrollIntoViewIfNeeded();
-    await row.hover();
-    await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
-    await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible({ timeout: 1_000 });
+    if (!(await copy.isVisible())) {
+      await row.scrollIntoViewIfNeeded();
+      await row.hover();
+      await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
+    }
+    await copy.click({ timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
-  await page.getByRole("menuitem", { name: "Copy link" }).click();
   await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(linkTo(page, zeppelin));
   const copied = (await page.evaluate(() => document.body.dataset.copied)) ?? "";
 

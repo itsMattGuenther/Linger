@@ -1063,8 +1063,7 @@ history it landed in (the store's `RoomStream.missed`, or a board list's
 one there, when the history is loaded afresh (a fresh `ready`, the
 conversation opened again at their place), or once a page brings the
 message in after all. A miss that lands in a room while the person is
-elsewhere says so when they come back; a board's post opens afresh at their
-place instead, without it.
+elsewhere says so when they come back; a board's post doesn't.
 
 **Lines as typed** (#289, #985). A message's words keep the lines someone
 typed: a single line break is a new line, with its indentation, and an empty

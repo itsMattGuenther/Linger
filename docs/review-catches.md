@@ -495,8 +495,10 @@ on a world that has changed.
   Coming back to a board's post the same way was built too, and dropped:
   five review rounds in a row found something in it, all from one
   assumption, that the visit could wait for the post's own answer and then
-  decide what its history needed. Each fix moved the gap, so the post now
-  opens afresh at your place, without the line.
+  decide what its history needed. Each fix moved the gap, so a post now
+  opens as any visit to it does, without the line. Opening it afresh at
+  your place even while the jump's page was still trying was tried too, and
+  let that jump land seconds later.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab
