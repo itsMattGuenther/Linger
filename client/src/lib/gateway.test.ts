@@ -913,7 +913,7 @@ describe("a room opened on a search hit", () => {
     expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
   });
 
-  it("keeps saying so when the landing joins the live end again (#1006)", async () => {
+  it("keeps saying so on the newest page when the mark is handed to leaveWindow, as a visit joining a loose landing back does (#1006)", async () => {
     const api = refusing();
     await connect(api);
     arrive(HOME, ready({ user: person("u-matt", "Matt") }));

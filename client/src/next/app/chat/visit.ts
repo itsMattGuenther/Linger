@@ -127,8 +127,10 @@ export function usePostLanding(
       // A jump's landing, shown as the jump left it, saying so. A newest
       // page that gave up is asked for again, and one let go of at its newer
       // end joins the live end again, both still saying so.
-      void lookUpPost(api, board, post);
-      enterPost(server, post);
+      // Your place pinned once the post's own answer has it, as on any visit.
+      void lookUpPost(api, board, post).then(() => {
+        if (alive) enterPost(server, post);
+      });
       const ready = () => {
         if (alive) setLand({ key: here, ready: true, at: "start" });
       };

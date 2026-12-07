@@ -159,8 +159,10 @@ export interface RoomStream {
    * of (`letGoOfMissed`: the person left, asked for another message or
    * said something here), or a page brings the message in after all (the
    * newest page had it, or reading back reached it, `reached`). It belongs
-   * to this one opening: opening the room again, or a fresh `ready`, starts
-   * one that has none.
+   * to the jump's landing: opening the room afresh (at your place, Back to
+   * the newest, another jump) or a fresh `ready` starts one that has none.
+   * The landing's own page asked for again after giving up (`openRoom`), or
+   * joined back to the live end (`leaveWindow` with it), keeps it.
    */
   missed: MessageId | null;
 }
