@@ -8,6 +8,7 @@ import {
   enterRoom,
   type GatewayState,
   leaveWindow,
+  letGoOfMissed,
   lookUpPost,
   notePostRead,
   onStateChange,
@@ -94,8 +95,14 @@ export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: 
  *
  * As for a room, a post already being opened when the visit starts (a search
  * hit or a Media item opening it at a message) isn't opened again: the visit
- * waits for that opening instead. Nor is a post a jump landed in after it
- * couldn't reach its message, not yet seen (`useLanding`, #1006).
+ * waits for that opening instead.
+ *
+ * Unlike a room, a post a jump landed in after it couldn't reach its message,
+ * while you were elsewhere, isn't kept as the jump left it (`useLanding`,
+ * #1006): it opens afresh at your place, and doesn't say so. Keeping it meant
+ * deciding what its history needed before the post's own answer came, and
+ * holding to that through the visit starting over; every review of that found
+ * another way for it to go wrong, for a line in a rare case.
  */
 export function usePostLanding(
   api: AuthedApi | null,
@@ -116,6 +123,8 @@ export function usePostLanding(
     setLand({ key: here, ready: false, at: "start" });
     releaseOtherRooms(server, post);
     const held = serverState(server).streams[post];
+    // A jump's landing not yet seen opens as any visit does, without its line.
+    if (held !== undefined && held.missed !== null) letGoOfMissed(server, post);
     if (held && held.loading && held.messages.length === 0) {
       // Its header still needs the post itself: opened from a search hit, a
       // Media item, a banner or a link, the board's list may not hold its row.
@@ -123,28 +132,6 @@ export function usePostLanding(
       stopWaiting = whenOpened(server, post, () => {
         if (alive) setLand({ key: here, ready: true, at: "start" });
       });
-    } else if (held && held.missed !== null) {
-      // A jump's landing not yet seen, shown as the jump left it, saying so.
-      // What its history needs is decided now, from what's held, and never
-      // after a wait: anything may open the post meanwhile (another jump in
-      // it), and that opening is yours. A newest page that gave up is asked
-      // for again, and one let go of at its newer end joins the live end
-      // again, both still saying so. Then, as on any visit, your place is
-      // pinned once the post's own answer has it, and only then is it ready.
-      const missed = held.missed;
-      if (!held.loading && !held.loaded) void openRoom(api, { board, post }, missed);
-      else if (!held.loading && !held.atEnd) void leaveWindow(api, { board, post }, missed);
-      void (async () => {
-        await lookUpPost(api, board, post);
-        if (!alive) return;
-        enterPost(server, post);
-        // Let go of meanwhile (the side pane letting go of rooms it's done
-        // with), it's opened again: nothing else is held to replace.
-        if (serverState(server).streams[post] === undefined) void openRoom(api, { board, post }, missed);
-        stopWaiting = whenOpened(server, post, () => {
-          if (alive) setLand({ key: here, ready: true, at: "start" });
-        });
-      })();
     } else {
       void (async () => {
         const now = await lookUpPost(api, board, post);
