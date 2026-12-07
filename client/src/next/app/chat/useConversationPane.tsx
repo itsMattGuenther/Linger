@@ -950,7 +950,7 @@ export function useConversationPane({
  * A message whose history couldn't be loaded (the connection, or a server
  * that couldn't answer) lands at the newest, or on a board at its list, and
  * says so there (`missIn`, #1006) as soon as that's known, as long as the
- * tab hasn't moved, and the tab is the one showing. Should the newest page
+ * tab hasn't moved, and the tab is the one showing or about to show. Should the newest page
  * hold it after all, the jump reaches it and that's let go of (`onWentTo`).
  * A message that isn't on the board it was asked for is left alone: it was
  * loaded, just not there.

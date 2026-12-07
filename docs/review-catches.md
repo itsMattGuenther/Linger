@@ -479,9 +479,10 @@ on a world that has changed.
   one jump and watched it land, in the tab on screen. *Changed:* the room's
   jump lands only if it's still the newest ask (tested with
   `?aroundslow=<id>`, one hit's refusal slow), a board's says nothing
-  without a session, only the tab showing or about to show is told (tested
-  with `?aroundslow`), and a message not on the board is left alone, as
-  before.
+  without a session, only the tab showing or about to show is told (leaving
+  it tested with `?aroundslow`; a miss beating its tab to the screen only
+  read, as the test page can't make one), and a message not on the board is
+  left alone, as before.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab

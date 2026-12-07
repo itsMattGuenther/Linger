@@ -592,7 +592,8 @@ test("an older search hit found late doesn't take the place of a newer one that 
   await expect(line).toBeVisible();
   // The first hit's answer comes, after the newest page holding its message.
   await expect.poll(async () => (await did(page)).includes("refused around=l0000590"), { timeout: 5_000 }).toBe(true);
-  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 300)));
+  // Time for it to land, were it going to: it takes a few milliseconds.
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 1_000)));
   await expect(line).toBeVisible();
   await expect(panel.locator('[data-flash="yes"]')).toHaveCount(0);
 });
