@@ -84,6 +84,10 @@ empties the list (`docs/releasing.md`).
 - **A room named "#music" has one #** (#1008). A host can start a room's
   name with a #, and the conversation's title, its tab and a few other
   places showed two, "##music". It's "#music" everywhere now.
+- **A board's export agrees with itself** (#1005). A post started or
+  deleted while an export was building could be on the board's list but
+  missing from its data, or the other way round. The export now reads a
+  board as one moment of it.
 
 ## Written down, not planned
 

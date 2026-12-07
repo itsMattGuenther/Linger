@@ -1195,7 +1195,7 @@ fn turn_config(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SECRET: &str = "correct horse battery staple";
@@ -1270,7 +1270,9 @@ mod tests {
         assert!(shown.contains("<redacted>"));
     }
 
-    fn config(domain: Option<&str>, media: Option<&str>) -> Config {
+    /// A server's settings as they are with nothing set, under a domain and
+    /// a media domain when given; other modules' tests use it too.
+    pub(crate) fn config(domain: Option<&str>, media: Option<&str>) -> Config {
         Config {
             data_dir: PathBuf::from("/tmp/linger"),
             bind: "0.0.0.0:8420".parse().unwrap(),

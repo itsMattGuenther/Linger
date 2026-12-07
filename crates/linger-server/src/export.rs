@@ -42,9 +42,9 @@ use std::path::{Path, PathBuf};
 use linger_core::limits::CUSTOM_REACTION_PREFIX;
 use linger_core::wire::{ExportJob, ExportState, Message, Room, RoomKind, User};
 use linger_core::{ExportId, MessageId, RoomId, UserId};
-use sqlx::Row;
+use sqlx::{Row, SqliteConnection};
 
-use crate::config::Storage;
+use crate::config::{Config, Storage};
 use crate::db::now_ms;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -658,7 +658,26 @@ async fn assemble(
     let total = rooms.len().max(1) as f64;
     for (done, (room, place)) in rooms.iter().zip(&places).enumerate() {
         let posts = if room.kind == RoomKind::Board {
-            write_board(state, room, place, asker, &ctx, &nav, scratch).await?
+            // The whole board in one read transaction (#1005), so its list,
+            // its data and its posts' pages are one moment of it: a post
+            // started or deleted while this runs is in all of them or none.
+            // It holds one of the read pool's connections, and keeps SQLite
+            // from folding the log back past that moment, for as long as
+            // the board takes; one export builds at a time.
+            let mut board = state.db.read.begin().await?;
+            let files = write_board(
+                &mut board,
+                &state.config,
+                room,
+                place,
+                asker,
+                &ctx,
+                &nav,
+                scratch,
+            )
+            .await?;
+            board.commit().await?;
+            files
         } else {
             write_conversation(state, room, place, asker, &ctx, &nav, scratch).await?;
             Vec::new()
@@ -1008,8 +1027,12 @@ async fn write_conversation(
     html.put(&page::conversation_header(room, &heading)).await?;
     data.put(&json::open(room, &title)).await?;
 
+    // One read connection for the room, without a transaction: a room's
+    // export reads each batch as it is when it gets there, as it always has.
+    let mut conn = state.db.read.acquire().await?;
     let wrote_any = write_messages(
-        state,
+        &mut conn,
+        &state.config,
         room.id,
         None,
         ctx,
@@ -1047,13 +1070,16 @@ struct Files<'a> {
 /// The messages of one conversation, or of one post on a board (`post`,
 /// #987), in the order they were said, into its files at once: the markdown
 /// and the page, when given, and the data. `depth` is how many folders down
-/// the files sit. Answers whether anything was written.
+/// the files sit. Answers whether anything was written. Read through
+/// `conn`, which the caller holds: a board's is its one read transaction
+/// (#1005).
 ///
 /// Walks forward in batches rather than loading the room, because "every
 /// message" includes the room with four years in it, and writes each batch
 /// out before reading the next.
 async fn write_messages(
-    state: &AppState,
+    conn: &mut SqliteConnection,
+    config: &Config,
     room_id: RoomId,
     post: Option<MessageId>,
     ctx: &page::Context<'_>,
@@ -1077,16 +1103,10 @@ async fn write_messages(
     let mut said: HashMap<MessageId, Said> = HashMap::new();
 
     loop {
-        let batch = crate::repo::messages::batch_ascending(
-            &state.db.read,
-            &state.config,
-            room_id,
-            post,
-            after,
-            BATCH,
-        )
-        .await
-        .map_err(anyhowed)?;
+        let batch =
+            crate::repo::messages::batch_ascending(&mut *conn, config, room_id, post, after, BATCH)
+                .await
+                .map_err(anyhowed)?;
         if batch.is_empty() {
             break;
         }
@@ -1136,8 +1156,16 @@ async fn write_messages(
 /// forms as a room. The board's data holds every message on it, each with
 /// the `title` or `post_id` it has on the wire. Answers the post files
 /// written, from the archive's top, for the zip.
+///
+/// Everything it reads, it reads through `board`, one read transaction the
+/// caller holds for the whole board, and never the pool (#1005): the list,
+/// the data and each post's pages are one snapshot, so a post started,
+/// replied to or deleted while the archive builds can't be in one of them
+/// and missing from another.
+#[allow(clippy::too_many_arguments)]
 async fn write_board(
-    state: &AppState,
+    board: &mut SqliteConnection,
+    config: &Config,
     room: &Room,
     place: &str,
     asker: UserId,
@@ -1158,9 +1186,9 @@ async fn write_board(
     tokio::fs::create_dir_all(scratch.join(place)).await?;
 
     // Every post still listed, in the order the board shows them, read as
-    // the asker would and as one snapshot, so a post that moves while it's
-    // read is listed once, where it was.
-    let posts = crate::repo::posts::every(&state.db.read, room.id, asker)
+    // the asker would, in one read, so a post that moves while it's read is
+    // listed once, where it was.
+    let posts = crate::repo::posts::every(&mut *board, room.id, asker)
         .await
         .map_err(anyhowed)?;
 
@@ -1225,7 +1253,7 @@ async fn write_board(
         html: None,
         data: &mut data,
     };
-    write_messages(state, room.id, None, ctx, only_data, 1).await?;
+    write_messages(&mut *board, config, room.id, None, ctx, only_data, 1).await?;
     data.put(json::close()).await?;
     md.finish().await?;
     html.finish().await?;
@@ -1256,7 +1284,8 @@ async fn write_board(
         .await?;
         data.put(&json::open(room, shown)).await?;
         write_messages(
-            state,
+            &mut *board,
+            config,
             room.id,
             Some(post.id),
             ctx,
@@ -2060,5 +2089,222 @@ mod tests {
             u64::MAX
         );
         assert_eq!(room_needed(&[file(-5)], false), HEADROOM_BYTES);
+    }
+
+    /// Written straight to the tables, as the routes would leave them: the
+    /// `posts` triggers keep the board's list from the messages.
+    async fn said(
+        db: &sqlx::SqlitePool,
+        id: u8,
+        board: RoomId,
+        author: UserId,
+        body: &str,
+        title: Option<&str>,
+        post: Option<u8>,
+    ) -> MessageId {
+        let id = MessageId::from_slice(&[0, 0, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, id])
+            .unwrap();
+        let post = post.map(|p| {
+            MessageId::from_slice(&[0, 0, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, p]).unwrap()
+        });
+        sqlx::query(
+            "INSERT INTO messages (id, room_id, author_id, body, created_at, title, post_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id.to_vec())
+        .bind(board.to_vec())
+        .bind(author.to_vec())
+        .bind(body)
+        .bind(1_765_000_000_000_i64)
+        .bind(title)
+        .bind(post.map(|p| p.to_vec()))
+        .execute(db)
+        .await
+        .unwrap();
+        id
+    }
+
+    /// Every file `write_board` wrote, by its name under `scratch`, as text.
+    fn board_files(scratch: &Path, place: &str, posts: &[String]) -> HashMap<String, String> {
+        ["md", "html", "json"]
+            .into_iter()
+            .map(|kind| format!("{place}.{kind}"))
+            .chain(posts.iter().cloned())
+            .map(|name| {
+                let text = std::fs::read_to_string(scratch.join(&name)).unwrap();
+                (name, text)
+            })
+            .collect()
+    }
+
+    /// A board is exported as one moment of it (#1005). Whatever changes on
+    /// it after that moment (a post started, a reply, a post deleted) is in
+    /// none of its files, though each is there for a read made after it: the
+    /// list, the board's data and every post's pages are read through one
+    /// read transaction, never the pool. A read that went round it would see
+    /// the new post in the data but not the list, or the other way round.
+    #[tokio::test]
+    async fn a_board_is_exported_as_one_moment_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(&dir.path().join("linger.db"))
+            .await
+            .unwrap();
+        let config = crate::config::tests::config(None, None);
+        let (pat, board) = (UserId::new(), RoomId::new());
+        sqlx::query(
+            "INSERT INTO users (id, username, display_name, password_hash, created_at)
+             VALUES (?, 'pat', 'Pat', 'x', 0)",
+        )
+        .bind(pat.to_vec())
+        .execute(&db.write)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO rooms (id, slug, name, position, created_at, kind)
+             VALUES (?, 'guides', 'WoW guides', 0, 0, 'board')",
+        )
+        .bind(board.to_vec())
+        .execute(&db.write)
+        .await
+        .unwrap();
+        let guide = said(
+            &db.write,
+            1,
+            board,
+            pat,
+            "Start here",
+            Some("Dungeon guide"),
+            None,
+        )
+        .await;
+        said(&db.write, 2, board, pat, "thanks for this", None, Some(1)).await;
+        let spam = said(
+            &db.write,
+            3,
+            board,
+            pat,
+            "buy gold",
+            Some("Cheap gold"),
+            None,
+        )
+        .await;
+
+        let room = crate::repo::rooms::boards(&db.read)
+            .await
+            .unwrap()
+            .remove(0);
+        let users: HashMap<UserId, User> = crate::repo::users::all(&db.read)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.id, u))
+            .collect();
+        let (names, emoji) = (HashMap::new(), HashMap::new());
+        let ctx = page::Context {
+            users: &users,
+            names: &names,
+            emoji: &emoji,
+        };
+        let nav = page::Nav {
+            server: "Porch".to_string(),
+            rooms: Vec::new(),
+            dms: Vec::new(),
+        };
+        let place = "rooms/guides";
+
+        // The moment: a read transaction that has read, so its snapshot is
+        // taken (SQLite's BEGIN waits for the first read to take one).
+        let mut moment = db.read.begin().await.unwrap();
+        sqlx::query("SELECT COUNT(*) FROM messages")
+            .fetch_one(&mut *moment)
+            .await
+            .unwrap();
+
+        // After it: a new post, a reply in the first, the second deleted the
+        // way deleting a post does it.
+        said(
+            &db.write,
+            4,
+            board,
+            pat,
+            "who is in",
+            Some("Raid comps"),
+            None,
+        )
+        .await;
+        said(&db.write, 5, board, pat, "late reply", None, Some(1)).await;
+        sqlx::query(&format!(
+            "UPDATE messages SET {} WHERE (id = ? OR post_id = ?) AND deleted_at IS NULL",
+            crate::repo::messages::TOMBSTONE
+        ))
+        .bind(now_ms())
+        .bind(spam.to_vec())
+        .bind(spam.to_vec())
+        .execute(&db.write)
+        .await
+        .unwrap();
+
+        let then = tempfile::tempdir().unwrap();
+        let posts = write_board(
+            &mut moment,
+            &config,
+            &room,
+            place,
+            pat,
+            &ctx,
+            &nav,
+            then.path(),
+        )
+        .await
+        .unwrap();
+        moment.commit().await.unwrap();
+        let files = board_files(then.path(), place, &posts);
+        assert_eq!(
+            files.len(),
+            3 + 2 * 3,
+            "the board and its two posts then: {posts:?}"
+        );
+        let all: String = files.values().map(String::as_str).collect();
+        for gone in ["Raid comps", "who is in", "late reply"] {
+            assert!(!all.contains(gone), "{gone:?} came after the moment");
+        }
+        for list in [
+            &files[&format!("{place}.md")],
+            &files[&format!("{place}.html")],
+        ] {
+            assert!(list.contains("Dungeon guide") && list.contains("Cheap gold"));
+        }
+        let data = &files[&format!("{place}.json")];
+        for words in ["Start here", "thanks for this", "buy gold"] {
+            assert!(data.contains(words), "the board's data then has {words:?}");
+        }
+        assert!(files[&format!("{place}/{guide}.md")].contains("thanks for this"));
+        assert!(files[&format!("{place}/{spam}.md")].contains("buy gold"));
+
+        // The same board read now has every change, so the first read
+        // missed them because of its moment, not because they weren't made.
+        let mut now = db.read.begin().await.unwrap();
+        let later = tempfile::tempdir().unwrap();
+        let posts = write_board(
+            &mut now,
+            &config,
+            &room,
+            place,
+            pat,
+            &ctx,
+            &nav,
+            later.path(),
+        )
+        .await
+        .unwrap();
+        now.commit().await.unwrap();
+        let files = board_files(later.path(), place, &posts);
+        let list = &files[&format!("{place}.md")];
+        assert!(list.contains("Raid comps") && !list.contains("Cheap gold"));
+        let data = &files[&format!("{place}.json")];
+        assert!(
+            data.contains("who is in") && data.contains("late reply") && !data.contains("buy gold")
+        );
+        assert!(files[&format!("{place}/{guide}.md")].contains("late reply"));
     }
 }
