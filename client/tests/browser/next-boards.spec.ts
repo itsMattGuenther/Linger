@@ -303,9 +303,12 @@ test("a search hit in a post whose history can't be loaded opens the post and sa
 
   await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Couldn't load that message." })).toBeVisible();
-  // Back to the board's posts lets it go.
+  // Back to the board's posts lets it go, and it isn't there to come back to.
   await page.getByRole("button", { name: "Back to Lore" }).click();
   await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+  await postRow(page, "Lore", "Long story").click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 

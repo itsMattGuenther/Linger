@@ -62,6 +62,8 @@ const {
   KNOCK_TTL_MS,
   MAX_KNOCK_CARDS,
   leaveWindow,
+  letGoOfMissed,
+  missedIn,
   onStateChange,
   loadNewer,
   loadNotifyRules,
@@ -811,44 +813,132 @@ describe("a room opened on a search hit", () => {
     expect(stream?.messages.some((held) => held.id === id(HIT))).toBe(false);
   });
 
-  it("says at once when the history around the message can't be had, then opens the newest (#1006)", async () => {
-    // A server that can't answer for the history around a message, but can
-    // for the newest page.
+  /** A server that can't answer for the history around a message, but can for the newest page. */
+  function refusing(): AuthedApi {
     const room = history();
-    const api = fakeApi(HOME, (path: string) => {
+    return fakeApi(HOME, (path: string) => {
       if (path.includes("around=")) throw new Error("the server couldn't answer");
       return room(path);
+    });
+  }
+
+  it("marks the newest page it falls back to, from the moment it opens, when the history around the message can't be had (#1006)", async () => {
+    // The newest page waits until the test lets it come.
+    const room = history();
+    let newest: (() => void) | null = null;
+    const api = fakeApi(HOME, (path: string) => {
+      if (path.includes("around=")) throw new Error("the server couldn't answer");
+      return new Promise<Message[]>((resolve) => {
+        newest = () => resolve(room(path));
+      });
     });
     await connect(api);
     arrive(HOME, ready({ user: person("u-matt", "Matt") }));
 
-    let told = 0;
-    const landing = openAround(api, "r-garage", id(HIT), () => {
-      told += 1;
-      // Before the newest page is in: with the server out of reach, its
-      // tries would take most of a minute.
-      expect(serverState(HOME).streams["r-garage"]?.loaded).toBe(false);
-    });
+    const landing = openAround(api, "r-garage", id(HIT), () => true);
+    await vi.waitFor(() => expect(newest).not.toBeNull());
+    // Before the newest page is in: with the server out of reach, its tries
+    // would take most of a minute.
+    expect(serverState(HOME).streams["r-garage"]?.loaded).toBe(false);
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBe(id(HIT));
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
+    newest!();
     await landing;
-    expect(told).toBe(1);
     const stream = serverState(HOME).streams["r-garage"];
     expect(stream?.atEnd).toBe(true);
     expect(stream?.messages.at(-1)?.id).toBe(id(NEWEST));
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
 
-    // Signed out meanwhile: nobody to tell.
-    await disconnect(HOME);
-    await openAround(api, "r-garage", id(HIT), () => (told += 1));
-    expect(told).toBe(1);
+    // Let go of (the person left, asked for another message or said
+    // something there), it says nothing more, and the page stays.
+    letGoOfMissed(HOME, "r-garage");
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+    expect(serverState(HOME).streams["r-garage"]?.messages.at(-1)?.id).toBe(id(NEWEST));
+  });
+
+  it("marks nothing for an opening nobody jumped with, a jump whose tab moved on, or a server that answers (#1006)", async () => {
+    const api = refusing();
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    // Your place in a room or a post (`visit.ts`): not a jump anybody asked for.
+    await openAround(api, "r-garage", id(HIT));
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBeNull();
+    expect(serverState(HOME).streams["r-garage"]?.atEnd).toBe(true);
+    // A jump the tab has moved on from since.
+    await openAround(api, "r-garage", id(HIT), () => false);
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBeNull();
 
     // A server that answers: nothing missed.
     const answers = fakeApi(HOME, history());
+    await disconnect(HOME);
     await connect(answers);
     arrive(HOME, ready({ user: person("u-matt", "Matt") }));
-    await openAround(answers, "r-garage", id(HIT), () => (told += 1));
-    expect(told).toBe(1);
+    await openAround(answers, "r-garage", id(HIT), () => true);
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBeNull();
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
   });
 
-  it("says nothing of a failed read once the room was opened again while it waited (#1006)", async () => {
+  it("marks nothing once signed out while the read was out (#1006)", async () => {
+    const room = history();
+    const api = fakeApi(HOME, async (path: string) => {
+      if (!path.includes("around=")) return room(path);
+      await disconnect(HOME);
+      throw new Error("signed out");
+    });
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    await openAround(api, "r-garage", id(HIT), () => true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+  });
+
+  it("lets go of the mark with its opening: Back to the newest, another jump, a fresh ready (#1006)", async () => {
+    const api = refusing();
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    await openAround(api, "r-garage", id(HIT), () => true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
+    await leaveWindow(api, "r-garage");
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+
+    await openAround(api, "r-garage", id(HIT), () => true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
+    // Another jump's opening: on the wire, then landed.
+    const another = openAround(api, "r-garage", id(HIT + 10));
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+    await another;
+
+    await openAround(api, "r-garage", id(HIT), () => true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
+    arrive(HOME, ready({ user: person("u-matt", "Matt"), session_id: "again" }));
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+  });
+
+  it("says nothing when the newest page holds the message after all (#1006)", async () => {
+    const api = refusing();
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    await openAround(api, "r-garage", id(NEWEST - 3), () => true);
+    expect(serverState(HOME).streams["r-garage"]?.messages.some((held) => held.id === id(NEWEST - 3))).toBe(true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+  });
+
+  it("lets go of it once reading back brings the message in, for good (#1006)", async () => {
+    const api = refusing();
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    // Further back than the newest page reaches.
+    const missed = NEWEST - 120;
+    await openAround(api, "r-garage", id(missed), () => true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
+    await loadOlder(api, "r-garage");
+    expect(serverState(HOME).streams["r-garage"]?.messages.some((held) => held.id === id(missed))).toBe(true);
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+    // Let go of, not worked out from what's held: reading far from the
+    // message lets go of it again (#173), and the words mustn't come back.
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBeNull();
+  });
+
+  it("marks nothing for a failed read once the room was opened again while it waited (#1006)", async () => {
     // Each read waits until the test answers it, or fails it.
     const room = history();
     const waiting = new Map<string, (fail: boolean) => void>();
@@ -859,16 +949,52 @@ describe("a room opened on a search hit", () => {
     const settleRead = (part: string, fail: boolean) => [...waiting].find(([path]) => path.includes(part))?.[1](fail);
     await connect(api);
     arrive(HOME, ready({ user: person("u-matt", "Matt") }));
-    let told = 0;
-    const first = openAround(api, "r-garage", id(HIT), () => (told += 1));
-    const second = openAround(api, "r-garage", id(HIT + 500), () => (told += 1));
+    const first = openAround(api, "r-garage", id(HIT), () => true);
+    const second = openAround(api, "r-garage", id(HIT + 500), () => true);
     settleRead(`around=${id(HIT)}`, true);
     settleRead(`around=${id(HIT + 500)}`, false);
     await first;
     await second;
     // The first failed, but the second opening is the one on screen, and it landed.
-    expect(told).toBe(0);
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBeNull();
     expect(serverState(HOME).streams["r-garage"]?.messages.some((held) => held.id === id(HIT + 500))).toBe(true);
+  });
+
+  it("marks nothing in a new session for a read asked in the old one, and marks a read asked in the new one (#1006)", async () => {
+    const room = history();
+    const waiting = new Map<string, (fail: boolean) => void>();
+    const api = fakeApi(
+      HOME,
+      (path: string) => new Promise((resolve, reject) => waiting.set(path, (fail) => (fail ? reject(new Error("the server couldn't answer")) : resolve(room(path))))),
+    );
+    const settleRead = (part: string, fail: boolean) => {
+      const found = [...waiting].find(([path]) => path.includes(part));
+      if (found === undefined) throw new Error(`nothing asked with ${part}`);
+      waiting.delete(found[0]);
+      found[1](fail);
+    };
+    await connect(api);
+    arrive(HOME, ready({ user: person("u-matt", "Matt") }));
+    const old = openAround(api, "r-garage", id(HIT), () => true);
+    // The app reconnects afresh while the read is out, and the conversation
+    // on screen opens again in the new session, at its newest.
+    arrive(HOME, ready({ user: person("u-matt", "Matt"), session_id: "again" }));
+    const reopened = openRoom(api, "r-garage");
+    settleRead(`around=${id(HIT)}`, true);
+    await old;
+    settleRead("limit=", false);
+    await reopened;
+    expect(serverState(HOME).streams["r-garage"]?.missed).toBeNull();
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(false);
+
+    // A jump whose lookup outlasted the reconnect asks its read in the new
+    // session, and that read missing says so.
+    const asked = openAround(api, "r-garage", id(HIT), () => true);
+    settleRead(`around=${id(HIT)}`, true);
+    await vi.waitFor(() => expect(waiting.size).toBe(1));
+    settleRead("limit=", false);
+    await asked;
+    expect(missedIn(serverState(HOME), "r-garage")).toBe(true);
   });
 
   /**

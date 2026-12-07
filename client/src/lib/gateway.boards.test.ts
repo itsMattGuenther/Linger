@@ -40,11 +40,13 @@ const {
   editTitle,
   enterPost,
   hasNewActivity,
+  letGoOfMissed,
   loadMorePosts,
   loadOlder,
   lookUpLinked,
   lookUpPost,
   markPostRead,
+  missedIn,
   notePostRead,
   openAround,
   openPosts,
@@ -437,6 +439,39 @@ describe("a board's list of posts", () => {
     const list = serverState(HOME).posts[BOARD];
     expect(list?.failed).toBe(false);
     expect(list?.rows).toHaveLength(51);
+  });
+
+  it("says a jump on the board couldn't find its message, held or not yet, until it's let go of or a fresh ready (#1006)", async () => {
+    const { api, asked } = await signedIn(pages({ "": [post(1)] }));
+    // Not held yet: the list opens, saying so.
+    await openPosts(api, BOARD, id(7));
+    expect(serverState(HOME).posts[BOARD]?.rows).toHaveLength(1);
+    expect(missedIn(serverState(HOME), BOARD)).toBe(true);
+    letGoOfMissed(HOME, BOARD);
+    expect(missedIn(serverState(HOME), BOARD)).toBe(false);
+    expect(serverState(HOME).posts[BOARD]?.rows).toHaveLength(1);
+    // Held: it says so without asking again.
+    await openPosts(api, BOARD, id(8));
+    expect(asked).toHaveLength(1);
+    expect(serverState(HOME).posts[BOARD]?.missed).toBe(id(8));
+    // A fresh ready lets go of the list, and what it said.
+    arrive(ready({ boards: [board(id(9))], session_id: "again" }));
+    expect(missedIn(serverState(HOME), BOARD)).toBe(false);
+  });
+
+  it("keeps saying a jump missed as a list whose first page didn't come starts again (#1006)", async () => {
+    let offline = true;
+    const { api } = await signedIn(() => {
+      if (offline) throw new Error("offline");
+      return [post(1)];
+    });
+    await openPosts(api, BOARD, id(7));
+    expect(serverState(HOME).posts[BOARD]?.failed).toBe(true);
+    offline = false;
+    // Try again, as the list's button calls it.
+    await openPosts(api, BOARD);
+    expect(serverState(HOME).posts[BOARD]?.rows).toHaveLength(1);
+    expect(missedIn(serverState(HOME), BOARD)).toBe(true);
   });
 
   it("makes a post somebody else starts bold from its opening, whatever lands before its post.update", async () => {

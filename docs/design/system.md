@@ -1056,10 +1056,14 @@ link or a Media item whose history couldn't be loaded lands at the newest (or
 its post, or a board's list) and says "Couldn't load that message." in one
 `--text-secondary` meta line at the foot of the conversation, on the typing
 line's edge (`.nx-pane-missed`, `role="status"`). It says so as soon as the
-history fails, not after the newest page's own tries, and goes when the person
-moves in that tab, shows another, asks for another message or sends one
-there, when the server says `ready` afresh (the room loads again), or when
-the newest page held the message after all and the jump reached it.
+history fails, not after the newest page's own tries. It's kept with the
+history it landed in (the store's `RoomStream.missed`, or a board list's
+`PostList.missed`), so it goes with that history: when the person leaves it
+(another tab, another post, Back), asks for another message there or sends
+one there, when the history is loaded afresh (a fresh `ready`, the
+conversation opened again at their place), or once a page brings the
+message in after all. A miss that lands while the person is elsewhere says
+so when they come back.
 
 **Lines as typed** (#289, #985). A message's words keep the lines someone
 typed: a single line break is a new line, with its indentation, and an empty
