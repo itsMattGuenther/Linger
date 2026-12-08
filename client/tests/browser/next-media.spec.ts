@@ -354,6 +354,47 @@ test.describe("states", () => {
     await loaded(page, 157);
     await expect(older).toHaveCount(0);
   });
+
+  test("the same servers handed over again ask nothing, and every page stays (#1007)", async ({ page }) => {
+    // The app hands the pane its servers again at every change on any of
+    // them: somebody typing, coming and going, a link card. Each used to ask
+    // for the first page all over, and drop the pages shown after it.
+    await open(page, "?many");
+    await loaded(page, 60);
+    await page.getByRole("button", { name: "Show older" }).click();
+    await loaded(page, 120);
+    const before = await asks(page);
+    for (let time = 0; time < 5; time += 1) await page.evaluate(() => window.pane?.sameServers());
+    // Each page answers in 30 ms: time enough for one asked for to land.
+    await page.waitForTimeout(300);
+    expect(await asks(page)).toEqual(before);
+    await expect(tiles(page)).toHaveCount(120);
+    await expect(line(page)).not.toHaveText("Loading media…");
+    // A real change still asks, once.
+    await page.getByRole("button", { name: "Images", exact: true }).click();
+    await expect.poll(async () => (await asks(page)).slice(before.length)).toEqual(["media kind=image author= since= until= before="]);
+  });
+
+  test("a server that was down is asked again once it's back (#1007)", async ({ page }) => {
+    await open(page, "?down");
+    await expect(line(page)).toHaveText("Couldn't reach the server.");
+    await expect(tiles(page)).toHaveCount(0);
+    await page.evaluate(() => window.pane?.comesBack());
+    await loaded(page, 7);
+    expect(await asks(page)).toEqual(["media kind= author= since= until= before=", "media kind= author= since= until= before="]);
+  });
+
+  test("with Leaving soon on, a server whose settings come in later is asked then (#583, #1007)", async ({ page }) => {
+    await open(page, "?servers&whenfull");
+    await loaded(page, 10);
+    await page.getByRole("button", { name: "Leaving soon" }).click();
+    // Only The Good Company says what's leaving.
+    await expect.poll(async () => (await asks(page)).filter((ask) => ask.endsWith(" leaving"))).toEqual(["media kind= author= since= until= before= leaving"]);
+    await page.evaluate((guild) => window.pane?.keepsUntilFull(guild), GUILD);
+    await expect
+      .poll(async () => (await asks(page)).filter((ask) => ask.endsWith(" leaving")).sort())
+      .toEqual(["media kind= author= since= until= before= leaving", "media kind= author= since= until= before= leaving", `media ${GUILD} kind= author= since= until= before= leaving`].sort());
+  });
 });
 
 test.describe("several servers", () => {

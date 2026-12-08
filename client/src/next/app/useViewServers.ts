@@ -43,6 +43,7 @@ export function useViewServers(apis: ReadonlyMap<string, AuthedApi>): MediaServe
           whenFull: info?.whenFull,
           storage: info?.storage,
           messageLinks: info?.messageLinks,
+          online: state.status.kind === "ready",
         },
       ];
     });

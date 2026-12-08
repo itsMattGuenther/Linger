@@ -45,6 +45,12 @@ export interface MediaServer extends ViewServer {
   storage?: { used: number; limit: number };
   /** Whether it answers a message's link (#993); left out while it hasn't said. */
   messageLinks?: boolean;
+  /**
+   * Whether its connection is up, as the list says (ready). Left out: it is.
+   * Coming back up is a reason to ask again: a page asked while it was down
+   * was refused, and nothing else would ask again (#1007).
+   */
+  online?: boolean;
 }
 
 /** One page asked of one server. */
@@ -154,6 +160,12 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   const grid = useRef<HTMLUListElement | null>(null);
   const asker = useRef(media);
   asker.current = media;
+  // The servers as they are now, for a page to read when it asks. Every
+  // change on any server (somebody typing, a presence, a link card) hands
+  // this pane a new list of the same servers, and a page that depended on
+  // it asked the server all over again each time (#1007).
+  const current = useRef(servers);
+  current.current = servers;
   const generation = useRef(0);
   const lastDates = useRef({ from: "", to: "" });
 
@@ -181,7 +193,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
           const before = fresh ? null : (held?.get(server)?.items.at(-1)?.cursor ?? null);
           // A server that can't say what's leaving soon would answer with
           // everything instead, or has nothing that ever leaves (#583).
-          if (asked.leaving && !saysLeaving(placeOf(server))) return { server, got: [] };
+          if (asked.leaving && !saysLeaving(current.current.find((place) => place.server === server))) return { server, got: [] };
           try {
             return { server, got: await asker.current(server, { ...asked, before, limit: MEDIA_PAGE }) };
           } catch {
@@ -211,17 +223,25 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         setActive(0);
       }
     },
-    [filters, placeOf],
+    [filters],
   );
+
+  // With Leaving soon on, which servers can say what's leaving is part of
+  // the collection too: one whose settings come in later is asked then (#583).
+  const leavingFrom = filters.leaving ? covered.filter((place) => saysLeaving(place)).map((place) => place.server).join("|") : "";
+  // So is which of them are connected: one that comes back is asked again.
+  const up = covered.filter((place) => place.online !== false).map((place) => place.server).join("|");
 
   // A changed filter or server is a different collection, not a longer one.
   // A date is typed a digit at a time, so a change there waits for a pause.
+  // Nothing else about the servers is: who's typing or around changes them
+  // all the time, and that asks nothing (#1007).
   useEffect(() => {
     generation.current += 1;
     setProblems([]);
     // A link's line answers a click (#993): it goes with a different
     // collection, and stays through the same one asked for again.
-    const collection = `${coveredKey} ${JSON.stringify(filters)}`;
+    const collection = `${coveredKey} ${leavingFrom} ${up} ${JSON.stringify(filters)}`;
     if (collection !== lastCollection.current) setSaid(null);
     else setSaidNow((now) => (now?.link === true ? now : null));
     lastCollection.current = collection;
@@ -231,7 +251,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
     const targets = coveredKey.split("|");
     const timer = window.setTimeout(() => void load(targets, true, null), dated ? TYPING_PAUSE_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [coveredKey, filters, load]);
+  }, [coveredKey, leavingFrom, up, filters, load]);
 
   const merged = useMemo(
     () => (streams === null ? null : merge(covered.map((place) => [place.server, streams.get(place.server) ?? { items: [], more: false }] as const), mediaOrder)),

@@ -87,6 +87,47 @@ test.describe("the Media window", () => {
   });
 });
 
+test.describe("the Media window, while things happen (#1007)", () => {
+  test.use({ viewport: { width: 780, height: 680 } });
+
+  const GUILD = "https://ashen-lanterns.example";
+  const pages = async (page: Page) => (await did(page)).filter((line) => line.startsWith("GET /media?") || line.startsWith(`GET ${GUILD}/media?`));
+
+  test("asks each server once, whatever happens on them meanwhile, and again for a different collection", async ({ page }) => {
+    await open(page, "media", "&servers");
+    await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+    await expect.poll(() => pages(page)).toHaveLength(2);
+    // Somebody types, goes and comes back: each of those changes the
+    // servers, and none of them the collection.
+    await page.evaluate(() => {
+      const frame = window.tools?.frame;
+      frame?.({ op: "typing", d: { room_id: "r-general", user_id: "u-eli" } });
+      frame?.({ op: "presence.update", d: { user_id: "u-jules", state: "offline", room_id: null, away_message: null } });
+      frame?.({ op: "presence.update", d: { user_id: "u-jules", state: "around", room_id: null, away_message: null } });
+      frame?.({ op: "typing", d: { room_id: "r-general", user_id: "u-jules" } });
+    });
+    await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+    // A page answers in about 20 ms here: time enough for one asked for to be written down.
+    await page.waitForTimeout(300);
+    expect(await pages(page)).toHaveLength(2);
+    // One server picked is a different collection, asked of it alone.
+    await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Ashen Lanterns" });
+    await expect.poll(async () => (await pages(page)).slice(2)).toEqual([expect.stringMatching(/^GET https:\/\/ashen-lanterns\.example\/media\?/)]);
+  });
+
+  test("asks again when its server's connection comes back", async ({ page }) => {
+    await open(page, "media");
+    await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+    await expect.poll(() => pages(page)).toHaveLength(1);
+    await page.evaluate(() => window.tools?.connection(false));
+    await page.waitForTimeout(300);
+    const meanwhile = (await pages(page)).length;
+    await page.evaluate(() => window.tools?.connection(true));
+    await expect.poll(async () => (await pages(page)).length).toBe(meanwhile + 1);
+    await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+  });
+});
+
 test.describe("going back beside the list (#337)", () => {
   test.use({ viewport: { width: 560, height: 680 } });
 
