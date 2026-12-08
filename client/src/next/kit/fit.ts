@@ -64,14 +64,22 @@ export function useNameFit(name: RefObject<HTMLElement | null>, letters: RefObje
     fit();
     const roomWatch = new ResizeObserver(fit);
     roomWatch.observe(space);
-    const pageWatch = new MutationObserver(fit);
-    pageWatch.observe(document.documentElement, { attributeFilter: PAGE_SETTINGS });
+    // The root's style changes often on a phone (the keyboard moving writes
+    // where the page sits), so only a change to one of the settings fits again.
+    let settings = pageSettings();
+    const pageWatch = new MutationObserver(() => {
+      const now = pageSettings();
+      if (now === settings) return;
+      settings = now;
+      fit();
+    });
+    pageWatch.observe(document.documentElement, { attributeFilter: PAGE_ATTRIBUTES });
     // The screen's scale: a query for the scale it is now, asked again
     // after each change, since one query only hears the change away from it.
     let scale: MediaQueryList | null = null;
     const watchScale = () => {
       scale?.removeEventListener("change", rescaled);
-      scale = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      scale = scaleNow();
       scale.addEventListener("change", rescaled);
     };
     function rescaled() {
@@ -93,9 +101,30 @@ export function useNameFit(name: RefObject<HTMLElement | null>, letters: RefObje
  * The page root's attributes that can change a name's size: plain names
  * (`lib/normalize.ts`), the phone's text size (`--text-scale` in its style,
  * `core/phone.ts`), the theme (`core/theme.ts`) and the phone's shell
- * (`main.tsx`). Nothing else set there is watched.
+ * (`main.tsx`).
  */
-const PAGE_SETTINGS = ["data-normalize", "style", "data-theme", "data-shell"];
+const PAGE_ATTRIBUTES = ["data-normalize", "style", "data-theme", "data-shell"];
+
+/** What those settings are now, as one string to compare: of the root's style, only the text size. */
+function pageSettings(): string {
+  const root = document.documentElement;
+  return [root.dataset.normalize, root.dataset.theme, root.dataset.shell, root.style.getPropertyValue("--text-scale")].join("\n");
+}
+
+/**
+ * A query that stops matching when the screen's scale changes. A range a
+ * hair either side of the scale, not the scale itself: a scale such as
+ * 1.100000023841858 may not compare equal to itself once written into a
+ * query, and that query would never match, so it would never change. An
+ * engine without `resolution` gets WebKit's older name for it.
+ */
+function scaleNow(): MediaQueryList {
+  const ratio = window.devicePixelRatio;
+  const low = ratio - 0.01;
+  const high = ratio + 0.01;
+  const list = window.matchMedia(`(min-resolution: ${low}dppx) and (max-resolution: ${high}dppx)`);
+  return list.matches ? list : window.matchMedia(`(-webkit-min-device-pixel-ratio: ${low}) and (-webkit-max-device-pixel-ratio: ${high})`);
+}
 
 /** Tries sizes on the name itself, as drawn, and leaves the largest that fits. */
 function fitName(box: HTMLElement, words: HTMLElement, space: HTMLElement) {

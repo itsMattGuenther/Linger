@@ -1099,6 +1099,18 @@ on a world that has changed.
   The next rounds found each per-platform answer wrong somewhere else, so
   the rule went back to the plain one.
 
+- **#1020 (2 catches): fitting your name, written from the desktop browser
+  it was tried in.** The question that hears the screen's scale change
+  named the scale exactly, and a scale such as 1.1000000238 may never match
+  itself written into a query, or an older WebKitGTK may not know the
+  feature, so the change would never be heard. And on a phone the keyboard
+  moving writes the root's style many times a second, and every write fitted
+  the name again. Caught by the fresh review. *Missed because* both were
+  tried only in a desktop browser at a whole scale. *Changed:* a range a
+  hair either side of the scale, with WebKit's older name as the fallback,
+  and only a change to the text size among the root's style fits it again
+  (`kit/fit.ts`), each with a test in `next-list.spec.ts`.
+
 ## Code only one platform compiles
 
 Code behind `#[cfg(target_os = "ios")]` (or Android's) is compiled only when

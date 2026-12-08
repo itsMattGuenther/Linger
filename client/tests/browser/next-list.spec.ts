@@ -380,60 +380,83 @@ test.describe("your name on the top card (#1018)", () => {
     expect(plain.whole).toBe(true);
   });
 
+  /** Leaves your name at a list name's size, from where only being fitted again grows it back. */
+  const leaveSmall = (page: Page) =>
+    page
+      .getByRole("region", { name: "You" })
+      .locator('[data-kit="Name"]')
+      .first()
+      .evaluate((node) => (node instanceof HTMLElement ? node.style.setProperty("--name-fit", "0") : undefined));
+
   // Letters round to different widths at another scale, and the room stays
   // the same size, so nothing else would ask for it to be fitted again. No
   // test browser says when its scale changes (Chromium's own controls change
-  // it silently), so the page's question about the scale is answered here.
-  test("moved to a screen with another scale, it's fitted again, and keeps listening for the next", async ({ page }) => {
+  // it without telling the page), so the test says it, to the page's own
+  // questions about the scale.
+  test("moved to a screen with another scale, it's fitted again, and listens on for the next", async ({ page }) => {
     await page.addInitScript(() => {
-      const heard = new Set<EventListener>();
-      const asked: string[] = [];
+      const lists: { query: string; matches: boolean; heard: Set<EventListener> }[] = [];
       const real = window.matchMedia.bind(window);
       window.matchMedia = (query: string) => {
-        if (!query.startsWith("(resolution")) return real(query);
-        asked.push(query);
         const list = real(query);
+        if (!/resolution|device-pixel-ratio/.test(query)) return list;
+        const entry = { query, matches: list.matches, heard: new Set<EventListener>() };
+        lists.push(entry);
         Object.assign(list, {
-          addEventListener: (_type: string, listener: EventListener) => heard.add(listener),
-          removeEventListener: (_type: string, listener: EventListener) => heard.delete(listener),
+          addEventListener: (_type: string, listener: EventListener) => entry.heard.add(listener),
+          removeEventListener: (_type: string, listener: EventListener) => entry.heard.delete(listener),
         });
         return list;
       };
       Object.assign(window, {
-        scaleQueries: asked,
-        rescale: (ratio: number) => {
-          Object.defineProperty(window, "devicePixelRatio", { value: ratio, configurable: true });
-          for (const listener of [...heard]) listener(new Event("change"));
+        scaleLists: () => lists.map(({ query, matches, heard }) => ({ query, matches, listening: heard.size })),
+        rescale: () => {
+          for (const { heard } of [...lists]) for (const listener of [...heard]) listener(new Event("change"));
         },
-        scaleListeners: () => heard.size,
       });
     });
+    type Asked = { query: string; matches: boolean; listening: number };
+    const asked = () => page.evaluate(() => (window as unknown as { scaleLists: () => Asked[] }).scaleLists());
+    const rescale = () => page.evaluate(() => (window as unknown as { rescale: () => void }).rescale());
     await page.goto("/tests/fixtures/next-list.html?away&wide");
     await page.evaluate(() => document.fonts.ready);
     const before = await yourName(page);
     expect(before.size).toBeGreaterThan(before.list);
-    // Left at a list name's size, it can only grow back by being fitted again.
-    const leaveSmall = () =>
-      page
-        .getByRole("region", { name: "You" })
-        .locator('[data-kit="Name"]')
-        .first()
-        .evaluate((node) => (node instanceof HTMLElement ? node.style.setProperty("--name-fit", "0") : undefined));
-    const rescale = (ratio: number) => page.evaluate((to) => (window as unknown as { rescale: (ratio: number) => void }).rescale(to), ratio);
-    await leaveSmall();
+    for (const round of [1, 2]) {
+      await leaveSmall(page);
+      expect((await yourName(page)).size, `round ${round}`).toBe(before.list);
+      const earlier = (await asked()).length;
+      await rescale();
+      const after = await yourName(page);
+      expect(after.size, `round ${round}`).toBeGreaterThan(after.list);
+      expect(after.whole, `round ${round}`).toBe(true);
+      // It asked again, about the screen as it is now, and listens to that
+      // question alone, which this engine says matches the screen.
+      const now = await asked();
+      expect(now.length, `round ${round}`).toBeGreaterThan(earlier);
+      const listening = now.filter((list) => list.listening > 0);
+      expect(listening, `round ${round}`).toHaveLength(1);
+      expect(listening[0]?.listening, `round ${round}`).toBe(1);
+      expect(listening[0]?.matches, `round ${round}: ${listening[0]?.query}`).toBe(true);
+    }
+  });
+
+  // On a phone the keyboard moving writes where the page sits into the
+  // root's style, many times a second.
+  test("the page root's style changing fits it again only for the text size, not for the keyboard moving the page", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const before = await yourName(page);
+    await leaveSmall(page);
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty("--phone-top", "12px");
+      document.documentElement.style.setProperty("--phone-height", "500px");
+    });
     expect((await yourName(page)).size).toBe(before.list);
-    await rescale(2);
+    await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "1"));
     const after = await yourName(page);
     expect(after.size).toBeGreaterThan(after.list);
     expect(after.whole).toBe(true);
-    // It asks about the new scale now, so the move back is heard too.
-    await leaveSmall();
-    await rescale(1);
-    expect((await yourName(page)).size).toBeGreaterThan(before.list);
-    const asked = await page.evaluate(() => (window as unknown as { scaleQueries: string[] }).scaleQueries);
-    expect(asked.slice(-2)).toEqual(["(resolution: 2dppx)", "(resolution: 1dppx)"]);
-    // One question at a time: each one asked stops the one before.
-    expect(await page.evaluate(() => (window as unknown as { scaleListeners: () => number }).scaleListeners())).toBe(1);
   });
 });
 
