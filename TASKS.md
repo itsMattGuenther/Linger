@@ -117,7 +117,9 @@ empties the list (`docs/releasing.md`).
   and a connection with an offer unanswered for ten seconds starts afresh by
   itself. Hosts: this is in the server, so updating the server
   (`./update.sh`) fixes it; no app update is needed for anybody on 0.5.1 or
-  later.
+  later. Anybody on an older app should update: the server's fresh start
+  is new, and an app from before 0.5.1 can't follow it, so it would leave
+  them silent instead.
 
 ## Written down, not planned
 

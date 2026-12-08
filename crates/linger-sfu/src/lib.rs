@@ -244,6 +244,9 @@ struct Pending {
     /// When it went out: unanswered for [`UNANSWERED`], the connection is
     /// started afresh.
     since: Instant,
+    /// An answer to another offer came while it was out, and was logged:
+    /// one line per offer, however many come (#1015).
+    ignored: bool,
 }
 
 /// What became of an answer (#1015).
@@ -369,6 +372,7 @@ impl Client {
                 offer: pending,
                 mids: mids(&sdp),
                 since: Instant::now(),
+                ignored: false,
             });
             let tracks = self
                 .outs
@@ -497,11 +501,17 @@ impl Hub<'_> {
             Answered::NoOffer => {
                 tracing::debug!(%session, "voice: an answer with no offer out, ignored");
             }
-            // At info: it is the sign of an offer that crossed a restart,
-            // which the log would otherwise never show (#1015).
-            Answered::Another => {
-                tracing::info!(%session, "voice: an answer to another offer, ignored");
-            }
+            // At info, once per offer: it is the sign of an offer that
+            // crossed a restart, which the log would otherwise never show
+            // (#1015), and a client sending the same one again can't fill
+            // the log with it.
+            Answered::Another => match client.pending.as_mut() {
+                Some(pending) if !pending.ignored => {
+                    pending.ignored = true;
+                    tracing::info!(%session, "voice: an answer to another offer, ignored");
+                }
+                _ => tracing::debug!(%session, "voice: an answer to another offer, ignored"),
+            },
             Answered::Refused(error) if client.renewed => {
                 tracing::warn!(%session, %error, "voice: an answer that didn't apply, on a connection started afresh already; its app's restart is next");
             }
@@ -1094,6 +1104,40 @@ mod tests {
         assert_ne!(
             ufrag(&again),
             ufrag(&fresh),
+            "the offer came again on the same connection"
+        );
+    }
+
+    /// The app's own restart re-arms it too (#1015): after a fresh start
+    /// the server made, the app asks for one (a join where it already is),
+    /// and that connection's offer, left unanswered, is started afresh again.
+    #[test]
+    fn an_apps_restart_lets_the_server_start_afresh_again() {
+        let sfu = Running::start(Duration::from_millis(300));
+        sfu.join("a");
+        let first = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("the newcomer's offer");
+        let fresh = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("no fresh offer for an unanswered one");
+        assert_ne!(ufrag(&first), ufrag(&fresh));
+
+        sfu.join("a");
+        let asked = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("no offer for the app's restart");
+        assert_ne!(
+            ufrag(&asked),
+            ufrag(&fresh),
+            "the restart kept the connection"
+        );
+        let again = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("no fresh offer after the app's restart");
+        assert_ne!(
+            ufrag(&again),
+            ufrag(&asked),
             "the offer came again on the same connection"
         );
     }
