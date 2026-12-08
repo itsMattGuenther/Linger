@@ -131,8 +131,9 @@
   color: var(--accent);
 }
 
-/* A block's fields and buttons as one form (Password, #1014): the form draws
-   nothing of its own, so they keep the block's spacing. */
+/* A block's fields and buttons as one form, where a password box is (#1014:
+   Password, and Delete Your Account's): the form draws nothing of its own, so
+   they keep the block's spacing. */
 .nx-set-form {
   display: contents;
 }
