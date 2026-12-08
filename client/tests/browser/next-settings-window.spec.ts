@@ -179,7 +179,8 @@ test("a notification rule is the list window's to change, and its answer shows",
 test("a password change is the list window's to make, and a wrong one says so", async ({ page }) => {
   await open(page, "?section=account");
   await page.getByLabel("Current password").fill("guess-again");
-  await page.getByLabel("New password").fill("new-secret-1");
+  await page.getByLabel("New password", { exact: true }).fill("new-secret-1");
+  await page.getByLabel("New password again", { exact: true }).fill("new-secret-1");
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(said(page).first()).toHaveText("That isn't your current password.");
   await page.getByLabel("Current password").fill("old-secret");

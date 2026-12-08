@@ -1,6 +1,7 @@
-import { type ChangeEvent, type PointerEvent, useId, useRef } from "react";
+import { type ChangeEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 import type { ControlSize } from "./Button";
 import { Icon, type IconName } from "./Icon";
+import { IconButton } from "./IconButton";
 import "./TextField.css";
 
 export interface TextFieldProps {
@@ -11,7 +12,10 @@ export interface TextFieldProps {
   onChange: (value: string) => void;
   placeholder?: string;
   size?: ControlSize;
-  /** `date` is the system's own day picker, giving back `YYYY-MM-DD` (or "" for none). */
+  /**
+   * `date` is the system's own day picker, giving back `YYYY-MM-DD` (or "" for none).
+   * `password` draws dots, with an eye at the end to show what was typed (#1014).
+   */
   type?: "text" | "search" | "password" | "date";
   /** For a date: the earliest and latest days it takes, as `YYYY-MM-DD`. */
   min?: string;
@@ -24,6 +28,13 @@ export interface TextFieldProps {
   mono?: boolean;
   /** Typed exactly, like a username or an address: no spelling check, no automatic capital. */
   literal?: boolean;
+  /**
+   * What a password manager, or the phone's keyboard, should offer here
+   * (#1014): `username`; `current-password` for one you already have; or
+   * `new-password` for one being chosen, on both boxes where it's typed twice,
+   * so a manager saves the new one and doesn't take the second box for a third.
+   */
+  autoComplete?: "username" | "current-password" | "new-password";
   readOnly?: boolean;
   disabled?: boolean;
   /** Help under the field. */
@@ -39,7 +50,8 @@ export interface TextFieldProps {
 
 /**
  * A single-line text field: a label, a box in one of the three heights, and
- * optional help or an error in words under it.
+ * optional help or an error in words under it. A password's box has an eye at
+ * its end that shows what was typed, and hides it again (#1014).
  */
 export function TextField({
   label,
@@ -53,6 +65,7 @@ export function TextField({
   italic = false,
   mono = false,
   literal = false,
+  autoComplete,
   readOnly = false,
   disabled = false,
   hint,
@@ -66,13 +79,40 @@ export function TextField({
 }: TextFieldProps) {
   const id = useId();
   const input = useRef<HTMLInputElement | null>(null);
+  const eye = useRef<HTMLSpanElement | null>(null);
+  const secret = type === "password";
+  const [shown, setShown] = useState(false);
+  // What a screen reader hears when the eye is pressed: a button whose name
+  // changes under focus isn't reliably read out again.
+  const [said, setSaid] = useState("");
+  // A password shown in letters goes back to dots when its form is sent, so
+  // nothing keeps it as plain text, and a password manager sees a password.
+  useEffect(() => {
+    const form = input.current?.form;
+    if (!secret || !form) return;
+    const hide = () => {
+      setShown(false);
+      setSaid("");
+    };
+    form.addEventListener("submit", hide);
+    return () => form.removeEventListener("submit", hide);
+  }, [secret]);
   // The whole box is the target: a press on its padding focuses the input.
+  // The eye is its own button, and works where it's pressed.
   const focusFromBox = (event: PointerEvent<HTMLSpanElement>) => {
+    if (event.target instanceof Node && eye.current?.contains(event.target)) return;
     if (event.target !== input.current && !disabled) {
       event.preventDefault();
       input.current?.focus();
     }
   };
+  const toggle = () => {
+    setShown(!shown);
+    setSaid(shown ? "Your password is hidden." : "Your password is shown.");
+  };
+  // A password is typed exactly, shown or not: a phone keyboard that capitalizes
+  // or corrects it while it's in letters changes the password.
+  const exact = literal || secret;
   const helpId = hint || error ? `${id}-help` : undefined;
   return (
     <div className="k-field" data-kit="TextField">
@@ -92,7 +132,7 @@ export function TextField({
           ref={input}
           id={id}
           className="k-field-input"
-          type={type}
+          type={secret && shown ? "text" : type}
           value={value}
           placeholder={placeholder}
           readOnly={readOnly}
@@ -101,14 +141,15 @@ export function TextField({
           min={min}
           max={max}
           autoFocus={autoFocus}
+          autoComplete={autoComplete}
           aria-invalid={error ? true : undefined}
           aria-describedby={helpId}
           data-italic={italic ? "yes" : undefined}
           data-empty={value === "" ? "yes" : undefined}
           data-mono={mono ? "yes" : undefined}
-          autoCapitalize={literal ? "none" : undefined}
-          autoCorrect={literal ? "off" : undefined}
-          spellCheck={literal ? false : undefined}
+          autoCapitalize={exact ? "none" : undefined}
+          autoCorrect={exact ? "off" : undefined}
+          spellCheck={exact ? false : undefined}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value)}
           onBlur={onBlur}
           onKeyDown={(event) => {
@@ -118,7 +159,19 @@ export function TextField({
             }
           }}
         />
+        {secret ? (
+          // Pressed with a pointer, the eye leaves focus where it was: the
+          // caret stays in the box, and a phone's keyboard neither opens nor closes.
+          <span className="k-field-eye" ref={eye} onMouseDown={(event) => event.preventDefault()}>
+            <IconButton icon="preview" size="sm" label={shown ? "Hide password" : "Show password"} disabled={disabled} onClick={toggle} />
+          </span>
+        ) : null}
       </span>
+      {secret ? (
+        <span className="k-sr-only" role="status">
+          {said}
+        </span>
+      ) : null}
       {helpId ? (
         <span id={helpId} className="k-field-help" data-error={error ? "yes" : undefined}>
           {error ?? hint}

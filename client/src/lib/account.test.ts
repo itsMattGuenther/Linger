@@ -6,6 +6,8 @@ import {
   displayNameRequest,
   MAX_DISPLAY_NAME_CHARS,
   MIN_PASSWORD_CHARS,
+  PASSWORDS_DIFFER,
+  passwordAgainProblem,
   passwordReady,
   passwordRequest,
 } from "./account";
@@ -108,11 +110,49 @@ describe("displayNameProblem", () => {
 });
 
 describe("passwordReady", () => {
-  it("needs a current password, a long-enough new one, and a change", () => {
-    expect(passwordReady("", "long enough")).toBe(false);
-    expect(passwordReady("old-password", "short")).toBe(false);
-    expect(passwordReady("same-password", "same-password")).toBe(false);
-    expect(passwordReady("old-password", "a".repeat(MIN_PASSWORD_CHARS))).toBe(true);
+  it("needs a current password, a long-enough new one typed twice, and a change", () => {
+    expect(passwordReady("", "long enough", "long enough")).toBe(false);
+    expect(passwordReady("old-password", "short", "short")).toBe(false);
+    expect(passwordReady("same-password", "same-password", "same-password")).toBe(false);
+    expect(passwordReady("old-password", "a".repeat(MIN_PASSWORD_CHARS), "a".repeat(MIN_PASSWORD_CHARS))).toBe(true);
+  });
+
+  it("waits for the second box to match the first (#1014)", () => {
+    expect(passwordReady("old-password", "porch light", "")).toBe(false);
+    expect(passwordReady("old-password", "porch light", "porch ligth")).toBe(false);
+    expect(passwordReady("old-password", "porch light", "Porch light")).toBe(false);
+    expect(passwordReady("old-password", "porch light", "porch light")).toBe(true);
+  });
+});
+
+describe("passwordAgainProblem (#1014)", () => {
+  it("says nothing while the second box is empty, or once the two match", () => {
+    expect(passwordAgainProblem("porch light", "", false)).toBeNull();
+    expect(passwordAgainProblem("porch light", "", true)).toBeNull();
+    expect(passwordAgainProblem("porch light", "porch light", false)).toBeNull();
+    expect(passwordAgainProblem("porch light", "porch light", true)).toBeNull();
+  });
+
+  it("says nothing while the second is still being typed, the start of the first", () => {
+    expect(passwordAgainProblem("porch light", "p", false)).toBeNull();
+    expect(passwordAgainProblem("porch light", "porch lig", false)).toBeNull();
+  });
+
+  it("says so as soon as the second goes its own way, or runs past the first", () => {
+    expect(passwordAgainProblem("porch light", "porch lit", false)).toBe(PASSWORDS_DIFFER);
+    expect(passwordAgainProblem("porch light", "porch light!", false)).toBe(PASSWORDS_DIFFER);
+    // A typo in the first box, caught by typing it right the second time.
+    expect(passwordAgainProblem("porch ligth", "porch light", false)).toBe(PASSWORDS_DIFFER);
+    // Case counts: a password is what was typed, exactly.
+    expect(passwordAgainProblem("porch light", "Porch", false)).toBe(PASSWORDS_DIFFER);
+  });
+
+  it("says so once you've left a second box that stopped short", () => {
+    expect(passwordAgainProblem("porch light", "porch", true)).toBe(PASSWORDS_DIFFER);
+  });
+
+  it("says it in words", () => {
+    expect(PASSWORDS_DIFFER).toBe("The two passwords don't match.");
   });
 });
 

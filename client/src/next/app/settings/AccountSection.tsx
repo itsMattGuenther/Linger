@@ -7,6 +7,7 @@ import { thisDevice } from "../../core/phone";
 import { HEADINGS } from "../../core/settings";
 import type { User } from "../../../generated/User";
 import { Button, Checkbox, Name, SettingRow, Switch, TextField } from "../../kit";
+import { NewPasswordFields } from "../NewPasswordFields";
 import { Actions, Block, Fields, Note, SaveLine, useSave } from "./parts";
 
 export interface AccountProps {
@@ -257,6 +258,7 @@ function DeleteAccount({
             <TextField
               label="Your password"
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(value) => {
                 setPassword(value);
@@ -306,14 +308,16 @@ const REPORT_URL = "https://github.com/itsMattGuenther/Linger/issues/new/choose"
 function Password({ serverName, changePassword, signInLink }: { serverName: string; changePassword: AccountProps["changePassword"]; signInLink: string | null }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
   const save = useSave();
-  const ready = passwordReady(current, next) && save.phase.kind !== "saving";
+  const ready = passwordReady(current, next, again) && save.phase.kind !== "saving";
   const submit = async () => {
     if (!ready) return;
     const ok = await save.run(changePassword(current, next));
     if (ok) {
       setCurrent("");
       setNext("");
+      setAgain("");
     }
   };
   return (
@@ -322,21 +326,26 @@ function Password({ serverName, changePassword, signInLink }: { serverName: stri
         <TextField
           label="Current password"
           type="password"
+          autoComplete="current-password"
           value={current}
           onChange={(value) => {
             setCurrent(value);
             save.reset();
           }}
         />
-        <TextField
+        <NewPasswordFields
           label="New password"
-          type="password"
-          value={next}
-          hint={`At least ${MIN_PASSWORD_CHARS} characters. No rules about symbols.`}
-          onChange={(value) => {
+          password={next}
+          onPassword={(value) => {
             setNext(value);
             save.reset();
           }}
+          again={again}
+          onAgain={(value) => {
+            setAgain(value);
+            save.reset();
+          }}
+          hint={`At least ${MIN_PASSWORD_CHARS} characters. No rules about symbols.`}
           onEnter={() => void submit()}
         />
       </Fields>

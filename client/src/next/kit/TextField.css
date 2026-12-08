@@ -54,6 +54,25 @@
   box-shadow: 0 0 0 var(--focus-width) var(--accent-wash-stronger);
 }
 
+/* A password's eye takes focus as its own button, with its own ring: the box
+   around it isn't where you're typing, so it doesn't light up too (#1014). */
+.k-field-box:has(.k-field-eye :focus) {
+  border-color: var(--hairline-strong);
+  box-shadow: none;
+}
+
+/* The eye sits as far into the box's end as the box's top and bottom leave
+   it, so it reads as part of the field rather than a button beside it. */
+.k-field-eye {
+  display: flex;
+  flex: none;
+  margin-inline-end: calc(var(--space-1-5) * -1);
+}
+
+.k-field-box[data-size="sm"] .k-field-eye {
+  margin-inline-end: calc(var(--space-2) * -1);
+}
+
 .k-field-box[data-invalid="yes"] {
   border-color: var(--danger);
 }
