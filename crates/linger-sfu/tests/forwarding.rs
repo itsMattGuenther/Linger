@@ -3,6 +3,7 @@
 //! it. Nothing here says anything about a real network (AGENTS "Where you will
 //! be wrong"); it proves the negotiation and the forwarding.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::mpsc::{self, Receiver};
@@ -41,6 +42,10 @@ struct Client {
     payload: usize,
     /// It only listens.
     quiet: bool,
+    /// The ICE username fragment of the server connection its own answers,
+    /// from the offer it last answered: an offer with another is from a
+    /// connection the server started afresh (#656).
+    far_end: Option<String>,
 }
 
 /// A frame of talking, as short as the least an app sends (16 kbit/s).
@@ -50,15 +55,8 @@ impl Client {
     fn new() -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").expect("a client socket");
         socket.set_nonblocking(true).expect("non-blocking");
-        let mut rtc = Rtc::builder()
-            .set_crypto_provider(Arc::new(from_feature_flags()))
-            .clear_codecs()
-            .enable_opus(true, false)
-            .build(Instant::now());
-        let local = socket.local_addr().expect("an address");
-        rtc.add_local_candidate(Candidate::host(local, "udp").expect("a candidate"));
         Self {
-            rtc,
+            rtc: connection(&socket),
             socket,
             mic: None,
             tracks: Vec::new(),
@@ -70,11 +68,30 @@ impl Client {
             level: Some(-30),
             payload: VOICE_BYTES,
             quiet: false,
+            far_end: None,
         }
     }
 
-    /// Answer an offer from the server, as the desktop engine does.
+    /// Its connection failed: it closes it and asks the server for a fresh
+    /// one (`voice.restart`), and the next offer it gets is answered on a
+    /// new one, whichever offer that is (#1015).
+    fn restart(&mut self) {
+        self.rtc.disconnect();
+        self.rtc = connection(&self.socket);
+        self.mic = None;
+        self.connected = false;
+        self.far_end = None;
+    }
+
+    /// Answer an offer from the server, as the desktop engine does: on the
+    /// connection it holds, or on a new one when the offer is from a
+    /// connection the server started afresh (#656).
     fn answer(&mut self, offer: &Offer) -> String {
+        let far_end = ice_ufrag(&offer.sdp);
+        if self.far_end.is_some() && self.far_end != far_end {
+            self.restart();
+        }
+        self.far_end = far_end;
         let sdp = SdpOffer::from_sdp_string(&offer.sdp).expect("the server's SDP parses");
         let answer = self
             .rtc
@@ -87,6 +104,9 @@ impl Client {
             .map(|track| (Mid::from(track.mid.as_str()), track.session.clone()))
             .collect();
         self.bits = Some(offer.bits);
+        if let Some(mic) = mic_in(&offer.sdp) {
+            self.mic = Some(mic);
+        }
         answer.to_sdp_string()
     }
 
@@ -105,12 +125,6 @@ impl Client {
                 }
                 Output::Timeout(_) => break,
                 Output::Event(Event::Connected) => self.connected = true,
-                Output::Event(Event::MediaAdded(added)) => {
-                    // The one m-line it sends on is the one the server receives on.
-                    if !self.tracks.iter().any(|(mid, _)| *mid == added.mid) {
-                        self.mic = Some(added.mid);
-                    }
-                }
                 Output::Event(Event::MediaData(data)) => {
                     if let Some((_, from)) = self.tracks.iter().find(|(mid, _)| *mid == data.mid) {
                         self.heard.push(from.clone());
@@ -163,6 +177,40 @@ impl Client {
         };
         let _ = writer.write(pt, Instant::now(), time, vec![0xF8; self.payload]);
     }
+}
+
+/// A connection of a stand-in client's, on its socket.
+fn connection(socket: &UdpSocket) -> Rtc {
+    let mut rtc = Rtc::builder()
+        .set_crypto_provider(Arc::new(from_feature_flags()))
+        .clear_codecs()
+        .enable_opus(true, false)
+        .build(Instant::now());
+    let local = socket.local_addr().expect("an address");
+    rtc.add_local_candidate(Candidate::host(local, "udp").expect("a candidate"));
+    rtc
+}
+
+/// The m-line a client sends its voice on: the one the server only receives
+/// on. Read from the offer, not from the m-lines a turn sees added: answered
+/// twice between two turns, a client saw one the second offer stopped and
+/// took it for its own (#1015).
+fn mic_in(sdp: &str) -> Option<Mid> {
+    sdp.split("\nm=").skip(1).find_map(|section| {
+        let lines = || section.lines().map(str::trim_end);
+        if !lines().any(|line| line == "a=recvonly") {
+            return None;
+        }
+        lines().find_map(|line| line.strip_prefix("a=mid:").map(Mid::from))
+    })
+}
+
+/// The ICE username fragment an SDP gives (RFC 8839 §5.4): which of the
+/// server's connections an offer is from.
+fn ice_ufrag(sdp: &str) -> Option<String> {
+    sdp.lines()
+        .find_map(|line| line.trim_end().strip_prefix("a=ice-ufrag:"))
+        .map(str::to_owned)
 }
 
 /// RTP, as opposed to RTCP, STUN or DTLS sharing the socket (RFC 5761, 7983):
@@ -625,4 +673,280 @@ fn people_joining_a_room_that_emptied_still_hear_each_other() {
         },
     );
     assert!(heard, "c heard {:?}, d heard {:?}", c.heard, d.heard);
+}
+
+/// Answer everybody's offers and turn every client until `done`, for at most
+/// `long`, counting the offers each was sent meanwhile.
+fn pump(
+    sfu: &Sfu,
+    offers: &Receiver<Offer>,
+    clients: &mut [(&str, &mut Client)],
+    long: Duration,
+    done: impl Fn(&[(&str, &mut Client)]) -> bool,
+) -> (bool, HashMap<String, usize>) {
+    let mut offered = HashMap::new();
+    let until = Instant::now() + long;
+    while Instant::now() < until {
+        while let Ok(offer) = offers.try_recv() {
+            *offered.entry(offer.session.clone()).or_insert(0) += 1;
+            if let Some((_, client)) = clients.iter_mut().find(|(name, _)| *name == offer.session) {
+                let answer = client.answer(&offer);
+                sfu.answer(&offer.session, &answer);
+            }
+        }
+        for (_, client) in clients.iter_mut() {
+            client.turn();
+            client.speak();
+        }
+        if done(clients) {
+            return (true, offered);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (false, offered)
+}
+
+/// The next offer for `name`, held rather than answered, as if still on its
+/// way, while everybody else's are answered and every client turns.
+fn hold_next(
+    sfu: &Sfu,
+    offers: &Receiver<Offer>,
+    name: &str,
+    clients: &mut [(&str, &mut Client)],
+) -> Offer {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        while let Ok(offer) = offers.try_recv() {
+            if offer.session == name {
+                return offer;
+            }
+            if let Some((_, client)) = clients.iter_mut().find(|(who, _)| *who == offer.session) {
+                let answer = client.answer(&offer);
+                sfu.answer(&offer.session, &answer);
+            }
+        }
+        for (_, client) in clients.iter_mut() {
+            client.turn();
+            client.speak();
+        }
+        assert!(Instant::now() < until, "no offer for {name}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whose voices a client heard, each once.
+fn voices(client: &Client) -> std::collections::BTreeSet<&str> {
+    client.heard.iter().map(String::as_str).collect()
+}
+
+/// Whether the client at `at` heard `from`.
+fn heard(clients: &[(&str, &mut Client)], at: usize, from: &str) -> bool {
+    clients[at].1.heard.iter().any(|who| who == from)
+}
+
+/// The server's warnings, as a test's output, to see what it made of an
+/// answer (`--nocapture`).
+fn show_warnings() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_test_writer()
+        .try_init();
+}
+
+/// How long these tests give a room to settle: well inside the ten seconds
+/// after which the server starts an unanswered offer's connection afresh by
+/// itself (#1015), so what they see is the answer that fits applying, not
+/// that.
+const INSIDE_THE_BACKSTOP: Duration = Duration::from_secs(6);
+
+/// A restart that crosses an offer already on its way (#1015). c joins, and
+/// the server offers a c's voice; before that offer arrives, a's connection
+/// fails and a asks for a fresh one. The old connection's offer reaches a
+/// first, and a answers it on its new connection, as the app answers any
+/// offer after a restart; the fresh connection's offer comes right behind.
+/// The server tried the first answer against the fresh offer, failed, and
+/// dropped the offer with it: the right answer then had nothing to apply to,
+/// and a heard nobody and nobody heard a.
+#[test]
+fn a_restart_crossing_an_offer_on_its_way_leaves_everybody_hearing() {
+    show_warnings();
+    let (sfu, offers) = start();
+    let (mut a, mut b, mut c) = (Client::new(), Client::new(), Client::new());
+    sfu.join("a", "room");
+    sfu.join("b", "room");
+    assert!(
+        drive(
+            &sfu,
+            &offers,
+            &mut [("a", &mut a), ("b", &mut b)],
+            |clients| clients.iter().all(|(_, client)| client.heard.len() > 5),
+        ),
+        "a and b never heard each other"
+    );
+
+    sfu.join("c", "room");
+    let on_its_way = hold_next(
+        &sfu,
+        &offers,
+        "a",
+        &mut [("a", &mut a), ("b", &mut b), ("c", &mut c)],
+    );
+    a.restart();
+    sfu.join("a", "room");
+    let stale = a.answer(&on_its_way);
+    sfu.answer("a", &stale);
+    for client in [&mut a, &mut b, &mut c] {
+        client.heard.clear();
+    }
+
+    let room = &mut [("a", &mut a), ("b", &mut b), ("c", &mut c)];
+    let (settled, offered) = pump(&sfu, &offers, room, INSIDE_THE_BACKSTOP, |clients| {
+        heard(clients, 0, "b")
+            && heard(clients, 0, "c")
+            && heard(clients, 1, "a")
+            && heard(clients, 2, "a")
+    });
+    assert!(
+        settled,
+        "after the restart a heard {:?}, b heard {:?}, c heard {:?}",
+        voices(&a),
+        voices(&b),
+        voices(&c)
+    );
+    assert_eq!(
+        offered.get("a"),
+        Some(&1),
+        "a should have needed only the fresh connection's offer"
+    );
+}
+
+/// An answer to the offer before the one that's out (#1015): a's answer to
+/// the offer that brought c, arriving again once the offer bringing d is out.
+/// Its m-lines aren't that offer's, so it's ignored, and the answer to it
+/// that comes next applies. The server used to try it, fail on the count of
+/// m-lines, and drop the offer, so a never heard d.
+#[test]
+fn an_answer_to_an_earlier_offer_is_ignored_and_the_right_one_applies() {
+    show_warnings();
+    let (sfu, offers) = start();
+    let (mut a, mut b, mut c, mut d) = (Client::new(), Client::new(), Client::new(), Client::new());
+    sfu.join("a", "room");
+    sfu.join("b", "room");
+    assert!(
+        drive(
+            &sfu,
+            &offers,
+            &mut [("a", &mut a), ("b", &mut b)],
+            |clients| clients.iter().all(|(_, client)| client.heard.len() > 5),
+        ),
+        "a and b never heard each other"
+    );
+
+    sfu.join("c", "room");
+    let first = hold_next(
+        &sfu,
+        &offers,
+        "a",
+        &mut [("a", &mut a), ("b", &mut b), ("c", &mut c)],
+    );
+    let earlier = a.answer(&first);
+    sfu.answer("a", &earlier);
+    sfu.join("d", "room");
+    let second = hold_next(
+        &sfu,
+        &offers,
+        "a",
+        &mut [("a", &mut a), ("b", &mut b), ("c", &mut c), ("d", &mut d)],
+    );
+    sfu.answer("a", &earlier);
+    let right = a.answer(&second);
+    sfu.answer("a", &right);
+    for client in [&mut a, &mut b, &mut c, &mut d] {
+        client.heard.clear();
+    }
+
+    let room = &mut [("a", &mut a), ("b", &mut b), ("c", &mut c), ("d", &mut d)];
+    let (settled, offered) = pump(&sfu, &offers, room, INSIDE_THE_BACKSTOP, |clients| {
+        heard(clients, 0, "b")
+            && heard(clients, 0, "c")
+            && heard(clients, 0, "d")
+            && heard(clients, 3, "a")
+    });
+    assert!(
+        settled,
+        "a heard {:?}, d heard {:?}",
+        voices(&a),
+        voices(&d)
+    );
+    assert_eq!(offered.get("a"), None, "a was offered again");
+}
+
+/// Two offers with the same m-lines (#1015): c joins and leaves, and the
+/// offer that stops c's m-line names the same mids, in the same places, as
+/// the one that opened it. An answer to the first, arriving again against the
+/// second, can't be told from an answer to it by its mids: it applies, or it
+/// doesn't and the server starts a's connection afresh. Either way a is never
+/// left with nothing agreed: it still hears b, and somebody joining after
+/// still reaches it.
+#[test]
+fn an_answer_to_an_offer_with_the_same_m_lines_never_leaves_it_stuck() {
+    show_warnings();
+    let (sfu, offers) = start();
+    let (mut a, mut b, mut c, mut d) = (Client::new(), Client::new(), Client::new(), Client::new());
+    sfu.join("a", "room");
+    sfu.join("b", "room");
+    assert!(
+        drive(
+            &sfu,
+            &offers,
+            &mut [("a", &mut a), ("b", &mut b)],
+            |clients| clients.iter().all(|(_, client)| client.heard.len() > 5),
+        ),
+        "a and b never heard each other"
+    );
+
+    sfu.join("c", "room");
+    let first = hold_next(
+        &sfu,
+        &offers,
+        "a",
+        &mut [("a", &mut a), ("b", &mut b), ("c", &mut c)],
+    );
+    let earlier = a.answer(&first);
+    sfu.answer("a", &earlier);
+    sfu.leave("c");
+    let second = hold_next(&sfu, &offers, "a", &mut [("a", &mut a), ("b", &mut b)]);
+    let mids = |sdp: &str| -> Vec<String> {
+        sdp.lines()
+            .filter_map(|line| line.strip_prefix("a=mid:"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        mids(&first.sdp),
+        mids(&second.sdp),
+        "the offer stopping c's m-line should name the same mids"
+    );
+    sfu.answer("a", &earlier);
+    let right = a.answer(&second);
+    sfu.answer("a", &right);
+    sfu.join("d", "room");
+    for client in [&mut a, &mut b, &mut d] {
+        client.heard.clear();
+    }
+
+    let room = &mut [("a", &mut a), ("b", &mut b), ("d", &mut d)];
+    let (settled, _) = pump(&sfu, &offers, room, INSIDE_THE_BACKSTOP, |clients| {
+        heard(clients, 0, "b")
+            && heard(clients, 0, "d")
+            && heard(clients, 1, "a")
+            && heard(clients, 2, "a")
+    });
+    assert!(
+        settled,
+        "a heard {:?}, b heard {:?}, d heard {:?}",
+        voices(&a),
+        voices(&b),
+        voices(&d)
+    );
 }

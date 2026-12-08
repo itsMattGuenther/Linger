@@ -15,8 +15,12 @@
 //! - **The server drives every negotiation.** When somebody joins, the server
 //!   offers them one m-line to send their microphone on and one to receive each
 //!   person already there; the others get a new offer with one more m-line. The
-//!   client only ever answers, so two offers can never cross. `Offer::tracks`
-//!   says whose voice each receiving m-line carries.
+//!   client only ever answers, and only one offer is out per connection, so
+//!   two offers can never cross on one connection. Across a restart they can:
+//!   an offer from the connection it replaced may still be on its way, and
+//!   the app answers it. An answer that isn't for the offer that's out is
+//!   ignored, and the offer stays out for the answer behind it (#1015).
+//!   `Offer::tracks` says whose voice each receiving m-line carries.
 //! - **Full ICE, with one host candidate**: the address clients reach the
 //!   server at. The server never needs a client's candidates; it learns them
 //!   from the connectivity checks that arrive, from wherever they come (a TURN
@@ -60,6 +64,13 @@ const TICK: Duration = Duration::from_millis(20);
 /// A repeat is rare even in a room of sixty, and two in a row rarer still;
 /// this only stops a loop that can't end.
 const DRAWS: usize = 32;
+
+/// How long an offer can go unanswered before its connection is started
+/// afresh (#1015): an app answers in well under a second, so an offer out
+/// this long won't be. An answer lost on the way, or an offer the app
+/// couldn't apply, would otherwise leave that person with nothing agreed,
+/// and nobody new in the room heard, for as long as they stayed.
+const UNANSWERED: Duration = Duration::from_secs(10);
 
 /// What everybody in a room of up to twenty sends their voice at, in bits a
 /// second (#431): clearly better than the ~51 kbit/s Opus picks on its own,
@@ -147,7 +158,11 @@ impl Sfu {
         let turns = Turns::default();
         let thread = thread::Builder::new()
             .name("linger-sfu".into())
-            .spawn(move || run(&socket, address, &receiver, &notify, &crypto, &turns))?;
+            .spawn(move || {
+                run(
+                    &socket, address, &receiver, &notify, &crypto, &turns, UNANSWERED,
+                );
+            })?;
         Ok(Self {
             commands,
             address,
@@ -171,7 +186,9 @@ impl Sfu {
         });
     }
 
-    /// A session's answer to its latest offer.
+    /// A session's answer to its latest offer. One that isn't for the offer
+    /// that's out (its m-lines aren't that offer's) is ignored, and the offer
+    /// stays out for the answer behind it (#1015).
     pub fn answer(&self, session: &str, sdp: &str) {
         let _ = self.commands.send(Command::Answer {
             session: session.to_owned(),
@@ -218,6 +235,31 @@ struct Out {
     state: OutState,
 }
 
+/// An offer out, waiting for its answer.
+struct Pending {
+    offer: SdpPendingOffer,
+    /// Each of its m-lines' mid, in order: an answer to it has the same
+    /// (`answers`), which is how one to another offer is told apart (#1015).
+    mids: Vec<Option<String>>,
+    /// When it went out: unanswered for [`UNANSWERED`], the connection is
+    /// started afresh.
+    since: Instant,
+}
+
+/// What became of an answer (#1015).
+enum Answered {
+    /// It applied.
+    Applied,
+    /// No offer was out: an answer sent twice, or one that came late.
+    NoOffer,
+    /// It's for another offer: its m-lines aren't the ones of the offer
+    /// that's out. One from a connection a restart replaced, still on its way
+    /// when the app answered it, or an earlier offer's, answered again.
+    Another,
+    /// It's for the offer that's out, and didn't apply.
+    Refused(String),
+}
+
 struct Client {
     session: String,
     room: String,
@@ -226,7 +268,14 @@ struct Client {
     mic: Option<Mid>,
     /// The offer waiting for this client's answer. Only one at a time: what
     /// changes meanwhile waits for the next one.
-    pending: Option<SdpPendingOffer>,
+    pending: Option<Pending>,
+    /// The server started this connection afresh by itself, for an offer
+    /// that went unanswered or an answer that didn't apply, and no answer
+    /// has applied since (#1015). It doesn't again: a connection with
+    /// nothing agreed has never been up, so the app's own restart comes next,
+    /// and a client that can't answer isn't helped by more offers, nor its
+    /// room by more of the offers each fresh start sends it.
+    renewed: bool,
     outs: Vec<Out>,
     /// When `str0m` next wants the time, from its last `Output::Timeout`:
     /// only connections that are due are given it (#197).
@@ -314,7 +363,12 @@ impl Client {
             for (at, mid) in stopped {
                 self.outs[at].state = OutState::NegotiatingStop(mid);
             }
-            self.pending = Some(pending);
+            let sdp = offer.to_sdp_string();
+            self.pending = Some(Pending {
+                offer: pending,
+                mids: mids(&sdp),
+                since: Instant::now(),
+            });
             let tracks = self
                 .outs
                 .iter()
@@ -328,7 +382,7 @@ impl Client {
                 .collect();
             notify.offer(Offer {
                 session: self.session.clone(),
-                sdp: offer.to_sdp_string(),
+                sdp,
                 tracks,
                 bits: self.bits,
             });
@@ -337,16 +391,31 @@ impl Client {
         tracing::warn!(session = %self.session, "voice: no offer without a repeated mid after {DRAWS} draws");
     }
 
-    /// Apply the answer to the offer that's out.
-    fn accept(&mut self, sdp: &str) -> Result<(), String> {
-        let Some(pending) = self.pending.take() else {
-            return Err("an answer with no offer out".into());
+    /// Apply the answer to the offer that's out, if it's for that offer.
+    ///
+    /// Whether it is, is settled before `str0m` sees it: `accept_answer`
+    /// takes the offer, and can change the connection before it finds the
+    /// answer doesn't fit, so trying one for another offer lost the offer
+    /// that was out. The answer behind it then had nothing to apply to, and
+    /// that person was left with nothing agreed: hearing nobody, heard by
+    /// nobody (#1015).
+    fn accept(&mut self, sdp: &str) -> Answered {
+        match &self.pending {
+            None => return Answered::NoOffer,
+            Some(pending) if !answers(&pending.mids, &mids(sdp)) => return Answered::Another,
+            Some(_) => {}
+        }
+        let answer = match SdpAnswer::from_sdp_string(sdp) {
+            Ok(answer) => answer,
+            Err(error) => return Answered::Refused(error.to_string()),
         };
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|error| error.to_string())?;
-        self.rtc
-            .sdp_api()
-            .accept_answer(pending, answer)
-            .map_err(|error| error.to_string())?;
+        let Some(pending) = self.pending.take() else {
+            return Answered::NoOffer;
+        };
+        if let Err(error) = self.rtc.sdp_api().accept_answer(pending.offer, answer) {
+            return Answered::Refused(error.to_string());
+        }
+        self.renewed = false;
         for out in &mut self.outs {
             if let OutState::Negotiating(mid) = out.state {
                 out.state = OutState::Open(mid);
@@ -354,7 +423,7 @@ impl Client {
         }
         self.outs
             .retain(|out| !matches!(out.state, OutState::NegotiatingStop(_)));
-        Ok(())
+        Answered::Applied
     }
 
     /// Stop passing on `origin`'s voice: it left.
@@ -396,24 +465,78 @@ struct Hub<'a> {
 impl Hub<'_> {
     fn command(&mut self, command: Command) {
         match command {
-            Command::Join { session, room } => self.join(session, room),
-            Command::Answer { session, sdp } => {
-                let notify = self.notify;
-                if let Some(client) = self.clients.iter_mut().find(|c| c.session == session) {
-                    match client.accept(&sdp) {
-                        Ok(()) => client.negotiate(notify),
-                        Err(error) => {
-                            tracing::warn!(%session, %error, "voice: an answer that didn't apply")
-                        }
-                    }
+            Command::Join { session, room } => {
+                // Joining where it already is: the app's restart (#1015).
+                if self
+                    .clients
+                    .iter()
+                    .any(|c| c.session == session && c.room == room)
+                {
+                    tracing::info!(%session, %room, "voice: a connection started afresh, as its app asked");
                 }
+                self.join(session, room, false);
             }
+            Command::Answer { session, sdp } => self.answer(&session, &sdp),
             Command::Leave { session } => self.remove(&session),
             Command::Stop => {}
         }
     }
 
-    fn join(&mut self, session: String, room: String) {
+    /// A session's answer (#1015). One that isn't for the offer that's out
+    /// changes nothing. One for it that doesn't apply leaves nothing agreed,
+    /// so the connection is started afresh, once: if the fresh one's answer
+    /// doesn't apply either, its app's restart is next.
+    fn answer(&mut self, session: &str, sdp: &str) {
+        let notify = self.notify;
+        let Some(client) = self.clients.iter_mut().find(|c| c.session == session) else {
+            return;
+        };
+        match client.accept(sdp) {
+            Answered::Applied => client.negotiate(notify),
+            Answered::NoOffer => {
+                tracing::debug!(%session, "voice: an answer with no offer out, ignored");
+            }
+            Answered::Another => {
+                tracing::debug!(%session, "voice: an answer to another offer, ignored");
+            }
+            Answered::Refused(error) if client.renewed => {
+                tracing::warn!(%session, %error, "voice: an answer that didn't apply, on a connection started afresh already; its app's restart is next");
+            }
+            Answered::Refused(error) => {
+                let room = client.room.clone();
+                tracing::warn!(%session, %room, %error, "voice: an answer that didn't apply; the connection is started afresh");
+                self.join(session.to_owned(), room, true);
+            }
+        }
+    }
+
+    /// Start afresh the connection of anybody whose offer has gone
+    /// unanswered for `unanswered` (#1015), unless the server started it
+    /// afresh already (`Client::renewed`). Answers whether it did any.
+    fn backstop(&mut self, now: Instant, unanswered: Duration) -> bool {
+        let late: Vec<(String, String)> = self
+            .clients
+            .iter()
+            .filter(|c| {
+                !c.renewed
+                    && c.pending
+                        .as_ref()
+                        .is_some_and(|p| now.saturating_duration_since(p.since) >= unanswered)
+            })
+            .map(|c| (c.session.clone(), c.room.clone()))
+            .collect();
+        let any = !late.is_empty();
+        for (session, room) in late {
+            tracing::info!(%session, %room, "voice: an offer went unanswered; the connection is started afresh");
+            self.join(session, room, true);
+        }
+        any
+    }
+
+    /// Put `session` in `room`'s voice on a new connection, leaving
+    /// wherever it was. `renewed`: the server is starting it afresh by
+    /// itself (`Client::renewed`).
+    fn join(&mut self, session: String, room: String, renewed: bool) {
         self.remove(&session);
         // Full ICE, not ICE-lite (#210). An ICE-lite agent keeps a
         // connection only while the other side sends it STUN checks, and the
@@ -462,6 +585,7 @@ impl Hub<'_> {
             rtc,
             mic: None,
             pending: None,
+            renewed,
             outs,
             due: Instant::now(),
             stirred: true,
@@ -508,13 +632,14 @@ impl Hub<'_> {
 
     /// Drop connections that ended on their own, and tell the room.
     fn sweep(&mut self) {
-        let dead: Vec<String> = self
+        let dead: Vec<(String, String)> = self
             .clients
             .iter()
             .filter(|c| !c.rtc.is_alive())
-            .map(|c| c.session.clone())
+            .map(|c| (c.session.clone(), c.room.clone()))
             .collect();
-        for session in dead {
+        for (session, room) in dead {
+            tracing::info!(%session, %room, "voice: a connection ended on its own");
             self.remove(&session);
         }
     }
@@ -533,6 +658,37 @@ fn bits_for(people: usize, before: u32) -> u32 {
     }
 }
 
+/// Each m-line's mid in `sdp`, in order (RFC 8843 `a=mid`), or `None` for
+/// one that gives none.
+fn mids(sdp: &str) -> Vec<Option<String>> {
+    let mut found: Vec<Option<String>> = Vec::new();
+    for line in sdp.lines().map(str::trim_end) {
+        if line.starts_with("m=") {
+            found.push(None);
+        } else if let Some(mid) = line.strip_prefix("a=mid:") {
+            if let Some(last) = found.last_mut() {
+                *last = Some(mid.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// Whether an answer with `answer`'s mids is for an offer with `offered`'s
+/// (#1015): as many m-lines, and none whose mid differs. An answer has one
+/// m-line for each of the offer's, in its order (RFC 3264 §6), and a
+/// connection names each with a mid of its own, drawn at random, so one for
+/// another connection's offer, or for an offer with more or fewer m-lines,
+/// differs somewhere. An m-line without a mid on either side says nothing:
+/// `str0m` decides then.
+fn answers(offered: &[Option<String>], answer: &[Option<String>]) -> bool {
+    offered.len() == answer.len()
+        && offered.iter().zip(answer).all(|pair| match pair {
+            (Some(offered), Some(answered)) => offered == answered,
+            _ => true,
+        })
+}
+
 /// How often the loop has turned, and how often it has gone to wait for a
 /// command instead because nobody was in voice (#522): what the tests read
 /// to see that an idle server sleeps. Two counters bumped once a turn cost
@@ -543,6 +699,7 @@ struct Turns {
     slept: AtomicU64,
 }
 
+/// The forwarding loop. `unanswered` is [`UNANSWERED`], shorter in tests.
 fn run(
     socket: &UdpSocket,
     address: SocketAddr,
@@ -550,6 +707,7 @@ fn run(
     notify: &dyn Notify,
     crypto: &Arc<CryptoProvider>,
     turns: &Turns,
+    unanswered: Duration,
 ) {
     let mut hub = Hub {
         clients: Vec::new(),
@@ -589,6 +747,11 @@ fn run(
                 }
                 Err(TryRecvError::Empty) => break,
             }
+        }
+        // An offer out too long starts its connection afresh (#1015), which,
+        // like a join, changes a whole room's.
+        if hub.backstop(Instant::now(), unanswered) {
+            commanded = true;
         }
         // A join, an answer or a leave changes the connections of a whole
         // room at once. They are rare next to packets, so everybody is asked.
@@ -779,7 +942,8 @@ mod tests {
     }
 
     impl Running {
-        fn start() -> Self {
+        /// `unanswered`: how long an offer can go unanswered (`UNANSWERED`).
+        fn start(unanswered: Duration) -> Self {
             let socket = UdpSocket::bind("127.0.0.1:0").expect("a socket");
             let address = socket.local_addr().expect("an address");
             let (commands, receiver) = mpsc::channel();
@@ -791,13 +955,42 @@ mod tests {
                 let notify = move |offer: Offer| {
                     let _ = offered.send(offer);
                 };
-                run(&socket, address, &receiver, &notify, &crypto, &counted);
+                run(
+                    &socket, address, &receiver, &notify, &crypto, &counted, unanswered,
+                );
             });
             Self {
                 commands,
                 offers,
                 turns,
                 thread: Some(thread),
+            }
+        }
+
+        fn join(&self, session: &str) {
+            let _ = self.commands.send(Command::Join {
+                session: session.into(),
+                room: "room".into(),
+            });
+        }
+
+        fn answer(&self, session: &str, sdp: String) {
+            let _ = self.commands.send(Command::Answer {
+                session: session.into(),
+                sdp,
+            });
+        }
+
+        /// The next offer for `session`, passing over anybody else's.
+        fn offer_for(&self, session: &str, within: Duration) -> Option<Offer> {
+            let deadline = Instant::now() + within;
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match self.offers.recv_timeout(left) {
+                    Ok(offer) if offer.session == session => return Some(offer),
+                    Ok(_) => {}
+                    Err(_) => return None,
+                }
             }
         }
 
@@ -836,9 +1029,162 @@ mod tests {
     /// The waits for something to stop happening are the only fixed ones,
     /// and they can't fail on a slow machine: once the loop is waiting for a
     /// command, nothing but a command moves it.
+    /// An app's answer to `offer`, made by a `str0m` peer of its own, as
+    /// the stand-in clients in `tests/forwarding.rs` make theirs. Nothing
+    /// needs to connect for the server to apply it.
+    fn answer_to(offer: &Offer) -> String {
+        let mut peer = Rtc::builder()
+            .set_crypto_provider(Arc::new(from_feature_flags()))
+            .clear_codecs()
+            .enable_opus(true, false)
+            .build(Instant::now());
+        let address: SocketAddr = "127.0.0.1:40000".parse().expect("an address");
+        peer.add_local_candidate(Candidate::host(address, "udp").expect("a candidate"));
+        let sdp = str0m::change::SdpOffer::from_sdp_string(&offer.sdp).expect("the offer parses");
+        peer.sdp_api()
+            .accept_offer(sdp)
+            .expect("the offer is acceptable")
+            .to_sdp_string()
+    }
+
+    /// Which of the server's connections an offer is from.
+    fn ufrag(offer: &Offer) -> String {
+        offer
+            .sdp
+            .lines()
+            .find_map(|line| line.trim_end().strip_prefix("a=ice-ufrag:"))
+            .expect("an ICE username fragment")
+            .to_owned()
+    }
+
+    /// An offer nobody answers (#1015): its connection is started afresh,
+    /// with a new offer, after the time it was given, and only once, since
+    /// a connection with nothing agreed has never been up and the app's own
+    /// restart is next. Once an answer applies, an offer left unanswered is
+    /// started afresh again.
+    #[test]
+    fn an_offer_left_unanswered_gets_a_fresh_connection_once() {
+        let sfu = Running::start(Duration::from_millis(300));
+        sfu.join("a");
+        let first = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("the newcomer's offer");
+        let fresh = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("no fresh offer for an unanswered one");
+        assert_ne!(
+            ufrag(&first),
+            ufrag(&fresh),
+            "the offer came again on the same connection"
+        );
+        assert!(
+            sfu.offer_for("a", Duration::from_millis(1_500)).is_none(),
+            "a connection the server started afresh was started afresh again"
+        );
+
+        sfu.answer("a", answer_to(&fresh));
+        sfu.join("b");
+        let more = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("an offer bringing b");
+        assert_eq!(
+            ufrag(&more),
+            ufrag(&fresh),
+            "b came on a new connection, not the answered one"
+        );
+        let again = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("no fresh offer once an answer had applied");
+        assert_ne!(
+            ufrag(&again),
+            ufrag(&fresh),
+            "the offer came again on the same connection"
+        );
+    }
+
+    /// An answer for the offer that's out, which doesn't apply (#1015): the
+    /// offer is gone with it, so the connection is started afresh at once,
+    /// not after the backstop's wait. Only once: a second one that doesn't
+    /// apply leaves it to the app's restart.
+    #[test]
+    fn an_answer_for_the_offer_that_doesnt_apply_gets_a_fresh_connection_once() {
+        let sfu = Running::start(Duration::from_secs(600));
+        let refused = |offer: &Offer| -> String {
+            answer_to(offer)
+                .lines()
+                .filter(|line| !line.starts_with("a=fingerprint"))
+                .map(|line| format!("{line}\r\n"))
+                .collect()
+        };
+        sfu.join("a");
+        let first = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("the newcomer's offer");
+        sfu.answer("a", refused(&first));
+        let fresh = sfu
+            .offer_for("a", Duration::from_secs(30))
+            .expect("no fresh offer after an answer that didn't apply");
+        assert_ne!(
+            ufrag(&first),
+            ufrag(&fresh),
+            "the offer came again on the same connection"
+        );
+        sfu.answer("a", refused(&fresh));
+        assert!(
+            sfu.offer_for("a", Duration::from_millis(1_500)).is_none(),
+            "a connection the server started afresh was started afresh again"
+        );
+    }
+
+    /// An answer is for an offer with the same mids in the same places
+    /// (#1015); an m-line with no mid on one side says nothing.
+    #[test]
+    fn an_answer_is_for_the_offer_with_its_m_lines() {
+        let sdp = |mids: &[Option<&str>]| -> String {
+            let mut text = String::from("v=0\r\na=mid:session-level\r\n");
+            for mid in mids {
+                text.push_str("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n");
+                if let Some(mid) = mid {
+                    text.push_str(&format!("a=mid:{mid}\r\n"));
+                }
+            }
+            text
+        };
+        let offer = mids(&sdp(&[Some("abc"), Some("d3f"), Some("x9z")]));
+        assert_eq!(
+            offer,
+            vec![
+                Some("abc".to_owned()),
+                Some("d3f".to_owned()),
+                Some("x9z".to_owned())
+            ]
+        );
+        assert!(answers(
+            &offer,
+            &mids(&sdp(&[Some("abc"), Some("d3f"), Some("x9z")]))
+        ));
+        assert!(answers(
+            &offer,
+            &mids(&sdp(&[Some("abc"), None, Some("x9z")]))
+        ));
+        assert!(!answers(
+            &offer,
+            &mids(&sdp(&[Some("abc"), Some("x9z"), Some("d3f")]))
+        ));
+        assert!(!answers(
+            &offer,
+            &mids(&sdp(&[Some("q1w"), Some("d3f"), Some("x9z")]))
+        ));
+        assert!(!answers(&offer, &mids(&sdp(&[Some("abc"), Some("d3f")]))));
+        assert!(!answers(
+            &offer,
+            &mids(&sdp(&[Some("abc"), Some("d3f"), Some("x9z"), Some("r4t")]))
+        ));
+    }
+
     #[test]
     fn with_nobody_in_voice_the_loop_waits_for_a_command() {
-        let sfu = Running::start();
+        let sfu = Running::start(UNANSWERED);
         thread::sleep(Duration::from_millis(200));
         assert_eq!(
             sfu.taken(),
