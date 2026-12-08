@@ -116,7 +116,8 @@ empties the list (`docs/releasing.md`).
   server now ignores an answer to an old offer and waits for the right one,
   and a connection with an offer unanswered for ten seconds starts afresh by
   itself. Hosts: this is in the server, so updating the server
-  (`./update.sh`) fixes it for everybody; no app update is needed.
+  (`./update.sh`) fixes it; no app update is needed for anybody on 0.5.1 or
+  later.
 
 ## Written down, not planned
 

@@ -2531,10 +2531,14 @@ says `voice: false` (§3).
   `voice.restart` does: an answer that is for the offer that's out and doesn't apply, and
   an offer left unanswered for 10 s (its answer lost, or an offer the app couldn't apply).
   The server does this only once in a row, and not again until an answer applies on the
-  fresh connection: if the fresh offer goes unanswered too, nothing is agreed on that
-  connection and it never comes up, so the app's own restart is next. Like a restart, each
-  fresh start re-offers the room, and a connection that was still carrying voice drops for
-  as long as a new one takes to come up.
+  fresh connection or the app restarts it: if the fresh offer goes unanswered too, nothing
+  is agreed on that connection and it never comes up, so the app's own restart is next.
+  Like a restart, each fresh start re-offers the room, and a connection that was still
+  carrying voice drops for as long as a new one takes to come up. The fresh offer has an
+  ICE username fragment of its own, so an app from 0.5.1 on answers it on a new connection
+  (the rule below); an app from before would take it up on its old one and go silent, so
+  the safety net is for apps from 0.5.1, while ignoring an answer to another offer helps
+  every app.
 - **Full ICE, one address.** The server's offer carries one host candidate, its voice
   address, on one UDP port (3479 by default) that carries every
   voice connection. The client needs no candidates from the server and sends none: the

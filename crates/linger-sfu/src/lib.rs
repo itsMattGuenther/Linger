@@ -270,11 +270,12 @@ struct Client {
     /// changes meanwhile waits for the next one.
     pending: Option<Pending>,
     /// The server started this connection afresh by itself, for an offer
-    /// that went unanswered or an answer that didn't apply, and no answer
-    /// has applied since (#1015). It doesn't again: a connection with
-    /// nothing agreed has never been up, so the app's own restart comes next,
-    /// and a client that can't answer isn't helped by more offers, nor its
-    /// room by more of the offers each fresh start sends it.
+    /// that went unanswered or an answer that didn't apply, and since then
+    /// no answer has applied and its app hasn't restarted it (#1015). It
+    /// doesn't again: a connection with nothing agreed has never been up,
+    /// so the app's own restart comes next, and a client that can't answer
+    /// isn't helped by more offers, nor its room by more of the offers each
+    /// fresh start sends it.
     renewed: bool,
     outs: Vec<Out>,
     /// When `str0m` next wants the time, from its last `Output::Timeout`:
@@ -496,8 +497,10 @@ impl Hub<'_> {
             Answered::NoOffer => {
                 tracing::debug!(%session, "voice: an answer with no offer out, ignored");
             }
+            // At info: it is the sign of an offer that crossed a restart,
+            // which the log would otherwise never show (#1015).
             Answered::Another => {
-                tracing::debug!(%session, "voice: an answer to another offer, ignored");
+                tracing::info!(%session, "voice: an answer to another offer, ignored");
             }
             Answered::Refused(error) if client.renewed => {
                 tracing::warn!(%session, %error, "voice: an answer that didn't apply, on a connection started afresh already; its app's restart is next");
@@ -1022,13 +1025,6 @@ mod tests {
         }
     }
 
-    /// With nobody in voice the loop waits for a command instead of turning
-    /// every TICK, fifty times a second on an idle server (#522); a join
-    /// wakes it, and once the last person leaves it sleeps again.
-    ///
-    /// The waits for something to stop happening are the only fixed ones,
-    /// and they can't fail on a slow machine: once the loop is waiting for a
-    /// command, nothing but a command moves it.
     /// An app's answer to `offer`, made by a `str0m` peer of its own, as
     /// the stand-in clients in `tests/forwarding.rs` make theirs. Nothing
     /// needs to connect for the server to apply it.
@@ -1182,6 +1178,13 @@ mod tests {
         ));
     }
 
+    /// With nobody in voice the loop waits for a command instead of turning
+    /// every TICK, fifty times a second on an idle server (#522); a join
+    /// wakes it, and once the last person leaves it sleeps again.
+    ///
+    /// The waits for something to stop happening are the only fixed ones,
+    /// and they can't fail on a slow machine: once the loop is waiting for a
+    /// command, nothing but a command moves it.
     #[test]
     fn with_nobody_in_voice_the_loop_waits_for_a_command() {
         let sfu = Running::start(UNANSWERED);

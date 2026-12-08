@@ -42,9 +42,9 @@ struct Client {
     payload: usize,
     /// It only listens.
     quiet: bool,
-    /// The ICE username fragment of the server connection its own answers,
-    /// from the offer it last answered: an offer with another is from a
-    /// connection the server started afresh (#656).
+    /// The ICE username fragment of the server connection its last answer
+    /// was for: an offer with another is from a connection the server
+    /// started afresh (#656), and is answered on a new connection.
     far_end: Option<String>,
 }
 
