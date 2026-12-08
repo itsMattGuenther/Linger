@@ -57,6 +57,15 @@
   line-height: var(--line-display);
 }
 
+/* A display name that fits its room (#1018, `fitIn`): `fit.ts` tries
+   scales of the display size on it and leaves the largest at which its
+   letters fit, as `--name-fit`. Never smaller than a name in the list; past
+   that it ends in "…" like any long name. The line box stays the display
+   one, so a smaller name never moves what's under it. */
+.k-name[data-size="display"][data-fit] {
+  font-size: max(var(--text-name), calc(var(--text-display) * var(--name-fit, 1)));
+}
+
 /* Inside a sentence: the sentence's size, flowing with its words, on its
    baseline. The sentence (not the name) is what ends in an ellipsis. The
    name adds no height of its own: a face whose letters sit higher or lower

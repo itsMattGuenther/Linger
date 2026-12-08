@@ -92,6 +92,10 @@ empties the list (`docs/releasing.md`).
   message's link or a Media item whose history couldn't be loaded used to
   open at the newest messages without a word. It now says "Couldn't load
   that message." where it lands.
+- **Your name at the top of the list fits** (#1018). A long name, or one in
+  a wide font, used to lose its last letters to "…" beside Away or I'm back.
+  It is drawn a little smaller instead, as small as the names below it, and
+  only a name too long even then is cut short.
 
 ## Written down, not planned
 

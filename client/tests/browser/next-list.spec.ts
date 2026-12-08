@@ -287,6 +287,100 @@ test("somebody away is a grey name and a half-strength moon, with their away mes
   await expect(page.getByRole("region", { name: "You" }).locator('[data-kit="Name"]').first()).not.toHaveAttribute("data-dim", "yes");
 });
 
+// Your own name at the top (#1018): a long name in a wide face, beside I'm
+// back, lost its last letters to "…" at the list's usual width. It is drawn
+// whole a little smaller now, and cut short only past a list name's size.
+test.describe("your name on the top card (#1018)", () => {
+  /** Your name's size, the sizes it may take, whether its letters are all drawn, and the card's height. */
+  async function yourName(page: Page) {
+    // Fitted once the room's size has been heard, a frame after it changed.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return page
+      .getByRole("region", { name: "You" })
+      .locator('[data-kit="Name"]')
+      .first()
+      .evaluate((name) => {
+        const probe = document.createElement("span");
+        name.parentElement?.append(probe);
+        const px = (token: string) => {
+          probe.style.fontSize = `var(${token})`;
+          return parseFloat(getComputedStyle(probe).fontSize);
+        };
+        const sizes = { display: px("--text-display"), list: px("--text-name") };
+        probe.remove();
+        const style = getComputedStyle(name);
+        const box = name.getBoundingClientRect();
+        const letters = name.querySelector(".k-name-letters")?.getBoundingClientRect();
+        return {
+          ...sizes,
+          size: parseFloat(style.fontSize),
+          whole: letters !== undefined && letters.right <= box.right - parseFloat(style.paddingRight) + 0.5,
+          card: document.querySelector(".nx-you")?.getBoundingClientRect().height ?? 0,
+        };
+      });
+  }
+
+  test("a long name in a wide face is drawn whole, smaller, beside I'm back; a short one keeps the display size", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const long = await yourName(page);
+    expect(long.size).toBeLessThan(long.display);
+    expect(long.size).toBeGreaterThan(long.list);
+    expect(long.whole).toBe(true);
+    await page.goto("/tests/fixtures/next-list.html?away");
+    await page.evaluate(() => document.fonts.ready);
+    const short = await yourName(page);
+    expect(short.size).toBe(short.display);
+    expect(short.whole).toBe(true);
+    // Smaller letters, the same card: nothing under the name moves.
+    expect(long.card).toBe(short.card);
+  });
+
+  test("it follows the window: never cut short above a list name's size, larger as it widens, the display size once it fits", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    let last = 0;
+    for (let width = 280; width <= 460; width += 6) {
+      await page.setViewportSize({ width, height: 820 });
+      const name = await yourName(page);
+      expect(name.size, `${width}px`).toBeGreaterThanOrEqual(name.list);
+      expect(name.size, `${width}px`).toBeLessThanOrEqual(name.display);
+      if (name.size > name.list) expect(name.whole, `${width}px`).toBe(true);
+      expect(name.size, `${width}px`).toBeGreaterThanOrEqual(last);
+      last = name.size;
+    }
+    const wide = await yourName(page);
+    expect(wide.size).toBe(wide.display);
+    // And back down again.
+    await page.setViewportSize({ width: 340, height: 820 });
+    const back = await yourName(page);
+    expect(back.size).toBeLessThan(back.display);
+    expect(back.whole).toBe(true);
+  });
+
+  test("a name as long as a name may be sits at a list name's size and ends in …", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide=all");
+    await page.evaluate(() => document.fonts.ready);
+    const name = await yourName(page);
+    expect(name.size).toBe(name.list);
+    expect(name.whole).toBe(false);
+    await expect(page.getByRole("region", { name: "You" }).locator('[data-kit="Name"]').first()).toHaveCSS("text-overflow", "ellipsis");
+  });
+
+  test("plain names: fitted again in the plain face", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const styled = await yourName(page);
+    // The page's own face is narrower than the pixel one, so there's more room for it.
+    await page.evaluate(() => {
+      document.documentElement.dataset.normalize = "true";
+    });
+    const plain = await yourName(page);
+    expect(plain.size).toBeGreaterThan(styled.size);
+    expect(plain.whole).toBe(true);
+  });
+});
+
 test("with no DMs yet, the + for a group is on Rooms and People is everyone, as ever (#351)", async ({ page }) => {
   await page.goto("/tests/fixtures/next-list.html?nodms");
   await expect(page.getByRole("button", { name: "Start a group" })).toBeVisible();

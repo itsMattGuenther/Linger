@@ -412,6 +412,17 @@ gradient at 92°, and shimmer or glow.
   lists, 28px for display, 16px for meta), so no face can change a row's
   height.
 - **Long names** end in "…".
+- **Your own name at the top of the list fits its room** (`fitIn`, #1018).
+  It is drawn at the display size when it fits, and smaller when it
+  doesn't, down to a list name's size (`--text-name`). Only a name too long
+  even at that size ends in "…". Its room is the card's row less the Away or
+  I'm back button, so it fits itself again when the window is resized, when
+  that button changes, when the name or its style changes, with plain names
+  and on the phone's text size, and once its face has loaded. Sizes are
+  tried on the name itself rather than worked out from one measurement: a
+  name's width grows in steps, not a straight line, because each letter is
+  rounded to a whole pixel. The line box stays the display one, so nothing
+  under the name moves.
 - **Emoji keep their colors.** A gradient or a shimmer is painted through the
   letters' shapes, and an emoji painted that way was a flat block of the
   paint. Each emoji is drawn apart from the letters, in its own colors

@@ -1,7 +1,8 @@
-import { type AnimationEvent, type CSSProperties, type PointerEvent, useState, useSyncExternalStore } from "react";
+import { type AnimationEvent, type CSSProperties, type PointerEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { User } from "../../generated/User";
 import { type Arrival, ARRIVAL_ROUNDS, arrivalOf, CROSSING_MS, endArrival, lightAt, subscribeArrivals } from "../../lib/arrivals";
 import { nameProps, nameRuns } from "../../lib/names";
+import { useNameFit } from "./fit";
 import "./Name.css";
 
 /**
@@ -36,6 +37,13 @@ export type NameSize = "meta" | "control" | "body" | "name" | "display" | "inlin
  * knock or "came into #room" card and the style picker's preview: when it
  * opens. Everywhere else, a conversation
  * included, a shimmering name is still: its colors, no light.
+ *
+ * `fitIn`, for a `display` name, is the room it has (`null` until that is
+ * drawn): the name shrinks until
+ * it fits there whole, down to the size of a name in the list, and ends in
+ * an ellipsis only past that (`fit.ts`, #1018). It's for your own name at
+ * the top of the list, where a wide face and the button beside it left a
+ * long name no room at one size.
  */
 export function Name({
   person,
@@ -43,16 +51,23 @@ export function Name({
   raw = false,
   dim = false,
   shine,
+  fitIn,
 }: {
   person: User;
   size?: NameSize;
   raw?: boolean;
   dim?: boolean;
   shine?: Shine;
+  fitIn?: HTMLElement | null;
 }) {
   const props = nameProps(person, raw ? "k-name name-raw" : "k-name");
   const shimmer = props["data-name-effect"] === "shimmer" && !dim;
   const light = useShine(shimmer, person.id, shine);
+  const fits = fitIn !== undefined && size === "display";
+  const box = useRef<HTMLSpanElement | null>(null);
+  const lettersBox = useRef<HTMLSpanElement | null>(null);
+  // Fitted again when what's drawn changes: the letters, or their style.
+  useNameFit(box, lettersBox, fits ? fitIn : null, `${person.display_name}\n${JSON.stringify(person.style)}\n${raw}`);
   // Emoji drawn apart from the letters, so a gradient or a shimmer doesn't paint them flat (#512).
   const runs = nameRuns(person.display_name);
   const letters =
@@ -68,11 +83,18 @@ export function Name({
           ),
         );
   return (
-    <span {...props} data-kit="Name" data-size={size} data-dim={dim ? "yes" : undefined} onPointerEnter={light.point}>
+    <span ref={box} {...props} data-kit="Name" data-size={size} data-dim={dim ? "yes" : undefined} data-fit={fits ? "yes" : undefined} onPointerEnter={light.point}>
       {/* A shimmering name's letters keep their direction to themselves, so a
           character in it that turns text around can't move the band's place
-          after them (#488, #532). */}
-      {shimmer ? <span className="k-name-letters">{letters}</span> : letters}
+          after them (#488, #532). A name fitting its room is measured by its
+          letters alone, never by the band crossing it. */}
+      {shimmer || fits ? (
+        <span ref={lettersBox} className="k-name-letters">
+          {letters}
+        </span>
+      ) : (
+        letters
+      )}
       {light.crossing ? <ShimmerBand key={`${person.display_name}\n${light.crossing.key}`} letters={person.display_name} crossing={light.crossing} onDone={light.rest} /> : null}
     </span>
   );

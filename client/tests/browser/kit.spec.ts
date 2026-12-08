@@ -248,7 +248,12 @@ test("text that does not fit ends in an ellipsis, never a hard clip", async ({ p
         if (clipping(ps.overflowX)) {
           const inner = el.getBoundingClientRect();
           const outer = parent.getBoundingClientRect();
-          if (inner.right > outer.right + 1 && !ellipsizes) {
+          // A run of words inside a box that draws the "…" for all of its
+          // line: a fitted name's letters, in their own span to be
+          // measured (#1018).
+          const cutByParent =
+            style.display === "inline" && !/flex|grid/.test(ps.display) && ps.textOverflow === "ellipsis" && ps.whiteSpace === "nowrap";
+          if (inner.right > outer.right + 1 && !ellipsizes && !cutByParent) {
             out.push(`"${el.textContent?.trim().slice(0, 40)}" runs past the edge of its container`);
           }
           break;
@@ -628,6 +633,43 @@ test("a name in wide letters leaves the place beside it whole (#512)", async ({ 
   if (!rowBox || !nameBox || !noteBox) throw new Error("row not drawn");
   expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(noteBox.x + HALF_PIXEL);
   expect(noteBox.x + noteBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
+});
+
+test("a display name fitting its room is drawn whole a little smaller, and only one too long even at a list name's size ends in … (#1018)", async ({ page }) => {
+  const fitted = (id: string) =>
+    page
+      .getByTestId(id)
+      .locator(".k-name")
+      .evaluate((name) => {
+        const probe = document.createElement("span");
+        name.parentElement?.append(probe);
+        const px = (token: string) => {
+          probe.style.fontSize = `var(${token})`;
+          return parseFloat(getComputedStyle(probe).fontSize);
+        };
+        const sizes = { display: px("--text-display"), list: px("--text-name") };
+        probe.remove();
+        const style = getComputedStyle(name);
+        const box = name.getBoundingClientRect();
+        const letters = name.querySelector(".k-name-letters")?.getBoundingClientRect();
+        return {
+          ...sizes,
+          size: parseFloat(style.fontSize),
+          whole: letters !== undefined && letters.right <= box.right - parseFloat(style.paddingRight) + 0.5,
+          height: box.height,
+          ellipsis: style.textOverflow,
+        };
+      });
+  const one = await fitted("fit-name");
+  expect(one.size).toBeLessThan(one.display);
+  expect(one.size).toBeGreaterThan(one.list);
+  expect(one.whole).toBe(true);
+  // The line box stays the display one, so nothing under it moves.
+  expect(one.height).toBe(28);
+  const long = await fitted("fit-name-long");
+  expect(long.size).toBe(long.list);
+  expect(long.whole).toBe(false);
+  expect(long.ellipsis).toBe("ellipsis");
 });
 
 test("an emoji in a gradient or shimmering name keeps its own colors (#512)", async ({ page }) => {

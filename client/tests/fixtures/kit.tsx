@@ -133,8 +133,31 @@ const moon = person("Juno 🌙✨🇧🇷", "inter", blend("violet", "sky"), { w
 const sparkle = person("Rae 🔥", "inter", solid("teal"), { effect: "shimmer" });
 /** Thirty-two letters each wider than a word (#512). */
 const wideName = person("\u{FDFD}".repeat(16) + "Ｗ".repeat(16), "inter", blend("amber", "rose"));
+/** Your own name, long for the top card and in a wide pixel face (#1018); and as long as a name may be. */
+const roomy = person("Rosalind Marsh", "silkscreen", solid("azure"), { weight: 700 });
+const roomiest = person("Maximiliana Wolfenstein-Hargrove", "silkscreen", solid("azure"), { weight: 700 });
 /** A name saved before #296, ending in U+202E, which turns the text after it around (#488). */
 const turned = person("Ezra\u{202E}", "inter", solid("lime"));
+
+/**
+ * Display names fitting their rooms (#1018): one drawn whole, smaller than
+ * the display size, and one as long as a name may be, at a list name's size
+ * and cut short.
+ */
+function FittedNames() {
+  const [room, setRoom] = useState<HTMLDivElement | null>(null);
+  const [longRoom, setLongRoom] = useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      <div className="g-row g-fit" ref={setRoom} data-testid="fit-name">
+        <Name person={roomy} size="display" shine="open" fitIn={room} />
+      </div>
+      <div className="g-row g-narrow" ref={setLongRoom} data-testid="fit-name-long">
+        <Name person={roomiest} size="display" shine="open" fitIn={longRoom} />
+      </div>
+    </>
+  );
+}
 
 /** Two panes and the line between them, which drags (the list beside the conversations, #337). */
 function SplitPanes() {
@@ -574,6 +597,7 @@ function Gallery() {
             <div className="g-row g-narrow">
               <Name person={longName} shine="open" />
             </div>
+            <FittedNames />
             <div className="g-row" data-testid="emoji-names">
               <Name person={moon} shine="open" />
               <Name person={sparkle} shine="open" />

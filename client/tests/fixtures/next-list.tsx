@@ -65,7 +65,18 @@ window.localStorage.setItem("linger.next.peopleOneLine", String(query.has("oneli
 window.answerKnock = (ok) => heldKnocks.shift()?.(ok);
 // `?away`: you're away already, so the top card offers "I'm back", and the
 // server says so to everyone, as it does once an away message is saved.
-const night = query.has("raid") ? raid(evening(serverState(SERVER))) : evening(serverState(SERVER));
+const evenings = query.has("raid") ? raid(evening(serverState(SERVER))) : evening(serverState(SERVER));
+// `?wide`: your name is long for the top card and in a wide pixel face, bold
+// (#1018); `?wide=all`, as long as a name may be.
+const WIDE = query.get("wide");
+const night =
+  WIDE === null
+    ? evenings
+    : (() => {
+        const display_name = WIDE === "all" ? "Maximiliana Wolfenstein-Hargrove" : "Rosalind Marsh";
+        const widen = (user: User): User => ({ ...user, display_name, style: { ...user.style, font_key: "silkscreen", weight: 700 } });
+        return { ...evenings, me: evenings.me && widen(evenings.me), users: evenings.users.map((user) => (user.id === evenings.me?.id ? widen(user) : user)) };
+      })();
 const base = query.has("away")
   ? (() => {
       const away = "walking the dog 🐕";
