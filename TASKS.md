@@ -107,7 +107,7 @@ empties the list (`docs/releasing.md`).
   loading) made it load its first page all over again: extra work for the
   server, a flash of "Loading media…", and older pages you had shown were
   dropped. It now loads again only when you change what it shows, or when a
-  server's connection comes back.
+  server that couldn't be reached is back.
 
 ## Written down, not planned
 

@@ -44,6 +44,7 @@ export function useViewServers(apis: ReadonlyMap<string, AuthedApi>): MediaServe
           storage: info?.storage,
           messageLinks: info?.messageLinks,
           online: state.status.kind === "ready",
+          boards: state.boardsOn,
         },
       ];
     });

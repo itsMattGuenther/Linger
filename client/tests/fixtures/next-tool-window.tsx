@@ -18,7 +18,7 @@ import { serverState } from "../../src/lib/gateway";
 import { MediaWindow } from "../../src/next/app/tools/MediaWindow";
 import { SearchWindow } from "../../src/next/app/tools/SearchWindow";
 import "../../src/next/styles/app.css";
-import { fakeDesktop, json, type Unnumbered } from "./next/desktop";
+import { fakeDesktop, json, refuse, type Unnumbered } from "./next/desktop";
 import { SERVER, SERVER_NAME, evening } from "./next/evening";
 import { collections, fakeMedia, fakeSearch } from "./next/finds";
 import { GUILD, guild, serverInfo } from "./next/servers";
@@ -26,13 +26,15 @@ import { GUILD, guild, serverInfo } from "./next/servers";
 const query = new URLSearchParams(location.search);
 const which = query.get("which") === "media" ? "media" : "search";
 const number = (value: string | null) => (value === null ? null : Number(value));
+/** Whether the main server's connection is down, and its pages refused (`window.tools.connection`). */
+let down = false;
 
 declare global {
   interface Window {
     tools?: {
       /** Something happening on the main server, as the list window passes it on. */
       frame: (frame: Unnumbered) => void;
-      /** The main server's connection drops (the list window waits to try again), or is ready again. */
+      /** The main server's connection drops (the list window waits to try again, and its pages are refused), or is ready again. */
       connection: (up: boolean) => void;
     };
   }
@@ -59,6 +61,7 @@ const desktop = fakeDesktop({
       );
     }
     if (path === "/media" && method === "GET") {
+      if (down && server === SERVER) return refuse(503, "UNAVAILABLE", "The server is busy. Try again in a moment.");
       const kind = params.get("kind");
       return json(
         fakeMedia(collections[server] ?? [], {
@@ -78,8 +81,10 @@ const desktop = fakeDesktop({
 
 window.tools = {
   frame: desktop.frame,
-  connection: (up) =>
-    desktop.deliver("gateway:status", { server: SERVER, status: up ? { kind: "ready", latency_ms: 24 } : { kind: "waiting", retry_in_ms: 2000, reason: "connection lost" } }),
+  connection: (up) => {
+    down = !up;
+    desktop.deliver("gateway:status", { server: SERVER, status: up ? { kind: "ready", latency_ms: 24 } : { kind: "waiting", retry_in_ms: 2000, reason: "connection lost" } });
+  },
 };
 
 const root = document.getElementById("root");

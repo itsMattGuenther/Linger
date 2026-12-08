@@ -21,7 +21,7 @@
  *   serves it, to see the tiles keep their size before anything loads.
  * - `?long`: a name and a file name far too long for their places.
  * - `?down`: The Good Company's connection is down, so its pages are
- *   refused, until `window.pane.comesBack()`.
+ *   refused, until `window.pane.connection(true)`.
  * - `?whenfull`: The Good Company keeps files until it needs the room
  *   (#583), so Media offers "Leaving soon"; without it, no server says how
  *   it keeps files the new way and the filter isn't offered.
@@ -85,8 +85,10 @@ declare global {
       sameServers: () => void;
       /** A server's settings come in: it keeps files until it needs the room (#583). */
       keepsUntilFull: (server: string) => void;
-      /** With `?down`: The Good Company's connection comes back. */
-      comesBack: () => void;
+      /** The Good Company's connection drops, and its pages are refused, or comes back. */
+      connection: (up: boolean) => void;
+      /** A server turns out to have boards. */
+      boards: (server: string) => void;
     };
   }
 }
@@ -99,10 +101,11 @@ function Fixture() {
   window.pane = {
     sameServers: () => give((now) => now.map((place) => ({ ...place }))),
     keepsUntilFull: (server) => give((now) => now.map((place) => (place.server === server ? { ...place, expiryDays: null, whenFull: true } : { ...place }))),
-    comesBack: () => {
-      up = true;
-      give((now) => now.map((place) => (place.server === SERVER ? { ...place, online: true } : { ...place })));
+    connection: (connected) => {
+      up = connected;
+      give((now) => now.map((place) => (place.server === SERVER ? { ...place, online: connected } : { ...place })));
     },
+    boards: (server) => give((now) => now.map((place) => (place.server === server ? { ...place, boards: true } : { ...place }))),
   };
   const width = query.get("w");
   return (

@@ -47,10 +47,12 @@ export interface MediaServer extends ViewServer {
   messageLinks?: boolean;
   /**
    * Whether its connection is up, as the list says (ready). Left out: it is.
-   * Coming back up is a reason to ask again: a page asked while it was down
-   * was refused, and nothing else would ask again (#1007).
+   * Coming back up with its last page refused is a reason to ask again:
+   * nothing else would (#1007).
    */
   online?: boolean;
+  /** Whether it has boards, whose files its pages then hold (SPEC §4.21). Left out: it hasn't. */
+  boards?: boolean;
 }
 
 /** One page asked of one server. */
@@ -229,8 +231,19 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   // With Leaving soon on, which servers can say what's leaving is part of
   // the collection too: one whose settings come in later is asked then (#583).
   const leavingFrom = filters.leaving ? covered.filter((place) => saysLeaving(place)).map((place) => place.server).join("|") : "";
-  // So is which of them are connected: one that comes back is asked again.
+  // So is which of them have boards: a server's pages hold its boards' files.
+  const withBoards = covered.filter((place) => place.boards === true).map((place) => place.server).join("|");
+  // A server whose page was refused is asked again once its connection comes
+  // back. Only then: a drop, or a return with nothing refused, asks nothing.
   const up = covered.filter((place) => place.online !== false).map((place) => place.server).join("|");
+  const wasUp = useRef<ReadonlySet<string> | null>(null);
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    const now = new Set(up === "" ? [] : up.split("|"));
+    const before = wasUp.current;
+    wasUp.current = now;
+    if (before !== null && problems.some(({ server }) => server !== null && now.has(server) && !before.has(server))) setReturns((count) => count + 1);
+  }, [up, problems]);
 
   // A changed filter or server is a different collection, not a longer one.
   // A date is typed a digit at a time, so a change there waits for a pause.
@@ -241,7 +254,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
     setProblems([]);
     // A link's line answers a click (#993): it goes with a different
     // collection, and stays through the same one asked for again.
-    const collection = `${coveredKey} ${leavingFrom} ${up} ${JSON.stringify(filters)}`;
+    const collection = `${coveredKey} ${JSON.stringify(filters)}`;
     if (collection !== lastCollection.current) setSaid(null);
     else setSaidNow((now) => (now?.link === true ? now : null));
     lastCollection.current = collection;
@@ -251,7 +264,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
     const targets = coveredKey.split("|");
     const timer = window.setTimeout(() => void load(targets, true, null), dated ? TYPING_PAUSE_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [coveredKey, leavingFrom, up, filters, load]);
+  }, [coveredKey, leavingFrom, withBoards, returns, filters, load]);
 
   const merged = useMemo(
     () => (streams === null ? null : merge(covered.map((place) => [place.server, streams.get(place.server) ?? { items: [], more: false }] as const), mediaOrder)),

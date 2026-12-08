@@ -115,16 +115,24 @@ test.describe("the Media window, while things happen (#1007)", () => {
     await expect.poll(async () => (await pages(page)).slice(2)).toEqual([expect.stringMatching(/^GET https:\/\/ashen-lanterns\.example\/media\?/)]);
   });
 
-  test("asks again when its server's connection comes back", async ({ page }) => {
+  test("a page refused while its server's connection was down is asked again when it comes back, and only then", async ({ page }) => {
     await open(page, "media");
     await expect(page.locator(".nx-tile-open").first()).toBeVisible();
     await expect.poll(() => pages(page)).toHaveLength(1);
+    // A drop asks nothing.
     await page.evaluate(() => window.tools?.connection(false));
     await page.waitForTimeout(300);
-    const meanwhile = (await pages(page)).length;
+    expect(await pages(page)).toHaveLength(1);
+    // A filter picked meanwhile is refused...
+    await page.getByRole("button", { name: "Images", exact: true }).click();
+    await expect(page.locator(".nx-media-line")).toHaveText("The server is busy. Try again in a moment.");
+    expect(await pages(page)).toHaveLength(2);
+    // ...and asked again, once, when the connection is back.
     await page.evaluate(() => window.tools?.connection(true));
-    await expect.poll(async () => (await pages(page)).length).toBe(meanwhile + 1);
+    await expect.poll(() => pages(page)).toHaveLength(3);
     await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await pages(page)).toHaveLength(3);
   });
 });
 

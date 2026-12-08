@@ -379,9 +379,31 @@ test.describe("states", () => {
     await open(page, "?down");
     await expect(line(page)).toHaveText("Couldn't reach the server.");
     await expect(tiles(page)).toHaveCount(0);
-    await page.evaluate(() => window.pane?.comesBack());
+    await page.evaluate(() => window.pane?.connection(true));
     await loaded(page, 7);
     expect(await asks(page)).toEqual(["media kind= author= since= until= before=", "media kind= author= since= until= before="]);
+  });
+
+  test("a connection that drops and comes back with nothing refused asks nothing (#1007)", async ({ page }) => {
+    await open(page, "?many");
+    await loaded(page, 60);
+    await page.getByRole("button", { name: "Show older" }).click();
+    await loaded(page, 120);
+    const before = await asks(page);
+    await page.evaluate(() => window.pane?.connection(false));
+    await page.waitForTimeout(300);
+    expect(await asks(page)).toEqual(before);
+    await page.evaluate(() => window.pane?.connection(true));
+    await page.waitForTimeout(300);
+    expect(await asks(page)).toEqual(before);
+    await expect(tiles(page)).toHaveCount(120);
+  });
+
+  test("a server found to have boards is asked again, for its boards' files (#1007)", async ({ page }) => {
+    await open(page);
+    await loaded(page, 7);
+    await page.evaluate((home) => window.pane?.boards(home), "https://good-company.example");
+    await expect.poll(async () => (await asks(page)).length).toBe(2);
   });
 
   test("with Leaving soon on, a server whose settings come in later is asked then (#583, #1007)", async ({ page }) => {
