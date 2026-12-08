@@ -134,6 +134,20 @@ test.describe("the Media window, while things happen (#1007)", () => {
     await page.waitForTimeout(300);
     expect(await pages(page)).toHaveLength(3);
   });
+
+  test("a page refused after its server came back, asked while it was down, is asked again", async ({ page }) => {
+    // Every answer takes 800 ms: the connection is back before the refusal comes.
+    await open(page, "media", "&netms=800");
+    await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+    await expect.poll(() => pages(page)).toHaveLength(1);
+    await page.evaluate(() => window.tools?.connection(false));
+    await page.getByRole("button", { name: "Images", exact: true }).click();
+    await expect.poll(() => pages(page)).toHaveLength(2);
+    await page.evaluate(() => window.tools?.connection(true));
+    await expect.poll(() => pages(page)).toHaveLength(3);
+    await expect(page.locator(".nx-tile-open").first()).toBeVisible();
+    await expect(page.locator(".nx-media-line")).not.toHaveText(/busy|Loading/);
+  });
 });
 
 test.describe("going back beside the list (#337)", () => {

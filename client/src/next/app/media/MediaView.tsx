@@ -168,6 +168,9 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   // it asked the server all over again each time (#1007).
   const current = useRef(servers);
   current.current = servers;
+  // A server coming back asks again (`returns`, below), and so does a page
+  // refused by one that was down when it was asked and is back by the answer.
+  const [returns, setReturns] = useState(0);
   const generation = useRef(0);
   const lastDates = useRef({ from: "", to: "" });
 
@@ -189,6 +192,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         return;
       }
       const mine = generation.current;
+      const downThen = new Set(current.current.filter((place) => place.online === false).map((place) => place.server));
       setLoading(true);
       const answers = await Promise.all(
         targets.map(async (server) => {
@@ -204,6 +208,10 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         }),
       );
       if (mine !== generation.current) return;
+      if (answers.some(({ server, got }) => typeof got === "string" && downThen.has(server) && current.current.find((place) => place.server === server)?.online !== false)) {
+        setReturns((count) => count + 1);
+        return;
+      }
       setLoading(false);
       setProblems(answers.flatMap(({ server, got }) => (typeof got === "string" ? [{ server, words: got }] : [])));
       // A fresh list every server refused leaves what was showing.
@@ -237,7 +245,6 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   // back. Only then: a drop, or a return with nothing refused, asks nothing.
   const up = covered.filter((place) => place.online !== false).map((place) => place.server).join("|");
   const wasUp = useRef<ReadonlySet<string> | null>(null);
-  const [returns, setReturns] = useState(0);
   useEffect(() => {
     const now = new Set(up === "" ? [] : up.split("|"));
     const before = wasUp.current;

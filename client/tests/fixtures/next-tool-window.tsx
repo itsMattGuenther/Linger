@@ -26,7 +26,7 @@ import { GUILD, guild, serverInfo } from "./next/servers";
 const query = new URLSearchParams(location.search);
 const which = query.get("which") === "media" ? "media" : "search";
 const number = (value: string | null) => (value === null ? null : Number(value));
-/** Whether the main server's connection is down, and its pages refused (`window.tools.connection`). */
+/** Whether the main server's connection is down (`window.tools.connection`): a page asked of it meanwhile is refused, even if it answers after the connection is back. */
 let down = false;
 
 declare global {
@@ -61,7 +61,6 @@ const desktop = fakeDesktop({
       );
     }
     if (path === "/media" && method === "GET") {
-      if (down && server === SERVER) return refuse(503, "UNAVAILABLE", "The server is busy. Try again in a moment.");
       const kind = params.get("kind");
       return json(
         fakeMedia(collections[server] ?? [], {
@@ -78,6 +77,13 @@ const desktop = fakeDesktop({
     return null;
   },
 });
+
+const answering = window.fetch;
+window.fetch = async (input, init) => {
+  const refused = down && String(input instanceof Request ? input.url : input).startsWith(`${SERVER}/api/v1/media?`);
+  const answer = await answering(input, init);
+  return refused ? refuse(503, "UNAVAILABLE", "The server is busy. Try again in a moment.") : answer;
+};
 
 window.tools = {
   frame: desktop.frame,
