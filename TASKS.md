@@ -102,6 +102,12 @@ empties the list (`docs/releasing.md`).
   a wide font, used to lose its last letters to "…" beside Away or I'm back.
   It is drawn a little smaller instead, as small as the names below it, and
   only a name too long even then is cut short.
+- **Media asks the server once** (#1007). With Media open, every bit of
+  activity on any server (somebody typing, coming online, a link card
+  loading) made it load its first page all over again: extra work for the
+  server, a flash of "Loading media…", and older pages you had shown were
+  dropped. It now loads again only when you change what it shows, or when a
+  server that couldn't be reached is back.
 
 ## Written down, not planned
 

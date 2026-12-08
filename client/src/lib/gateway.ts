@@ -622,8 +622,11 @@ export function useServersPick<T>(pick: (servers: Readonly<Record<string, Gatewa
   return useSyncExternalStore(subscribe, () => pick(states));
 }
 
-/** Subscribe to every server at once. The rail is the only caller: it draws a
- *  dot per server and needs all of them, not one. */
+/** Subscribe to every server at once, for a window that needs all of them,
+ *  not one: the list, Settings, and Search and Media's servers. It hands back
+ *  a new object at every change on any server, somebody typing included, so
+ *  anything worked out from it that asks a server keys on what it really
+ *  uses (#1007). */
 export function useServers(): Record<string, GatewayState> {
   return useSyncExternalStore(subscribe, () => states);
 }

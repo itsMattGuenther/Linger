@@ -45,6 +45,14 @@ export interface MediaServer extends ViewServer {
   storage?: { used: number; limit: number };
   /** Whether it answers a message's link (#993); left out while it hasn't said. */
   messageLinks?: boolean;
+  /**
+   * Whether its connection is up, as the list says (ready). Left out: it is.
+   * Coming back up with its last page refused is a reason to ask again:
+   * nothing else would (#1007).
+   */
+  online?: boolean;
+  /** Whether it has boards, whose files its pages then hold (SPEC §4.21). Left out: it hasn't. */
+  boards?: boolean;
 }
 
 /** One page asked of one server. */
@@ -154,6 +162,15 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   const grid = useRef<HTMLUListElement | null>(null);
   const asker = useRef(media);
   asker.current = media;
+  // The servers as they are now, for a page to read when it asks. Every
+  // change on any server (somebody typing, a presence, a link card) hands
+  // this pane a new list of the same servers, and a page that depended on
+  // it asked the server all over again each time (#1007).
+  const current = useRef(servers);
+  current.current = servers;
+  // A server coming back asks again (`returns`, below), and so does a page
+  // refused by one that was down when it was asked and is back by the answer.
+  const [returns, setReturns] = useState(0);
   const generation = useRef(0);
   const lastDates = useRef({ from: "", to: "" });
 
@@ -175,13 +192,14 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         return;
       }
       const mine = generation.current;
+      const downThen = new Set(current.current.filter((place) => place.online === false).map((place) => place.server));
       setLoading(true);
       const answers = await Promise.all(
         targets.map(async (server) => {
           const before = fresh ? null : (held?.get(server)?.items.at(-1)?.cursor ?? null);
           // A server that can't say what's leaving soon would answer with
           // everything instead, or has nothing that ever leaves (#583).
-          if (asked.leaving && !saysLeaving(placeOf(server))) return { server, got: [] };
+          if (asked.leaving && !saysLeaving(current.current.find((place) => place.server === server))) return { server, got: [] };
           try {
             return { server, got: await asker.current(server, { ...asked, before, limit: MEDIA_PAGE }) };
           } catch {
@@ -190,6 +208,17 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         }),
       );
       if (mine !== generation.current) return;
+      // A first page refused by a server that was down when it was asked, and
+      // is back by the answer, is asked again: the return was seen with
+      // nothing refused yet. A later page keeps Show older for that.
+      const backSince = (server: string) => {
+        const place = current.current.find((one) => one.server === server);
+        return downThen.has(server) && place !== undefined && place.online !== false;
+      };
+      if (fresh && answers.some(({ server, got }) => typeof got === "string" && backSince(server))) {
+        setReturns((count) => count + 1);
+        return;
+      }
       setLoading(false);
       setProblems(answers.flatMap(({ server, got }) => (typeof got === "string" ? [{ server, words: got }] : [])));
       // A fresh list every server refused leaves what was showing.
@@ -211,11 +240,30 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         setActive(0);
       }
     },
-    [filters, placeOf],
+    [filters],
   );
+
+  // With Leaving soon on, which servers can say what's leaving is part of
+  // the collection too: one whose settings come in later is asked then (#583).
+  const leavingFrom = filters.leaving ? covered.filter((place) => saysLeaving(place)).map((place) => place.server).join("|") : "";
+  // So is which of them have boards: a server's pages hold its boards' files.
+  const withBoards = covered.filter((place) => place.boards === true).map((place) => place.server).join("|");
+  // A server whose page was refused is asked again once its connection comes
+  // back; a drop, or a return with nothing refused, asks nothing. A first
+  // page refused only after the return is asked again from `load`.
+  const up = covered.filter((place) => place.online !== false).map((place) => place.server).join("|");
+  const wasUp = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    const now = new Set(up === "" ? [] : up.split("|"));
+    const before = wasUp.current;
+    wasUp.current = now;
+    if (before !== null && problems.some(({ server }) => server !== null && now.has(server) && !before.has(server))) setReturns((count) => count + 1);
+  }, [up, problems]);
 
   // A changed filter or server is a different collection, not a longer one.
   // A date is typed a digit at a time, so a change there waits for a pause.
+  // Nothing else about the servers is: who's typing or around changes them
+  // all the time, and that asks nothing (#1007).
   useEffect(() => {
     generation.current += 1;
     setProblems([]);
@@ -231,7 +279,7 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
     const targets = coveredKey.split("|");
     const timer = window.setTimeout(() => void load(targets, true, null), dated ? TYPING_PAUSE_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [coveredKey, filters, load]);
+  }, [coveredKey, leavingFrom, withBoards, returns, filters, load]);
 
   const merged = useMemo(
     () => (streams === null ? null : merge(covered.map((place) => [place.server, streams.get(place.server) ?? { items: [], more: false }] as const), mediaOrder)),

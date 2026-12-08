@@ -20,11 +20,14 @@
  * - `?lazy`: pictures come from `/__media/…`, which only answers when a spec
  *   serves it, to see the tiles keep their size before anything loads.
  * - `?long`: a name and a file name far too long for their places.
+ * - `?down`: The Good Company's connection is down, so its pages are
+ *   refused, until `window.pane.connection(true)`.
  * - `?whenfull`: The Good Company keeps files until it needs the room
  *   (#583), so Media offers "Leaving soon"; without it, no server says how
  *   it keeps files the new way and the filter isn't offered.
  *
  * What the pane asked for is written to `body[data-did]`, `|`-separated.
+ * `window.pane` hands the pane its servers again, as the app does (#1007).
  */
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -73,20 +76,47 @@ const held: Record<string, MediaItem[]> = Object.fromEntries(
 );
 
 let asked = 0;
+let up = !query.has("down");
+
+declare global {
+  interface Window {
+    pane?: {
+      /** The same servers in a new list, as the app hands them over at every change on any server: somebody typing, a presence, a link card (#1007). */
+      sameServers: () => void;
+      /** A server's settings come in: it keeps files until it needs the room (#583). */
+      keepsUntilFull: (server: string) => void;
+      /** The Good Company's connection drops, and its pages are refused, or comes back. */
+      connection: (up: boolean) => void;
+      /** A server turns out to have boards. */
+      boards: (server: string) => void;
+    };
+  }
+}
 
 function Fixture() {
   // Starring redraws the page, which hands the pane new functions: it must
   // not start over for that.
   const [, redraw] = useState(0);
+  const [given, give] = useState(() => servers.map((place) => (place.server === SERVER ? { ...place, online: up } : place)));
+  window.pane = {
+    sameServers: () => give((now) => now.map((place) => ({ ...place }))),
+    keepsUntilFull: (server) => give((now) => now.map((place) => (place.server === server ? { ...place, expiryDays: null, whenFull: true } : { ...place }))),
+    connection: (connected) => {
+      up = connected;
+      give((now) => now.map((place) => (place.server === SERVER ? { ...place, online: connected } : { ...place })));
+    },
+    boards: (server) => give((now) => now.map((place) => (place.server === server ? { ...place, boards: true } : { ...place }))),
+  };
   const width = query.get("w");
   return (
     <div style={{ width: width ? `${width}px` : "100vw", height: "100vh" }}>
       <MediaView
-        servers={servers}
+        servers={given}
         startOn={startOn}
         media={async (server, ask) => {
           note(`media ${server === SERVER ? "" : `${server} `}kind=${ask.kind ?? ""} author=${ask.author ?? ""} since=${ask.since ?? ""} until=${ask.until ?? ""} before=${ask.before ?? ""}${ask.leaving ? " leaving" : ""}`);
           if (query.has("loading")) return new Promise(() => undefined);
+          if (server === SERVER && !up) return "Couldn't reach the server.";
           await new Promise((settle) => window.setTimeout(settle, 30));
           asked += 1;
           if (query.has("fail") || (query.has("failsecond") && asked > 1)) return "The server is busy. Try again in a moment.";
