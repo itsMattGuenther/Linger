@@ -181,7 +181,7 @@ server's public IP (`curl -4 https://api.ipify.org`) after
 [Install and open the app](user-guide.md#installing-linger) on your own computer.
 Paste the **whole setup link** into the **Server or link** box and press
 **Continue**. Choose a server name, username, display name and password (at
-least eight characters). The new account is the host account.
+least eight characters, typed twice). The new account is the host account.
 
 If the app says it cannot reach the server, check
 [the connection steps below](#the-app-cannot-reach-the-server) before asking

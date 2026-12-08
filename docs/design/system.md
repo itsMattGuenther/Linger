@@ -731,8 +731,24 @@ or an error in words underneath.
 - **`type="date"`** is the system's own day picker, with `min` and `max`. It
   gives back `YYYY-MM-DD`, or nothing. Empty, its format (mm/dd/yyyy) is drawn
   in the placeholder's color, so it doesn't read as a date that's been set.
+- **`type="password"`** has an eye at the box's end (#1014): a small
+  `IconButton` with the `preview` glyph, named "Show password" or "Hide
+  password" as its tooltip and for screen readers, and in the tab order after
+  the box. It isn't drawn pressed: the box itself shows which it is, dots or
+  letters. Pressed with a pointer it leaves focus in the box, and a hidden
+  status line tells a screen reader "Your password is shown" or "hidden".
+  Shown or not, a password is typed exactly (no capital, no correction), and
+  it goes back to dots when its form is sent, so a password box belongs in a
+  `<form>` (Settings' Password block is one). Every password field has the
+  eye; there's no way to leave it off, and Windows' own reveal button is
+  hidden so there's only the one.
+- **`autoComplete`** tells a password manager what a box is: `username`,
+  `current-password`, or `new-password`. A new password is typed twice,
+  "Password" and "Password again" (`app/NewPasswordFields.tsx`), both
+  `new-password`, and the second says "The two passwords don't match." once
+  it goes its own way or is left short.
 - **Focus:** the whole box is the target and draws the focus: the lamp edge
-  plus a soft ring.
+  plus a soft ring. The eye draws its own ring, and the box stays unlit.
 - **`onEnter`** submits on Enter.
 - **`onBlur`** says focus left the field, as when New Room's emptied slug
   fills in from the name again.

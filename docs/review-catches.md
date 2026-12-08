@@ -480,6 +480,13 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1019: a password shown in Settings stayed shown after it was changed.**
+  Going back to dots hung on the form's send, but Settings' password block
+  had no form, so after "Password changed" the emptied box showed the next
+  password typed there in letters. Caught by the fresh review. *Missed
+  because* the hiding was tested where a form sends (signing in), and
+  Settings' test stopped at the boxes being empty. *Changed:* the block is a
+  real form, and its test checks the box is back to dots after a change.
 - **#1016 (6 catches): "Couldn't load that message." tested on one jump at a
   time.** An older jump that landed late cleared a newer jump's line; a
   board's jump showed it after a sign-out; one that missed while another tab
@@ -1098,6 +1105,14 @@ on a world that has changed.
   as Show Linger brings the list back, with a test of which start waits.
   The next rounds found each per-platform answer wrong somewhere else, so
   the rule went back to the plain one.
+- **#1019: two eyes in a password box on Windows.** The kit's password field
+  got an eye of its own, but WebView2, the Edge engine Linger draws with on
+  Windows, adds its own reveal button to a password box once something's
+  typed, so there would be two, disagreeing about whether the password is
+  shown. Caught by the fresh review. *Missed because* the field was built and
+  tested in Chromium and WebKit, which draw no such button. *Changed:*
+  `TextField.css` hides Edge's (`::-ms-reveal`). Only Edge draws it, so no
+  test here can see it; it rests on reading.
 
 - **#1020 (2 catches): fitting your name, written from the desktop browser
   it was tried in.** The question that hears the screen's scale change

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 // Signing in, on the real list window (tests/fixtures/next-list-window.tsx,
 // `?signedout`): one box to paste into, and what's pasted decides the next
@@ -32,6 +32,17 @@ async function paste(page: Page, what: string) {
   await pasteBox(page).fill(what);
   await pasteBox(page).press("Enter");
 }
+
+/** A password box, by its label alone: "Password" isn't "Password again", or the eye's "Show password". */
+const box = (scope: Locator, label: string) => scope.getByLabel(label, { exact: true });
+
+/** A new password, typed into both of its boxes (#1014). */
+async function typeTwice(form: Locator, password: string, again = password, label = "Password") {
+  await box(form, label).fill(password);
+  await box(form, `${label} again`).fill(again);
+}
+
+const DIFFER = "The two passwords don't match.";
 
 test("opens on one box to paste into, ready to type, with nothing to press until there's something in it", async ({ page }) => {
   await open(page);
@@ -72,13 +83,13 @@ test("a bare address asks the server it's there, then signs in with the username
   await expect(form.getByRole("button", { name: "Sign in" })).toBeDisabled();
 
   await form.getByRole("textbox", { name: "Username" }).fill("  Matt ");
-  await form.getByLabel("Password").fill("wrong");
-  await form.getByLabel("Password").press("Enter");
+  await form.getByLabel("Password", { exact: true }).fill("wrong");
+  await form.getByLabel("Password", { exact: true }).press("Enter");
   await expect(form.getByRole("alert")).toHaveText("That username and password don't match.");
   // Still here, with what was typed, to try again.
   await expect(form.getByRole("textbox", { name: "Username" })).toHaveValue("  Matt ");
 
-  await form.getByLabel("Password").fill("porch light");
+  await form.getByLabel("Password", { exact: true }).fill("porch light");
   await form.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator("[data-screen='list']")).toBeVisible();
   const asked = await did(page);
@@ -115,7 +126,7 @@ test.describe("a server that needs a newer app (#793)", () => {
       await expect(page.getByText(NEWER)).toBeVisible();
       await expect(pasteBox(page)).toHaveAttribute("aria-invalid", "true");
       await expect(pasteBox(page)).toHaveValue(pasted);
-      await expect(page.getByLabel("Password")).toHaveCount(0);
+      await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
       // The one question it asks needs no sign-in, and nothing else is asked.
       expect((await did(page)).filter((line) => line.includes(LISBON))).toEqual([`GET ${LISBON}/health`]);
     });
@@ -138,11 +149,11 @@ test("an invite leads to joining, named for its server, and Join waits for eight
   const join = form.getByRole("button", { name: "Join" });
   await form.getByRole("textbox", { name: "Username" }).fill("Jules");
   await form.getByRole("textbox", { name: "Display name" }).fill("  Jules R. ");
-  await form.getByLabel("Password").fill("1234567");
+  await typeTwice(form, "1234567");
   await expect(join).toBeDisabled();
   // Enter on a form that isn't ready sends nothing.
-  await form.getByLabel("Password").press("Enter");
-  await form.getByLabel("Password").fill("12345678");
+  await box(form, "Password again").press("Enter");
+  await typeTwice(form, "12345678");
   await expect(join).toBeEnabled();
   await join.click();
   await expect(page.locator("[data-screen='list']")).toBeVisible();
@@ -158,7 +169,7 @@ test("joining with a name that looks like somebody's already there says so on th
   const join = form.getByRole("button", { name: "Join" });
   await form.getByRole("textbox", { name: "Username" }).fill("callie");
   await name.fill("MATT");
-  await form.getByLabel("Password").fill("12345678");
+  await typeTwice(form, "12345678");
   await join.click();
 
   const sentence = "Someone here already goes by a name that looks like that. Try something a little different.";
@@ -191,7 +202,7 @@ test("an invite opened by somebody who already has an account here leads to sign
   await expect(form).toBeVisible();
   await expect(form.getByText("The Good Company")).toBeVisible();
   await form.getByRole("textbox", { name: "Username" }).fill("matt");
-  await form.getByLabel("Password").fill("porch light");
+  await form.getByLabel("Password", { exact: true }).fill("porch light");
   await form.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator("[data-screen='list']")).toBeVisible();
   const sent = (await did(page)).filter((line) => line.startsWith("signin "));
@@ -207,10 +218,10 @@ test("a sign-in link the host made leads to a new password for its account, then
   await expect(form.getByText("The Good Company")).toBeVisible();
   await expect(form.getByText("Callie made this link so @matt can choose a new password.", { exact: false })).toBeVisible();
   const save = form.getByRole("button", { name: "Save and sign in" });
-  await expect(form.getByLabel("New password")).toBeFocused();
-  await form.getByLabel("New password").fill("1234567");
+  await expect(box(form, "New password")).toBeFocused();
+  await typeTwice(form, "1234567", "1234567", "New password");
   await expect(save).toBeDisabled();
-  await form.getByLabel("New password").fill("porch light");
+  await typeTwice(form, "porch light", "porch light", "New password");
   await save.click();
   await expect(page.locator("[data-screen='list']")).toBeVisible();
   const sent = (await did(page)).filter((line) => line.startsWith("signin "));
@@ -267,13 +278,215 @@ test("a setup link leads to setting the server up, and Change goes back to the b
   await form.getByRole("textbox", { name: "Server name" }).fill(" The Good Company ");
   await form.getByRole("textbox", { name: "Username" }).fill("matt");
   await form.getByRole("textbox", { name: "Display name" }).fill("Matt");
-  await form.getByLabel("Password").fill("12345678");
-  await form.getByLabel("Password").press("Enter");
+  await typeTwice(form, "12345678");
+  await box(form, "Password again").press("Enter");
   await expect(page.locator("[data-screen='list']")).toBeVisible();
   const sent = (await did(page)).filter((line) => line.startsWith("signin "));
   expect(sent).toEqual([
     `signin ${JSON.stringify({ token: "t0k", server_name: "The Good Company", username: "matt", display_name: "Matt", password: "12345678" })}`,
   ]);
+});
+
+// Choosing a password (#1014): a typo in a password typed once is a password
+// nobody knows, so every new one is typed twice, and every password box has
+// an eye that shows what was typed.
+test.describe("choosing a password (#1014)", () => {
+  const FORMS = [
+    { what: "joining from an invite", pasted: `${HOME}/invite/ABCD-1234`, form: "Join", label: "Password", send: "Join" },
+    { what: "setting up a new server", pasted: `${HOME}/setup?token=t0k`, form: "Set up this server", label: "Password", send: "Set up this server" },
+    { what: "a sign-in link the host made", pasted: `${HOME}/sign-in/abcd2345`, form: "Choose a new password", label: "New password", send: "Save and sign in" },
+  ] as const;
+
+  /** Everything but the password, so only the password stands between the form and its button. */
+  async function fillTheRest(form: Locator, name: string) {
+    if (name === "Set up this server") await form.getByRole("textbox", { name: "Server name" }).fill("The Good Company");
+    // Joining as Jules: The Good Company already has a Matt.
+    if (name === "Join" || name === "Set up this server") {
+      await form.getByRole("textbox", { name: "Username" }).fill(name === "Join" ? "jules" : "matt");
+      await form.getByRole("textbox", { name: "Display name" }).fill(name === "Join" ? "Jules" : "Matt");
+    }
+  }
+
+  for (const { what, pasted, form: name, label, send } of FORMS) {
+    test(`${what} asks for the password twice, says so in words when they don't match, and sends nothing until they do`, async ({ page }) => {
+      await open(page);
+      await paste(page, pasted);
+      const form = page.getByRole("form", { name });
+      const again = box(form, `${label} again`);
+      const button = form.getByRole("button", { name: send });
+      await fillTheRest(form, name);
+      // Both are a new password to a password manager, so it offers to save
+      // the one password, and doesn't take the second box for a third.
+      await expect(box(form, label)).toHaveAttribute("autocomplete", "new-password");
+      await expect(again).toHaveAttribute("autocomplete", "new-password");
+
+      await typeTwice(form, "porch light", "porch lite", label);
+      await expect(again).toHaveAttribute("aria-invalid", "true");
+      await expect(again).toHaveAccessibleDescription(DIFFER);
+      // On the second box, and only there.
+      await expect(box(form, label)).not.toHaveAttribute("aria-invalid", "true");
+      await expect(form.getByText(DIFFER)).toHaveCount(1);
+      await expect(button).toBeDisabled();
+      await again.press("Enter");
+      expect((await did(page)).filter((line) => line.startsWith("signin "))).toEqual([]);
+      // Its eye, focused to check the typing, leaves the box red.
+      const frame = again.locator("xpath=..");
+      // The theme's danger color, as the browser draws it.
+      const red = await frame.evaluate((node) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--danger)";
+        node.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await again.press("Tab");
+      await expect(form.getByRole("button", { name: "Show password" }).nth(1)).toBeFocused();
+      await expect.poll(() => frame.evaluate((node) => getComputedStyle(node).borderTopColor)).toBe(red);
+      await expect.poll(() => frame.evaluate((node) => getComputedStyle(node).boxShadow)).toBe("none");
+
+      await again.fill("porch light");
+      await expect(again).not.toHaveAttribute("aria-invalid", "true");
+      await expect(form.getByText(DIFFER)).toHaveCount(0);
+      await expect(button).toBeEnabled();
+      await button.click();
+      await expect(page.locator("[data-screen='list']")).toBeVisible();
+      const sent = (await did(page)).filter((line) => line.startsWith("signin "));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('"porch light"');
+    });
+  }
+
+  test("the second box says nothing while it's still being typed, and says so once it's left short", async ({ page }) => {
+    await open(page);
+    await paste(page, `${HOME}/invite/ABCD-1234`);
+    const form = page.getByRole("form", { name: "Join" });
+    const again = box(form, "Password again");
+    await fillTheRest(form, "Join");
+    await box(form, "Password").fill("porch light");
+    // The start of the first: still being typed, not wrong.
+    await again.fill("porch");
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByText(DIFFER)).toHaveCount(0);
+    // To its own eye, to see what was typed, isn't leaving it.
+    await again.press("Tab");
+    await expect(form.getByRole("button", { name: "Show password" }).nth(1)).toBeFocused();
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    // Left short, it says so.
+    await page.keyboard.press("Tab");
+    await expect(again).toHaveAttribute("aria-invalid", "true");
+    await expect(again).toHaveAccessibleDescription(DIFFER);
+    // Emptied, it starts over: nothing to say while it's typed again.
+    await again.fill("");
+    await again.fill("porch");
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    // A typo in the first box is caught by typing it right in the second.
+    await box(form, "Password").fill("porch ligth");
+    await again.fill("porch light");
+    await expect(again).toHaveAccessibleDescription(DIFFER);
+    await expect(form.getByRole("button", { name: "Join" })).toBeDisabled();
+    // Put right in the first box, the second has nothing more to say.
+    await box(form, "Password").fill("porch light");
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByRole("button", { name: "Join" })).toBeEnabled();
+  });
+
+  test("signing in asks for the password once, as the one you already have", async ({ page }) => {
+    await open(page);
+    await paste(page, "good-company.example");
+    const form = page.getByRole("form", { name: "Sign in" });
+    await expect(form.getByRole("textbox", { name: "Username" })).toHaveAttribute("autocomplete", "username");
+    await expect(box(form, "Password")).toHaveAttribute("autocomplete", "current-password");
+    await expect(form.getByLabel(/again/)).toHaveCount(0);
+  });
+
+  test("the eye shows what was typed and hides it again, with only a keyboard, and says so to a screen reader", async ({ page }) => {
+    await open(page);
+    await paste(page, "good-company.example");
+    const form = page.getByRole("form", { name: "Sign in" });
+    const password = box(form, "Password");
+    await form.getByRole("textbox", { name: "Username" }).fill("matt");
+    await password.fill("porch light");
+    await expect(password).toHaveAttribute("type", "password");
+
+    // Next after the box, by Tab, and pressed with Enter or Space.
+    await password.focus();
+    await page.keyboard.press("Tab");
+    const show = form.getByRole("button", { name: "Show password" });
+    await expect(show).toBeFocused();
+    await expect(page.locator(".k-tooltip")).toHaveText("Show password");
+    // The eye draws its own ring; the box around it isn't where you're typing,
+    // so it goes unlit (once the box's ring has faded out: a fast transition).
+    await expect.poll(() => password.evaluate((input) => (input.parentElement ? getComputedStyle(input.parentElement).boxShadow : null))).toBe("none");
+    await page.keyboard.press("Enter");
+    await expect(password).toHaveAttribute("type", "text");
+    await expect(password).toHaveValue("porch light");
+    const hide = form.getByRole("button", { name: "Hide password" });
+    await expect(hide).toBeFocused();
+    await expect(form.getByRole("status")).toHaveText("Your password is shown.");
+    await page.keyboard.press("Space");
+    await expect(password).toHaveAttribute("type", "password");
+    await expect(show).toBeFocused();
+    await expect(form.getByRole("status")).toHaveText("Your password is hidden.");
+
+    // Shown in letters, it's still typed exactly: no capital, no correction.
+    await expect(password).toHaveAttribute("autocapitalize", "none");
+    await expect(password).toHaveAttribute("autocorrect", "off");
+    await expect(password).toHaveAttribute("spellcheck", "false");
+  });
+
+  test("the eye pressed with a pointer leaves you typing in the box, and the form's send hides it again", async ({ page }) => {
+    await open(page);
+    await paste(page, "good-company.example");
+    const form = page.getByRole("form", { name: "Sign in" });
+    const password = box(form, "Password");
+    await form.getByRole("textbox", { name: "Username" }).fill("matt");
+    // The fixture's server refuses the password `wrong`.
+    // Typing in the middle, the caret after "wr": pressing the eye leaves it
+    // there, so the next letter goes where it was meant to.
+    await password.fill("wrng");
+    await password.focus();
+    await password.evaluate((input) => (input instanceof HTMLInputElement ? input.setSelectionRange(2, 2) : null));
+    await form.getByRole("button", { name: "Show password" }).click();
+    await expect(password).toHaveAttribute("type", "text");
+    await expect(password).toBeFocused();
+    await page.keyboard.type("o");
+    await expect(password).toHaveValue("wrong");
+    // And back to dots, the same.
+    await password.evaluate((input) => (input instanceof HTMLInputElement ? input.setSelectionRange(2, 2) : null));
+    await form.getByRole("button", { name: "Hide password" }).click();
+    await expect(password).toHaveAttribute("type", "password");
+    await page.keyboard.type("X");
+    await expect(password).toHaveValue("wrXong");
+    await page.keyboard.press("Backspace");
+    await expect(password).toHaveValue("wrong");
+    // A selection made backwards stays backwards, so Shift and an arrow go on
+    // growing it from the same end.
+    await password.evaluate((input) => (input instanceof HTMLInputElement ? input.setSelectionRange(1, 4, "backward") : null));
+    await form.getByRole("button", { name: "Show password" }).click();
+    expect(await password.evaluate((input) => (input instanceof HTMLInputElement ? [input.selectionStart, input.selectionEnd, input.selectionDirection] : null))).toEqual([
+      1,
+      4,
+      "backward",
+    ]);
+
+    await password.press("Enter");
+    await expect(form.getByRole("alert")).toHaveText("That username and password don't match.");
+    await expect(password).toHaveAttribute("type", "password");
+    await expect(form.getByRole("button", { name: "Show password" })).toBeVisible();
+  });
+
+  test("each password box has its own eye", async ({ page }) => {
+    await open(page);
+    await paste(page, `${HOME}/invite/ABCD-1234`);
+    const form = page.getByRole("form", { name: "Join" });
+    await typeTwice(form, "porch light");
+    const eyes = form.getByRole("button", { name: "Show password" });
+    await expect(eyes).toHaveCount(2);
+    await eyes.first().click();
+    await expect(box(form, "Password")).toHaveAttribute("type", "text");
+    await expect(box(form, "Password again")).toHaveAttribute("type", "password");
+  });
 });
 
 test("a limit on the way in says what's happening and how long to wait, each in its own words (#538)", async ({ page }) => {
@@ -282,7 +495,7 @@ test("a limit on the way in says what's happening and how long to wait, each in 
   const join = page.getByRole("form", { name: "Join" });
   await join.getByRole("textbox", { name: "Username" }).fill("crowd");
   await join.getByRole("textbox", { name: "Display name" }).fill("Crowd");
-  await join.getByLabel("Password").fill("12345678");
+  await typeTwice(join, "12345678");
   await join.getByRole("button", { name: "Join" }).click();
   const said = join.getByRole("alert");
   await expect(said).toHaveText(
@@ -301,7 +514,7 @@ test("a limit on the way in says what's happening and how long to wait, each in 
   await join.getByRole("button", { name: "Sign in" }).click();
   const signIn = page.getByRole("form", { name: "Sign in" });
   await signIn.getByRole("textbox", { name: "Username" }).fill("guesser");
-  await signIn.getByLabel("Password").fill("porch light");
+  await signIn.getByLabel("Password", { exact: true }).fill("porch light");
   await signIn.getByRole("button", { name: "Sign in" }).click();
   await expect(signIn.getByRole("alert")).toHaveText("Too many sign-in tries from your network in the last minute. Try again in 12 seconds.");
   await expect(page.locator("[data-screen='signin']")).toBeVisible();
@@ -368,6 +581,7 @@ test("every form fits the list window: nothing clipped, nothing sideways, edges 
     ["good-company.example", "Sign in"],
     [`${HOME}/invite/ABCD`, "Join"],
     [`${HOME}/setup?token=t0k`, "Set up this server"],
+    [`${HOME}/sign-in/abcd2345`, "Choose a new password"],
   ];
   for (const [pasted, name] of forms) {
     await open(page);

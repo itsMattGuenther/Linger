@@ -17,6 +17,7 @@ import {
 import { minimizer } from "../../core/windowControls";
 import { Button, TextField, TitleBar } from "../../kit";
 import { LogoMark } from "../LogoMark";
+import { NewPasswordFields } from "../NewPasswordFields";
 import "./SignInView.css";
 
 export interface SignInViewProps {
@@ -184,8 +185,8 @@ function Login({ step, login, onBack }: { step: Extract<SignInStep, { kind: "log
   return (
     <form className="nx-signin-form" onSubmit={submit} aria-label="Sign in">
       <Where baseUrl={step.baseUrl} serverName={step.serverName} onBack={onBack} />
-      <TextField label="Username" value={username} onChange={setUsername} autoFocus literal />
-      <TextField label="Password" type="password" value={password} onChange={setPassword} />
+      <TextField label="Username" value={username} onChange={setUsername} autoComplete="username" autoFocus literal />
+      <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
       <Problem words={problem} />
       <Button variant="primary" type="submit" busy={busy} disabled={!ready} fill>
         Sign in
@@ -214,9 +215,10 @@ function Register({
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
   const { busy, problem, onName, nameChanged, send } = useSend();
   // A name the server said looks like somebody's here waits for a new one.
-  const ready = registerReady(username, displayName, password) && onName === null && !busy;
+  const ready = registerReady(username, displayName, password, again) && onName === null && !busy;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (ready) void send(() => register(step.baseUrl, step.code, username, displayName, password));
@@ -227,7 +229,15 @@ function Register({
       <p className="nx-signin-lead">
         You're joining {step.serverName ?? hostOf(step.baseUrl)}. Pick a username people can mention you by, and the name they'll see in their lists.
       </p>
-      <TextField label="Username" value={username} onChange={setUsername} hint="Lowercase letters, numbers and underscores. It can't change later." autoFocus literal />
+      <TextField
+        label="Username"
+        value={username}
+        onChange={setUsername}
+        hint="Lowercase letters, numbers and underscores. It can't change later."
+        autoComplete="username"
+        autoFocus
+        literal
+      />
       <TextField
         label="Display name"
         value={displayName}
@@ -237,11 +247,12 @@ function Register({
         }}
         error={displayNameProblem(displayName) ?? onName ?? undefined}
       />
-      <TextField
+      <NewPasswordFields
         label="Password"
-        type="password"
-        value={password}
-        onChange={setPassword}
+        password={password}
+        onPassword={setPassword}
+        again={again}
+        onAgain={setAgain}
         hint={`At least ${MIN_PASSWORD_CHARS} characters. No rules about symbols.`}
       />
       <Problem words={problem} />
@@ -263,8 +274,9 @@ function Setup({ step, setup, onBack }: { step: Extract<SignInStep, { kind: "set
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
   const { busy, problem, send } = useSend();
-  const ready = setupReady(serverName, username, displayName, password) && !busy;
+  const ready = setupReady(serverName, username, displayName, password, again) && !busy;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (ready) void send(() => setup(step.baseUrl, step.token, serverName, username, displayName, password));
@@ -274,13 +286,14 @@ function Setup({ step, setup, onBack }: { step: Extract<SignInStep, { kind: "set
       <Where baseUrl={step.baseUrl} serverName={null} onBack={onBack} />
       <p className="nx-signin-lead">Nobody has set this server up yet. Whoever does becomes its host: that's you.</p>
       <TextField label="Server name" value={serverName} onChange={setServerName} hint="What your friends will see this place called." autoFocus />
-      <TextField label="Username" value={username} onChange={setUsername} literal />
+      <TextField label="Username" value={username} onChange={setUsername} autoComplete="username" literal />
       <TextField label="Display name" value={displayName} onChange={setDisplayName} error={displayNameProblem(displayName) ?? undefined} />
-      <TextField
+      <NewPasswordFields
         label="Password"
-        type="password"
-        value={password}
-        onChange={setPassword}
+        password={password}
+        onPassword={setPassword}
+        again={again}
+        onAgain={setAgain}
         hint={`At least ${MIN_PASSWORD_CHARS} characters.`}
       />
       <Problem words={problem} />
@@ -305,8 +318,9 @@ function NewPassword({
   onBack: () => void;
 }) {
   const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
   const { busy, problem, send } = useSend();
-  const ready = newPasswordReady(password) && !busy;
+  const ready = newPasswordReady(password, again) && !busy;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (ready) void send(() => newPassword(step.baseUrl, step.code, password));
@@ -318,11 +332,12 @@ function NewPassword({
         {step.madeBy ?? "The host"} made this link so @{step.username} can choose a new password. Anywhere else you're signed in as @{step.username} will be signed
         out.
       </p>
-      <TextField
+      <NewPasswordFields
         label="New password"
-        type="password"
-        value={password}
-        onChange={setPassword}
+        password={password}
+        onPassword={setPassword}
+        again={again}
+        onAgain={setAgain}
         hint={`At least ${MIN_PASSWORD_CHARS} characters. No rules about symbols.`}
         autoFocus
       />

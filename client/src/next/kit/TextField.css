@@ -54,6 +54,35 @@
   box-shadow: 0 0 0 var(--focus-width) var(--accent-wash-stronger);
 }
 
+/* A password's eye takes focus as its own button, with its own ring: the box
+   around it isn't where you're typing, so it doesn't light up too (#1014).
+   A box that's wrong stays red. */
+.k-field-box:has(.k-field-eye :focus) {
+  box-shadow: none;
+}
+
+.k-field-box:not([data-invalid="yes"]):has(.k-field-eye :focus) {
+  border-color: var(--hairline-strong);
+}
+
+/* The eye is the kit's: Windows' web view would draw its own beside it, and
+   the two would disagree about whether the password is shown. */
+.k-field-input::-ms-reveal {
+  display: none;
+}
+
+/* The eye sits as far into the box's end as the box's top and bottom leave
+   it, so it reads as part of the field rather than a button beside it. */
+.k-field-eye {
+  display: flex;
+  flex: none;
+  margin-inline-end: calc(var(--space-1-5) * -1);
+}
+
+.k-field-box[data-size="sm"] .k-field-eye {
+  margin-inline-end: calc(var(--space-2) * -1);
+}
+
 .k-field-box[data-invalid="yes"] {
   border-color: var(--danger);
 }

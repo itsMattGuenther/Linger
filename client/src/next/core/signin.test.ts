@@ -81,14 +81,24 @@ describe("signing in", () => {
     expect(loginReady(" ", "x")).toBe(false);
     expect(loginReady("matt", "")).toBe(false);
     expect(loginReady("matt", "x")).toBe(true);
-    expect(registerReady("matt", "Matt", "1234567")).toBe(false);
-    expect(registerReady("matt", "  ", "12345678")).toBe(false);
-    expect(registerReady("matt", "Ma\u{200B}tt", "12345678")).toBe(false);
-    expect(registerReady("matt", "Matt", "12345678")).toBe(true);
-    expect(setupReady(" ", "matt", "Matt", "12345678")).toBe(false);
-    expect(setupReady("The Good Company", "matt", "Matt", "12345678")).toBe(true);
-    expect(newPasswordReady("1234567")).toBe(false);
-    expect(newPasswordReady("12345678")).toBe(true);
+    expect(registerReady("matt", "Matt", "1234567", "1234567")).toBe(false);
+    expect(registerReady("matt", "  ", "12345678", "12345678")).toBe(false);
+    expect(registerReady("matt", "Ma\u{200B}tt", "12345678", "12345678")).toBe(false);
+    expect(registerReady("matt", "Matt", "12345678", "12345678")).toBe(true);
+    expect(setupReady(" ", "matt", "Matt", "12345678", "12345678")).toBe(false);
+    expect(setupReady("The Good Company", "matt", "Matt", "12345678", "12345678")).toBe(true);
+    expect(newPasswordReady("1234567", "1234567")).toBe(false);
+    expect(newPasswordReady("12345678", "12345678")).toBe(true);
+  });
+
+  it("waits for a new password to be typed the same twice (#1014)", () => {
+    expect(newPasswordReady("porch light", "")).toBe(false);
+    expect(newPasswordReady("porch light", "porch ligth")).toBe(false);
+    expect(newPasswordReady("porch light", "porch light ")).toBe(false);
+    expect(registerReady("matt", "Matt", "porch light", "porch lite")).toBe(false);
+    expect(registerReady("matt", "Matt", "porch light", "porch light")).toBe(true);
+    expect(setupReady("The Good Company", "matt", "Matt", "porch light", "Porch light")).toBe(false);
+    expect(setupReady("The Good Company", "matt", "Matt", "porch light", "porch light")).toBe(true);
   });
 
   it("a working sign-in link leads to choosing a new password for its account; a dead one says so (#581)", async () => {
