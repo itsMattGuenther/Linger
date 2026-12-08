@@ -138,9 +138,11 @@ function fitName(box: HTMLElement, words: HTMLElement, space: HTMLElement) {
   box.style.removeProperty("--name-fit");
   const full = fontSize();
   if (!(full > 0)) return;
+  // The room's edge doesn't move with the name's size: read once a fit.
+  const limit = roomEnd(space, box);
   const fits = (scale: number) => {
     scaleTo(scale);
-    return wordsEnd(words) <= roomEnd(space, box);
+    return wordsEnd(words) <= limit;
   };
   const scale = largestFit(fits, floor / full);
   if (scale >= 1) box.style.removeProperty("--name-fit");

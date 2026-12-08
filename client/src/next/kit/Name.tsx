@@ -67,7 +67,8 @@ export function Name({
   const box = useRef<HTMLSpanElement | null>(null);
   const lettersBox = useRef<HTMLSpanElement | null>(null);
   // Fitted again when what's drawn changes: the letters, or their style.
-  useNameFit(box, lettersBox, fits ? fitIn : null, `${person.display_name}\n${JSON.stringify(person.style)}\n${raw}`);
+  // Nothing to key for every other name, drawn in every row and message.
+  useNameFit(box, lettersBox, fits ? fitIn : null, fits ? `${person.display_name}\n${JSON.stringify(person.style)}\n${raw}` : "");
   // Emoji drawn apart from the letters, so a gradient or a shimmer doesn't paint them flat (#512).
   const runs = nameRuns(person.display_name);
   const letters =
