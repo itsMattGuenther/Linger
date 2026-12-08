@@ -107,11 +107,13 @@ export function TextField({
     }
   };
   // Where the caret was when the eye was pressed, while you were typing.
-  const caret = useRef<{ start: number; end: number } | null>(null);
+  const caret = useRef<{ start: number; end: number; direction: "forward" | "backward" | "none" } | null>(null);
   const toggle = () => {
     const node = input.current;
     caret.current =
-      node && document.activeElement === node ? { start: node.selectionStart ?? node.value.length, end: node.selectionEnd ?? node.value.length } : null;
+      node && document.activeElement === node
+        ? { start: node.selectionStart ?? node.value.length, end: node.selectionEnd ?? node.value.length, direction: node.selectionDirection ?? "none" }
+        : null;
     setShown(!shown);
     setSaid(shown ? "Your password is hidden." : "Your password is shown.");
   };
@@ -125,7 +127,7 @@ export function TextField({
     caret.current = null;
     if (!node || !at || document.activeElement !== node) return;
     void node.offsetWidth;
-    node.setSelectionRange(at.start, at.end);
+    node.setSelectionRange(at.start, at.end, at.direction);
   }, [shown]);
   // A password is typed exactly, shown or not: a phone keyboard that capitalizes
   // or corrects it while it's in letters changes the password.

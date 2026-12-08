@@ -460,7 +460,15 @@ test.describe("choosing a password (#1014)", () => {
     await expect(password).toHaveValue("wrXong");
     await page.keyboard.press("Backspace");
     await expect(password).toHaveValue("wrong");
+    // A selection made backwards stays backwards, so Shift and an arrow go on
+    // growing it from the same end.
+    await password.evaluate((input) => (input instanceof HTMLInputElement ? input.setSelectionRange(1, 4, "backward") : null));
     await form.getByRole("button", { name: "Show password" }).click();
+    expect(await password.evaluate((input) => (input instanceof HTMLInputElement ? [input.selectionStart, input.selectionEnd, input.selectionDirection] : null))).toEqual([
+      1,
+      4,
+      "backward",
+    ]);
 
     await password.press("Enter");
     await expect(form.getByRole("alert")).toHaveText("That username and password don't match.");

@@ -12,8 +12,6 @@ export interface NewPasswordFieldsProps {
   /** Help under the first box: how long it has to be. */
   hint?: string;
   autoFocus?: boolean;
-  /** Enter in either box, where there's no form for Enter to send. */
-  onEnter?: () => void;
 }
 
 /**
@@ -22,9 +20,10 @@ export interface NewPasswordFieldsProps {
  * first minute. The second box says in words when the two don't match,
  * before anything is sent (`passwordAgainProblem`); the form waits for them
  * to. Both boxes have the eye (`TextField`), and both are marked as a new
- * password, so a password manager offers to save it once.
+ * password, so a password manager offers to save it once. They belong in a
+ * `<form>`: Enter sends it, and a shown password goes back to dots.
  */
-export function NewPasswordFields({ label, password, onPassword, again, onAgain, hint, autoFocus, onEnter }: NewPasswordFieldsProps) {
+export function NewPasswordFields({ label, password, onPassword, again, onAgain, hint, autoFocus }: NewPasswordFieldsProps) {
   const [left, setLeft] = useState(false);
   // Emptied, the second box starts over: nothing to say until it's typed in and left again.
   if (again === "" && left) setLeft(false);
@@ -38,7 +37,6 @@ export function NewPasswordFields({ label, password, onPassword, again, onAgain,
         onChange={onPassword}
         hint={hint}
         autoFocus={autoFocus}
-        onEnter={onEnter}
       />
       <TextField
         label={`${label} again`}
@@ -48,7 +46,6 @@ export function NewPasswordFields({ label, password, onPassword, again, onAgain,
         onChange={onAgain}
         error={passwordAgainProblem(password, again, left) ?? undefined}
         onBlur={() => setLeft(again !== "")}
-        onEnter={onEnter}
       />
     </>
   );

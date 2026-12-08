@@ -719,9 +719,14 @@ test.describe("this app", () => {
     const block = page.getByRole("region", { name: "Delete Your Account" });
     await block.getByRole("button", { name: /^Delete my account on/ }).click();
     await block.getByLabel("Your password", { exact: true }).fill("not it");
+    // Shown in letters, it goes back to dots when it's sent (#1014), so the
+    // next try isn't in plain sight.
+    await block.getByRole("button", { name: "Show password" }).click();
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveAttribute("type", "text");
     await block.getByLabel("Your password", { exact: true }).press("Enter");
     await expect(block.getByText("That password doesn't match.")).toBeVisible();
     expect(await did(page)).toContain("delete-account:6:false");
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveAttribute("type", "password");
     await block.getByRole("button", { name: "Keep my account" }).click();
     await expect(block.getByLabel("Your password", { exact: true })).toHaveCount(0);
   });

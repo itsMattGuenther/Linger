@@ -254,36 +254,44 @@ function DeleteAccount({
             )}
           </Actions>
           {copy.kind === "idle" ? null : <Note tone={copy.kind === "failed" ? "problem" : "status"}>{exportLine(copy)}</Note>}
-          <Fields>
-            <TextField
-              label="Your password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(value) => {
-                setPassword(value);
-                save.reset();
-              }}
-              onEnter={() => void submit()}
-            />
-          </Fields>
-          <Actions phase={save.phase} saved="Deleted">
-            <Button
-              variant="quiet"
-              disabled={working}
-              onClick={() => {
-                setOpen(false);
-                setPassword("");
-                setEverything(false);
-                save.reset();
-              }}
-            >
-              Keep my account
-            </Button>
-            <Button variant="danger" disabled={!ready} busy={working} onClick={() => void submit()}>
-              Delete my account
-            </Button>
-          </Actions>
+          {/* A form, as a password box's should be (#1014): Enter sends it, and a password shown in letters goes back to dots. */}
+          <form
+            className="nx-set-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <Fields>
+              <TextField
+                label="Your password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(value) => {
+                  setPassword(value);
+                  save.reset();
+                }}
+              />
+            </Fields>
+            <Actions phase={save.phase} saved="Deleted">
+              <Button
+                variant="quiet"
+                disabled={working}
+                onClick={() => {
+                  setOpen(false);
+                  setPassword("");
+                  setEverything(false);
+                  save.reset();
+                }}
+              >
+                Keep my account
+              </Button>
+              <Button variant="danger" type="submit" disabled={!ready} busy={working}>
+                Delete my account
+              </Button>
+            </Actions>
+          </form>
         </>
       ) : (
         <Actions start>
