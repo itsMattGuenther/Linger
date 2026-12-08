@@ -151,6 +151,12 @@ describe("passwordAgainProblem (#1014)", () => {
     expect(passwordAgainProblem("porch light", "porch", true)).toBe(PASSWORDS_DIFFER);
   });
 
+  it("waits for the first box when the second is typed into first", () => {
+    expect(passwordAgainProblem("", "p", false)).toBeNull();
+    expect(passwordAgainProblem("", "porch light", false)).toBeNull();
+    expect(passwordAgainProblem("", "porch light", true)).toBe(PASSWORDS_DIFFER);
+  });
+
   it("says it in words", () => {
     expect(PASSWORDS_DIFFER).toBe("The two passwords don't match.");
   });

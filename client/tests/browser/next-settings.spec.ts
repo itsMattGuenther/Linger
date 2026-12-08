@@ -644,10 +644,14 @@ test.describe("this app", () => {
     await again.press("Enter");
     await expect(said(block)).toHaveText("Password changed");
     expect((await did(page)).filter((line) => line.startsWith("password:"))).toEqual(["password:12:12"]);
-    // Changed, every box is empty again, the second with nothing to say.
+    // Changed, every box is empty again, the second with nothing to say, and
+    // the one shown in letters is back to dots: the next password typed there
+    // isn't in plain sight.
     await expect(next).toHaveValue("");
     await expect(again).toHaveValue("");
     await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    await expect(next).toHaveAttribute("type", "password");
+    await expect(block.getByRole("button", { name: "Hide password" })).toHaveCount(0);
   });
 
   test("updates: a copy that needs a password waits for Update (#772)", async ({ page }) => {

@@ -131,6 +131,12 @@
   color: var(--accent);
 }
 
+/* A block's fields and buttons as one form (Password, #1014): the form draws
+   nothing of its own, so they keep the block's spacing. */
+.nx-set-form {
+  display: contents;
+}
+
 /* The end of a form: how the save went, then the buttons. */
 .nx-set-actions {
   display: flex;

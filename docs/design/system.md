@@ -726,8 +726,10 @@ or an error in words underneath.
   letters. Pressed with a pointer it leaves focus in the box, and a hidden
   status line tells a screen reader "Your password is shown" or "hidden".
   Shown or not, a password is typed exactly (no capital, no correction), and
-  it goes back to dots when its form is sent. Every password field has the
-  eye; there's no way to leave it off.
+  it goes back to dots when its form is sent, so a password box belongs in a
+  `<form>` (Settings' Password block is one). Every password field has the
+  eye; there's no way to leave it off, and Windows' own reveal button is
+  hidden so there's only the one.
 - **`autoComplete`** tells a password manager what a box is: `username`,
   `current-password`, or `new-password`. A new password is typed twice,
   "Password" and "Password again" (`app/NewPasswordFields.tsx`), both

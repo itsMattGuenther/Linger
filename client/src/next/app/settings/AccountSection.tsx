@@ -320,40 +320,50 @@ function Password({ serverName, changePassword, signInLink }: { serverName: stri
       setAgain("");
     }
   };
+  // A real form (#1014): Enter in any box sends it, a password manager sees
+  // a password change, and a box shown in letters goes back to dots when
+  // it's sent, so the next password typed there isn't in plain sight.
   return (
     <Block heading={HEADINGS.password} lead={`The password you sign in to ${serverName} with.`}>
-      <Fields>
-        <TextField
-          label="Current password"
-          type="password"
-          autoComplete="current-password"
-          value={current}
-          onChange={(value) => {
-            setCurrent(value);
-            save.reset();
-          }}
-        />
-        <NewPasswordFields
-          label="New password"
-          password={next}
-          onPassword={(value) => {
-            setNext(value);
-            save.reset();
-          }}
-          again={again}
-          onAgain={(value) => {
-            setAgain(value);
-            save.reset();
-          }}
-          hint={`At least ${MIN_PASSWORD_CHARS} characters. No rules about symbols.`}
-          onEnter={() => void submit()}
-        />
-      </Fields>
-      <Actions phase={save.phase} saved="Password changed">
-        <Button variant="primary" disabled={!ready} busy={save.phase.kind === "saving"} onClick={() => void submit()}>
-          Change password
-        </Button>
-      </Actions>
+      <form
+        className="nx-set-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <Fields>
+          <TextField
+            label="Current password"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(value) => {
+              setCurrent(value);
+              save.reset();
+            }}
+          />
+          <NewPasswordFields
+            label="New password"
+            password={next}
+            onPassword={(value) => {
+              setNext(value);
+              save.reset();
+            }}
+            again={again}
+            onAgain={(value) => {
+              setAgain(value);
+              save.reset();
+            }}
+            hint={`At least ${MIN_PASSWORD_CHARS} characters. No rules about symbols.`}
+          />
+        </Fields>
+        <Actions phase={save.phase} saved="Password changed">
+          <Button variant="primary" type="submit" disabled={!ready} busy={save.phase.kind === "saving"}>
+            Change password
+          </Button>
+        </Actions>
+      </form>
       {signInLink ? <Note>{signInLink}</Note> : null}
     </Block>
   );

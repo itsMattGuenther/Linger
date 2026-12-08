@@ -140,6 +140,8 @@ export const PASSWORDS_DIFFER = "The two passwords don't match.";
  */
 export function passwordAgainProblem(password: string, again: string, left: boolean): string | null {
   if (again === "" || again === password) return null;
+  // Typed into first, the second has nothing to match yet.
+  if (password === "" && !left) return null;
   return left || !password.startsWith(again) ? PASSWORDS_DIFFER : null;
 }
 

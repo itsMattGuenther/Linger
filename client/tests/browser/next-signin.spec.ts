@@ -329,6 +329,21 @@ test.describe("choosing a password (#1014)", () => {
       await expect(button).toBeDisabled();
       await again.press("Enter");
       expect((await did(page)).filter((line) => line.startsWith("signin "))).toEqual([]);
+      // Its eye, focused to check the typing, leaves the box red.
+      const frame = again.locator("xpath=..");
+      // The theme's danger color, as the browser draws it.
+      const red = await frame.evaluate((node) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--danger)";
+        node.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await again.press("Tab");
+      await expect(form.getByRole("button", { name: "Show password" }).nth(1)).toBeFocused();
+      await expect.poll(() => frame.evaluate((node) => getComputedStyle(node).borderTopColor)).toBe(red);
+      await expect.poll(() => frame.evaluate((node) => getComputedStyle(node).boxShadow)).toBe("none");
 
       await again.fill("porch light");
       await expect(again).not.toHaveAttribute("aria-invalid", "true");
@@ -353,8 +368,12 @@ test.describe("choosing a password (#1014)", () => {
     await again.fill("porch");
     await expect(again).not.toHaveAttribute("aria-invalid", "true");
     await expect(form.getByText(DIFFER)).toHaveCount(0);
-    // Left short, it says so.
+    // To its own eye, to see what was typed, isn't leaving it.
     await again.press("Tab");
+    await expect(form.getByRole("button", { name: "Show password" }).nth(1)).toBeFocused();
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    // Left short, it says so.
+    await page.keyboard.press("Tab");
     await expect(again).toHaveAttribute("aria-invalid", "true");
     await expect(again).toHaveAccessibleDescription(DIFFER);
     // Emptied, it starts over: nothing to say while it's typed again.
@@ -423,13 +442,25 @@ test.describe("choosing a password (#1014)", () => {
     const password = box(form, "Password");
     await form.getByRole("textbox", { name: "Username" }).fill("matt");
     // The fixture's server refuses the password `wrong`.
-    await password.fill("wron");
+    // Typing in the middle, the caret after "wr": pressing the eye leaves it
+    // there, so the next letter goes where it was meant to.
+    await password.fill("wrng");
     await password.focus();
+    await password.evaluate((input) => (input instanceof HTMLInputElement ? input.setSelectionRange(2, 2) : null));
     await form.getByRole("button", { name: "Show password" }).click();
     await expect(password).toHaveAttribute("type", "text");
     await expect(password).toBeFocused();
-    await page.keyboard.type("g");
+    await page.keyboard.type("o");
     await expect(password).toHaveValue("wrong");
+    // And back to dots, the same.
+    await password.evaluate((input) => (input instanceof HTMLInputElement ? input.setSelectionRange(2, 2) : null));
+    await form.getByRole("button", { name: "Hide password" }).click();
+    await expect(password).toHaveAttribute("type", "password");
+    await page.keyboard.type("X");
+    await expect(password).toHaveValue("wrXong");
+    await page.keyboard.press("Backspace");
+    await expect(password).toHaveValue("wrong");
+    await form.getByRole("button", { name: "Show password" }).click();
 
     await password.press("Enter");
     await expect(form.getByRole("alert")).toHaveText("That username and password don't match.");

@@ -1,4 +1,4 @@
-import { type ChangeEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
+import { type ChangeEvent, type PointerEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ControlSize } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { IconButton } from "./IconButton";
@@ -44,7 +44,7 @@ export interface TextFieldProps {
   maxLength?: number;
   autoFocus?: boolean;
   onEnter?: () => void;
-  /** Focus left the field. */
+  /** Focus left the field: its box, and a password's eye with it (#1014). */
   onBlur?: () => void;
 }
 
@@ -106,10 +106,27 @@ export function TextField({
       input.current?.focus();
     }
   };
+  // Where the caret was when the eye was pressed, while you were typing.
+  const caret = useRef<{ start: number; end: number } | null>(null);
   const toggle = () => {
+    const node = input.current;
+    caret.current =
+      node && document.activeElement === node ? { start: node.selectionStart ?? node.value.length, end: node.selectionEnd ?? node.value.length } : null;
     setShown(!shown);
     setSaid(shown ? "Your password is hidden." : "Your password is shown.");
   };
+  // A box whose type changes can lose its caret to the start, and the next
+  // letter typed would go in front: Chromium moves it there when it next lays
+  // out the box, a frame after it goes back to dots. Laid out here, at once,
+  // the box is rebuilt before the caret is put back where it was.
+  useLayoutEffect(() => {
+    const node = input.current;
+    const at = caret.current;
+    caret.current = null;
+    if (!node || !at || document.activeElement !== node) return;
+    void node.offsetWidth;
+    node.setSelectionRange(at.start, at.end);
+  }, [shown]);
   // A password is typed exactly, shown or not: a phone keyboard that capitalizes
   // or corrects it while it's in letters changes the password.
   const exact = literal || secret;
@@ -151,7 +168,10 @@ export function TextField({
           autoCorrect={exact ? "off" : undefined}
           spellCheck={exact ? false : undefined}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value)}
-          onBlur={onBlur}
+          onBlur={(event) => {
+            // To its own eye isn't leaving the field.
+            if (!(event.relatedTarget instanceof Node && eye.current?.contains(event.relatedTarget))) onBlur?.();
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && onEnter) {
               event.preventDefault();
@@ -162,7 +182,14 @@ export function TextField({
         {secret ? (
           // Pressed with a pointer, the eye leaves focus where it was: the
           // caret stays in the box, and a phone's keyboard neither opens nor closes.
-          <span className="k-field-eye" ref={eye} onMouseDown={(event) => event.preventDefault()}>
+          <span
+            className="k-field-eye"
+            ref={eye}
+            onMouseDown={(event) => event.preventDefault()}
+            onBlur={(event) => {
+              if (event.relatedTarget !== input.current) onBlur?.();
+            }}
+          >
             <IconButton icon="preview" size="sm" label={shown ? "Hide password" : "Show password"} disabled={disabled} onClick={toggle} />
           </span>
         ) : null}
