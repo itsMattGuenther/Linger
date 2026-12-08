@@ -417,8 +417,9 @@ gradient at 92°, and shimmer or glow.
   doesn't, down to a list name's size (`--text-name`). Only a name too long
   even at that size ends in "…". Its room is the card's row less the Away or
   I'm back button, so it fits itself again when the window is resized, when
-  that button changes, when the name or its style changes, with plain names
-  and on the phone's text size, and once its face has loaded. Sizes are
+  that button changes, when the name or its style changes, with plain names,
+  the phone's text size and the theme, when the window moves to a screen
+  with another scale, and once its face has loaded. Sizes are
   tried on the name itself rather than worked out from one measurement: a
   name's width grows in steps, not a straight line, because each letter is
   rounded to a whole pixel. The line box stays the display one, so nothing

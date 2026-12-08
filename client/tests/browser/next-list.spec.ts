@@ -379,6 +379,62 @@ test.describe("your name on the top card (#1018)", () => {
     expect(plain.size).toBeGreaterThan(styled.size);
     expect(plain.whole).toBe(true);
   });
+
+  // Letters round to different widths at another scale, and the room stays
+  // the same size, so nothing else would ask for it to be fitted again. No
+  // test browser says when its scale changes (Chromium's own controls change
+  // it silently), so the page's question about the scale is answered here.
+  test("moved to a screen with another scale, it's fitted again, and keeps listening for the next", async ({ page }) => {
+    await page.addInitScript(() => {
+      const heard = new Set<EventListener>();
+      const asked: string[] = [];
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = (query: string) => {
+        if (!query.startsWith("(resolution")) return real(query);
+        asked.push(query);
+        const list = real(query);
+        Object.assign(list, {
+          addEventListener: (_type: string, listener: EventListener) => heard.add(listener),
+          removeEventListener: (_type: string, listener: EventListener) => heard.delete(listener),
+        });
+        return list;
+      };
+      Object.assign(window, {
+        scaleQueries: asked,
+        rescale: (ratio: number) => {
+          Object.defineProperty(window, "devicePixelRatio", { value: ratio, configurable: true });
+          for (const listener of [...heard]) listener(new Event("change"));
+        },
+        scaleListeners: () => heard.size,
+      });
+    });
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const before = await yourName(page);
+    expect(before.size).toBeGreaterThan(before.list);
+    // Left at a list name's size, it can only grow back by being fitted again.
+    const leaveSmall = () =>
+      page
+        .getByRole("region", { name: "You" })
+        .locator('[data-kit="Name"]')
+        .first()
+        .evaluate((node) => (node instanceof HTMLElement ? node.style.setProperty("--name-fit", "0") : undefined));
+    const rescale = (ratio: number) => page.evaluate((to) => (window as unknown as { rescale: (ratio: number) => void }).rescale(to), ratio);
+    await leaveSmall();
+    expect((await yourName(page)).size).toBe(before.list);
+    await rescale(2);
+    const after = await yourName(page);
+    expect(after.size).toBeGreaterThan(after.list);
+    expect(after.whole).toBe(true);
+    // It asks about the new scale now, so the move back is heard too.
+    await leaveSmall();
+    await rescale(1);
+    expect((await yourName(page)).size).toBeGreaterThan(before.list);
+    const asked = await page.evaluate(() => (window as unknown as { scaleQueries: string[] }).scaleQueries);
+    expect(asked.slice(-2)).toEqual(["(resolution: 2dppx)", "(resolution: 1dppx)"]);
+    // One question at a time: each one asked stops the one before.
+    expect(await page.evaluate(() => (window as unknown as { scaleListeners: () => number }).scaleListeners())).toBe(1);
+  });
 });
 
 test("with no DMs yet, the + for a group is on Rooms and People is everyone, as ever (#351)", async ({ page }) => {

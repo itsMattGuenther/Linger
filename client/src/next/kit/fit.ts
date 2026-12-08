@@ -33,8 +33,10 @@ export function largestFit(fits: (scale: number) => boolean, smallest: number, t
  * from the name (it would grow and shrink with it). It is watched, so the
  * name follows the window, and a button beside it that changes width. The
  * name is fitted again when its letters or style change, when the page's
- * own settings change (plain names, the phone's text size), and once the
- * faces still loading when it was fitted are in.
+ * own settings change (plain names, the phone's text size, the theme), when
+ * the window moves to a screen with another scale (letters round to
+ * different widths there), and once the faces still loading when it was
+ * fitted are in.
  *
  * The size is a scale of `--text-display`, written to the name as
  * `--name-fit`; `Name.css` never takes it below `--text-name`.
@@ -63,15 +65,37 @@ export function useNameFit(name: RefObject<HTMLElement | null>, letters: RefObje
     const roomWatch = new ResizeObserver(fit);
     roomWatch.observe(space);
     const pageWatch = new MutationObserver(fit);
-    pageWatch.observe(document.documentElement, { attributes: true });
+    pageWatch.observe(document.documentElement, { attributeFilter: PAGE_SETTINGS });
+    // The screen's scale: a query for the scale it is now, asked again
+    // after each change, since one query only hears the change away from it.
+    let scale: MediaQueryList | null = null;
+    const watchScale = () => {
+      scale?.removeEventListener("change", rescaled);
+      scale = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      scale.addEventListener("change", rescaled);
+    };
+    function rescaled() {
+      watchScale();
+      fit();
+    }
+    watchScale();
     return () => {
       gone = true;
       roomWatch.disconnect();
       pageWatch.disconnect();
+      scale?.removeEventListener("change", rescaled);
       box.style.removeProperty("--name-fit");
     };
   }, [name, letters, room, drawn]);
 }
+
+/**
+ * The page root's attributes that can change a name's size: plain names
+ * (`lib/normalize.ts`), the phone's text size (`--text-scale` in its style,
+ * `core/phone.ts`), the theme (`core/theme.ts`) and the phone's shell
+ * (`main.tsx`). Nothing else set there is watched.
+ */
+const PAGE_SETTINGS = ["data-normalize", "style", "data-theme", "data-shell"];
 
 /** Tries sizes on the name itself, as drawn, and leaves the largest that fits. */
 function fitName(box: HTMLElement, words: HTMLElement, space: HTMLElement) {

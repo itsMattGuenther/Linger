@@ -390,6 +390,17 @@ on a world that has changed.
   (`useShareWindowList`), with a test that picks a theme on an iPhone and
   fails without it (`next-themes.spec.ts`).
 
+- **#1020: your name wasn't fitted again on a screen with another scale.**
+  The top card's name is fitted again when its room changes size, a setting
+  on the page changes or a face loads; moved to a screen with another scale,
+  its letters round to other widths while the room stays the same, so it
+  could be cut short again. Caught by the fresh review. *Missed because* the
+  list of what changes a name's width was written from what changes the
+  page, and the screen isn't the page. *Changed:* it listens for the scale
+  changing (`kit/fit.ts`), with a test that answers the page's question
+  about the scale and fails without it (`next-list.spec.ts`, no test
+  browser says when its own scale changes).
+
 ## A check nobody could run before it mattered
 
 - **#911: the iPhone app's at-rest check was shell in the workflow.** The

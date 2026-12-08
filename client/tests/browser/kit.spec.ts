@@ -248,11 +248,14 @@ test("text that does not fit ends in an ellipsis, never a hard clip", async ({ p
         if (clipping(ps.overflowX)) {
           const inner = el.getBoundingClientRect();
           const outer = parent.getBoundingClientRect();
-          // A run of words inside a box that draws the "…" for all of its
-          // line: a fitted name's letters, in their own span to be
-          // measured (#1018).
+          // A name's letters, in their own span to be measured (#1018), are
+          // cut by the "…" the name draws for its whole line.
           const cutByParent =
-            style.display === "inline" && !/flex|grid/.test(ps.display) && ps.textOverflow === "ellipsis" && ps.whiteSpace === "nowrap";
+            el.classList.contains("k-name-letters") &&
+            parent.classList.contains("k-name") &&
+            /^(inline-)?block$/.test(ps.display) &&
+            ps.textOverflow === "ellipsis" &&
+            ps.whiteSpace === "nowrap";
           if (inner.right > outer.right + 1 && !ellipsizes && !cutByParent) {
             out.push(`"${el.textContent?.trim().slice(0, 40)}" runs past the edge of its container`);
           }
