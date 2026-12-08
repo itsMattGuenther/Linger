@@ -90,11 +90,18 @@ export interface PostList {
    * a frame took out of every list.
    */
   heard: Record<MessageId, { at: number; post: Post | null }>;
+  /**
+   * The message a jump on this board asked for and couldn't find, so it
+   * landed here (#1006): the list says "Couldn't load that message." until
+   * it's let go of, as a conversation's history does (`RoomStream.missed`).
+   * A fresh `ready` lets go of the whole list.
+   */
+  missed: MessageId | null;
 }
 
 /** A list with nothing in it yet, waiting for its first page. */
-export function freshList(opened: number): PostList {
-  return { rows: [], next: null, frontier: null, end: false, loading: true, loaded: false, failed: false, opened, frames: 0, heard: {} };
+export function freshList(opened: number, missed: MessageId | null = null): PostList {
+  return { rows: [], next: null, frontier: null, end: false, loading: true, loaded: false, failed: false, opened, frames: 0, heard: {}, missed };
 }
 
 /**

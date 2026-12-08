@@ -8,6 +8,7 @@ import {
   enterRoom,
   type GatewayState,
   leaveWindow,
+  letGoOfMissed,
   lookUpPost,
   notePostRead,
   onStateChange,
@@ -33,6 +34,13 @@ import { keyOf, type TabKey } from "../../core/tabs";
  * last visit's first page still on its way. Opening it a second time would
  * start the room over, and the store drops a page asked for before that
  * (#266), so the visit waits for the opening already on its way instead.
+ *
+ * Nor is a room whose history a jump landed in after it couldn't reach its
+ * message (`RoomStream.missed`, #1006): leaving it after it's shown lets go
+ * of that, so one still marked is a jump's landing not yet seen. It's shown
+ * as it is, saying so, rather than opened afresh at your place. Its newest
+ * page asked for again (it gave up) or joined back to the live end keeps
+ * saying so too.
  */
 export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: GatewayState | null): { ready: boolean; at: "left-off" | "end" } {
   const readLoaded = state?.readLoaded ?? false;
@@ -47,8 +55,9 @@ export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: 
     let alive = true;
     let stopWaiting = (): void => undefined;
     const current = serverState(server);
-    const target = openingAt(current, roomId);
     const stream = current.streams[roomId];
+    const missed = stream !== undefined && stream.missed !== null;
+    const target = missed ? null : openingAt(current, roomId);
     enterRoom(server, roomId);
     releaseOtherRooms(server, roomId);
     const at = target === null ? "end" : "left-off";
@@ -61,7 +70,7 @@ export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: 
     } else {
       void (async () => {
         if (target !== null) await openAround(api, roomId, target);
-        else if (stream && !stream.atEnd) await leaveWindow(api, roomId);
+        else if (stream && !stream.atEnd) await leaveWindow(api, roomId, stream.missed);
         else await openRoom(api, roomId);
         landed();
       })();
@@ -87,6 +96,15 @@ export function useLanding(api: AuthedApi | null, roomId: RoomId | null, state: 
  * As for a room, a post already being opened when the visit starts (a search
  * hit or a Media item opening it at a message) isn't opened again: the visit
  * waits for that opening instead.
+ *
+ * Unlike a room, a post a jump landed in after it couldn't reach its message,
+ * while you were elsewhere, isn't kept as the jump left it (`useLanding`,
+ * #1006): it doesn't say so, and otherwise the visit goes as it did before.
+ * So one whose newest page is still trying is waited for, as any post being
+ * opened is, and shown as that page comes (or empty, if it gives up). Keeping it meant
+ * deciding what its history needed before the post's own answer came, and
+ * holding to that through the visit starting over; every review of that found
+ * another way for it to go wrong, for a line in a rare case.
  */
 export function usePostLanding(
   api: AuthedApi | null,
@@ -107,6 +125,8 @@ export function usePostLanding(
     setLand({ key: here, ready: false, at: "start" });
     releaseOtherRooms(server, post);
     const held = serverState(server).streams[post];
+    // A jump's landing not yet seen is let go of, and the visit goes on as usual.
+    if (held !== undefined && held.missed !== null) letGoOfMissed(server, post);
     if (held && held.loading && held.messages.length === 0) {
       // Its header still needs the post itself: opened from a search hit, a
       // Media item, a banner or a link, the board's list may not hold its row.

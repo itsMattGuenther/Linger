@@ -563,6 +563,15 @@ test("a search hit whose history can't be loaded lands at the newest and says so
   await page.evaluate((server) => window.core?.restart(server, {}), HOME);
   await expect.poll(newest).toBeGreaterThan(before);
   await expect(line).toHaveCount(0);
+  // Asked again, then for a message the newest page holds: that one is
+  // reached, and the line goes.
+  await hit();
+  await expect(line).toBeVisible();
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000595" }),
+  );
+  await expect(panel.locator('[data-message="l0000595"]')).toHaveAttribute("data-flash", "yes");
+  await expect(line).toHaveCount(0);
   // And again: showing another conversation lets it go, and it isn't there
   // to come back to.
   await hit();
@@ -598,7 +607,7 @@ test("an older search hit found late doesn't take the place of a newer one that 
   await expect(panel.locator('[data-flash="yes"]')).toHaveCount(0);
 });
 
-test("a search hit that misses while another conversation is showing says nothing when you come back (#1006)", async ({ page }) => {
+test("a search hit that misses while another conversation is showing says so when you come back, unread or not, until you leave again (#1006)", async ({ page }) => {
   await open(page, "?one&many=600&aroundfail&aroundslow");
   await page.evaluate(() =>
     window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
@@ -611,12 +620,62 @@ test("a search hit that misses while another conversation is showing says nothin
     "history r-general?around=l0000040&limit=100",
     "history r-general?limit=100",
   ]);
+  // Something new there meanwhile: an ordinary visit would open at your place.
+  await page.evaluate(
+    (server) =>
+      window.core?.frame(server, {
+        op: "message.create",
+        d: { id: "m999999", room_id: "r-general", author_id: "u-eli", body: "said while you were away", reply_to: null, attachments: [], reactions: [], pinned_at: null, edited_at: null, deleted_at: null, created_at: Date.now() },
+      } as never),
+    HOME,
+  );
+  await page.getByRole("tab", { name: "#general" }).click();
+  const line = page.getByRole("tabpanel", { name: "#general" }).getByRole("status").filter({ hasText: "Couldn't load that message." });
+  await expect(line).toBeVisible();
+  await page.getByRole("tab", { name: "#listening-room" }).click();
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
   await page.getByRole("tab", { name: "#general" }).click();
   await expect(page.getByRole("tabpanel", { name: "#general" }).getByRole("log")).toBeVisible();
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
 });
 
-test("a board's jump whose message can't be found says so on its list, but not once the session has started over (#1006)", async ({ page }) => {
+test("a search hit whose tab is closed, unseen or before it misses, says nothing when the room opens again (#1006)", async ({ page }) => {
+  await open(page, "?one&many=600&aroundfail&aroundslow");
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000040" }),
+  );
+  await expect(page.getByRole("tab", { name: "#general", selected: true })).toHaveCount(1);
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-listening", conversation: "room" }));
+  await expect(page.getByRole("tab", { name: "#listening-room", selected: true })).toHaveCount(1);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).slice(-2), { timeout: 10_000 }).toEqual([
+    "history r-general?around=l0000040&limit=100",
+    "history r-general?limit=100",
+  ]);
+  // Closed from the other tab, never having said so (its close shows on hover).
+  await page.getByRole("tab", { name: "#general" }).hover();
+  await page.getByRole("button", { name: /^Close #general/ }).click();
+  await expect(page.getByRole("tab", { name: "#general" })).toHaveCount(0);
+  const reopen = async () => {
+    await page.evaluate(() => window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room" }));
+    await expect(page.getByRole("tabpanel", { name: "#general" }).getByRole("log")).toBeVisible();
+  };
+  await reopen();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+
+  // Closed before the server says it can't: the jump goes with its tab.
+  await page.evaluate(() =>
+    window.core?.ask("next:intent", { kind: "open", server: "https://good-company.example", roomId: "r-general", conversation: "room", messageId: "l0000041" }),
+  );
+  await expect.poll(async () => (await did(page)).includes("history r-general?around=l0000041&limit=100")).toBe(true);
+  await page.getByRole("button", { name: /^Close #general/ }).click();
+  await expect(page.getByRole("tab", { name: "#general" })).toHaveCount(0);
+  await expect.poll(async () => (await did(page)).includes("refused around=l0000041"), { timeout: 5_000 }).toBe(true);
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith("history r-general")).at(-1)).toBe("history r-general?limit=100");
+  await reopen();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
+test("a board's jump whose message can't be found says so on its list, the session started over meanwhile or not (#1006)", async ({ page }) => {
   await open(page, "?one&board&msglinks&slowlink");
   const missing = "0".repeat(31) + "1";
   const answered = async () => (await did(page)).filter((line) => line === `answered ${missing}`).length;
@@ -630,16 +689,15 @@ test("a board's jump whose message can't be found says so on its list, but not o
   await expect(line).toBeVisible();
 
   // Asked again, and the session starts over while the server looks: the
-  // board loads again, and the old ask has nobody to tell.
+  // board's list loads again, and the jump still didn't land, so it says so.
   await jump();
   await expect(line).toHaveCount(0);
   await page.evaluate((server) => window.core?.restart(server, {}), HOME);
   // Started over while the lookup was still out, or this proves nothing.
   expect(await answered()).toBe(1);
   await expect.poll(answered).toBe(2);
-  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 500)));
   await expect(page.getByRole("tab", { name: "WoW guides", selected: true })).toHaveCount(1);
-  await expect(line).toHaveCount(0);
+  await expect(line).toBeVisible();
 });
 
 test("a search hit whose history can't be loaded, but whose message the newest page holds, reaches it and says nothing (#1006)", async ({ page }) => {

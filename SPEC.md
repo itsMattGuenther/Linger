@@ -865,8 +865,11 @@ the text somebody wrote around it, which is theirs.
 - A hit whose history can't be loaded (the connection dropped, or the server couldn't
   answer just then) opens its room at the newest, or its post, or on a board its list,
   and says "Couldn't load that message." there (#1006). So does a message's link or a
-  Media item that can't reach its message. It says so until you move (another tab,
-  another post, Back, another hit), say something there, or the app reconnects afresh.
+  Media item that can't reach its message. It says so until you leave (another tab,
+  another post, Back), ask for another message there, say something there, or that
+  history is loaded afresh (the app reconnects afresh, or the conversation opens again
+  at your place). If you went elsewhere before it was known, a room says so when you
+  come back; a board's post doesn't. Should the message turn up after all, the jump reaches it and nothing is said.
 - Rate limit: 30 searches per person per minute.
 
 ### 4.13 DMs and group DMs

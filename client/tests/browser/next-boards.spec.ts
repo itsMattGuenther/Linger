@@ -303,10 +303,82 @@ test("a search hit in a post whose history can't be loaded opens the post and sa
 
   await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Couldn't load that message." })).toBeVisible();
-  // Back to the board's posts lets it go.
+  // Back to the board's posts lets it go, and it isn't there to come back to.
   await page.getByRole("button", { name: "Back to Lore" }).click();
   await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
   await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+  await postRow(page, "Lore", "Long story").click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  await expect(page.getByText("Couldn't load that message.")).toHaveCount(0);
+});
+
+test("a search hit in a post that misses while another tab shows says nothing when you come back to it (#1006)", async ({ page, real }) => {
+  const you = await real.join("Robin");
+  const id = await board(real, "Lore");
+  // A word of its own: runs that share a server see each other's posts.
+  const word = ownWord();
+  const post = await samPosts(real, id, "Long story", "Chapter one.");
+  await samReplies(real, id, post, `And then the ${word} arrived.`);
+  await open(page, real, you);
+  await openGeneral(page);
+  const ofPost = (url: URL) => url.pathname.endsWith(`/rooms/${id}/messages`) && url.searchParams.get("post") === post;
+  // The history around the hit is refused, a second late.
+  await page.route(
+    (url) => ofPost(url) && url.searchParams.has("around"),
+    async (route) => {
+      await new Promise((settle) => setTimeout(settle, 1_500));
+      await route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Something went wrong.", retry_after_ms: null } } });
+    },
+  );
+  // And the newest page doesn't reach the hit, as in a long post: here it
+  // holds nothing at all.
+  await page.route(
+    (url) => ofPost(url) && !url.searchParams.has("around"),
+    (route) => (route.request().method() === "GET" ? route.fulfill({ status: 200, json: [] }) : route.continue()),
+  );
+  const newest = page.waitForResponse((response) => ofPost(new URL(response.url())) && !new URL(response.url()).searchParams.has("around"));
+  let arounds = 0;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && ofPost(url) && url.searchParams.has("around")) arounds += 1;
+  });
+  await (await search(page, word)).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  // Elsewhere before the server says it can't.
+  await page.getByRole("tab", { name: /^#?general/ }).click();
+  await expect(page.getByRole("heading", { name: "Long story" })).toHaveCount(0);
+  expect((await newest).status()).toBe(200);
+  // Coming back, with the post's own answer held back: the post opens afresh
+  // at your place once it comes, and says nothing meanwhile either.
+  let answer = (): void => undefined;
+  const held = new Promise<void>((settle) => {
+    answer = settle;
+  });
+  let asked = (): void => undefined;
+  const lookedUp = new Promise<void>((settle) => {
+    asked = settle;
+  });
+  await page.route(
+    (url) => url.pathname.endsWith(`/rooms/${id}/posts/${post}`),
+    async (route) => {
+      asked();
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.getByRole("tab", { name: /^Lore/ }).click();
+  await lookedUp;
+  await expect(page.getByRole("heading", { name: "Long story" })).toBeVisible();
+  const line = page.getByRole("status").filter({ hasText: "Couldn't load that message." });
+  expect(await line.count()).toBe(0);
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 500)));
+  expect(await line.count()).toBe(0);
+  answer();
+  await expect.poll(() => arounds).toBe(2);
+  // The fresh opening's history is refused too, a second late: that isn't a
+  // jump, so it says nothing either.
+  await page.evaluate(() => new Promise((settle) => window.setTimeout(settle, 2_000)));
+  await expect(line).toHaveCount(0);
 });
 
 test("a post opened from a search hit has its title, its menu and its box, never a deleted post's", async ({ page, real }) => {
@@ -574,6 +646,9 @@ let named = 0;
 /** A board name no other test on this server has. */
 const ownName = (name: string) => `${name} ${(named += 1)}`;
 
+/** A word no other test's message has, for a search to find only this one: `zeppelin` and letters. */
+const ownWord = () => `zeppelin${Date.now().toString(36)}${(named += 1).toString(36)}`;
+
 /** A message's link, as Copy link makes it: on the address the app signed in with, which is the page's. */
 const linkTo = (page: Page, id: string) => `${new URL(page.url()).origin}/message/${id}`;
 
@@ -625,10 +700,18 @@ test("a reply's link, copied in its post and pasted in a room, is a card naming 
   await boardRow(page, lore).click();
   await postRow(page, lore, "Long story").click();
   const row = page.locator(`[data-message="${zeppelin}"]`);
-  await row.scrollIntoViewIfNeeded();
-  await row.hover();
-  await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
-  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  // The post's own landing (on "you left off here") can still be scrolling
+  // when the reply is reached, and moving closes its menu: open it again
+  // until Copy link is pressed, never pressing Actions on an open menu.
+  const copy = page.getByRole("menuitem", { name: "Copy link" });
+  await expect(async () => {
+    if (!(await copy.isVisible())) {
+      await row.scrollIntoViewIfNeeded();
+      await row.hover();
+      await row.getByRole("button", { name: `Actions for ${writer}'s message` }).click();
+    }
+    await copy.click({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(linkTo(page, zeppelin));
   const copied = (await page.evaluate(() => document.body.dataset.copied)) ?? "";
 

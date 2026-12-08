@@ -152,6 +152,19 @@ export interface RoomStream {
    * long message was left below the bottom. This device only, never sent.
    */
   sentAs?: Record<MessageId, MessageId>;
+  /**
+   * The message a jump asked for and couldn't reach, when this opening is
+   * the newest page the jump fell back to (`openAround`, #1006). The
+   * conversation says "Couldn't load that message." here until it's let go
+   * of (`letGoOfMissed`: the person left, asked for another message or
+   * said something here), or a page brings the message in after all (the
+   * newest page had it, or reading back reached it, `reached`). It belongs
+   * to the jump's landing: opening the room afresh (at your place, Back to
+   * the newest, another jump) or a fresh `ready` starts one that has none.
+   * The landing's own page asked for again after giving up (`openRoom`), or
+   * joined back to the live end (`leaveWindow` with it), keeps it.
+   */
+  missed: MessageId | null;
 }
 
 /** One not-yet-confirmed send, kept next to its room. */
@@ -1991,7 +2004,18 @@ async function fetchPage(
     atStart: page.length < PAGE_SIZE,
     loading: false,
     loaded: true,
+    missed: reached(stream.missed, page),
   });
+}
+
+/**
+ * What a history says a jump missed, once a page has come (#1006): nothing,
+ * when the page brings that message in after all. Let go of then, not
+ * worked out from what's held, so letting go of history later (#173) can't
+ * bring the words back.
+ */
+function reached(missed: MessageId | null, page: readonly Message[]): MessageId | null {
+  return missed !== null && page.some((held) => held.id === missed) ? null : missed;
 }
 
 /** How the halves of an `around` window are split, mirroring the server. */
@@ -2069,6 +2093,7 @@ async function fetchWindow(
     loaded: true,
     pending: stream.pending,
     opened,
+    missed: reached(stream.missed, page),
   });
   return pageEnds ? "end" : "window";
 }
@@ -2096,8 +2121,13 @@ const FIRST_PAGE_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
  * after a long sleep that arrives while the network is still coming back.
  * A room that gave up holds nothing and is not `loaded`, so opening it again
  * starts over rather than doing nothing.
+ *
+ * `missed` is the message a jump couldn't reach, when this opening is the
+ * newest page it fell back to (`RoomStream.missed`, #1006). Starting again
+ * after giving up, the room keeps what it said of that, as it's still the
+ * same landing.
  */
-export async function openRoom(api: AuthedApi, where: Where): Promise<void> {
+export async function openRoom(api: AuthedApi, where: Where, missed: MessageId | null = null): Promise<void> {
   if (linkFor(api) === null) return;
   const roomId = keyOfWhere(where);
   const held = stateOf(api.baseUrl).streams[roomId];
@@ -2105,7 +2135,7 @@ export async function openRoom(api: AuthedApi, where: Where): Promise<void> {
   const server = api.baseUrl;
   const opened = ++openings;
   // A send made into the empty room is still on its way; it stays in sight.
-  putStream(server, roomId, { messages: [], atStart: false, atEnd: true, loading: true, loaded: false, pending: held?.pending ?? [], opened });
+  putStream(server, roomId, { messages: [], atStart: false, atEnd: true, loading: true, loaded: false, pending: held?.pending ?? [], opened, missed: missed ?? held?.missed ?? null });
   // `loading` stays set between tries, so nothing else asks for a page meanwhile.
   for (const wait of [...FIRST_PAGE_RETRY_MS, null]) {
     await fetchPage(api, where, null, opened, wait !== null);
@@ -2130,17 +2160,21 @@ export async function openRoom(api: AuthedApi, where: Where): Promise<void> {
  * already loaded — going back to the newest means dropping the room first,
  * which is what `leaveWindow` is for.
  *
- * `missed`, when given, is told the moment the history around the message
- * can't be had, so a jump can say so where it lands (#1006). That's before
- * the newest page is asked for, whose own tries take most of a minute while
- * the server is out of reach. It isn't told for an opening that went stale
- * (the room opened again meanwhile) or a sign-in that's gone.
+ * A jump somebody asked for passes `asked`, which says whether they still
+ * want it (the tab hasn't moved since). When the history around the message
+ * can't be had and they do, the newest page it falls back to is marked with
+ * the message (`RoomStream.missed`), so the conversation says so where it
+ * lands (#1006). The mark is there from the moment the fallback opens,
+ * before its page, whose own tries take most of a minute while the server
+ * is out of reach. An opening that went stale (the room opened again, or a
+ * fresh `ready`, meanwhile) or a sign-in that's gone marks nothing: what's
+ * there now isn't this jump's.
  */
 export async function openAround(
   api: AuthedApi,
   where: Where,
   around: MessageId,
-  missed?: () => void,
+  asked?: () => boolean,
 ): Promise<void> {
   if (linkFor(api) === null) return;
   const roomId = keyOfWhere(where);
@@ -2153,6 +2187,7 @@ export async function openAround(
     loaded: false,
     pending: [],
     opened,
+    missed: null,
   });
   const landed = await fetchWindow(api, where, around, true, opened);
   // The message is gone, or the server is. Either way the room is better off
@@ -2160,8 +2195,36 @@ export async function openAround(
   // "stale" landing is left alone: the room was opened again meanwhile, and
   // that opening is the one on screen.
   if (landed !== "failed") return;
-  if (linkFor(api) !== null) missed?.();
-  await leaveWindow(api, where);
+  await leaveWindow(api, where, asked?.() === true ? around : null);
+}
+
+/**
+ * Whether a history says a jump couldn't reach its message there (#1006):
+ * a room's or a post's (`RoomStream.missed`), or a board's list
+ * (`PostList.missed`). `key` is the history's, as `streams` and `posts`
+ * keep it: the room's, the post's, or the board's for its list.
+ */
+export function missedIn(state: GatewayState, key: string): boolean {
+  return (state.streams[key]?.missed ?? state.posts[key]?.missed ?? null) !== null;
+}
+
+/**
+ * Let go of what a history says about a jump that missed (#1006): the
+ * person left it, asked for another message, or said something there.
+ * `key` is as `missedIn`'s. Nothing changes when there's nothing to say.
+ */
+export function letGoOfMissed(server: string, key: string): void {
+  const current = stateOf(server);
+  const stream = current.streams[key];
+  const list = current.posts[key];
+  const streamSays = stream !== undefined && stream.missed !== null;
+  const listSays = list !== undefined && list.missed !== null;
+  if (!streamSays && !listSays) return;
+  publish(server, {
+    ...current,
+    ...(streamSays ? { streams: { ...current.streams, [key]: { ...stream, missed: null } } } : {}),
+    ...(listSays ? { posts: { ...current.posts, [key]: { ...list, missed: null } } } : {}),
+  });
 }
 
 /** The last card's ask's number: each one's own, so only an answer whose number still counts is kept. */
@@ -2268,14 +2331,16 @@ export async function openLinked(api: AuthedApi, id: MessageId): Promise<Linked 
  * Dropping the stream first is the whole of it: `openRoom` returns early for a
  * room that is already loaded, which is what keeps a room's newest page when
  * you switch rooms, and is exactly wrong here.
+ *
+ * `missed` is the message a jump couldn't reach, when that's why (`openAround`).
  */
-export async function leaveWindow(api: AuthedApi, where: Where): Promise<void> {
+export async function leaveWindow(api: AuthedApi, where: Where, missed: MessageId | null = null): Promise<void> {
   if (linkFor(api) === null) return;
   const current = stateOf(api.baseUrl);
   const streams = { ...current.streams };
   delete streams[keyOfWhere(where)];
   publish(api.baseUrl, { ...current, streams });
-  await openRoom(api, where);
+  await openRoom(api, where, missed);
 }
 
 /**
@@ -2876,16 +2941,25 @@ async function fetchPosts(api: AuthedApi, board: RoomId, opened: number, before:
  * it already, which frames have kept up. A list whose first page failed,
  * or that a fresh `ready` let go of, starts again; one whose later page
  * failed asks for that page again (Try again).
+ *
+ * `missed` is a message a jump on this board couldn't find, so it landed on
+ * the list, which says so (`PostList.missed`, #1006), held or not yet.
  */
-export async function openPosts(api: AuthedApi, board: RoomId): Promise<void> {
+export async function openPosts(api: AuthedApi, board: RoomId, missed: MessageId | null = null): Promise<void> {
   if (linkFor(api) === null) return;
+  if (missed !== null) {
+    const before = stateOf(api.baseUrl);
+    const list = before.posts[board];
+    if (list !== undefined) publish(api.baseUrl, { ...before, posts: { ...before.posts, [board]: { ...list, missed } } });
+  }
   const held = stateOf(api.baseUrl).posts[board];
   if (held !== undefined && (held.loaded || held.loading) && !held.failed) return;
   // A later page that failed is asked for again; the pages held stay.
   if (held !== undefined && held.failed && held.loaded && !held.end && held.next !== null) return loadMorePosts(api, board);
   const opened = ++listOpenings;
   const current = stateOf(api.baseUrl);
-  publish(api.baseUrl, { ...current, posts: { ...current.posts, [board]: freshList(opened) } });
+  // Starting again, a list keeps what it says about a jump that missed.
+  publish(api.baseUrl, { ...current, posts: { ...current.posts, [board]: freshList(opened, missed ?? held?.missed ?? null) } });
   await fetchPosts(api, board, opened, null);
 }
 

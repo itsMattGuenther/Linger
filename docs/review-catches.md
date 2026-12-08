@@ -486,7 +486,19 @@ on a world that has changed.
   a jump says a miss only in the session its read was asked in, which covers
   a sign-in gone (`tell`, tested by starting the session over while a slow
   lookup is out, `?slowlink`); and a message not on the board is left alone,
-  as before.
+  as before. *Then* #1017 moved the line onto the history it landed in, in
+  the store, which replaced the tab, showing and session checks: whatever
+  replaces that history lets go of it. Two of the rules above were reversed
+  on purpose (SPEC §4.12): a miss in a room's tab not on screen says so when
+  the person comes back, and a board's lookup that fails after a fresh
+  `ready` says so on the reloaded list, as the jump didn't land either way.
+  Coming back to a board's post the same way was built too, and dropped:
+  five review rounds in a row found something in it, all from one
+  assumption, that the visit could wait for the post's own answer and then
+  decide what its history needed. Each fix moved the gap, so a post now
+  lets go of the line and is visited as before. Opening it afresh at
+  your place even while the jump's page was still trying was tried too, and
+  let that jump land seconds later.
 
 - **#980 (11 catches): the tab row's wheel and arrows, tried only on the
   plain case.** Four in the first round: the right arrow stuck on a tab
