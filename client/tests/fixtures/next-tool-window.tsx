@@ -6,7 +6,8 @@
  * sign-in, and asking the list window to open what was found.
  *
  * Open it at /tests/fixtures/next-tool-window.html?which=search (or
- * `media`). `?servers` signs in to the guild too. What the window asked for
+ * `media`). `?servers` signs in to the guild too; `?many` gives the main
+ * server a hundred and fifty more things, for paging. What the window asked for
  * is written to `body[data-did]`, `|`-separated. `window.tools` sends the
  * window what happens on the server meanwhile, and its connection going and
  * coming back.
@@ -20,12 +21,13 @@ import { SearchWindow } from "../../src/next/app/tools/SearchWindow";
 import "../../src/next/styles/app.css";
 import { fakeDesktop, json, refuse, type Unnumbered } from "./next/desktop";
 import { SERVER, SERVER_NAME, evening } from "./next/evening";
-import { collections, fakeMedia, fakeSearch } from "./next/finds";
+import { collections, fakeMedia, fakeSearch, manyItems } from "./next/finds";
 import { GUILD, guild, serverInfo } from "./next/servers";
 
 const query = new URLSearchParams(location.search);
 const which = query.get("which") === "media" ? "media" : "search";
 const number = (value: string | null) => (value === null ? null : Number(value));
+const many = manyItems();
 /** Whether the main server's connection is down (`window.tools.connection`): a page asked of it meanwhile is refused, even if it answers after the connection is back. */
 let down = false;
 
@@ -63,7 +65,7 @@ const desktop = fakeDesktop({
     if (path === "/media" && method === "GET") {
       const kind = params.get("kind");
       return json(
-        fakeMedia(collections[server] ?? [], {
+        fakeMedia([...(collections[server] ?? []), ...(query.has("many") && server === SERVER ? many : [])], {
           kind: kind === null ? null : (kind as MediaKind),
           author: params.get("author"),
           since: number(params.get("since")),

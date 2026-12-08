@@ -208,7 +208,14 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
         }),
       );
       if (mine !== generation.current) return;
-      if (answers.some(({ server, got }) => typeof got === "string" && downThen.has(server) && current.current.find((place) => place.server === server)?.online !== false)) {
+      // A first page refused by a server that was down when it was asked, and
+      // is back by the answer, is asked again: the return was seen with
+      // nothing refused yet. A later page keeps Show older for that.
+      const backSince = (server: string) => {
+        const place = current.current.find((one) => one.server === server);
+        return downThen.has(server) && place !== undefined && place.online !== false;
+      };
+      if (fresh && answers.some(({ server, got }) => typeof got === "string" && backSince(server))) {
         setReturns((count) => count + 1);
         return;
       }
@@ -242,7 +249,8 @@ export function MediaView({ servers, startOn, media, star, mediaUrl, onOpenItem,
   // So is which of them have boards: a server's pages hold its boards' files.
   const withBoards = covered.filter((place) => place.boards === true).map((place) => place.server).join("|");
   // A server whose page was refused is asked again once its connection comes
-  // back. Only then: a drop, or a return with nothing refused, asks nothing.
+  // back; a drop, or a return with nothing refused, asks nothing. A first
+  // page refused only after the return is asked again from `load`.
   const up = covered.filter((place) => place.online !== false).map((place) => place.server).join("|");
   const wasUp = useRef<ReadonlySet<string> | null>(null);
   useEffect(() => {

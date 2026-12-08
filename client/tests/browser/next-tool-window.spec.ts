@@ -147,6 +147,22 @@ test.describe("the Media window, while things happen (#1007)", () => {
     await expect.poll(() => pages(page)).toHaveLength(3);
     await expect(page.locator(".nx-tile-open").first()).toBeVisible();
     await expect(page.locator(".nx-media-line")).not.toHaveText(/busy|Loading/);
+    // Once.
+    await page.waitForTimeout(300);
+    expect(await pages(page)).toHaveLength(3);
+  });
+
+  test("an older page refused after its server came back keeps Show older, and the pages shown", async ({ page }) => {
+    await open(page, "media", "&netms=800&many");
+    await expect(page.locator(".nx-tile-open")).toHaveCount(60);
+    await page.evaluate(() => window.tools?.connection(false));
+    await page.getByRole("button", { name: "Show older" }).click();
+    await expect.poll(() => pages(page)).toHaveLength(2);
+    await page.evaluate(() => window.tools?.connection(true));
+    await expect(page.locator(".nx-media-line")).toHaveText("The server is busy. Try again in a moment.");
+    await expect(page.locator(".nx-tile-open")).toHaveCount(60);
+    await expect(page.getByRole("button", { name: "Show older" })).toBeVisible();
+    expect(await pages(page)).toHaveLength(2);
   });
 });
 
