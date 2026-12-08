@@ -21,8 +21,12 @@
   min-width: 0;
 }
 
+/* All the row's width but the button's: the room your name fits itself to
+   (#1018). Its width never comes from the name, so a name drawn smaller
+   doesn't take its own room away. */
 .nx-you-who {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;

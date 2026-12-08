@@ -32,6 +32,10 @@ export function YouEverywhere({ me, servers, actions, nudge }: { me: User; serve
   const [problem, setProblem] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ top: number; bottom: number } | null>(null);
   const awayButton = useRef<HTMLDivElement | null>(null);
+  // The room your name fits itself to (#1018): the row, less the button.
+  // An element, not a ref, so your name hears of it once it is drawn: a
+  // ref around the name is only filled after the name has looked.
+  const [nameRoom, setNameRoom] = useState<HTMLDivElement | null>(null);
   const nameOf = (id: string) => servers.find((server) => server.id === id)?.name ?? id;
   const awayWords = away.length === servers.length ? "away" : `away on ${serverNames(away.map(nameOf))}`;
 
@@ -48,8 +52,8 @@ export function YouEverywhere({ me, servers, actions, nudge }: { me: User; serve
   return (
     <section className="nx-you" aria-label="You" data-away={away.length > 0 ? "yes" : undefined}>
       <div className="nx-you-top">
-        <div className="nx-you-who">
-          <Name person={me} size="display" shine="list" />
+        <div ref={setNameRoom} className="nx-you-who">
+          <Name person={me} size="display" shine="list" fitIn={nameRoom} />
           <span className="nx-you-where">
             {away.length > 0 ? (
               <>

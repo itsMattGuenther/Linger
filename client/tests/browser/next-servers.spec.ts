@@ -251,6 +251,30 @@ test.describe("away, with a choice of servers", () => {
     expect(await opened(page)).toBe(`away:${GOOD}+${GUILD}:back after work,back:${GOOD}+${GUILD}`);
   });
 
+  test("your name makes room for I'm back, whole and smaller, and grows back into Away's room (#1018)", async ({ page }) => {
+    await open(page, "&wide");
+    const name = page.getByRole("region", { name: "You" }).locator('[data-kit="Name"]').first();
+    const size = () => name.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    const whole = () =>
+      name.evaluate((node) => {
+        const letters = node.querySelector(".k-name-letters")?.getBoundingClientRect();
+        return letters !== undefined && letters.right <= node.getBoundingClientRect().right - parseFloat(getComputedStyle(node).paddingRight) + 0.5;
+      });
+    const beside = await size();
+    expect(await whole()).toBe(true);
+    await page.getByRole("button", { name: "Away" }).click();
+    await page.getByRole("dialog", { name: "Away message" }).getByRole("button", { name: "I'm away" }).click();
+    const you = page.getByRole("region", { name: "You" });
+    await expect(you.getByRole("button", { name: "I'm back" })).toBeVisible();
+    // I'm back is wider than Away, so the name is smaller, and still whole.
+    await expect.poll(size).toBeLessThan(beside);
+    expect(await whole()).toBe(true);
+    await you.getByRole("button", { name: "I'm back" }).click();
+    await expect(you.getByRole("button", { name: "Away" })).toBeVisible();
+    await expect.poll(size).toBe(beside);
+    expect(await whole()).toBe(true);
+  });
+
   test("a server that refuses says why under its own name, and the rest still go away", async ({ page }) => {
     await open(page, "&awayfail");
     await page.getByRole("button", { name: "Away" }).click();

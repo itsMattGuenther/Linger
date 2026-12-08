@@ -390,6 +390,17 @@ on a world that has changed.
   (`useShareWindowList`), with a test that picks a theme on an iPhone and
   fails without it (`next-themes.spec.ts`).
 
+- **#1020: your name wasn't fitted again on a screen with another scale.**
+  The top card's name is fitted again when its room changes size, a setting
+  on the page changes or a face loads; moved to a screen with another scale,
+  its letters round to other widths while the room stays the same, so it
+  could be cut short again. Caught by the fresh review. *Missed because* the
+  list of what changes a name's width was written from what changes the
+  page, and the screen isn't the page. *Changed:* it listens for the scale
+  changing (`kit/fit.ts`), with a test that answers the page's question
+  about the scale and fails without it (`next-list.spec.ts`, no test
+  browser says when its own scale changes).
+
 ## A check nobody could run before it mattered
 
 - **#911: the iPhone app's at-rest check was shell in the workflow.** The
@@ -1102,6 +1113,18 @@ on a world that has changed.
   tested in Chromium and WebKit, which draw no such button. *Changed:*
   `TextField.css` hides Edge's (`::-ms-reveal`). Only Edge draws it, so no
   test here can see it; it rests on reading.
+
+- **#1020 (2 catches): fitting your name, written from the desktop browser
+  it was tried in.** The question that hears the screen's scale change
+  named the scale exactly, and a scale such as 1.1000000238 may never match
+  itself written into a query, or an older WebKitGTK may not know the
+  feature, so the change would never be heard. And on a phone the keyboard
+  moving writes the root's style many times a second, and every write fitted
+  the name again. Caught by the fresh review. *Missed because* both were
+  tried only in a desktop browser at a whole scale. *Changed:* a range a
+  hair either side of the scale, with WebKit's older name as the fallback,
+  and only a change to the text size among the root's style fits it again
+  (`kit/fit.ts`), each with a test in `next-list.spec.ts`.
 
 ## Code only one platform compiles
 

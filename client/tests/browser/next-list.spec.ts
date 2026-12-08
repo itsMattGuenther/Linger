@@ -287,6 +287,179 @@ test("somebody away is a grey name and a half-strength moon, with their away mes
   await expect(page.getByRole("region", { name: "You" }).locator('[data-kit="Name"]').first()).not.toHaveAttribute("data-dim", "yes");
 });
 
+// Your own name at the top (#1018): a long name in a wide face, beside I'm
+// back, lost its last letters to "…" at the list's usual width. It is drawn
+// whole a little smaller now, and cut short only past a list name's size.
+test.describe("your name on the top card (#1018)", () => {
+  /** Your name's size, the sizes it may take, whether its letters are all drawn, and the card's height. */
+  async function yourName(page: Page) {
+    // Fitted once the room's size has been heard, a frame after it changed.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return page
+      .getByRole("region", { name: "You" })
+      .locator('[data-kit="Name"]')
+      .first()
+      .evaluate((name) => {
+        const probe = document.createElement("span");
+        name.parentElement?.append(probe);
+        const px = (token: string) => {
+          probe.style.fontSize = `var(${token})`;
+          return parseFloat(getComputedStyle(probe).fontSize);
+        };
+        const sizes = { display: px("--text-display"), list: px("--text-name") };
+        probe.remove();
+        const style = getComputedStyle(name);
+        const box = name.getBoundingClientRect();
+        const letters = name.querySelector(".k-name-letters")?.getBoundingClientRect();
+        return {
+          ...sizes,
+          size: parseFloat(style.fontSize),
+          whole: letters !== undefined && letters.right <= box.right - parseFloat(style.paddingRight) + 0.5,
+          card: document.querySelector(".nx-you")?.getBoundingClientRect().height ?? 0,
+        };
+      });
+  }
+
+  test("a long name in a wide face is drawn whole, smaller, beside I'm back; a short one keeps the display size", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const long = await yourName(page);
+    expect(long.size).toBeLessThan(long.display);
+    expect(long.size).toBeGreaterThan(long.list);
+    expect(long.whole).toBe(true);
+    await page.goto("/tests/fixtures/next-list.html?away");
+    await page.evaluate(() => document.fonts.ready);
+    const short = await yourName(page);
+    expect(short.size).toBe(short.display);
+    expect(short.whole).toBe(true);
+    // Smaller letters, the same card: nothing under the name moves.
+    expect(long.card).toBe(short.card);
+  });
+
+  test("it follows the window: never cut short above a list name's size, larger as it widens, the display size once it fits", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    let last = 0;
+    for (let width = 280; width <= 460; width += 6) {
+      await page.setViewportSize({ width, height: 820 });
+      const name = await yourName(page);
+      expect(name.size, `${width}px`).toBeGreaterThanOrEqual(name.list);
+      expect(name.size, `${width}px`).toBeLessThanOrEqual(name.display);
+      if (name.size > name.list) expect(name.whole, `${width}px`).toBe(true);
+      expect(name.size, `${width}px`).toBeGreaterThanOrEqual(last);
+      last = name.size;
+    }
+    const wide = await yourName(page);
+    expect(wide.size).toBe(wide.display);
+    // And back down again.
+    await page.setViewportSize({ width: 340, height: 820 });
+    const back = await yourName(page);
+    expect(back.size).toBeLessThan(back.display);
+    expect(back.whole).toBe(true);
+  });
+
+  test("a name as long as a name may be sits at a list name's size and ends in …", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide=all");
+    await page.evaluate(() => document.fonts.ready);
+    const name = await yourName(page);
+    expect(name.size).toBe(name.list);
+    expect(name.whole).toBe(false);
+    await expect(page.getByRole("region", { name: "You" }).locator('[data-kit="Name"]').first()).toHaveCSS("text-overflow", "ellipsis");
+  });
+
+  test("plain names: fitted again in the plain face", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const styled = await yourName(page);
+    // The page's own face is narrower than the pixel one, so there's more room for it.
+    await page.evaluate(() => {
+      document.documentElement.dataset.normalize = "true";
+    });
+    const plain = await yourName(page);
+    expect(plain.size).toBeGreaterThan(styled.size);
+    expect(plain.whole).toBe(true);
+  });
+
+  /** Leaves your name at a list name's size, from where only being fitted again grows it back. */
+  const leaveSmall = (page: Page) =>
+    page
+      .getByRole("region", { name: "You" })
+      .locator('[data-kit="Name"]')
+      .first()
+      .evaluate((node) => (node instanceof HTMLElement ? node.style.setProperty("--name-fit", "0") : undefined));
+
+  // Letters round to different widths at another scale, and the room stays
+  // the same size, so nothing else would ask for it to be fitted again. No
+  // test browser says when its scale changes (Chromium's own controls change
+  // it without telling the page), so the test says it, to the page's own
+  // questions about the scale.
+  test("moved to a screen with another scale, it's fitted again, and listens on for the next", async ({ page }) => {
+    await page.addInitScript(() => {
+      const lists: { query: string; matches: boolean; heard: Set<EventListener> }[] = [];
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = (query: string) => {
+        const list = real(query);
+        if (!/resolution|device-pixel-ratio/.test(query)) return list;
+        const entry = { query, matches: list.matches, heard: new Set<EventListener>() };
+        lists.push(entry);
+        Object.assign(list, {
+          addEventListener: (_type: string, listener: EventListener) => entry.heard.add(listener),
+          removeEventListener: (_type: string, listener: EventListener) => entry.heard.delete(listener),
+        });
+        return list;
+      };
+      Object.assign(window, {
+        scaleLists: () => lists.map(({ query, matches, heard }) => ({ query, matches, listening: heard.size })),
+        rescale: () => {
+          for (const { heard } of [...lists]) for (const listener of [...heard]) listener(new Event("change"));
+        },
+      });
+    });
+    type Asked = { query: string; matches: boolean; listening: number };
+    const asked = () => page.evaluate(() => (window as unknown as { scaleLists: () => Asked[] }).scaleLists());
+    const rescale = () => page.evaluate(() => (window as unknown as { rescale: () => void }).rescale());
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const before = await yourName(page);
+    expect(before.size).toBeGreaterThan(before.list);
+    for (const round of [1, 2]) {
+      await leaveSmall(page);
+      expect((await yourName(page)).size, `round ${round}`).toBe(before.list);
+      const earlier = (await asked()).length;
+      await rescale();
+      const after = await yourName(page);
+      expect(after.size, `round ${round}`).toBeGreaterThan(after.list);
+      expect(after.whole, `round ${round}`).toBe(true);
+      // It asked again, about the screen as it is now, and listens to that
+      // question alone, which this engine says matches the screen.
+      const now = await asked();
+      expect(now.length, `round ${round}`).toBeGreaterThan(earlier);
+      const listening = now.filter((list) => list.listening > 0);
+      expect(listening, `round ${round}`).toHaveLength(1);
+      expect(listening[0]?.listening, `round ${round}`).toBe(1);
+      expect(listening[0]?.matches, `round ${round}: ${listening[0]?.query}`).toBe(true);
+    }
+  });
+
+  // On a phone the keyboard moving writes where the page sits into the
+  // root's style, many times a second.
+  test("the page root's style changing fits it again only for the text size, not for the keyboard moving the page", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list.html?away&wide");
+    await page.evaluate(() => document.fonts.ready);
+    const before = await yourName(page);
+    await leaveSmall(page);
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty("--phone-top", "12px");
+      document.documentElement.style.setProperty("--phone-height", "500px");
+    });
+    expect((await yourName(page)).size).toBe(before.list);
+    await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "1"));
+    const after = await yourName(page);
+    expect(after.size).toBeGreaterThan(after.list);
+    expect(after.whole).toBe(true);
+  });
+});
+
 test("with no DMs yet, the + for a group is on Rooms and People is everyone, as ever (#351)", async ({ page }) => {
   await page.goto("/tests/fixtures/next-list.html?nodms");
   await expect(page.getByRole("button", { name: "Start a group" })).toBeVisible();

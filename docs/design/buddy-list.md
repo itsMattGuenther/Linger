@@ -189,7 +189,8 @@ icon is still the porch picture the friend group chose.
 
 From top to bottom, for each server:
 
-1. **You:** your styled name, where you are, your status (click to edit), and an
+1. **You:** your styled name (smaller when it needs to be, to fit beside the
+   button, #1018), where you are, your status (click to edit), and an
    **Away** button. It opens an AIM-style away-message editor with your bank
    of six away messages, each with a × to take it out (#708). There is no
    picture. Click your name to see your own card (below).

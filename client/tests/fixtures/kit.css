@@ -77,6 +77,11 @@ body {
   width: 180px;
 }
 
+/* Room for a long display name a little smaller than the display size (#1018). */
+.g-fit {
+  width: 220px;
+}
+
 .g-icons {
   display: grid;
   /* Room for three boxes and the longest name, "speakerOff". */

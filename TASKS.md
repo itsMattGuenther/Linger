@@ -98,6 +98,10 @@ empties the list (`docs/releasing.md`).
   say "The two passwords don't match." before anything is sent, so a typo
   can't lock anybody out. Every password box has an eye that shows what you
   typed, and hides it again.
+- **Your name at the top of the list fits** (#1018). A long name, or one in
+  a wide font, used to lose its last letters to "…" beside Away or I'm back.
+  It is drawn a little smaller instead, as small as the names below it, and
+  only a name too long even then is cut short.
 
 ## Written down, not planned
 

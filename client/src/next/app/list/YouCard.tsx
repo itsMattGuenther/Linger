@@ -41,6 +41,10 @@ export function YouCard({ me, actions, nudge, onEditProfile }: { me: MeCard; act
   // Your own card, and where your name was when it opened.
   const [card, setCard] = useState<{ top: number; bottom: number } | null>(null);
   const nameButton = useRef<HTMLButtonElement | null>(null);
+  // The room your name fits itself to (#1018): the row, less the button.
+  // An element, not a ref, so your name hears of it once it is drawn: a
+  // ref around the name is only filled after the name has looked.
+  const [nameRoom, setNameRoom] = useState<HTMLDivElement | null>(null);
   const closeCard = () => {
     setCard(null);
     // Focus goes back to your name, as it does to a person's row.
@@ -75,7 +79,7 @@ export function YouCard({ me, actions, nudge, onEditProfile }: { me: MeCard; act
   return (
     <section className="nx-you" aria-label="You" data-away={away ? "yes" : undefined}>
       <div className="nx-you-top">
-        <div className="nx-you-who">
+        <div ref={setNameRoom} className="nx-you-who">
           {onEditProfile ? (
             <button
               ref={nameButton}
@@ -88,10 +92,10 @@ export function YouCard({ me, actions, nudge, onEditProfile }: { me: MeCard; act
                 setCard({ top: box.top, bottom: box.bottom });
               }}
             >
-              <Name person={me.user} size="display" shine="list" />
+              <Name person={me.user} size="display" shine="list" fitIn={nameRoom} />
             </button>
           ) : (
-            <Name person={me.user} size="display" shine="list" />
+            <Name person={me.user} size="display" shine="list" fitIn={nameRoom} />
           )}
           <span className="nx-you-where">
             <Marker {...markerFor(me.user, me.state)} size="sm" label={MARKER_WORDS[markerStateOf(me.state)]} />
