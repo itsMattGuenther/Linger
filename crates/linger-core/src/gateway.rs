@@ -89,8 +89,9 @@ pub enum ClientFrame {
     #[serde(rename = "voice.leave")]
     VoiceLeave,
     /// The answer to the server's latest `voice.offer` (#197). With
-    /// forwarding, the server makes every offer and the client only answers,
-    /// so two offers can never cross.
+    /// forwarding, the server makes every offer and the client only answers.
+    /// One that isn't for the offer that's out, such as an answer to an
+    /// offer from the connection a restart replaced, is ignored (#1015).
     #[serde(rename = "voice.answer")]
     VoiceAnswer { sdp: String },
     /// Start this session's connection to the forwarding server afresh (#197):

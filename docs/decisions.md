@@ -346,7 +346,8 @@ WebRTC library, inside `linger-server`:
   The desktop engine keeps `webrtc-rs`, its devices, Opus and speaking
   detection; only the mesh gives way to one connection to the server.
 - **The server drives negotiation,** so the client only answers and two
-  offers never cross.
+  offers never cross on one connection. (Across a restart they can, and the
+  server ignores an answer that isn't for the offer that's out, #1015.)
 
 **What it costs.** The server now carries voice, so a host could listen
 (SPEC §4.14 says so; #200 is the layer that stops it), and the server image

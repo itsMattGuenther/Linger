@@ -108,6 +108,18 @@ empties the list (`docs/releasing.md`).
   server, a flash of "Loading media…", and older pages you had shown were
   dropped. It now loads again only when you change what it shows, or when a
   server that couldn't be reached is back.
+- **Nobody is left silent in a call after a wifi drop** (#1015). When
+  somebody's connection dropped just as somebody else joined, the voice
+  server could get their app's answer to an old offer, fail to apply it, and
+  then throw away the offer their app was about to answer. That person then
+  heard nobody, and nobody heard them, until they left and rejoined. The
+  server now ignores an answer to an old offer and waits for the right one,
+  and a connection with an offer unanswered for ten seconds starts afresh by
+  itself. Hosts: this is in the server, so updating the server
+  (`./update.sh`) fixes it; no app update is needed for anybody on 0.5.1 or
+  later. Anybody on an older app should update: the server's fresh start
+  is new, and an app from before 0.5.1 can't follow it, so it would leave
+  them silent instead.
 
 ## Written down, not planned
 
