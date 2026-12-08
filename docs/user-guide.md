@@ -222,8 +222,9 @@ For a **new member**:
    nothing happens (your browser may ask first, or your Linger is older than
    that button), copy and paste it instead.
 3. Choose a username, display name, and password of at least eight characters,
-   then join the server. These are new credentials for this server, not your
-   Windows, Linux or GitHub password.
+   then join the server. You type the password twice, so a typo can't lock you
+   out; the eye at the end of the box shows what you typed. These are new
+   credentials for this server, not your Windows, Linux or GitHub password.
 
 **Already have an account?** Enter the server address, such as
 `linger.example.com`, then sign in with that server's existing username and
@@ -235,7 +236,7 @@ address makes no difference.
 from the server log. Follow [host guide step 4](host-guide.md#4-make-your-host-account).
 Setup links work once and belong only to the host; send friends invites instead.
 
-**Seeing a password-mismatch error before you've made an account?** You likely
+**Told "That username and password don't match" before you've made an account?** You likely
 entered only the server address. Go back and paste an invite link. There is
 no public sign-up. If the invite has expired or run out of uses, ask the host
 for a new one.
@@ -1572,7 +1573,8 @@ works as it is, and Settings shows no note.
 computer. With several servers, **Settings → Servers** signs out of one, and
 **Sign out of everything** out of all of them. Your account and everything in it stays exactly where it is.
 
-To change your password, use **Settings → Account & App → Password**. Changing it signs
+To change your password, use **Settings → Account & App → Password**, and type the new
+one twice. Changing it signs
 you out of that server everywhere else at once, including any computer you forgot to sign
 out of; the one you change it on stays signed in.
 

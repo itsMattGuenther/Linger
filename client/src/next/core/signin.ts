@@ -38,16 +38,21 @@ export function loginReady(username: string, password: string): boolean {
   return usernameOf(username) !== "" && password !== "";
 }
 
-export function registerReady(username: string, displayName: string, password: string): boolean {
-  return usernameOf(username) !== "" && displayName.trim() !== "" && displayNameProblem(displayName) === null && password.length >= MIN_PASSWORD_CHARS;
+/**
+ * A new password, long enough and typed the same twice (#1014): one typed
+ * once, with a typo, is one nobody knows, and locks its owner out of the
+ * account it just made.
+ */
+export function newPasswordReady(password: string, again: string): boolean {
+  return password.length >= MIN_PASSWORD_CHARS && password === again;
 }
 
-export function setupReady(serverName: string, username: string, displayName: string, password: string): boolean {
-  return serverName.trim() !== "" && registerReady(username, displayName, password);
+export function registerReady(username: string, displayName: string, password: string, again: string): boolean {
+  return usernameOf(username) !== "" && displayName.trim() !== "" && displayNameProblem(displayName) === null && newPasswordReady(password, again);
 }
 
-export function newPasswordReady(password: string): boolean {
-  return password.length >= MIN_PASSWORD_CHARS;
+export function setupReady(serverName: string, username: string, displayName: string, password: string, again: string): boolean {
+  return serverName.trim() !== "" && registerReady(username, displayName, password, again);
 }
 
 export { displayNameProblem, MIN_PASSWORD_CHARS, type NameSaid };

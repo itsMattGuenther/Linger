@@ -92,6 +92,12 @@ empties the list (`docs/releasing.md`).
   message's link or a Media item whose history couldn't be loaded used to
   open at the newest messages without a word. It now says "Couldn't load
   that message." where it lands.
+- **A new password is typed twice, and every password box has an eye**
+  (#1014). Joining from an invite, setting up a server, a sign-in link from
+  the host, and Settings › Account & App ask for a new password twice, and
+  say "The two passwords don't match." before anything is sent, so a typo
+  can't lock anybody out. Every password box has an eye that shows what you
+  typed, and hides it again.
 
 ## Written down, not planned
 

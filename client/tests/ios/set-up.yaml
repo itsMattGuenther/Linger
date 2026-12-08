@@ -31,6 +31,12 @@ appId: io.github.itsmattguenther.linger
       TEXT: "Matt"
 - tapOn: "Password"
 - inputText: ${HOST_PASSWORD}
+# A new password is typed twice (#1014). With the password keyboard up, the
+# second box is under it, and a tap there would land on a key: a tap on the
+# form's first line puts the keyboard away, and the second box is in view.
+- tapOn: "Nobody has set this server up yet.*"
+- tapOn: "Password again"
+- inputText: ${HOST_PASSWORD}
 - takeScreenshot: 05-set-up-filled
 - pressKey: Enter
 - extendedWaitUntil:

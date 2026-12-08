@@ -127,7 +127,25 @@ export function displayNameReady(next: string, current: string): boolean {
   return name !== current.trim();
 }
 
-/** Both boxes filled, new one long enough, and actually different. */
-export function passwordReady(current: string, next: string): boolean {
-  return current.length > 0 && next.length >= MIN_PASSWORD_CHARS && current !== next;
+/** The second new-password box's words when the two aren't the same (#1014). */
+export const PASSWORDS_DIFFER = "The two passwords don't match.";
+
+/**
+ * What the second of two new-password boxes says (#1014). A password typed
+ * once, with a typo, is one nobody knows, and its owner is locked out from
+ * the first minute, so a new one is typed twice and the two have to match
+ * before anything is sent. While the second is the start of the first, it's
+ * still being typed, not wrong; it says so once it goes its own way, or once
+ * you've left it (`left`). Empty, it says nothing.
+ */
+export function passwordAgainProblem(password: string, again: string, left: boolean): string | null {
+  if (again === "" || again === password) return null;
+  // Typed into first, the second has nothing to match yet.
+  if (password === "" && !left) return null;
+  return left || !password.startsWith(again) ? PASSWORDS_DIFFER : null;
+}
+
+/** Both boxes filled, the new one long enough and typed the same twice (#1014), and actually different. */
+export function passwordReady(current: string, next: string, again: string): boolean {
+  return current.length > 0 && next.length >= MIN_PASSWORD_CHARS && next === again && current !== next;
 }

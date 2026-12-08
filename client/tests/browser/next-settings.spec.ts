@@ -562,12 +562,13 @@ test.describe("this app", () => {
     await expect(page.getByRole("button", { name: /^Jules:/ })).toBeFocused();
   });
 
-  test("account: a password change needs both boxes, the archive downloads when ready, updates link out", async ({ page }) => {
+  test("account: a password change needs every box, the archive downloads when ready, updates link out", async ({ page }) => {
     await open(page, "?section=account");
     const change = page.getByRole("button", { name: "Change password" });
     await expect(change).toBeDisabled();
     await page.getByLabel("Current password").fill("old-password");
-    await page.getByLabel("New password").fill("new-password");
+    await page.getByLabel("New password", { exact: true }).fill("new-password");
+    await page.getByLabel("New password again", { exact: true }).fill("new-password");
     await change.click();
     await expect(said(page.getByRole("region", { name: "Password" }))).toHaveText("Password changed");
     await page.getByRole("button", { name: "Export everything" }).click();
@@ -607,6 +608,52 @@ test.describe("this app", () => {
     await expect(updates.getByRole("button", { name: "Restart now" })).toBeVisible();
   });
 
+  test("account: the new password is typed twice, Change waits until they match, and every password box has an eye (#1014)", async ({ page }) => {
+    await open(page, "?section=account");
+    const block = page.getByRole("region", { name: "Password" });
+    const change = block.getByRole("button", { name: "Change password" });
+    const next = block.getByLabel("New password", { exact: true });
+    const again = block.getByLabel("New password again", { exact: true });
+    await expect(block.getByLabel("Current password", { exact: true })).toHaveAttribute("autocomplete", "current-password");
+    await expect(next).toHaveAttribute("autocomplete", "new-password");
+    await expect(again).toHaveAttribute("autocomplete", "new-password");
+
+    await block.getByLabel("Current password", { exact: true }).fill("old-password");
+    await next.fill("new-password");
+    await again.fill("new-pasword");
+    await expect(again).toHaveAttribute("aria-invalid", "true");
+    await expect(again).toHaveAccessibleDescription("The two passwords don't match.");
+    await expect(change).toBeDisabled();
+    // Enter with them apart sends nothing.
+    await again.press("Enter");
+    expect((await did(page)).filter((line) => line.startsWith("password:"))).toEqual([]);
+
+    await again.fill("new-password");
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    await expect(block.getByText("The two passwords don't match.")).toHaveCount(0);
+    await expect(change).toBeEnabled();
+
+    // An eye on each box, each for its own.
+    const eyes = block.getByRole("button", { name: "Show password" });
+    await expect(eyes).toHaveCount(3);
+    await eyes.nth(1).click();
+    await expect(next).toHaveAttribute("type", "text");
+    await expect(again).toHaveAttribute("type", "password");
+    await expect(block.getByRole("button", { name: "Hide password" })).toHaveCount(1);
+
+    await again.press("Enter");
+    await expect(said(block)).toHaveText("Password changed");
+    expect((await did(page)).filter((line) => line.startsWith("password:"))).toEqual(["password:12:12"]);
+    // Changed, every box is empty again, the second with nothing to say, and
+    // the one shown in letters is back to dots: the next password typed there
+    // isn't in plain sight.
+    await expect(next).toHaveValue("");
+    await expect(again).toHaveValue("");
+    await expect(again).not.toHaveAttribute("aria-invalid", "true");
+    await expect(next).toHaveAttribute("type", "password");
+    await expect(block.getByRole("button", { name: "Hide password" })).toHaveCount(0);
+  });
+
   test("updates: a copy that needs a password waits for Update (#772)", async ({ page }) => {
     await open(page, "?section=account&update=password");
     const updates = page.getByRole("region", { name: "Updates" });
@@ -644,7 +691,7 @@ test.describe("this app", () => {
     const block = page.getByRole("region", { name: "Delete Your Account" });
     await expect(block).toContainText("Deletes your account on The Good Company for good");
     // One button until it's asked for.
-    await expect(block.getByLabel("Your password")).toHaveCount(0);
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveCount(0);
     await block.getByRole("button", { name: "Delete my account on The Good Company…" }).click();
 
     // Off, what you wrote stays, and says so; ticked, it says what goes.
@@ -658,7 +705,9 @@ test.describe("this app", () => {
 
     const go = block.getByRole("button", { name: "Delete my account", exact: true });
     await expect(go).toBeDisabled();
-    await block.getByLabel("Your password").fill("my password");
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveAttribute("autocomplete", "current-password");
+    await expect(block.getByRole("button", { name: "Show password" })).toBeVisible();
+    await block.getByLabel("Your password", { exact: true }).fill("my password");
     await go.click();
     await expect.poll(() => did(page)).toEqual(
       expect.arrayContaining(["export", "download:https://good-company.example/exports/archive.zip", "delete-account:11:true"]),
@@ -669,12 +718,17 @@ test.describe("this app", () => {
     await open(page, "?section=account&member&fail");
     const block = page.getByRole("region", { name: "Delete Your Account" });
     await block.getByRole("button", { name: /^Delete my account on/ }).click();
-    await block.getByLabel("Your password").fill("not it");
-    await block.getByLabel("Your password").press("Enter");
+    await block.getByLabel("Your password", { exact: true }).fill("not it");
+    // Shown in letters, it goes back to dots when it's sent (#1014), so the
+    // next try isn't in plain sight.
+    await block.getByRole("button", { name: "Show password" }).click();
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveAttribute("type", "text");
+    await block.getByLabel("Your password", { exact: true }).press("Enter");
     await expect(block.getByText("That password doesn't match.")).toBeVisible();
     expect(await did(page)).toContain("delete-account:6:false");
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveAttribute("type", "password");
     await block.getByRole("button", { name: "Keep my account" }).click();
-    await expect(block.getByLabel("Your password")).toHaveCount(0);
+    await expect(block.getByLabel("Your password", { exact: true })).toHaveCount(0);
   });
 
   test("the host is told why their account can't be deleted, and an old server needs an update (#650)", async ({ page }) => {

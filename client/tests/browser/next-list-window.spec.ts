@@ -437,8 +437,8 @@ test.describe("adding a server", () => {
     await box.press("Enter");
     const form = page.getByRole("form", { name: "Sign in" });
     await form.getByRole("textbox", { name: "Username" }).fill("lamplighter");
-    await form.getByLabel("Password").fill("porch light");
-    await form.getByLabel("Password").press("Enter");
+    await form.getByLabel("Password", { exact: true }).fill("porch light");
+    await form.getByLabel("Password", { exact: true }).press("Enter");
     await expect(section(page, "Ashen Lanterns")).toBeVisible();
     await expect(page.locator(".nx-srv").first()).toHaveAccessibleName("The Good Company");
     const asked = await did(page);
@@ -2082,7 +2082,7 @@ test("a computer that can't keep sign-ins keeps saying so under the list, once s
   await page.getByRole("textbox", { name: "Server or link" }).press("Enter");
   const form = page.getByRole("form", { name: "Sign in" });
   await form.getByRole("textbox", { name: "Username" }).fill("matt");
-  await form.getByLabel("Password").fill("porch light");
+  await form.getByLabel("Password", { exact: true }).fill("porch light");
   await form.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator("[data-screen='list']")).toBeVisible();
   await expect(notes(page)).toHaveText(["Sign-ins aren't remembered on this computer."]);

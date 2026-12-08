@@ -225,10 +225,10 @@ test("every linger:// link a flow opens answers iOS's question about opening it"
 // Maestro's typing has lost all but its first letter under load (#863), so a
 // flow types through subflows/type.yaml, which waits for the field to hold
 // the text and types once more when it doesn't. Two can't be read back and
-// type directly: a password's field shows dots, and the share window is out
-// of Maestro's sight.
+// type directly: a password's fields show dots (a new one is typed twice,
+// #1014), and the share window is out of Maestro's sight.
 test("the flows type through the check that the typing arrived, but where it can't be read back", () => {
-  const unread = new Set(["set-up: ${HOST_PASSWORD}", 'share-photo: "From the share sheet."']);
+  const unread = ["set-up: ${HOST_PASSWORD}", "set-up: ${HOST_PASSWORD}", 'share-photo: "From the share sheet."'];
   const direct = [];
   let checked = 0;
   for (const name of flows) {
