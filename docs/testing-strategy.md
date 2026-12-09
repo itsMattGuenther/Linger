@@ -552,11 +552,13 @@ rules that came out of them:
   and fail every other way, and checks which are tried again. It retries the
   build rather than fetching the tools itself: their folder's layout and
   checks are the bundler's own, and change between Tauri versions. The release
-  workflow uses neither: it builds through tauri-action, and that build holds
-  the updater's signing key, so it runs no tool from a cache that any run on
-  main can write (`scripts/bundle-retry-test.sh` fails if it does). It
-  downloads the tools itself, each once, and a release whose Linux or Windows
-  build loses a download is run again by hand.
+  workflow uses neither. It builds through tauri-action, and that build holds
+  the updater's signing key, while any run on main can write main's cache,
+  unchecked, under any key: so it downloads the tools itself, each once, and a
+  `bundle` job that loses a download is run again by hand
+  (`docs/releasing.md`). `scripts/bundle-retry-test.sh` fails if `release.yml`
+  takes anything from actions/cache but FFmpeg's source, which is checked
+  against its pinned checksum.
 - **actionlint's image** comes from Docker Hub, through
   `scripts/actionlint.sh`, the one place CI and `check.sh` run it and name its
   version. A 502 from Docker Hub failed a pull request's `rules` job on

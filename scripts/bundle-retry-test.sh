@@ -142,11 +142,27 @@ for name in "Bring back the bundler's tools" "Keep the bundler's tools" "The Tau
   step "$workflow" "$name" | grep -qE "^ +if: .*(runner|matrix)\.os" && fail "$workflow runs \"$name\" on one system only"
 done
 grep -qF 'key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}' "$workflow" || fail "$workflow keys the tools on the system and the Tauri CLI's version"
-# The release's build holds the updater's signing key, so it runs no tool a
-# cache gave it: any run on main can write main's cache, unchecked.
+# The release's build holds the updater's signing key, and any run on main
+# can write main's cache, unchecked, under any key. So release.yml uses
+# actions/cache only for FFmpeg's source, which appimage-fetch.sh checks
+# against its pinned checksum; any other cache step, however its path or
+# key is spelled, fails here.
+cache_steps() {
+  awk '
+    function flush() { if (cache) print name; cache = 0; name = "(a step with no name)" }
+    /^ *steps:$/ { flush(); match($0, /^ */); dash = RLENGTH + 2; next }
+    !dash { next }
+    { match($0, /^ */); indent = RLENGTH }
+    indent == dash && /^ *- / { flush() }
+    /^ *(- )?name: / { match($0, /^ *(- )?/); if (RLENGTH == dash + 2) { name = $0; sub(/^ *(- )?name: */, "", name) } }
+    /uses: *actions\/cache/ { cache = 1 }
+    END { flush() }' "$1"
+}
 release=.github/workflows/release.yml
-grep -qE "tauri-bundler-tools|\.cache/tauri|AppData/Local/tauri" "$release" && fail "$release takes the bundler's tools from the cache, where its build has the signing key"
-grep -q "steps.tauri-cli.outputs.version" "$workflow" || fail "$workflow keys the tools on the Tauri CLI's version"
+ffmpeg="Downloads for the AppImage, kept between runs"
+cache_steps "$release" | grep -qxF "$ffmpeg" || fail "the cache-step reader finds $release's \"$ffmpeg\""
+other="$(cache_steps "$release" | grep -vxF "$ffmpeg" || true)"
+[ -z "$other" ] || fail "$release takes something from the cache besides FFmpeg's source, where its build has the signing key: $other"
 grep -qF 'key: ${{ steps.tauri-tools.outputs.cache-primary-key }}' "$workflow" || fail "$workflow saves the tools under the key it restored them by, straight after the build"
 
 # No command is refused, rather than passing as a build that worked.
