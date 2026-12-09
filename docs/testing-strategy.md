@@ -533,29 +533,30 @@ rules that came out of them:
   linuxdeploy, which it fetched too until Tauri 2.12, is now one of the
   bundler's tools (next).
 - **The bundler's tools**, on Windows WiX, NSIS and `nsis_tauri_utils.dll`, on
-  Linux linuxdeploy, its AppImage plugin, AppRun and the GStreamer plugin the
-  deb, rpm and AppImage carry, come from GitHub releases when Tauri's bundler
-  doesn't have them, and it tries each once: one 504 threw away a Windows
-  package build on 2026-11-17 (UTC, #916). The package check keeps their
-  folder (`~/AppData/Local/tauri`, `~/.cache/tauri` on Linux) in GitHub's
-  cache, keyed on the Tauri CLI's version, so most runs fetch nothing (after a
-  new CLI, a pull request's run fetches them until main's nightly run keeps
-  them for all, since a pull request's cache is its own), and builds through
-  `scripts/bundle-retry.sh`, which runs the build once more when the bundler's
-  last step before it failed was `Downloading` and the failure is the
-  network's (a server's 5xx, 408 or 429, a timeout, a connection dropped), and
-  on Linux the AppImage bundler's downloads too. Anything else, a 404, a
-  broken file or a disk error among them, fails at once: no blanket retries
-  (L-31). Another try is all of `tauri build`, mostly cached by then.
-  `scripts/bundle-retry-test.sh` has a stand-in build fail on a download,
-  coloured and plain and with other lines after it, and fail every other way,
-  and checks which are tried again. It retries the build rather than fetching
-  the tools itself: their folder's layout and checks are the bundler's own,
-  and change between Tauri versions. The release workflow doesn't run it: it
-  builds through tauri-action. It brings back main's copy of the tools
-  instead, by the same path and key (a tag's run can read main's cache), so a
-  release usually fetches none of them; `scripts/bundle-retry-test.sh` checks
-  the two workflows agree, since a different path or key would never match.
+  Linux linuxdeploy, its AppImage plugin, AppRun and the asset GStreamer
+  plugin (`libgsttauriasset`) the deb, rpm and AppImage carry, come from
+  GitHub releases when Tauri's bundler doesn't have them, and it tries each
+  once: one 504 threw away a Windows package build on 2026-11-17 (UTC, #916).
+  The package check keeps their folder (`~/AppData/Local/tauri`,
+  `~/.cache/tauri` on Linux) in GitHub's cache, keyed on the Tauri CLI's
+  version, so most runs fetch nothing (after a new CLI, a pull request's run
+  fetches them until main's nightly run keeps them for all, since a pull
+  request's cache is its own), and builds through `scripts/bundle-retry.sh`,
+  which runs the build once more when the bundler's last step before it failed
+  was `Downloading` and the failure is the network's (a server's 5xx, 408 or
+  429, a timeout, a connection dropped), and on Linux the AppImage bundler's
+  downloads too. Anything else, a 404, a broken file or a disk error among
+  them, fails at once: no blanket retries (L-31). Another try is all of `tauri
+  build`, mostly cached by then. `scripts/bundle-retry-test.sh` has a stand-in
+  build fail on a download, coloured and plain and with other lines after it,
+  and fail every other way, and checks which are tried again. It retries the
+  build rather than fetching the tools itself: their folder's layout and
+  checks are the bundler's own, and change between Tauri versions. The release
+  workflow uses neither: it builds through tauri-action, and that build holds
+  the updater's signing key, so it runs no tool from a cache that any run on
+  main can write (`scripts/bundle-retry-test.sh` fails if it does). It
+  downloads the tools itself, each once, and a release whose Linux or Windows
+  build loses a download is run again by hand.
 - **actionlint's image** comes from Docker Hub, through
   `scripts/actionlint.sh`, the one place CI and `check.sh` run it and name its
   version. A 502 from Docker Hub failed a pull request's `rules` job on

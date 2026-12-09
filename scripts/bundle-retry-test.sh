@@ -5,7 +5,7 @@
 # runs once. A stand-in build prints what Tauri's bundler does, coloured and
 # with Windows line ends as well as plain. Also that the package check
 # builds through it and keeps the bundler's tools between runs, on Linux and
-# Windows, and that the release brings back the same copy.
+# Windows, and that the release never takes them from the cache.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -141,12 +141,11 @@ for name in "Bring back the bundler's tools" "Keep the bundler's tools" "The Tau
   [ -n "$(step "$workflow" "$name")" ] || fail "$workflow has a step \"$name\""
   step "$workflow" "$name" | grep -qE "^ +if: .*(runner|matrix)\.os" && fail "$workflow runs \"$name\" on one system only"
 done
-tools_key='key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}'
+grep -qF 'key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}' "$workflow" || fail "$workflow keys the tools on the system and the Tauri CLI's version"
+# The release's build holds the updater's signing key, so it runs no tool a
+# cache gave it: any run on main can write main's cache, unchecked.
 release=.github/workflows/release.yml
-for file in "$workflow" "$release"; do
-  step "$file" "Bring back the bundler's tools" | grep -qF "$tools_path" || fail "$file brings back the bundler's tools by the one path"
-  step "$file" "Bring back the bundler's tools" | grep -qF "$tools_key" || fail "$file brings back the bundler's tools by the one key"
-done
+grep -qE "tauri-bundler-tools|\.cache/tauri|AppData/Local/tauri" "$release" && fail "$release takes the bundler's tools from the cache, where its build has the signing key"
 grep -q "steps.tauri-cli.outputs.version" "$workflow" || fail "$workflow keys the tools on the Tauri CLI's version"
 grep -qF 'key: ${{ steps.tauri-tools.outputs.cache-primary-key }}' "$workflow" || fail "$workflow saves the tools under the key it restored them by, straight after the build"
 
