@@ -105,7 +105,6 @@ jobs:
         run: node scripts/app-icons.mjs --check
       - name: The Tauri CLI's version
         id: tauri-cli
-        if: runner.os == 'Windows'
         working-directory: client
         shell: bash
         # On its own line, so a failed read fails the step rather than making
@@ -114,19 +113,24 @@ jobs:
           version="$(node -p "require('@tauri-apps/cli/package.json').version")"
           [ -n "$version" ]
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Bring back the Windows bundler's tools
-        # WiX, NSIS and nsis_tauri_utils.dll otherwise come from GitHub releases
-        # on every run, and one 504 threw a whole build away (#916). Keyed on
-        # the CLI's version, which picks theirs, so another package's bump or
-        # a release doesn't fetch them again; no restore-keys, so a new CLI
-        # never starts from an older one's tools. Kept straight after a build
-        # that worked (below), not at the job's end, so a later step failing
-        # doesn't lose them; a build that failed may have only some of them.
+      - name: Bring back the bundler's tools
+        # Windows': WiX, NSIS and nsis_tauri_utils.dll. Linux's: linuxdeploy,
+        # its AppImage plugin, AppRun and the asset GStreamer plugin
+        # (libgsttauriasset) the deb, rpm and AppImage carry. They otherwise
+        # come from GitHub releases on every run, and one 504 threw a whole
+        # build away (#916). The path is Linux's or Windows': this job builds
+        # on no other system. Keyed on the CLI's version, which picks theirs,
+        # so another package's bump or a release doesn't fetch them again; no
+        # restore-keys, so a new CLI never starts from an older one's tools.
+        # Kept straight after a build that worked (below), not at the job's
+        # end, so a later step failing doesn't lose them; a build that failed
+        # may have only some of them. Not used by release.yml: its build holds
+        # the updater's signing key, and any run on main can write main's
+        # cache, unchecked.
         id: tauri-tools
-        if: runner.os == 'Windows'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/AppData/Local/tauri
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/tauri' || '~/.cache/tauri' }}
           key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}
       - name: The bundler's retry works in Git Bash
         # The rules job runs its test on Linux; here, Windows' Git Bash, whose
@@ -147,11 +151,11 @@ jobs:
           export LINUXDEPLOY_EXCLUDED_LIBRARIES='libwayland-*'
           # A bundler download that fails is tried again; nothing else is (#916).
           bash ../scripts/bundle-retry.sh pnpm tauri build --debug --config '{"bundle":{"createUpdaterArtifacts":false}}'
-      - name: Keep the Windows bundler's tools
-        if: runner.os == 'Windows' && steps.tauri-tools.outputs.cache-hit != 'true'
+      - name: Keep the bundler's tools
+        if: steps.tauri-tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/AppData/Local/tauri
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/tauri' || '~/.cache/tauri' }}
           key: ${{ steps.tauri-tools.outputs.cache-primary-key }}
       - name: Linux package contents
         if: runner.os == 'Linux'
