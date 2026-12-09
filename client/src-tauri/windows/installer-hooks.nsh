@@ -1,12 +1,14 @@
-; Hooks into Tauri CLI v2.12.4's NSIS installer template
+; Hooks into Tauri CLI v2.13.0's NSIS installer template
 ; (crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi), through
 ; bundle > windows > nsis > installerHooks. Check them against the template
 ; when updating the Tauri CLI: they rely on PREINSTALL and PREUNINSTALL
 ; coming just before the template's CheckIfAppIsRunning, PREINSTALL before
 ; its `File "${MAINBINARYSRCPATH}"` and POSTINSTALL after it, POSTUNINSTALL
 ; after the uninstaller's own Delete and RMDir, on its $UpdateMode, on
-; Win\RestartManager.nsh and ERROR_MORE_DATA (the template's includes), and
-; on $R8 and $R9 being free. scripts/tauri-versions.test.mjs fails until the
+; Win\RestartManager.nsh and ERROR_MORE_DATA (the template's includes: since
+; 2.13 ERROR_MORE_DATA comes from includes/process.nsh, read after this file,
+; which is fine because a macro's names are filled in where it's inserted),
+; and on $R8 and $R9 being free. scripts/tauri-versions.test.mjs fails until the
 ; version above is the pinned CLI's.
 ;
 ; An update waits for a busy program instead of asking (#568). Windows reads

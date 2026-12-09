@@ -26,9 +26,11 @@ history of the reporting computer. HC-1 remains open.
 
 ## Installer change
 
-The MSI template in `client/src-tauri/windows/main.wxs` is Tauri CLI v2.11.4's
-template (unchanged in v2.12.4) under its MIT license, with two additions: a file search for the
-canonical desktop shortcut and a condition on its component. Fresh installs
+The MSI template in `client/src-tauri/windows/main.wxs` is Tauri CLI v2.13.0's
+template under its MIT license, with two additions: a file search for the
+canonical desktop shortcut and a condition on its component. v2.13.0 added
+its own search and condition for the same thing; Linger's copy keeps its own,
+because it also lets a repair of the installed version through (#956). Fresh installs
 create the shortcut. Major upgrades create it only if the canonical shortcut
 still exists; ordinary maintenance of the installed product remains allowed.
 Renamed, moved or deleted desktop shortcuts are left alone. Start-menu and
@@ -164,6 +166,13 @@ install and of an uninstall, and waits up to ten seconds while anything
 holds the program. Only a Linger that really is running is left for the
 check, which closes it as it should. A Linger left open during a manual
 install now waits those ten seconds before the installer offers to close it.
+
+Tauri CLI 2.13 split the NSIS template into include files and keeps the
+check's own state in named variables instead of registers. The install and
+uninstall steps the hooks sit between are unchanged, and `$R8` and `$R9` are
+still free (#956). One addition: when the installer has no permission to
+close the app (it runs as an administrator), it now asks the person to close
+it instead of trying and failing.
 
 ## Fixed-package results, 2026-09-22
 

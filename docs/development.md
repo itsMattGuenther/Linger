@@ -106,6 +106,16 @@ tried by hand in the real app.
 
 ## Packaged audio
 
+`tauri.conf.json` names the packages it builds (`deb`, `rpm`, `appimage`,
+`msi`, `nsis`, `app`, `dmg`) instead of `"all"`: since Tauri 2.13, "all" also
+builds a pacman package on Linux, and Linger's Arch package is its own
+(`packaging/arch`) (#956). Tauri 2.13's .deb and .rpm also carry a GStreamer
+plugin the bundler downloads, `libgsttauriasset.so` (about 190 KB, checked
+against a hash Tauri pins), and so does the AppImage, which bundles
+GStreamer. It plays `asset://` media, which Linger doesn't use: the app only
+points GStreamer at it with Tauri's `protocol-asset` feature, which Linger
+leaves off, so it's never loaded. Tauri has no setting to leave it out.
+
 Notification chimes need the WebView's audio runtime as well as the native
 voice engine. AppImages bundle GStreamer playback plugins; DEB/RPM packages
 require them through the package manager. Both Windows installers install
@@ -687,7 +697,8 @@ start flows):
    and the screen says it came from a link (#607).
 3. `link-closed.yaml`: the same with Linger closed, so the link starts it.
    Under the scene life cycle iOS hands that link to the scene, which tao
-   doesn't pass on yet (tauri-apps/tao#1248), so this is the check that
+   passes on only from 0.38 (tauri-apps/tao#1248; Linger built tao from a
+   copy with the fix until then, #836, #956), so this is the check that
    fails if it's lost (#788, #835).
 4. `plain-http.yaml`: a server's plain `http://` address is refused with
    "Couldn't reach …", as in every installed app: their CSP

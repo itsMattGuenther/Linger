@@ -178,9 +178,10 @@ test("the Windows installer files name the Tauri CLI they were checked against",
   }
 });
 
-// A pin (#836): Cargo.toml takes tao from Linger's own copy until tao releases
-// tauri-apps/tao#1376. Cargo drops a pin that stops fitting with only a warning,
-// so the lockfile must show the pin in use, and every pin names what it waits for.
+// A pin, as #836's was: Cargo.toml took tao from Linger's own copy until tao
+// released tauri-apps/tao#1376 (#956). Cargo drops a pin that stops fitting with
+// only a warning, so the lockfile must show the pin in use, and every pin names
+// what it waits for.
 const REV = "10e79e36ab73ac7f631b5c97783d99130414073d";
 const pinned = `[package]
 name = "linger-client"
