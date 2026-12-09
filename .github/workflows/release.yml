@@ -266,6 +266,29 @@ jobs:
         # tauri.conf.json's beforeBuildCommand.
         run: pnpm install --frozen-lockfile
 
+      - name: The Tauri CLI's version
+        id: tauri-cli
+        working-directory: client
+        shell: bash
+        # On its own line, so a failed read fails the step rather than making
+        # the key a constant that every later CLI would share.
+        run: |
+          version="$(node -p "require('@tauri-apps/cli/package.json').version")"
+          [ -n "$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Bring back the bundler's tools
+        # main's nightly package check keeps them, and a tag's run can read
+        # main's cache, so a release usually asks GitHub for none of them:
+        # the bundler tries each download once, and nothing here runs the
+        # build again (#916). The same path and key as the package check's,
+        # or they never match. Not kept from here: a tag's own cache is seen
+        # by nothing else. A miss downloads them, as before.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/tauri' || '~/.cache/tauri' }}
+          key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

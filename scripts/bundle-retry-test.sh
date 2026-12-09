@@ -3,8 +3,9 @@
 # bundler downloaded a tool is tried again, up to the limit, and keeps its
 # status when it never works; a build that fails any other way, or works,
 # runs once. A stand-in build prints what Tauri's bundler does, coloured and
-# with Windows line ends as well as plain. Also that the Windows package
-# check builds through it and keeps the bundler's tools between runs.
+# with Windows line ends as well as plain. Also that the package check
+# builds through it and keeps the bundler's tools between runs, on Linux and
+# Windows, and that the release brings back the same copy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -120,11 +121,32 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   git check-attr eol -- scripts/bundle-retry.sh | grep -q "eol: lf$" || fail "scripts/bundle-retry.sh is checked out with LF everywhere (.gitattributes)"
 fi
 
-# The Windows package check builds through it, and keeps the tools.
+# The package check builds through it, and keeps the tools.
 workflow=.github/workflows/package-check.yml
 grep -qE "^ +bash \.\./scripts/bundle-retry\.sh pnpm tauri build --debug" "$workflow" || fail "$workflow builds through bundle-retry.sh, on a line of its own"
 grep -qE "^ +pnpm tauri build" "$workflow" && fail "$workflow builds once without bundle-retry.sh as well"
-grep -q "path: ~/AppData/Local/tauri" "$workflow" || fail "$workflow keeps the bundler's tools folder between runs"
+# One path, the same in each step: actions/cache only matches a copy kept
+# under the same path, so a restore by another never finds it.
+tools_path="path: \${{ runner.os == 'Windows' && '~/AppData/Local/tauri' || '~/.cache/tauri' }}"
+[ "$(grep -cF "$tools_path" "$workflow")" -eq 2 ] || fail "$workflow brings back and keeps the bundler's tools folder, Linux's and Windows', by one path"
+# A step's lines, from its `- name:` to the next line at its dash's indent
+# (the next step, whatever key it starts with) or less (the job's end).
+step() {
+  awk -v name="- name: $2" '
+    !on && index($0, name) { on = 1; match($0, /^ */); indent = RLENGTH; print; next }
+    on && /[^ ]/ { match($0, /^ */); if (RLENGTH <= indent) exit }
+    on' "$1"
+}
+for name in "Bring back the bundler's tools" "Keep the bundler's tools" "The Tauri CLI's version"; do
+  [ -n "$(step "$workflow" "$name")" ] || fail "$workflow has a step \"$name\""
+  step "$workflow" "$name" | grep -qE "^ +if: .*(runner|matrix)\.os" && fail "$workflow runs \"$name\" on one system only"
+done
+tools_key='key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}'
+release=.github/workflows/release.yml
+for file in "$workflow" "$release"; do
+  step "$file" "Bring back the bundler's tools" | grep -qF "$tools_path" || fail "$file brings back the bundler's tools by the one path"
+  step "$file" "Bring back the bundler's tools" | grep -qF "$tools_key" || fail "$file brings back the bundler's tools by the one key"
+done
 grep -q "steps.tauri-cli.outputs.version" "$workflow" || fail "$workflow keys the tools on the Tauri CLI's version"
 grep -qF 'key: ${{ steps.tauri-tools.outputs.cache-primary-key }}' "$workflow" || fail "$workflow saves the tools under the key it restored them by, straight after the build"
 
