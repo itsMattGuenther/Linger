@@ -1,9 +1,12 @@
 <!--
-Based on Tauri CLI v2.12.4 (the same file as v2.11.4's):
-https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.4/crates/tauri-bundler/src/bundle/windows/msi/main.wxs
+Based on Tauri CLI v2.13.0:
+https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/msi/main.wxs
 Copyright (c) 2017 - Present Tauri Apps Contributors. MIT license: LICENSE-MIT.
-Local changes: search for the existing desktop shortcut and condition only its
-component on upgrades. Keep this template in sync when updating the Tauri CLI.
+Local change: search for the existing desktop shortcut and condition only its
+component on upgrades. v2.13.0 has its own version of that search and
+condition (DESKTOPSHORTCUTEXISTS); Linger's, which also lets a repair of the
+installed version through ("Installed OR"), stands in its place. The rest is
+upstream's. Keep this template in sync when updating the Tauri CLI.
 -->
 <?if $(sys.BUILDARCH)="x86"?>
     <?define Win64 = "no" ?>

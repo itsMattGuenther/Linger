@@ -2039,6 +2039,10 @@ thing a new person on an iPhone does.
 - **Not chosen:** waiting (no date, and a deadline), or Linger reading the
   launch link itself (new iPhone code, written without an iPhone, when a
   reviewed fix exists).
+- **Gone, 2026-12-09 (#956):** tao released #1376 in 0.38.0, and Tauri 2.13
+  is the first Tauri on tao 0.38, so Linger moved to Tauri 2.13 and builds
+  tao from crates.io again. Nothing is pinned now; the nightly run says so
+  and opens nothing.
 - **The same tao reports a scene iOS lets go of as the window closed**
   (tauri-apps/tao#1261): iOS discards a scene left in the background when it
   wants the memory, and Tauri then quit the app, so coming back started
@@ -2139,8 +2143,8 @@ or the other, not both at once.
   without Simulator.app, isn't one the workflow needs: it starts the
   simulator itself, and 2.11 drove the flows on Xcode 27 already.
 - **tauri-apps/tauri#16121**, still open, reports Xcode 27 failing to run a
-  Tauri 2.11 app with `tauri ios dev`. Linger is on Tauri 2.12 and builds
-  with `tauri ios build`; the simulator's flows and the testers' phones are
+  Tauri 2.11 app with `tauri ios dev`. Linger was on Tauri 2.12 then (2.13
+  since #956) and builds with `tauri ios build`; the simulator's flows and the testers' phones are
   the check.
 
 ---

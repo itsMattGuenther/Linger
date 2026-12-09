@@ -53,7 +53,7 @@
   "bundle": {
     "active": true,
     "homepage": "https://linger.im",
-    "targets": "all",
+    "targets": ["deb", "rpm", "appimage", "msi", "nsis", "app", "dmg"],
     "createUpdaterArtifacts": true,
     "linux": {
       "appimage": {

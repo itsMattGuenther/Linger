@@ -106,6 +106,20 @@ tried by hand in the real app.
 
 ## Packaged audio
 
+`tauri.conf.json` names the packages it builds (`deb`, `rpm`, `appimage`,
+`msi`, `nsis`, `app`, `dmg`) instead of `"all"`: since Tauri 2.13, "all" also
+builds a pacman package on Linux, and Linger's Arch package is its own
+(`packaging/arch`) (#956). Tauri 2.13's .deb and .rpm also carry a GStreamer
+plugin the bundler downloads, `libgsttauriasset.so` (about 190 KB, checked
+against a hash Tauri pins), and so does the AppImage, which bundles
+GStreamer. It plays `asset://` media, which Linger never asks for. In the
+.deb and .rpm nothing loads it: it sits in its own folder, which the app only
+adds to GStreamer's plugin path with Tauri's `protocol-asset` feature, and
+Linger leaves that off. In the AppImage it sits with the bundled GStreamer
+plugins, so GStreamer loads it and registers what it offers when it scans
+them, as it does every plugin there, and then never plays anything with it.
+Tauri has no setting to leave it out.
+
 Notification chimes need the WebView's audio runtime as well as the native
 voice engine. AppImages bundle GStreamer playback plugins; DEB/RPM packages
 require them through the package manager. Both Windows installers install
@@ -453,9 +467,12 @@ create a separate Windows application. Windows MSI upgrades preserve renamed,
 moved or deleted desktop shortcuts; they refresh the original desktop shortcut
 only when it is still present.
 
-The MSI uses `client/src-tauri/windows/main.wxs`, based on the pinned Tauri
-CLI's template with a desktop-shortcut preservation condition. When updating
-Tauri, compare it with the upstream template named in its header. The NSIS
+The MSI uses `client/src-tauri/windows/main.wxs`, the pinned Tauri CLI's
+template with Linger's desktop-shortcut search and condition in place of
+upstream's (`DESKTOPSHORTCUTEXISTS`, since Tauri 2.13), because Linger's also
+lets a repair through. When updating Tauri, compare it with the upstream
+template named in its header, and keep Linger's rule instead of upstream's,
+never both. The NSIS
 installer keeps Tauri's template and adds hooks,
 `client/src-tauri/windows/installer-hooks.nsh`: an update waits up to ten
 seconds for a program file something else has open, instead of asking
@@ -687,7 +704,8 @@ start flows):
    and the screen says it came from a link (#607).
 3. `link-closed.yaml`: the same with Linger closed, so the link starts it.
    Under the scene life cycle iOS hands that link to the scene, which tao
-   doesn't pass on yet (tauri-apps/tao#1248), so this is the check that
+   passes on only from 0.38 (tauri-apps/tao#1248; Linger built tao from a
+   copy with the fix until then, #836, #956), so this is the check that
    fails if it's lost (#788, #835).
 4. `plain-http.yaml`: a server's plain `http://` address is refused with
    "Couldn't reach …", as in every installed app: their CSP

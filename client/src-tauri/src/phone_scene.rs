@@ -1,18 +1,19 @@
-//! The iPhone's scenes on Tauri 2.12 (#836).
+//! The iPhone's scenes, since Tauri 2.12 (#836).
 //!
-//! From iOS 26, tao 0.37 runs the app on UIKit's scenes even without a scene
-//! manifest. iOS discards a scene left in the background when it wants the
-//! memory, and tao reports that as the window destroyed (tauri-apps/tao#1261).
-//! With no window left, Tauri asks to quit, and Linger was gone, to start over
-//! the next time it was opened: the simulator's share flow, which leaves
-//! Linger in the background while it shares, found it. Nobody quits an iPhone
-//! app from inside it, so Linger stays, and when iOS brings the scene back
-//! (`SceneRequested`) it opens its window again, in that scene: tao gives a
-//! new window to a connected scene that has none. The page loads again; the
-//! sign-ins and server connections, which live here in Rust, carry on.
-//! Voice doesn't: on a phone it runs in the page (`pageVoice.ts`), and ends
-//! with it. So the shell leaves voice on each server it was in, and the page
-//! that comes back says so, with one tap to join again (`voice_away.rs`, #851).
+//! From iOS 26, tao (since 0.37) runs the app on UIKit's scenes even without
+//! a scene manifest. iOS discards a scene left in the background when it
+//! wants the memory, and tao reports that as the window destroyed
+//! (tauri-apps/tao#1261). With no window left, Tauri asks to quit, and Linger
+//! was gone, to start over the next time it was opened: the simulator's share
+//! flow, which leaves Linger in the background while it shares, found it.
+//! Nobody quits an iPhone app from inside it, so Linger stays, and when iOS
+//! brings the scene back (`SceneRequested`) it opens its window again, in
+//! that scene: tao gives a new window to a connected scene that has none. The
+//! page loads again; the sign-ins and server connections, which live here in
+//! Rust, carry on. Voice doesn't: on a phone it runs in the page
+//! (`pageVoice.ts`), and ends with it. So the shell leaves voice on each
+//! server it was in, and the page that comes back says so, with one tap to
+//! join again (`voice_away.rs`, #851).
 
 /// What happened, as far as the phone's window cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
