@@ -522,8 +522,9 @@ rules that came out of them:
   A healthy first mirror and a kept copy change nothing; the run's log says
   which mirror was used and whether the copy was.
 - **The AppImage's download**, FFmpeg's source from ffmpeg.org, goes
-  through `scripts/appimage-fetch.sh` (linuxdeploy, which it fetched too
-  until Tauri 2.12, now comes with Tauri's bundler). One slow moment at
+  through `scripts/appimage-fetch.sh`. linuxdeploy, which it fetched too
+  until Tauri 2.12, is now downloaded by Tauri's bundler itself, from
+  GitHub, at build time, with no cache and no retry of its own. One slow moment at
   ffmpeg.org failed a package build on 2026-10-29: curl waited 133 s to
   connect and nothing tried again (#753). Each try now has 30 s to connect
   and five minutes to finish, and a failed one is tried again five times,
@@ -567,7 +568,7 @@ rules that came out of them:
   keeps what it fetched (to a file, or piped on) without `--retry` and
   `--retry-all-errors`, naming the file and line. A `curl` that throws the
   answer away (`-o /dev/null`) is a check, retried by the loop it sits in;
-  `wget` isn't used. The AppImage's downloads go through
+  `wget` isn't used. The AppImage's FFmpeg source goes through
   `scripts/appimage-fetch.sh` (above), which retries the same way. It refuses
   a Docker command in a workflow too: Docker fetches what isn't here with
   nothing to try again, so it goes in a script that does, as

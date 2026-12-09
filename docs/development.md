@@ -133,13 +133,13 @@ plugin on a trimmed FFmpeg (#358): install `gstreamer1.0-libav` and `nasm`, run
 and grows by about 45 MB (`scripts/appimage-ffmpeg-check.sh` catches it). Build
 with `LINUXDEPLOY_EXCLUDED_LIBRARIES='libwayland-*'`, which the linuxdeploy
 Tauri's bundler runs (07333c6, since Tauri 2.12) reads: a libwayland from
-Ubuntu 22.04 in the AppImage leaves the window empty on a newer Mesa (an AMD
-or Intel GPU on Arch or Omarchy) (#479; `scripts/appimage-wayland-check.sh`
-catches it). The AppImage carries
-Linger's AppStream metainfo (`src-tauri/linux/im.linger.Linger.appdata.xml`),
-which Linux app catalogs read for its summary and screenshots;
-`scripts/appimage-appstream-check.sh` checks it's there, valid, and that the
-screenshots it names are in `docs/screenshots/`. See
+Ubuntu 22.04 in the AppImage leaves the window empty on a newer Mesa (an AMD or
+Intel GPU on Arch or Omarchy) (#479; `scripts/appimage-wayland-check.sh`
+catches it). The AppImage carries Linger's AppStream metainfo
+(`src-tauri/linux/im.linger.Linger.appdata.xml`), which Linux app catalogs read
+for its summary and screenshots; `scripts/appimage-appstream-check.sh` checks
+it's there, valid, and that the screenshots it names are in
+`docs/screenshots/`. See
 [packaged audio checks](packaged-audio-checks.md)
 for runtime and chime-onset tests. These checks also need Node and installed
 client dependencies (`cd client && pnpm install --frozen-lockfile`): the probe
