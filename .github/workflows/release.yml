@@ -272,7 +272,7 @@ jobs:
           # The AppImage bundler takes FFmpeg from here, not the system (#358).
           LD_LIBRARY_PATH: ${{ matrix.os == 'ubuntu-22.04' && format('{0}/ffmpeg/lib', runner.temp) || '' }}
           # Every desktop has its own libwayland; the AppImage's would break
-          # newer Mesa (#479). Read by the linuxdeploy Tauri's bundler runs.
+          # newer Mesa (#479). Tauri's bundler runs linuxdeploy, which reads this.
           LINUXDEPLOY_EXCLUDED_LIBRARIES: ${{ matrix.os == 'ubuntu-22.04' && 'libwayland-*' || '' }}
           # The bundler signs every updater artifact with this. tauri.conf.json
           # has createUpdaterArtifacts on, so a build with no key here fails

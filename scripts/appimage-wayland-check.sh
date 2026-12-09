@@ -3,10 +3,10 @@
 #
 # A bundled libwayland goes ahead of the system's, and a newer Mesa's EGL
 # driver can't load against an old one: WebKit then aborts and the window
-# stays empty. The linuxdeploy Tauri's bundler runs (07333c6, since Tauri
-# 2.12) and the build's LINUXDEPLOY_EXCLUDED_LIBRARIES keep it out; this
-# fails the build if one gets in anyway, by a change to Tauri, linuxdeploy
-# or its GTK plugin.
+# stays empty. Tauri's bundler runs linuxdeploy (build 07333c6, since Tauri
+# 2.12), which leaves it out when the build sets
+# LINUXDEPLOY_EXCLUDED_LIBRARIES; this fails the build if one gets in
+# anyway, by a change to Tauri, linuxdeploy or its GTK plugin.
 #
 # Usage: scripts/appimage-wayland-check.sh path/to/Linger.AppImage
 set -euo pipefail

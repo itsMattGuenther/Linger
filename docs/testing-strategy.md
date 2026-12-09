@@ -521,18 +521,20 @@ rules that came out of them:
     install half way.
   A healthy first mirror and a kept copy change nothing; the run's log says
   which mirror was used and whether the copy was.
-- **The AppImage's download**, FFmpeg's source from ffmpeg.org, goes
-  through `scripts/appimage-fetch.sh`. linuxdeploy, which it fetched too
-  until Tauri 2.12, is now downloaded by Tauri's bundler itself, from
-  GitHub, at build time, with no cache and no retry of its own. One slow moment at
-  ffmpeg.org failed a package build on 2026-10-29: curl waited 133 s to
-  connect and nothing tried again (#753). Each try now has 30 s to connect
-  and five minutes to finish, and a failed one is tried again five times,
-  the log saying so. The file is pinned by checksum and kept in GitHub's
-  cache, so most runs don't ask ffmpeg.org, and a kept copy is checked
-  against its checksum before it's used. `scripts/appimage-fetch-test.sh`
-  has a stand-in server drop, turn away (503) or never answer the first
-  request, and checks the file still arrives.
+- **The AppImage's download**, FFmpeg's source from ffmpeg.org, goes through
+  `scripts/appimage-fetch.sh`. linuxdeploy, which it fetched too until Tauri
+  2.12, is now downloaded by Tauri's bundler itself, from GitHub, at build
+  time. The bundler keeps its copy in `~/.cache/tauri`, but CI doesn't keep
+  that folder between Linux runs: the package check's build tries again
+  through `scripts/bundle-retry.sh` when the download fails, and the release's
+  build doesn't. One slow moment at ffmpeg.org failed a package build on
+  2026-10-29: curl waited 133 s to connect and nothing tried again (#753).
+  Each try now has 30 s to connect and five minutes to finish, and a failed
+  one is tried again five times, the log saying so. The file is pinned by
+  checksum and kept in GitHub's cache, so most runs don't ask ffmpeg.org, and
+  a kept copy is checked against its checksum before it's used.
+  `scripts/appimage-fetch-test.sh` has a stand-in server drop, turn away (503)
+  or never answer the first request, and checks the file still arrives.
 - **The Windows bundler's tools**, WiX, NSIS and `nsis_tauri_utils.dll`, come
   from GitHub releases when Tauri's bundler doesn't have them, and it tries
   each once: one 504 threw away a Windows package build on 2026-11-17 (UTC,
