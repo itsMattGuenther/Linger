@@ -44,9 +44,9 @@
 	  UIKit's scene life cycle (#838). From April 2027 Apple takes only builds
 	  made with the iOS 27 SDK, and such a build that doesn't declare scenes
 	  here won't launch (Apple's TN3187). iOS checks this file, not what the
-	  app does at run time, so it's declared even though tao (since 0.37) hands iOS
-	  its own configuration anyway. One window, so one scene; tao's delegate
-	  (TaoSceneDelegate) runs it. The configuration is named outright: an
+	  app does at run time, so it's declared even though tao (since 0.37)
+	  hands iOS its own configuration anyway. One window, so one scene; tao's
+	  delegate (TaoSceneDelegate) runs it. The configuration is named outright: an
 	  empty one is reported to crash at launch on the iOS 27 SDK
 	  (tauri-apps/tauri#15719). scripts/ios-plist.test.mjs checks it's here.
 	-->

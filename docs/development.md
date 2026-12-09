@@ -112,12 +112,13 @@ builds a pacman package on Linux, and Linger's Arch package is its own
 (`packaging/arch`) (#956). Tauri 2.13's .deb and .rpm also carry a GStreamer
 plugin the bundler downloads, `libgsttauriasset.so` (about 190 KB, checked
 against a hash Tauri pins), and so does the AppImage, which bundles
-GStreamer. It plays `asset://` media, which Linger doesn't use, so it's never
-used. In the .deb and .rpm it's never even read: it sits in its own folder,
-which the app only adds to GStreamer's plugin path with Tauri's
-`protocol-asset` feature, and Linger leaves that off. In the AppImage it sits
-with the bundled GStreamer plugins, so GStreamer opens it to list it, as it
-does every plugin there. Tauri has no setting to leave it out.
+GStreamer. It plays `asset://` media, which Linger never asks for. In the
+.deb and .rpm nothing loads it: it sits in its own folder, which the app only
+adds to GStreamer's plugin path with Tauri's `protocol-asset` feature, and
+Linger leaves that off. In the AppImage it sits with the bundled GStreamer
+plugins, so GStreamer loads it and registers what it offers when it scans
+them, as it does every plugin there, and then never plays anything with it.
+Tauri has no setting to leave it out.
 
 Notification chimes need the WebView's audio runtime as well as the native
 voice engine. AppImages bundle GStreamer playback plugins; DEB/RPM packages
@@ -466,9 +467,12 @@ create a separate Windows application. Windows MSI upgrades preserve renamed,
 moved or deleted desktop shortcuts; they refresh the original desktop shortcut
 only when it is still present.
 
-The MSI uses `client/src-tauri/windows/main.wxs`, based on the pinned Tauri
-CLI's template with a desktop-shortcut preservation condition. When updating
-Tauri, compare it with the upstream template named in its header. The NSIS
+The MSI uses `client/src-tauri/windows/main.wxs`, the pinned Tauri CLI's
+template with Linger's desktop-shortcut search and condition in place of
+upstream's (`DESKTOPSHORTCUTEXISTS`, since Tauri 2.13), because Linger's also
+lets a repair through. When updating Tauri, compare it with the upstream
+template named in its header, and keep Linger's rule instead of upstream's,
+never both. The NSIS
 installer keeps Tauri's template and adds hooks,
 `client/src-tauri/windows/installer-hooks.nsh`: an update waits up to ten
 seconds for a program file something else has open, instead of asking

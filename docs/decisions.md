@@ -2143,8 +2143,8 @@ or the other, not both at once.
   without Simulator.app, isn't one the workflow needs: it starts the
   simulator itself, and 2.11 drove the flows on Xcode 27 already.
 - **tauri-apps/tauri#16121**, still open, reports Xcode 27 failing to run a
-  Tauri 2.11 app with `tauri ios dev`. Linger is on Tauri 2.12 and builds
-  with `tauri ios build`; the simulator's flows and the testers' phones are
+  Tauri 2.11 app with `tauri ios dev`. Linger was on Tauri 2.12 then (2.13
+  since #956) and builds with `tauri ios build`; the simulator's flows and the testers' phones are
   the check.
 
 ---
