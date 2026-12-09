@@ -521,13 +521,14 @@ rules that came out of them:
     install half way.
   A healthy first mirror and a kept copy change nothing; the run's log says
   which mirror was used and whether the copy was.
-- **The AppImage's two downloads**, FFmpeg's source from ffmpeg.org and
-  linuxdeploy from GitHub, go through `scripts/appimage-fetch.sh`. One slow
-  moment at ffmpeg.org failed a package build on 2026-10-29: curl waited
-  133 s to connect and nothing tried again (#753). Each try now has 30 s to
-  connect and five minutes to finish, and a failed one is tried again five
-  times, the log saying so. Both files are pinned by checksum and kept in
-  GitHub's cache, so most runs ask neither server, and a kept copy is checked
+- **The AppImage's download**, FFmpeg's source from ffmpeg.org, goes
+  through `scripts/appimage-fetch.sh` (linuxdeploy, which it fetched too
+  until Tauri 2.12, now comes with Tauri's bundler). One slow moment at
+  ffmpeg.org failed a package build on 2026-10-29: curl waited 133 s to
+  connect and nothing tried again (#753). Each try now has 30 s to connect
+  and five minutes to finish, and a failed one is tried again five times,
+  the log saying so. The file is pinned by checksum and kept in GitHub's
+  cache, so most runs don't ask ffmpeg.org, and a kept copy is checked
   against its checksum before it's used. `scripts/appimage-fetch-test.sh`
   has a stand-in server drop, turn away (503) or never answer the first
   request, and checks the file still arrives.
