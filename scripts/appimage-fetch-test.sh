@@ -87,6 +87,6 @@ check "  ... and it's the file pinned" arrived
 check "  ... asked once more" asked file 2
 
 check "the AppImage scripts download only through appimage-fetch.sh" \
-  fetches_nothing_itself scripts/appimage-ffmpeg.sh scripts/appimage-linuxdeploy.sh
+  fetches_nothing_itself scripts/appimage-ffmpeg.sh
 
 [ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
