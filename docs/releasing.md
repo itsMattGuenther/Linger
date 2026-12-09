@@ -186,8 +186,12 @@ for the fuller download table and update steps the previous release used.
 The Windows job's run also holds the `microsoft-store-package` artifact
 (from 1.0): its step may fail without failing the run, so check it's there.
 A `bundle` job that failed while Tauri's bundler was `Downloading` one of its
-tools hit a moment's trouble at GitHub (the bundler tries each download once):
-re-run that job alone, and it adds its files to the same draft.
+tools, on a timeout, a dropped connection or a server's 5xx, hit a moment's
+trouble at GitHub (the bundler tries each download once): re-run that job,
+and it adds its files to the same draft. GitHub runs `android` and
+`updater-json` again after it, so check both go green and the draft then has
+the APK and a `latest.json` with every platform. A 404 or a broken download
+won't go away on a re-run: look into it first.
 
 **4. Publish it.** Publishing is what makes installed copies see the update, and
 it is a person's click on purpose. Linger updates itself (#772): a day after you

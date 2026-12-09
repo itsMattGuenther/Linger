@@ -557,8 +557,9 @@ rules that came out of them:
   unchecked, under any key: so it downloads the tools itself, each once, and a
   `bundle` job that loses a download is run again by hand
   (`docs/releasing.md`). `scripts/bundle-retry-test.sh` fails if `release.yml`
-  takes anything from actions/cache but FFmpeg's source, which is checked
-  against its pinned checksum.
+  restores them. That guards the bundler's tools only: the release's Rust
+  build and apt packages do come from main's cache, an older question left
+  open in #1026.
 - **actionlint's image** comes from Docker Hub, through
   `scripts/actionlint.sh`, the one place CI and `check.sh` run it and name its
   version. A 502 from Docker Hub failed a pull request's `rules` job on

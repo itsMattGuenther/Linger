@@ -143,24 +143,27 @@ for name in "Bring back the bundler's tools" "Keep the bundler's tools" "The Tau
 done
 grep -qF 'key: tauri-bundler-tools-${{ runner.os }}-${{ steps.tauri-cli.outputs.version }}' "$workflow" || fail "$workflow keys the tools on the system and the Tauri CLI's version"
 # The release's build holds the updater's signing key, and any run on main
-# can write main's cache, unchecked, under any key. So release.yml uses
-# actions/cache only for FFmpeg's source, which appimage-fetch.sh checks
-# against its pinned checksum; any other cache step, however its path or
-# key is spelled, fails here.
+# can write main's cache, unchecked, under any key. So the bundler's tools
+# aren't restored there: release.yml never names their folders or key, and
+# its one actions/cache step is FFmpeg's source, which appimage-fetch.sh
+# checks against its pinned checksum. This guards the bundler's tools only:
+# the release's Rust build and apt packages do come from main's cache, an
+# older question left open in #1026.
 cache_steps() {
   awk '
     function flush() { if (cache) print name; cache = 0; name = "(a step with no name)" }
-    /^ *steps:$/ { flush(); match($0, /^ */); dash = RLENGTH + 2; next }
+    /^ *steps: *(#.*)?$/ { flush(); match($0, /^ */); dash = RLENGTH + 2; next }
     !dash { next }
     { match($0, /^ */); indent = RLENGTH }
     indent == dash && /^ *- / { flush() }
     /^ *(- )?name: / { match($0, /^ *(- )?/); if (RLENGTH == dash + 2) { name = $0; sub(/^ *(- )?name: */, "", name) } }
-    /uses: *actions\/cache/ { cache = 1 }
+    /uses: *["\047]?actions\/cache/ { cache = 1 }
     END { flush() }' "$1"
 }
 release=.github/workflows/release.yml
 ffmpeg="Downloads for the AppImage, kept between runs"
-cache_steps "$release" | grep -qxF "$ffmpeg" || fail "the cache-step reader finds $release's \"$ffmpeg\""
+[ "$(cache_steps "$release" | grep -cxF "$ffmpeg")" -eq 1 ] || fail "the cache-step reader finds $release's \"$ffmpeg\", once"
+grep -qE "tauri-bundler-tools|\.cache/tauri|AppData.Local.tauri|LOCALAPPDATA" "$release" && fail "$release names the bundler's tools folder or key, where its build has the signing key"
 other="$(cache_steps "$release" | grep -vxF "$ffmpeg" || true)"
 [ -z "$other" ] || fail "$release takes something from the cache besides FFmpeg's source, where its build has the signing key: $other"
 grep -qF 'key: ${{ steps.tauri-tools.outputs.cache-primary-key }}' "$workflow" || fail "$workflow saves the tools under the key it restored them by, straight after the build"
