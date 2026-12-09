@@ -48,7 +48,7 @@ mod phone_call;
 // keyboard alone.
 #[cfg(target_os = "ios")]
 mod phone_keyboard;
-// The iPhone's scenes on Tauri 2.12 (#836): its window outlives iOS letting
+// The iPhone's scenes, since Tauri 2.12 (#836): its window outlives iOS letting
 // go of the scene. Tests read the answers here too.
 #[cfg(any(target_os = "ios", test))]
 mod phone_scene;

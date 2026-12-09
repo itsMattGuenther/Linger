@@ -112,9 +112,12 @@ builds a pacman package on Linux, and Linger's Arch package is its own
 (`packaging/arch`) (#956). Tauri 2.13's .deb and .rpm also carry a GStreamer
 plugin the bundler downloads, `libgsttauriasset.so` (about 190 KB, checked
 against a hash Tauri pins), and so does the AppImage, which bundles
-GStreamer. It plays `asset://` media, which Linger doesn't use: the app only
-points GStreamer at it with Tauri's `protocol-asset` feature, which Linger
-leaves off, so it's never loaded. Tauri has no setting to leave it out.
+GStreamer. It plays `asset://` media, which Linger doesn't use, so it's never
+used. In the .deb and .rpm it's never even read: it sits in its own folder,
+which the app only adds to GStreamer's plugin path with Tauri's
+`protocol-asset` feature, and Linger leaves that off. In the AppImage it sits
+with the bundled GStreamer plugins, so GStreamer opens it to list it, as it
+does every plugin there. Tauri has no setting to leave it out.
 
 Notification chimes need the WebView's audio runtime as well as the native
 voice engine. AppImages bundle GStreamer playback plugins; DEB/RPM packages

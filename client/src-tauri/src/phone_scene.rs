@@ -1,6 +1,6 @@
-//! The iPhone's scenes on Tauri 2.12 (#836).
+//! The iPhone's scenes, since Tauri 2.12 (#836).
 //!
-//! From iOS 26, tao 0.37 runs the app on UIKit's scenes even without a scene
+//! From iOS 26, tao (since 0.37) runs the app on UIKit's scenes even without a scene
 //! manifest. iOS discards a scene left in the background when it wants the
 //! memory, and tao reports that as the window destroyed (tauri-apps/tao#1261).
 //! With no window left, Tauri asks to quit, and Linger was gone, to start over

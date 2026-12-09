@@ -27,10 +27,12 @@ history of the reporting computer. HC-1 remains open.
 ## Installer change
 
 The MSI template in `client/src-tauri/windows/main.wxs` is Tauri CLI v2.13.0's
-template under its MIT license, with two additions: a file search for the
-canonical desktop shortcut and a condition on its component. v2.13.0 added
-its own search and condition for the same thing; Linger's copy keeps its own,
-because it also lets a repair of the installed version through (#956). Fresh installs
+template under its MIT license, with one change: its desktop-shortcut rule is
+Linger's. Linger added a file search for the canonical desktop shortcut and a
+condition on its component in 2026-09; v2.13.0 added its own search and
+condition for the same thing (`DESKTOPSHORTCUTEXISTS`), and Linger's copy has
+its own in their place, because Linger's also lets a repair of the installed
+version through (`Installed OR`, #956). Everything else is upstream's. Fresh installs
 create the shortcut. Major upgrades create it only if the canonical shortcut
 still exists; ordinary maintenance of the installed product remains allowed.
 Renamed, moved or deleted desktop shortcuts are left alone. Start-menu and
