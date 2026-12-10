@@ -35,7 +35,7 @@
 // in the sharing page instead, and covered and minimized are both the page
 // hidden, which tries the script out anywhere.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { cpus } from "node:os";
@@ -58,8 +58,14 @@ const CAPTURE = ["--auto-select-desktop-capture-source=Entire screen", "--use-fa
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const children = [];
+/** End a program this started. On Windows a shell's program outlives the shell, so the whole tree goes. */
+function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else child.kill();
+}
 process.on("exit", () => {
-  for (const child of children) child.kill();
+  for (const child of children) stop(child);
 });
 process.on("SIGINT", () => process.exit(130));
 
@@ -319,6 +325,6 @@ main()
     process.exitCode = 1;
   })
   .finally(() => {
-    for (const child of children) child.kill();
+    for (const child of children) stop(child);
     setTimeout(() => process.exit(), 500).unref();
   });

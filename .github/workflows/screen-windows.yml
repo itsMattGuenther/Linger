@@ -67,6 +67,9 @@ jobs:
       - name: measure in the app
         if: always()
         shell: bash
+        # Ports of its own, in case anything of the first run is still going.
+        env:
+          LINGER_MEASURE_PORT: 18541
         run: |
           set -o pipefail
           [ -n "${LINGER_MEASURE_APP:-}" ] || exit 1
