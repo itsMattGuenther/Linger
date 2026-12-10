@@ -29,6 +29,8 @@ async function standIn(page: Page) {
   let watch: WebSocketRoute | null = null;
   let restarted = false;
   let silent = false;
+  /** A `watch` the server hasn't answered yet: the share it asked for. */
+  let holding: string | null | false = false;
   const asked: string[] = [];
   /** What each share's hello said it encodes. */
   const offered: unknown[] = [];
@@ -91,7 +93,8 @@ async function standIn(page: Page) {
       } else if (said.op === "watch") {
         watch = socket;
         sound.asked = said.sound === true;
-        socket.send(JSON.stringify({ op: "showing", target: said.target, codec: "vp8", ...(sound.carried ? { sound: true } : {}) }));
+        if (holding !== false) holding = said.target ?? null;
+        else socket.send(JSON.stringify({ op: "showing", target: said.target, codec: "vp8", ...(sound.carried ? { sound: true } : {}) }));
         share?.send(want());
         share?.send(JSON.stringify({ op: "keyframe", codec: "vp8" }));
       }
@@ -104,7 +107,26 @@ async function standIn(page: Page) {
     silent = on;
   };
   const behind = () => watch?.send(JSON.stringify({ op: "behind" }));
-  return { asked, offered, restart, endWatch, quiet, behind, hellos, sound };
+  /**
+   * The server says it's showing `target`'s share with no `watch` asked: moved
+   * to another share, the same one started again, or (`codec` null) one this
+   * computer can't play.
+   */
+  const moved = (target: string, codec: "vp8" | null = "vp8") => {
+    watch?.send(JSON.stringify({ op: "showing", target, codec }));
+    if (codec) share?.send(JSON.stringify({ op: "keyframe", codec }));
+  };
+  /** Answer the next `watch` only at `release()`: until then, the share's frames still come. */
+  const hold = () => {
+    holding = null;
+  };
+  /** The share the held `watch` asked for: null until it has come. */
+  const held = () => (holding === false ? null : holding);
+  const release = () => {
+    watch?.send(JSON.stringify({ op: "showing", target: holding, codec: "vp8" }));
+    holding = false;
+  };
+  return { asked, offered, restart, endWatch, quiet, behind, moved, hold, held, release, hellos, sound };
 }
 
 /** How many packets of a share's sound this page has played: in the shell, or in the page. */
@@ -292,6 +314,134 @@ test("hiding your share's copy keeps the share going, and a share that starts hi
   await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
   await page.evaluate(() => window.loop.paint("#ff0000"));
   await expect.poll(() => colour(page).then((got) => near(got, [255, 0, 0, 255])), { timeout: 15_000 }).toBe(true);
+});
+
+// The details line (#1028): what a share sends and a watcher shows, counted
+// on this computer, behind a meter that's off until it's pressed and then
+// kept on this computer for both ends.
+const DETAILS_KEY = "linger.next.screenDetails";
+
+test("your share's details line says what it sends, once the meter is pressed, and sends nothing itself (#1028)", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "Playwright's WebKit can't read a screen the way the Linux app does");
+  const { asked } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.box());
+  const box = page.getByRole("group", { name: "Your screen" });
+  const meter = box.getByRole("button", { name: "Show the details" });
+  // Off until it's turned on: no line, and nothing read.
+  await expect(meter).toHaveAttribute("aria-pressed", "false");
+  await page.waitForTimeout(1_500);
+  await expect(box.getByText(/ fps in, /)).toHaveCount(0);
+  await meter.click();
+  await expect(meter).toHaveAttribute("aria-pressed", "true");
+  // The size, the format the server asked for, frames a second in and sent, and where any were dropped.
+  const line = box.getByText(/^640×360 · VP8 · \d+ fps in, \d+ sent of 30 · [\d.]+ Mbit\/s · dropped a second: \d+ encoder, \d+ line, \d+ too soon$/);
+  await expect(line).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(async () => Number(/(\d+) sent of 30/.exec((await line.textContent()) ?? "")?.[1] ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
+  expect(await page.evaluate((key) => localStorage.getItem(key), DETAILS_KEY)).toBe("shown");
+  // The numbers stay here: nothing went to the server but the share and the watch.
+  expect(asked).toEqual(["share", "watch"]);
+  // Off again, the line goes.
+  await meter.click();
+  await expect(box.getByText(/ fps in, /)).toHaveCount(0);
+  expect(await page.evaluate((key) => localStorage.getItem(key), DETAILS_KEY)).toBeNull();
+});
+
+test("a watched screen's details line says what arrives and what's shown, and the meter is kept for next time (#1028)", async ({ page }) => {
+  await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.stage());
+  const stage = page.getByRole("region", { name: "Somebody's screen" });
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
+  const meter = stage.getByRole("button", { name: "Show the details" });
+  await expect(meter).toHaveAttribute("aria-pressed", "false");
+  await meter.click();
+  const line = stage.getByText(/^640×360 · VP8 · \d+ fps in, \d+ shown · [\d.]+ Mbit\/s · gaps \d+, \d+, \d+ ms · dropped a second: \d+ here$/);
+  await expect(line).toHaveCount(1, { timeout: 10_000 });
+  // The fed share sends 30 a second: they arrive, and they're shown.
+  await expect.poll(async () => Number(/(\d+) shown/.exec((await line.textContent()) ?? "")?.[1] ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
+  // Another window follows it, off and back on.
+  const other = await page.context().newPage();
+  await standIn(other);
+  await other.goto("/tests/fixtures/screen-loop.html");
+  await other.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await other.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await other.evaluate(() => window.loop.stage());
+  const otherMeter = other.getByRole("region", { name: "Somebody's screen" }).getByRole("button", { name: "Show the details" });
+  await expect(otherMeter).toHaveAttribute("aria-pressed", "true");
+  await meter.click();
+  await expect(otherMeter).toHaveAttribute("aria-pressed", "false");
+  await expect(line).toHaveCount(0);
+  await otherMeter.click();
+  await expect(meter).toHaveAttribute("aria-pressed", "true");
+  await expect(line).toHaveCount(1, { timeout: 10_000 });
+  await other.close();
+  // Kept on this computer: a page opened again starts with it on.
+  await page.evaluate(() => window.loop.stop());
+  await page.reload();
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.stage());
+  await expect(stage.getByRole("button", { name: "Show the details" })).toHaveAttribute("aria-pressed", "true");
+  await expect(stage.getByText(/ fps in, \d+ shown/)).toHaveCount(1, { timeout: 15_000 });
+});
+
+test("a watched screen's details line keeps naming the format when the server moves the watch to another share in it (#1028)", async ({ page }) => {
+  const { moved } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.stage());
+  const stage = page.getByRole("region", { name: "Somebody's screen" });
+  await stage.getByRole("button", { name: "Show the details" }).click();
+  const named = stage.getByText(/^640×360 · VP8 · \d+ fps in, /);
+  await expect(named).toHaveCount(1, { timeout: 15_000 });
+  // Moved to another share in VP8: the decoder stays, and the new count still names its format.
+  moved("s-other");
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { target?: string } | null)?.target)).toBe("s-other");
+  const counted = () => page.evaluate(() => (window.loop.measure() as { watch: { codec: string | null; counts: { received: number } } | null }).watch);
+  await expect.poll(async () => (await counted())?.counts.received ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect((await counted())?.codec).toBe("vp8");
+  await page.waitForTimeout(2_500);
+  await expect(named).toHaveCount(1);
+});
+
+test("a watched screen's details count a share's frames only once the server says it's showing that share (#1028)", async ({ page }) => {
+  const { hold, held, release } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  const received = () => page.evaluate(() => (window.loop.measure() as { watch: { counts: { received: number } } | null }).watch?.counts.received ?? 0);
+  await expect.poll(received, { timeout: 15_000 }).toBeGreaterThan(0);
+  // Switched to another share: the server hasn't said it's showing it, and the old share's frames still come.
+  hold();
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-other"), SERVER);
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { target?: string } | null)?.target)).toBe("s-other");
+  await expect.poll(held).toBe("s-other");
+  await page.waitForTimeout(1_500);
+  expect(await received()).toBe(0);
+  release();
+  await expect.poll(received, { timeout: 10_000 }).toBeGreaterThan(0);
+});
+
+test("a watched screen's details start over when the same person's share starts again, and forget the format when one can't be played (#1028)", async ({ page }) => {
+  const { moved } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  const counted = () => page.evaluate(() => (window.loop.measure() as { watch: { codec: string | null; counts: { received: number } } | null }).watch);
+  await expect.poll(async () => (await counted())?.counts.received ?? 0, { timeout: 15_000 }).toBeGreaterThan(40);
+  // Started again under the same name, with no ending between: counted from nothing.
+  moved("s-sharer");
+  await expect.poll(async () => (await counted())?.counts.received ?? 0).toBeLessThan(20);
+  // Another share this computer can't play: no format named.
+  moved("s-other", null);
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status)).toBe("unplayable");
+  expect((await counted())?.codec).toBeNull();
 });
 
 // A slide show runs in a window of its own, so PowerPoint's window, shared,

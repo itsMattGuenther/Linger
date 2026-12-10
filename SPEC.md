@@ -1684,6 +1684,15 @@ business; with the speaker off, the server sends that watcher none. Deafen silen
 the voices. Nothing says which program made the sound (hard rule 2): it arrives as sound
 alone. The person sharing still talks through their microphone as usual.
 
+**A details line, for reading a share that looks choppy** (Matt, 2026-12-10, #1028). Your
+share's box and a watched screen each have a meter button that shows a line of numbers:
+the picture's size and format, frames a second sent or shown, bits a second, and frames
+dropped and where (the sharing computer falling behind, its line to the server, or the
+watcher's end). It's off until it's turned on, then kept on that computer for both. The
+numbers are counted on that computer and stay there: nothing is sent or kept (no
+telemetry, §2). Somebody watching a choppy share can glance at it, with no test to
+arrange.
+
 **Through the host's server, like voice.** The person sharing sends their screen once, to
 the host's server, which passes a copy to each person watching and keeps nothing. It
 travels on the same secure connection the app already has with the server, not voice's

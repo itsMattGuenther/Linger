@@ -24,19 +24,28 @@
  * shell's sound is the Windows app's, but the page's part doesn't depend on
  * which desktop it is. Without `?shell` a watcher plays sound in the page,
  * as a phone does, and `loop.feed` can send real Opus for it.
+ *
+ * Measuring (#1028): `loop.source("worker")` makes the next fake screen a
+ * busy one drawn in a worker at 60 fps, so it keeps coming while this page
+ * is hidden, when the page's own timers slow to one a second, as a game
+ * keeps drawing while Linger is covered. `loop.measure` reads the counts
+ * the share and the watch keep for their details line, and `loop.gaps`
+ * how evenly frames went since a time on this page's clock.
  */
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createElement, useEffect, useMemo, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { VoicePeer } from "../../src/generated/VoicePeer";
 import { SharingBox } from "../../src/next/app/screen/SharingBox";
+import { ScreenStage } from "../../src/next/app/screen/ScreenStage";
 import { usePaneScreen } from "../../src/next/app/screen/usePaneScreen";
 import type { ChatPane } from "../../src/next/app/chat/ChatView";
 import { AuthedApi, type TokenSource } from "../../src/lib/api";
 import { type GatewayState, serverState } from "../../src/lib/gateway";
-import { currentShare, currentShareStopped, stopSharing } from "../../src/lib/screen/share";
+import { currentShare, currentShareStopped, shareMeter, stopSharing } from "../../src/lib/screen/share";
+import { shareGaps, watchGaps } from "../../src/lib/screen/details";
 import { startSharingHere } from "../../src/next/core/screenStop";
-import { currentWatch, drawOn, startWatching, stopWatching } from "../../src/lib/screen/watch";
+import { currentWatch, drawOn, startWatching, stopWatching, useScreenWatch, watchMeter } from "../../src/lib/screen/watch";
 import type { ScreenFps } from "../../src/lib/screen/presets";
 import { packFrame, packSound } from "../../src/lib/screen/frames";
 import { heard } from "../../src/lib/screen/listen";
@@ -48,6 +57,65 @@ import { people } from "./next/evening";
 let colour = "#ff0000";
 /** Whether the next fake screen is a busy 1080p one, for a load test. */
 let busy = false;
+/** Where the next fake screen is drawn: on this page's timers, or in a worker (#1028). */
+let source: "page" | "worker" = "page";
+/** The worker drawing the fake screen, told the colour as it changes. */
+let painter: Worker | null = null;
+
+/**
+ * What the worker runs: a busy 1920×1080 picture, a new one every 60th of a
+ * second by its own clock, each stamped with when it was drawn, handed to
+ * the page as a VideoFrame. A worker's timers aren't slowed while its page
+ * is hidden, so this screen goes on like a game's.
+ */
+const PAINTER = `
+let colour = "#ff0000";
+const canvas = new OffscreenCanvas(1920, 1080);
+const context = canvas.getContext("2d");
+const start = performance.now();
+let tick = 0;
+onmessage = (event) => { colour = event.data; };
+function paint() {
+  tick += 1;
+  context.fillStyle = colour;
+  context.fillRect(0, 0, 1920, 1080);
+  context.fillStyle = "#000000";
+  context.fillRect((tick * 8) % 1920, 0, 64, 1080);
+  for (let block = 0; block < 60; block += 1) {
+    context.fillStyle = "hsl(" + Math.floor(Math.random() * 360) + " 80% 50%)";
+    context.fillRect(Math.random() * 1880, Math.random() * 1040, 40 + Math.random() * 160, 40 + Math.random() * 120);
+  }
+  const frame = new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) });
+  postMessage(frame, [frame]);
+  setTimeout(paint, Math.max(0, start + (tick + 1) * (1000 / 60) - performance.now()));
+}
+paint();
+`;
+
+interface TrackGenerator extends MediaStreamTrack {
+  writable: WritableStream<VideoFrame>;
+}
+
+/** The worker's screen, through Chromium's track generator; null where there is none. */
+function workerScreen(): MediaStream | null {
+  const Generator: unknown = Reflect.get(globalThis, "MediaStreamTrackGenerator");
+  if (typeof Generator !== "function") return null;
+  const generator = Reflect.construct(Generator, [{ kind: "video" }]) as TrackGenerator;
+  const writer = generator.writable.getWriter();
+  painter?.terminate();
+  painter = new Worker(URL.createObjectURL(new Blob([PAINTER], { type: "text/javascript" })));
+  painter.postMessage(colour);
+  painter.onmessage = (event: MessageEvent<VideoFrame>) => {
+    const frame = event.data;
+    // Nobody reading yet, or behind: this picture is let go, as a screen's would be.
+    if ((writer.desiredSize ?? 0) <= 0) {
+      frame.close();
+      return;
+    }
+    writer.write(frame).catch(() => frame.close());
+  };
+  return new MediaStream([generator]);
+}
 
 /**
  * A screen to share: a canvas repainted 30 times a second, so frames keep
@@ -55,6 +123,8 @@ let busy = false;
  * encoder spends its whole allowance, the way a video or a game would.
  */
 function fakeScreen(): MediaStream {
+  const made = source === "worker" ? workerScreen() : null;
+  if (made) return made;
   const canvas = document.createElement("canvas");
   canvas.width = busy ? 1920 : 640;
   canvas.height = busy ? 1080 : 360;
@@ -94,14 +164,32 @@ let picker: string | null = null;
 // property added to the old one goes with it. On a busy machine the real
 // picker then answered, refusing as a headless browser does, and a test of
 // a failed picker read nothing said (#843).
-Object.defineProperty(MediaDevices.prototype, "getDisplayMedia", {
-  value: async () => {
-    if (picker === "blank") return document.createElement("canvas").captureStream(0);
-    if (picker !== null) throw new DOMException("the picker failed", picker);
-    return fakeScreen();
-  },
-  configurable: true,
-});
+//
+// `?real` keeps the engine's own picker, for a check that shares a real
+// screen (`scripts/screen-windows.mjs`, #1028). The screen's track is kept,
+// for the engine's own count of the frames it made and dropped.
+const realScreen = new URLSearchParams(location.search).has("real");
+let screenTrack: MediaStreamTrack | null = null;
+if (realScreen) {
+  const engines = MediaDevices.prototype.getDisplayMedia;
+  Object.defineProperty(MediaDevices.prototype, "getDisplayMedia", {
+    configurable: true,
+    value: async function (this: MediaDevices, options?: DisplayMediaStreamOptions) {
+      const stream = await engines.call(this, options);
+      screenTrack = stream.getVideoTracks()[0] ?? null;
+      return stream;
+    },
+  });
+} else {
+  Object.defineProperty(MediaDevices.prototype, "getDisplayMedia", {
+    value: async () => {
+      if (picker === "blank") return document.createElement("canvas").captureStream(0);
+      if (picker !== null) throw new DOMException("the picker failed", picker);
+      return fakeScreen();
+    },
+    configurable: true,
+  });
+}
 
 function api(baseUrl: string, token: string): AuthedApi {
   const source: TokenSource = {
@@ -257,6 +345,21 @@ if (new URLSearchParams(location.search).has("shell")) {
 
 const watched = document.getElementById("watched");
 
+/**
+ * The engine's own count of a screen track's frames (`MediaStreamTrack.stats`
+ * in Chromium): made by the screen, handed to the page, and dropped before
+ * it. Null where the engine doesn't count.
+ */
+function frameStats(track: MediaStreamTrack): { total: number; delivered: number; discarded: number } | null {
+  const stats: unknown = Reflect.get(track, "stats");
+  if (typeof stats !== "object" || stats === null) return null;
+  const read = (key: string): number => {
+    const value: unknown = Reflect.get(stats, key);
+    return typeof value === "number" ? value : 0;
+  };
+  return { total: read("totalFrames"), delivered: read("deliveredFrames"), discarded: read("discardedFrames") };
+}
+
 /** Your share's box, as the voice bar shows it, for the preview: `loop.box()`. */
 function showBox(): void {
   const place = document.createElement("div");
@@ -265,6 +368,31 @@ function showBox(): void {
   const share = currentShare();
   const preview = share?.preview ? { kind: "stream" as const, stream: share.preview } : share?.pictures ? { kind: "pictures" as const } : null;
   createRoot(place).render(createElement(SharingBox, { preview, watching: "", starting: false, onStop: () => stopSharing() }));
+}
+
+/**
+ * The watched screen as the app draws it, over this page's watch, for its
+ * details line (#1028): `loop.stage()`. The picture stays on the page's own
+ * canvas, which the tests read.
+ */
+function Stage() {
+  const watch = useScreenWatch();
+  return createElement(ScreenStage, {
+    sharer: null,
+    others: [],
+    status: watch?.status ?? "connecting",
+    full: false,
+    onFull: () => undefined,
+    onClose: () => stopWatching(),
+    onCanvas: () => undefined,
+  });
+}
+
+function showStage(): void {
+  const place = document.createElement("div");
+  place.style.height = "240px";
+  document.body.append(place);
+  createRoot(place).render(createElement(Stage));
 }
 
 /**
@@ -313,11 +441,15 @@ declare global {
       watch: (baseUrl: string, token: string, sessionId: string, target: string) => Promise<void>;
       paint: (css: string) => void;
       busy: (on: boolean) => void;
+      source: (where: "page" | "worker") => void;
+      measure: () => unknown;
+      gaps: (since: number) => unknown;
       shell: (mode: string) => void;
       shell_asked: () => string[];
       notices: () => unknown[];
       pick: () => void;
       box: () => void;
+      stage: () => void;
       picker: (says: string | null) => void;
       stop: () => void;
       share_state: () => unknown;
@@ -347,6 +479,27 @@ window.loop = {
   },
   paint: (css) => {
     colour = css;
+    painter?.postMessage(css);
+  },
+  source: (where) => {
+    source = where;
+  },
+  // What the share and the watch in this page have counted, and when, on this page's clock.
+  measure: () => {
+    const share = shareMeter();
+    const watch = watchMeter();
+    return {
+      at: performance.now(),
+      visibility: document.visibilityState,
+      screen: screenTrack ? frameStats(screenTrack) : null,
+      share: share ? { counts: share.counts, width: share.width, height: share.height, wanted: share.wanted, hardware: [...share.hardware] } : null,
+      watch: watch ? { counts: watch.counts, width: watch.width, height: watch.height, codec: watch.codec } : null,
+    };
+  },
+  gaps: (since) => {
+    const share = shareMeter();
+    const watch = watchMeter();
+    return { share: share ? shareGaps(share, since) : null, watch: watch ? watchGaps(watch, since) : null };
   },
   busy: (on) => {
     busy = on;
@@ -358,12 +511,15 @@ window.loop = {
   notices: () => [...notices],
   pick: () => answerPicker?.(),
   box: showBox,
+  stage: showStage,
   picker: (says) => {
     picker = says;
   },
   stop: () => {
     stopSharing();
     stopWatching();
+    painter?.terminate();
+    painter = null;
   },
   share_state: () => currentShare(),
   share_stopped: () => currentShareStopped()?.why ?? null,
