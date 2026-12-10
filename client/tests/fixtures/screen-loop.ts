@@ -37,6 +37,7 @@ import { createElement, useEffect, useMemo, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { VoicePeer } from "../../src/generated/VoicePeer";
 import { SharingBox } from "../../src/next/app/screen/SharingBox";
+import { ScreenStage } from "../../src/next/app/screen/ScreenStage";
 import { usePaneScreen } from "../../src/next/app/screen/usePaneScreen";
 import type { ChatPane } from "../../src/next/app/chat/ChatView";
 import { AuthedApi, type TokenSource } from "../../src/lib/api";
@@ -44,7 +45,7 @@ import { type GatewayState, serverState } from "../../src/lib/gateway";
 import { currentShare, currentShareStopped, shareMeter, stopSharing } from "../../src/lib/screen/share";
 import { shareGaps, watchGaps } from "../../src/lib/screen/details";
 import { startSharingHere } from "../../src/next/core/screenStop";
-import { currentWatch, drawOn, startWatching, stopWatching, watchMeter } from "../../src/lib/screen/watch";
+import { currentWatch, drawOn, startWatching, stopWatching, useScreenWatch, watchMeter } from "../../src/lib/screen/watch";
 import type { ScreenFps } from "../../src/lib/screen/presets";
 import { packFrame, packSound } from "../../src/lib/screen/frames";
 import { heard } from "../../src/lib/screen/listen";
@@ -342,6 +343,31 @@ function showBox(): void {
 }
 
 /**
+ * The watched screen as the app draws it, over this page's watch, for its
+ * details line (#1028): `loop.stage()`. The picture stays on the page's own
+ * canvas, which the tests read.
+ */
+function Stage() {
+  const watch = useScreenWatch();
+  return createElement(ScreenStage, {
+    sharer: null,
+    others: [],
+    status: watch?.status ?? "connecting",
+    full: false,
+    onFull: () => undefined,
+    onClose: () => stopWatching(),
+    onCanvas: () => undefined,
+  });
+}
+
+function showStage(): void {
+  const place = document.createElement("div");
+  place.style.height = "240px";
+  document.body.append(place);
+  createRoot(place).render(createElement(Stage));
+}
+
+/**
  * A conversation's screens as the app runs them (`usePaneScreen`), in
  * #general: you in its voice as the session `loop.pane` names, and Jules,
  * sharing or not as `loop.voice` says, the way the server's `voice.state`
@@ -395,6 +421,7 @@ declare global {
       notices: () => unknown[];
       pick: () => void;
       box: () => void;
+      stage: () => void;
       picker: (says: string | null) => void;
       stop: () => void;
       share_state: () => unknown;
@@ -455,6 +482,7 @@ window.loop = {
   notices: () => [...notices],
   pick: () => answerPicker?.(),
   box: showBox,
+  stage: showStage,
   picker: (says) => {
     picker = says;
   },

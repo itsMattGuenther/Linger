@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { setDetailsShown, useDetailsShown, useShareLine } from "../../../lib/screen/detailsLine";
 import { onPreviewPicture, type ScreenShareState, setPreviewShown, usePreviewShown } from "../../../lib/screen/share";
 import { SHARING_SOUND, SOUND_FAILED_WORDS, WENT_BLACK_WORDS } from "../../core/screens";
 import { Button, Icon, IconButton } from "../../kit";
@@ -35,9 +36,14 @@ export interface SharingBoxProps {
  * it's a box; under a popped-out conversation's voice line, which has no
  * voice bar, a band: the copy beside the words, and hidden, one line. A
  * share gone black says so under the words in the box, and under the band.
+ * The meter shows the share's details line (#1028), kept on this computer:
+ * what's sent, how fast, and where frames are dropped.
  */
 export function SharingBox({ preview, watching, starting, wentBlack = false, sound, onStop, layout = "bar" }: SharingBoxProps & { layout?: "bar" | "band" }) {
   const shown = usePreviewShown();
+  const detailsShown = useDetailsShown();
+  // Only the window making the share has its counts.
+  const details = useShareLine(detailsShown && preview !== null);
   const words = (
     <span className="nx-sharing-words">
       {starting ? "Starting to share…" : "Sharing your screen"}
@@ -50,6 +56,7 @@ export function SharingBox({ preview, watching, starting, wentBlack = false, sou
     </span>
   );
   const eye = preview ? <IconButton icon="preview" label="Show the preview" size="sm" pressed={shown} onClick={() => setPreviewShown(!shown)} /> : null;
+  const meter = preview ? <IconButton icon="details" label="Show the details" size="sm" pressed={detailsShown} onClick={() => setDetailsShown(!detailsShown)} /> : null;
   const stop = (
     <Button size="sm" variant="secondary" onClick={onStop}>
       Stop
@@ -62,6 +69,11 @@ export function SharingBox({ preview, watching, starting, wentBlack = false, sou
   );
   const black = (band: boolean) => (
     <>
+      {details ? (
+        <p className="nx-sharing-details" data-layout={band ? "band" : undefined}>
+          {details}
+        </p>
+      ) : null}
       {wentBlack ? (
         <p className="nx-sharing-black" data-layout={band ? "band" : undefined} role="alert">
           {WENT_BLACK_WORDS}
@@ -86,6 +98,7 @@ export function SharingBox({ preview, watching, starting, wentBlack = false, sou
                 <div className="nx-sharing-top">
                   {words}
                   {eye}
+                  {meter}
                   {stop}
                 </div>
                 {who}
@@ -96,6 +109,7 @@ export function SharingBox({ preview, watching, starting, wentBlack = false, sou
               {words}
               {who}
               {eye}
+              {meter}
               {stop}
             </>
           )}
@@ -112,6 +126,7 @@ export function SharingBox({ preview, watching, starting, wentBlack = false, sou
       <div className="nx-sharing-top">
         {words}
         {eye}
+        {meter}
         {stop}
       </div>
       {who}

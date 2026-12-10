@@ -77,6 +77,7 @@ export const ICON_NAMES = [
   "fullscreen",
   "windowed",
   "preview",
+  "details",
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -99,6 +100,12 @@ export const ICON_PATHS: Record<IconName, ReactElement> = {
   fullscreen: (
     <>
       <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  // A share's details line, shown or hidden (#1028): three bars of a meter.
+  details: (
+    <>
+      <path d="M3.5 13V8.5M8 13V3M12.5 13V6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
     </>
   ),
   // Your share's preview, shown or hidden (#360): an eye.

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { User } from "../../../generated/User";
 import { loadVoicePrefs, volumeLabel } from "../../../lib/voice";
+import { setDetailsShown, useDetailsShown, useWatchLine } from "../../../lib/screen/detailsLine";
 import { type ScreenWatchState, watchOver } from "../../../lib/screen/watch";
 import { isFullScreenKey, typingIn } from "../../core/keys";
 import { onPhone } from "../../core/phone";
@@ -59,11 +60,15 @@ function namesOf(people: readonly User[]): string {
  * F or a double-click on the picture fills the monitor and gives it back.
  * A share carrying the computer's sound (#736) gets a speaker that turns it
  * off and on, and on a computer a slider for how loud, both kept on this
- * device and nobody else's business.
+ * device and nobody else's business. The meter shows the details line
+ * (#1028) under the bar: what arrives, what's shown, how evenly, and what's
+ * dropped, read on this computer and kept to it.
  */
 export function ScreenStage({ sharer, others, status, behind = false, opensNext = false, full, onFull, onClose, onCanvas, sound }: StageProps) {
   const whose = sharer?.display_name ?? "Somebody";
   const over = watchOver(status);
+  const detailsShown = useDetailsShown();
+  const details = useWatchLine(detailsShown && status === "showing");
   // Escape leaves full screen, as everywhere else.
   useEffect(() => {
     if (!full) return;
@@ -105,12 +110,14 @@ export function ScreenStage({ sharer, others, status, behind = false, opensNext 
         </span>
         {others.length > 0 ? <span className="nx-stage-others">with {namesOf(others)} watching</span> : null}
         <span className="nx-stage-gap" />
+        {over ? null : <IconButton icon="details" label="Show the details" size={size} pressed={detailsShown} onClick={() => setDetailsShown(!detailsShown)} />}
         {sound && !over ? <SoundControls sound={sound} whose={whose} size={size} /> : null}
         {over ? null : (
           <IconButton icon={full ? "windowed" : "fullscreen"} label={full ? "Leave full screen" : "Full screen"} shortcut={full ? "Esc" : fullKey()} size={size} onClick={() => onFull(!full)} />
         )}
         <IconButton icon="close" label={over ? "Close" : "Stop watching"} size={size} onClick={onClose} />
       </div>
+      {details && !over ? <p className="nx-stage-details">{details}</p> : null}
       <div className="nx-stage-pic" onDoubleClick={over ? undefined : () => onFull(!full)}>
         <canvas ref={onCanvas} className="nx-stage-canvas" hidden={status !== "showing"} role="img" aria-label={`${whose}'s screen`} />
         {status === "showing" ? null : (

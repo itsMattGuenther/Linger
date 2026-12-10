@@ -294,6 +294,64 @@ test("hiding your share's copy keeps the share going, and a share that starts hi
   await expect.poll(() => colour(page).then((got) => near(got, [255, 0, 0, 255])), { timeout: 15_000 }).toBe(true);
 });
 
+// The details line (#1028): what a share sends and a watcher shows, counted
+// on this computer, behind a meter that's off until it's pressed and then
+// kept on this computer for both ends.
+const DETAILS_KEY = "linger.next.screenDetails";
+
+test("your share's details line says what it sends, once the meter is pressed, and sends nothing itself (#1028)", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "Playwright's WebKit can't read a screen the way the Linux app does");
+  const { asked } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.box());
+  const box = page.getByRole("group", { name: "Your screen" });
+  const meter = box.getByRole("button", { name: "Show the details" });
+  // Off until it's turned on: no line, and nothing read.
+  await expect(meter).toHaveAttribute("aria-pressed", "false");
+  await page.waitForTimeout(1_500);
+  await expect(box.getByText(/ fps in, /)).toHaveCount(0);
+  await meter.click();
+  await expect(meter).toHaveAttribute("aria-pressed", "true");
+  // The size, the format the server asked for, frames a second in and sent, and where any were dropped.
+  const line = box.getByText(/^640×360 · VP8 · \d+ fps in, \d+ sent of 30 · [\d.]+ Mbit\/s · dropped a second: \d+ encoder, \d+ line, \d+ too soon$/);
+  await expect(line).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(async () => Number(/(\d+) sent of 30/.exec((await line.textContent()) ?? "")?.[1] ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
+  expect(await page.evaluate((key) => localStorage.getItem(key), DETAILS_KEY)).toBe("shown");
+  // The numbers stay here: nothing went to the server but the share and the watch.
+  expect(asked).toEqual(["share", "watch"]);
+  // Off again, the line goes.
+  await meter.click();
+  await expect(box.getByText(/ fps in, /)).toHaveCount(0);
+  expect(await page.evaluate((key) => localStorage.getItem(key), DETAILS_KEY)).toBeNull();
+});
+
+test("a watched screen's details line says what arrives and what's shown, and the meter is kept for next time (#1028)", async ({ page }) => {
+  await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.stage());
+  const stage = page.getByRole("region", { name: "Somebody's screen" });
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
+  const meter = stage.getByRole("button", { name: "Show the details" });
+  await expect(meter).toHaveAttribute("aria-pressed", "false");
+  await meter.click();
+  const line = stage.getByText(/^640×360 · VP8 · \d+ fps in, \d+ shown · [\d.]+ Mbit\/s · gaps \d+, \d+, \d+ ms · dropped a second: \d+ here$/);
+  await expect(line).toHaveCount(1, { timeout: 10_000 });
+  // The fed share sends 30 a second: they arrive, and they're shown.
+  await expect.poll(async () => Number(/(\d+) shown/.exec((await line.textContent()) ?? "")?.[1] ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
+  // Kept on this computer: a page opened again starts with it on.
+  await page.evaluate(() => window.loop.stop());
+  await page.reload();
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.stage());
+  await expect(stage.getByRole("button", { name: "Show the details" })).toHaveAttribute("aria-pressed", "true");
+  await expect(stage.getByText(/ fps in, \d+ shown/)).toHaveCount(1, { timeout: 15_000 });
+});
+
 // A slide show runs in a window of its own, so PowerPoint's window, shared,
 // comes out black (lib/screen/black.ts). Where the page shares for itself
 // (Windows), it looks at a small copy once a second.

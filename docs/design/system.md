@@ -290,7 +290,7 @@ Each component takes typed props for its states, sizes itself, and exposes a
 
 ### Icon
 
-One glyph (68 of them, typed as `IconName`) in a fixed square box of 12, 16 or
+One glyph (69 of them, typed as `IconName`) in a fixed square box of 12, 16 or
 20px, centered, in `currentColor`. Icons are decoration (`aria-hidden`); the
 control around them carries the name. **Don't** size an icon by hand; pick a
 box.
@@ -903,6 +903,17 @@ share from there ended by itself takes the band's place for a while. A share
 that has gone black for a while (#722, `lib/screen/black.ts`) says so in
 `--text-danger` meta text, as a problem: in the box under who is watching,
 and on a line of its own under the band, until that share stops.
+**The details line** (#1028): the `details` meter, an `IconButton` pressed
+while the line shows, sits after the eye in your box and before Full screen
+on a watched screen. One switch for both, kept on that computer and off until
+it's turned on (Matt, 2026-12-10), shows a line of `--font-mono` meta text in
+`--text-secondary`: in your box under who is watching (under the band, like
+the black warning), and on a watched screen under its bar. It says the size,
+the format, frames a second in and sent or shown, bits a second, the gaps
+between shown pictures, and frames dropped a second and where, read once a
+second on that computer while it shows, and wraps rather than lose its end.
+Only the window making a share has its numbers, so only there is the meter
+offered in the box.
 Share is an `IconButton` with the `share` glyph beside Mute, Deafen and
 Leave; it offers High quality and Low quality in a `Menu`, each with its size
 and speed as the item's `detail`, and is pressed while you
