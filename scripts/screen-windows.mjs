@@ -21,6 +21,15 @@
 // The browser is driven without Playwright: a page Playwright drives always
 // counts as visible, so a covered window would never be.
 //
+// With LINGER_MEASURE_APP set to an installed Linger app (its .exe), the
+// app's own web view shares instead: the app opens with WebView2's
+// debugging port on, its page is reloaded with its content rules set aside,
+// and this test page's code is loaded into it from Vite. The busy picture is
+// still an Edge window, and the app's window is placed, covered and
+// minimized through Windows itself, since it isn't a browser window. The
+// app's own code doesn't matter here (the share is this checkout's
+// `share.ts`), only its window and web view, so a released app will do.
+//
 // Off Windows, or with LINGER_MEASURE_SOURCE=worker, there's no real screen
 // to share (a headless Chromium has none): the picture is drawn in a worker
 // in the sharing page instead, and covered and minimized are both the page
@@ -31,7 +40,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
-import { gapsOf, ownChromium, printTable, ratesOf, standInScreen } from "./screen-measure.mjs";
+import { debugTarget, gapsOf, ownChromium, printTable, ratesOf, standInScreen } from "./screen-measure.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const CLIENT = join(ROOT, "client");
@@ -43,6 +52,9 @@ const SCREEN = PAGES + 1;
 const DEBUG = PAGES + 2;
 const SECONDS = Number(process.env.LINGER_MEASURE_SECONDS ?? 15);
 const SOURCE = process.env.LINGER_MEASURE_SOURCE ?? (process.platform === "win32" ? "screen" : "worker");
+const APP = process.env.LINGER_MEASURE_APP || null;
+// The picker answers by itself with the whole screen.
+const CAPTURE = ["--auto-select-desktop-capture-source=Entire screen", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"];
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const children = [];
@@ -79,8 +91,56 @@ function waitFor(child, pattern, what, ms) {
 }
 
 async function until(ready, ms) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await ready()) return true;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await ready().catch(() => false)) return true;
   return false;
+}
+
+/**
+ * Do something to a process's main window through Windows: `place` it,
+ * put it `over` everything, or `minimize` it. For the app's window, which
+ * isn't a browser's to place, and to keep the picture's window over it.
+ */
+function windowOf(pid, action, { left = 0, top = 0, width = 0, height = 0 } = {}) {
+  const how = {
+    place: `[Measure.Win]::ShowWindow($h, 9) | Out-Null; [Measure.Win]::SetWindowPos($h, [IntPtr]::Zero, ${left}, ${top}, ${width}, ${height}, 0x0040) | Out-Null`,
+    over: `[Measure.Win]::ShowWindow($h, 9) | Out-Null; [Measure.Win]::SetWindowPos($h, [IntPtr](-1), ${left}, ${top}, ${width}, ${height}, 0x0040) | Out-Null`,
+    minimize: "[Measure.Win]::ShowWindow($h, 6) | Out-Null",
+  }[action];
+  const script = [
+    "Add-Type -Namespace Measure -Name Win -MemberDefinition '",
+    "[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c);",
+    "[DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);",
+    "'",
+    `$h = (Get-Process -Id ${pid}).MainWindowHandle`,
+    "if ($h -eq 0) { Write-Output 'no window'; exit 3 }",
+    how,
+  ].join("\n");
+  return new Promise((done, fail) => {
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"] });
+    let said = "";
+    child.stdout.on("data", (chunk) => (said += chunk));
+    child.stderr.on("data", (chunk) => (said += chunk));
+    child.on("exit", (code) => (code === 0 ? done() : fail(new Error(`${action} the window of ${pid}: ${code} ${said}`))));
+  });
+}
+
+/**
+ * The installed app, opened with its web view's debugging port on, and a
+ * debugging connection to its page.
+ */
+async function openApp(exe, port) {
+  const args = [`--remote-debugging-port=${port}`, ...CAPTURE].map((arg) => (arg.includes(" ") ? `"${arg}"` : arg)).join(" ");
+  const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args }, stdio: "ignore" });
+  children.push(app);
+  let page = null;
+  for (let tries = 0; tries < 300 && !page; tries += 1) {
+    await sleep(200);
+    const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json()).catch(() => []);
+    page = targets.find((target) => target.type === "page") ?? null;
+  }
+  if (!page) throw new Error("the app's web view never opened its debugging port");
+  console.log(`  the app's page: ${new URL(page.url).origin}`);
+  return { pid: app.pid, page: await debugTarget(page.webSocketDebuggerUrl) };
 }
 
 /**
@@ -110,7 +170,8 @@ requestAnimationFrame(draw);
 
 async function main() {
   const browser = browserPath();
-  console.log(`Sharing from ${process.platform}, ${browser.name}, ${SOURCE === "screen" ? "the whole screen" : "a picture drawn in a worker"}, ${SECONDS}s a case, on ${cpus().length} processor threads (${cpus()[0]?.model ?? "?"})`);
+  const sharer = APP ? "the Linger app's own web view (WebView2)" : browser.name;
+  console.log(`Sharing from ${process.platform}, ${sharer}, ${SOURCE === "screen" ? "the whole screen" : "a picture drawn in a worker"}, ${SECONDS}s a case, on ${cpus().length} processor threads (${cpus()[0]?.model ?? "?"})`);
 
   // No colours: GitHub's Windows machine asks for them, and they split "Local:".
   const vite = spawn("pnpm", ["exec", "vite", "--port", String(PAGES), "--strictPort", "--host", "127.0.0.1"], {
@@ -122,34 +183,58 @@ async function main() {
   children.push(vite);
   await waitFor(vite, /Local\W/, "vite", 120_000);
   const standIn = standInScreen(SCREEN);
+  const pages = `http://127.0.0.1:${PAGES}`;
 
-  const args =
-    SOURCE === "screen"
-      ? // The picker answers by itself with the whole screen.
-        ["--auto-select-desktop-capture-source=Entire screen", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
-      : ["--headless=new"];
-  const own = await ownChromium(browser.path, { port: DEBUG, args });
+  // With the app sharing, the browser only draws the busy picture.
+  const own = await ownChromium(browser.path, { port: DEBUG, args: SOURCE !== "screen" ? ["--headless=new"] : APP ? [] : CAPTURE });
   const results = [];
   try {
-    const sharing = await own.open(`http://127.0.0.1:${PAGES}/tests/fixtures/screen-loop.html${SOURCE === "screen" ? "?real" : ""}`, { window: true });
+    const picture = SOURCE === "screen" ? await own.open(PICTURE, { window: true }) : null;
+    let app = null;
+    let sharing;
+    if (APP) {
+      // The browser's first window goes, so the picture's is its main one.
+      const targets = await fetch(`http://127.0.0.1:${DEBUG}/json/list`).then((response) => response.json());
+      for (const target of targets) if (target.type === "page" && target.url === "about:blank") await own.browser.send("Target.closeTarget", { targetId: target.id });
+      app = await openApp(APP, DEBUG + 1);
+      sharing = app.page;
+      // The app's content rules allow only its own server; set aside, its page loads this one's code from Vite.
+      await sharing.send("Page.setBypassCSP", { enabled: true });
+      await sharing.send("Page.reload", { ignoreCache: true });
+      await sleep(3_000);
+      await until(() => sharing.evaluate('document.readyState === "complete"'), 30_000);
+      await sharing.evaluate(`(async () => {
+        window.lingerRealScreen = true;
+        const { injectIntoGlobalHook } = await import("${pages}/@react-refresh");
+        injectIntoGlobalHook(window);
+        window.$RefreshReg$ = () => {};
+        window.$RefreshSig$ = () => (type) => type;
+        await import("${pages}/tests/fixtures/screen-loop.ts");
+      })()`);
+    } else {
+      sharing = await own.open(`${pages}/tests/fixtures/screen-loop.html${SOURCE === "screen" ? "?real" : ""}`, { window: true });
+    }
     if (!(await until(() => sharing.evaluate('typeof window.loop === "object"'), 60_000))) throw new Error("the sharing page never loaded");
     console.log(`  ${await sharing.evaluate("navigator.userAgent")}`);
-    const picture = SOURCE === "screen" ? await own.open(PICTURE, { window: true }) : null;
 
     // Where the windows go: the sharing one on the left, the picture on the right.
     const [screenWidth, screenHeight] = await sharing.evaluate("[screen.availWidth, screen.availHeight]");
-    const windowOf = async (target) => (await own.browser.send("Browser.getWindowForTarget", { targetId: target.id })).windowId;
+    const half = Math.floor(screenWidth / 2);
+    const left = { left: 0, top: 0, width: half, height: screenHeight };
+    const right = { left: half, top: 0, width: screenWidth - half, height: screenHeight };
+    const whole = { left: 0, top: 0, width: screenWidth, height: screenHeight };
+    const browserWindow = async (target) => (await own.browser.send("Browser.getWindowForTarget", { targetId: target.id })).windowId;
     const place = async (target, bounds) => {
-      const windowId = await windowOf(target);
+      const windowId = await browserWindow(target);
       await own.browser.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
       await own.browser.send("Browser.setWindowBounds", { windowId, bounds });
     };
-    const half = Math.floor(screenWidth / 2);
-    if (picture) {
-      await place(sharing, { left: 0, top: 0, width: half, height: screenHeight });
-      await place(picture, { left: half, top: 0, width: screenWidth - half, height: screenHeight });
+    if (picture) await place(picture, right);
+    if (app) await windowOf(app.pid, "place", left);
+    else {
+      if (picture) await place(sharing, left);
+      await own.browser.send("Target.activateTarget", { targetId: sharing.id });
     }
-    await own.browser.send("Target.activateTarget", { targetId: sharing.id });
     // A page driven with focus emulation counts as visible; this one starts visible as itself.
     if (!picture) await sharing.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
@@ -168,15 +253,17 @@ async function main() {
         arrange: async () => {
           if (!picture) return sharing.send("Emulation.setFocusEmulationEnabled", { enabled: false });
           // The picture's window over the whole screen, the sharing one under it.
-          await place(picture, { left: 0, top: 0, width: screenWidth, height: screenHeight });
-          await own.browser.send("Target.activateTarget", { targetId: picture.id });
+          await place(picture, whole);
+          if (app) await windowOf(own.pid, "over", whole);
+          else await own.browser.send("Target.activateTarget", { targetId: picture.id });
         },
       },
       {
         name: "minimized",
         arrange: async () => {
           if (!picture) return;
-          await own.browser.send("Browser.setWindowBounds", { windowId: await windowOf(sharing), bounds: { windowState: "minimized" } });
+          if (app) await windowOf(app.pid, "minimize");
+          else await own.browser.send("Browser.setWindowBounds", { windowId: await browserWindow(sharing), bounds: { windowState: "minimized" } });
         },
       },
     ];
@@ -194,10 +281,12 @@ async function main() {
       const drawn = picture ? await picture.evaluate(`window.drawn.filter((at) => at > ${pictureFrom})`) : null;
       // Linger's own look for a black share (`black.ts`): a capture that came out black isn't measuring a picture.
       const black = await sharing.evaluate("window.loop.share_state()?.wentBlack === true");
+      const rates = ratesOf(before, after);
       results.push({
         name: one.name,
         shareVisibility: `${before.visibility}, ${after.visibility}`,
-        share: ratesOf(before, after).share,
+        screen: rates.screen,
+        share: rates.share,
         shareGaps: gaps.share,
         watch: { arrived: arrived.length / ((arrivedTo - arrivedFrom) / 1_000) },
         watchGaps: { arrivedGaps: gapsOf(arrived.map((frame) => frame.at)) },

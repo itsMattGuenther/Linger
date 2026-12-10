@@ -242,6 +242,34 @@ real people without a browser decoding every copy. It passes when every
 watcher gets as many frames as the best one. Run `docker stats` on the server
 meanwhile to see what it costs.
 
+### How evenly a share's frames go
+
+After the colour checks, `scripts/screen-loop.mjs` measures how smooth a share
+is (#1028): a busy 1080p screen at 60 frames a second, drawn in a worker so it
+keeps coming like a game's, for `LINGER_LOOP_MEASURE_SECONDS` (15) in three
+cases. The sharing page in front; hidden, as a covered window is; and the
+watcher on a line that delivers in bursts (`LINGER_LOOP_LINE`, megabits a
+second and milliseconds between bursts, `10:50`; left out against a server of
+your own). It prints a table of frames a second and the gaps between them at
+each step (from the screen, sent, arrived, shown) and where frames were
+dropped, from the same counts as the app's details line
+(`client/src/lib/screen/details.ts`). It reports and never fails on them: the
+numbers depend on the computer. With `LINGER_WEBKIT_WS` set, WebKit watches
+each case too. `LINGER_LOOP_MEASURE=0` skips it.
+
+The sharing page is a Chromium of its own, driven over its debugging protocol
+rather than by Playwright (`scripts/screen-measure.mjs`): a page Playwright
+drives always counts as visible, since its focus emulation tells Chromium the
+page is being captured, so it never hides however it's covered.
+
+`scripts/screen-windows.mjs` does the same for the Windows app's path on a
+Windows computer: Edge shares the whole screen while a window of its own draws
+a busy picture, with the sharing window in front, covered, then minimized,
+against a stand-in for the screen socket. GitHub runs it on its Windows
+machine when the screen code changes (`.github/workflows/screen-windows.yml`),
+or when asked; the table is in the run's summary. Off Windows it draws the
+picture in a worker and hides the page instead, to try the script anywhere.
+
 ## Sound on Linux
 
 The desktop app asks the desktop's sound server for microphones and speakers

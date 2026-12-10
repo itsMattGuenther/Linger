@@ -166,8 +166,22 @@ let picker: string | null = null;
 // a failed picker read nothing said (#843).
 //
 // `?real` keeps the engine's own picker, for a check that shares a real
-// screen (`scripts/screen-windows.mjs`, #1028).
-if (!new URLSearchParams(location.search).has("real")) {
+// screen (`scripts/screen-windows.mjs`, #1028), as does `lingerRealScreen`
+// for this code loaded into the app's own page. The screen's track is kept,
+// for the engine's own count of the frames it made and dropped.
+const realScreen = new URLSearchParams(location.search).has("real") || Reflect.get(globalThis, "lingerRealScreen") === true;
+let screenTrack: MediaStreamTrack | null = null;
+if (realScreen) {
+  const engines = MediaDevices.prototype.getDisplayMedia;
+  Object.defineProperty(MediaDevices.prototype, "getDisplayMedia", {
+    configurable: true,
+    value: async function (this: MediaDevices, options?: DisplayMediaStreamOptions) {
+      const stream = await engines.call(this, options);
+      screenTrack = stream.getVideoTracks()[0] ?? null;
+      return stream;
+    },
+  });
+} else {
   Object.defineProperty(MediaDevices.prototype, "getDisplayMedia", {
     value: async () => {
       if (picker === "blank") return document.createElement("canvas").captureStream(0);
@@ -332,6 +346,21 @@ if (new URLSearchParams(location.search).has("shell")) {
 
 const watched = document.getElementById("watched");
 
+/**
+ * The engine's own count of a screen track's frames (`MediaStreamTrack.stats`
+ * in Chromium): made by the screen, handed to the page, and dropped before
+ * it. Null where the engine doesn't count.
+ */
+function frameStats(track: MediaStreamTrack): { total: number; delivered: number; discarded: number } | null {
+  const stats: unknown = Reflect.get(track, "stats");
+  if (typeof stats !== "object" || stats === null) return null;
+  const read = (key: string): number => {
+    const value: unknown = Reflect.get(stats, key);
+    return typeof value === "number" ? value : 0;
+  };
+  return { total: read("totalFrames"), delivered: read("deliveredFrames"), discarded: read("discardedFrames") };
+}
+
 /** Your share's box, as the voice bar shows it, for the preview: `loop.box()`. */
 function showBox(): void {
   const place = document.createElement("div");
@@ -463,6 +492,7 @@ window.loop = {
     return {
       at: performance.now(),
       visibility: document.visibilityState,
+      screen: screenTrack ? frameStats(screenTrack) : null,
       share: share ? { counts: share.counts, width: share.width, height: share.height, wanted: share.wanted, hardware: [...share.hardware] } : null,
       watch: watch ? { counts: watch.counts, width: watch.width, height: watch.height, codec: watch.codec } : null,
     };

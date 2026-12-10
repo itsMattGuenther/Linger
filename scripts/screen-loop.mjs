@@ -24,7 +24,8 @@
 // bursts (LINGER_LOOP_LINE, megabits a second and milliseconds between
 // bursts, "10:50"). It prints a table of frames a second, the gaps between
 // them at each step, and where frames were dropped, and doesn't pass or fail
-// on them: the numbers depend on the computer. The sharing page is a
+// on them: the numbers depend on the computer. WebKit watches each case too
+// when it's connected. The sharing page is a
 // Chromium of its own, driven without Playwright, since a page Playwright
 // drives never hides (`screen-measure.mjs`). LINGER_LOOP_MEASURE=0 skips it.
 // Against a test server of your own, the bursty line is left out: it can
@@ -243,7 +244,7 @@ async function until(ready, ms) {
  * How evenly frames are shown (#1028), in front, hidden and on a bursty
  * line: the table `screen-measure.mjs` prints. Report only.
  */
-async function smoothness(browser, page, host, sharer, watcher) {
+async function smoothness(engines, page, host, sharer, watcher) {
   console.log(`Smoothness: a busy 1920×1080 screen drawn in a worker at 60 fps, ${MEASURE_SECONDS}s a case, on ${cpus().length} processor threads (${cpus()[0]?.model ?? "?"})…`);
   const own = await ownChromium(chromium.executablePath(), { port: PAGES + 10, args: ["--headless=new"] });
   const line = remote ? null : burstyLine({ port: PAGES + 11, target: `127.0.0.1:${HTTP}`, mbit: LINE_MBIT, burstMs: LINE_BURST_MS });
@@ -256,40 +257,43 @@ async function smoothness(browser, page, host, sharer, watcher) {
   try {
     const sharing = await own.open(page);
     if (!(await until(() => sharing.evaluate("typeof window.loop === \"object\""), 30_000))) throw new Error("the sharing page never loaded");
-    const watching = await browser.newPage();
-    await watching.goto(page);
-    for (const one of cases) {
-      // Focus emulation on is a visible page; off, headless Chromium hides it.
-      await sharing.send("Emulation.setFocusEmulationEnabled", { enabled: one.visible });
-      await sharing.evaluate(`window.loop.source("worker"); window.loop.share(${JSON.stringify(base)}, ${JSON.stringify(host.access_token)}, ${JSON.stringify(sharer.session)}, 60)`);
-      await sleep(2_000);
-      await watching.evaluate(({ from, token, session, target }) => window.loop.watch(from, token, session, target), {
-        from: one.watchFrom,
-        token: watcher.token,
-        session: watcher.session,
-        target: sharer.session,
-      });
-      const showing = await until(async () => (await watching.evaluate(() => window.loop.watch_state()?.status)) === "showing", 15_000);
-      if (!showing) console.log(`  ${one.name}: the watcher never showed the screen`);
-      await sleep(2_000);
-      const [shareBefore, watchBefore] = [await sharing.evaluate("window.loop.measure()"), await watching.evaluate(() => window.loop.measure())];
-      await sleep(MEASURE_SECONDS * 1_000);
-      const [shareAfter, watchAfter] = [await sharing.evaluate("window.loop.measure()"), await watching.evaluate(() => window.loop.measure())];
-      const shareGaps = await sharing.evaluate(`window.loop.gaps(${shareBefore.at})`);
-      const watchGaps = await watching.evaluate((since) => window.loop.gaps(since), watchBefore.at);
-      await watching.evaluate(() => window.loop.stop());
-      await sharing.evaluate("window.loop.stop()");
-      await sleep(500);
-      results.push({
-        name: one.name,
-        shareVisibility: `${shareBefore.visibility}, ${shareAfter.visibility}`,
-        share: ratesOf(shareBefore, shareAfter).share,
-        watch: ratesOf(watchBefore, watchAfter).watch,
-        shareGaps: shareGaps.share,
-        watchGaps: watchGaps.watch,
-      });
+    // Each engine watches in turn: WebKit too, when it's connected.
+    for (const [engine, browser] of engines) {
+      const watching = await browser.newPage();
+      await watching.goto(page);
+      for (const one of cases) {
+        // Focus emulation on is a visible page; off, headless Chromium hides it.
+        await sharing.send("Emulation.setFocusEmulationEnabled", { enabled: one.visible });
+        await sharing.evaluate(`window.loop.source("worker"); window.loop.share(${JSON.stringify(base)}, ${JSON.stringify(host.access_token)}, ${JSON.stringify(sharer.session)}, 60)`);
+        await sleep(2_000);
+        await watching.evaluate(({ from, token, session, target }) => window.loop.watch(from, token, session, target), {
+          from: one.watchFrom,
+          token: watcher.token,
+          session: watcher.session,
+          target: sharer.session,
+        });
+        const showing = await until(async () => (await watching.evaluate(() => window.loop.watch_state()?.status)) === "showing", 15_000);
+        if (!showing) console.log(`  ${one.name}: the watcher never showed the screen`);
+        await sleep(2_000);
+        const [shareBefore, watchBefore] = [await sharing.evaluate("window.loop.measure()"), await watching.evaluate(() => window.loop.measure())];
+        await sleep(MEASURE_SECONDS * 1_000);
+        const [shareAfter, watchAfter] = [await sharing.evaluate("window.loop.measure()"), await watching.evaluate(() => window.loop.measure())];
+        const shareGaps = await sharing.evaluate(`window.loop.gaps(${shareBefore.at})`);
+        const watchGaps = await watching.evaluate((since) => window.loop.gaps(since), watchBefore.at);
+        await watching.evaluate(() => window.loop.stop());
+        await sharing.evaluate("window.loop.stop()");
+        await sleep(500);
+        results.push({
+          name: engines.length > 1 ? `${one.name} (${engine})` : one.name,
+          shareVisibility: `${shareBefore.visibility}, ${shareAfter.visibility}`,
+          share: ratesOf(shareBefore, shareAfter).share,
+          watch: ratesOf(watchBefore, watchAfter).watch,
+          shareGaps: shareGaps.share,
+          watchGaps: watchGaps.watch,
+        });
+      }
+      await watching.close();
     }
-    await watching.close();
   } finally {
     line?.close();
     own.close();
@@ -342,7 +346,7 @@ async function main() {
     await sharing.evaluate(() => window.loop.stop());
     await sleep(300);
   }
-  if (MEASURE) await smoothness(engines[0][1], page, host, sharer, watcher);
+  if (MEASURE) await smoothness(engines, page, host, sharer, watcher);
   if (WATCHERS > 0) {
     const crowd = [watcher];
     for (let at = 1; at < WATCHERS; at += 1) crowd.push(await person(invite, `w${at}_`, room.id));

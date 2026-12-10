@@ -9,6 +9,11 @@ name: screen sharing on Windows
 # share can't run at all: the numbers depend on the machine, and GitHub's has
 # no graphics card, so they're read, not judged. It runs when asked and when
 # the screen code changes, not on every pull request.
+#
+# It measures twice: in Edge, WebView2's engine as a browser, and in the
+# Linger app's own web view, the latest release installed quietly. The app's
+# own code doesn't matter there (the share is this checkout's), only its
+# window and WebView2.
 on:
   pull_request:
     paths:
@@ -41,14 +46,36 @@ jobs:
       - name: install the page's packages
         working-directory: client
         run: pnpm install --frozen-lockfile
-      - name: measure
+      - name: measure in Edge
         shell: bash
         run: |
           set -o pipefail
-          node scripts/screen-windows.mjs | tee "$RUNNER_TEMP/measured.txt"
-      - name: the table in the run's summary
+          node scripts/screen-windows.mjs | tee "$RUNNER_TEMP/measured-edge.txt"
+      - name: install the released app
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "$env:GITHUB_REPOSITORY" --pattern '*-setup.exe' --dir "$env:RUNNER_TEMP\app"
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\app\*-setup.exe" | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Linger", "$env:ProgramFiles\Linger" -Filter *.exe -ErrorAction SilentlyContinue | Where-Object Name -notmatch 'uninstall' | Select-Object -First 1
+          if (-not $exe) { Write-Output "the app wasn't where it should be"; exit 1 }
+          Write-Output "installed $($setup.Name): $($exe.FullName)"
+          "LINGER_MEASURE_APP=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: measure in the app
         if: always()
         shell: bash
         run: |
-          [ -f "$RUNNER_TEMP/measured.txt" ] || exit 0
-          { echo '```'; cat "$RUNNER_TEMP/measured.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          [ -n "${LINGER_MEASURE_APP:-}" ] || exit 1
+          node scripts/screen-windows.mjs | tee "$RUNNER_TEMP/measured-app.txt"
+      - name: the tables in the run's summary
+        if: always()
+        shell: bash
+        run: |
+          for one in edge app; do
+            [ -f "$RUNNER_TEMP/measured-$one.txt" ] || continue
+            { echo '```'; cat "$RUNNER_TEMP/measured-$one.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
