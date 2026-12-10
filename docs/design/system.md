@@ -904,10 +904,11 @@ that has gone black for a while (#722, `lib/screen/black.ts`) says so in
 `--text-danger` meta text, as a problem: in the box under who is watching,
 and on a line of its own under the band, until that share stops.
 **The details line** (#1028): the `details` meter, an `IconButton` pressed
-while the line shows, sits after the eye in your box and before Full screen
-on a watched screen. One switch for both, kept on that computer and off until
-it's turned on (Matt, 2026-12-10), shows a line of `--font-mono` meta text in
-`--text-secondary`: in your box under who is watching (under the band, like
+while the line shows, sits after the eye in your box, and first among a
+watched screen's buttons while its picture shows. One switch for both, kept
+on that computer and off until it's turned on (Matt, 2026-12-10), shows a
+line of `--font-mono` meta text in `--text-secondary`: in your box under who
+is watching (under the band, like
 the black warning), and on a watched screen under its bar. It says the size,
 the format, frames a second in and sent or shown, bits a second, the gaps
 between shown pictures, and frames dropped a second and where, read once a

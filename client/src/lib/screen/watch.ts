@@ -271,6 +271,16 @@ class Watching {
     this.end(why === "dropped" || why === "busy" || this.#attempts > 0 ? "lost" : "ended");
   }
 
+  /** The share the meter counts, once the server has said it's showing it. */
+  #meterFor: string | null = null;
+
+  /** Count afresh for `target`'s share, naming the format already playing: a share in the same one keeps its decoder. */
+  #countAfresh(target: string | null): void {
+    this.meter = new WatchMeter();
+    this.meter.codec = this.#codec;
+    this.#meterFor = target;
+  }
+
   /** Watch another share, on the same socket. */
   switchTo(target: string): void {
     if (this.#done) return;
@@ -278,7 +288,9 @@ class Watching {
     this.#waitingForKey = true;
     this.#closeDecoder();
     this.#codec = null;
-    this.meter = new WatchMeter();
+    // Counted afresh once the server says it's showing that share: until
+    // then, what arrives is still the last one's.
+    this.#countAfresh(null);
     // Another share: whether it has sound, its `showing` says.
     this.#carries = false;
     this.#listen();
@@ -329,7 +341,7 @@ class Watching {
       return;
     }
     // Another share on this socket: counted afresh.
-    if (target !== this.target) this.meter = new WatchMeter();
+    if (target !== this.#meterFor) this.#countAfresh(target);
     this.target = target;
     if (codec === null) {
       this.#closeDecoder();
@@ -349,7 +361,7 @@ class Watching {
 
   frame(buffer: ArrayBuffer): void {
     const frame = readFrame(buffer);
-    if (frame) this.meter.arrived(buffer.byteLength, frame.micros, performance.now());
+    if (frame && this.#meterFor === this.target) this.meter.arrived(buffer.byteLength, frame.micros, performance.now());
     const decoder = this.#decoder;
     if (!frame || !decoder || frame.codec !== this.#codec || decoder.state !== "configured") return;
     if (this.#waitingForKey && !frame.key) {

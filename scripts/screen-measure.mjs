@@ -96,10 +96,21 @@ export async function ownChromium(executable, { port, args = [] }) {
       const target = await debugTarget(found.webSocketDebuggerUrl);
       return { id: targetId, ...target };
     },
-    close() {
+    /** Ends the browser and removes its profile, once it has let go of the files. */
+    async close() {
       browser.close();
+      const ended = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((done) => child.once("exit", done));
       child.kill();
-      setTimeout(() => rmSync(profile, { recursive: true, force: true }), 1_000).unref();
+      await Promise.race([ended, sleep(5_000)]);
+      // Windows can hold a file a moment after the process ends.
+      for (let tries = 0; tries < 10; tries += 1) {
+        try {
+          rmSync(profile, { recursive: true, force: true });
+          return;
+        } catch {
+          await sleep(300);
+        }
+      }
     },
   };
 }
@@ -153,6 +164,9 @@ export function burstyLine({ port, target, mbit, burstMs }) {
     client.on("close", end).on("error", end);
     upstream.on("close", end).on("error", end);
   });
+  server.on("error", (error) => {
+    throw new Error(`the bursty line on port ${port}: ${error.message}`);
+  });
   server.listen(port, "127.0.0.1");
   return {
     close() {
@@ -188,7 +202,7 @@ export function ratesOf(before, after) {
       mbit: (per(get(was, "bytes"), get(is, "bytes")) * 8) / 1_000_000,
       capped: per(before.share.counts.capped, after.share.counts.capped),
       encoderBehind: per(get(was, "encoderBehind"), get(is, "encoderBehind")),
-      encoderSkipped: Math.max(0, per(get(was, "encoding") - get(was, "encoded"), get(is, "encoding") - get(is, "encoded"))),
+      encoderSkipped: per(get(was, "skipped"), get(is, "skipped")),
       line: per(get(was, "lineBehind") + get(was, "tooBig"), get(is, "lineBehind") + get(is, "tooBig")),
     };
   }
@@ -308,8 +322,13 @@ export function standInScreen(port) {
           // The header's flags byte (PROTOCOL §8): bit 0 is a key frame.
           arrivals.push({ at: performance.now(), bytes: message.length, key: (message[2] ?? 0) & 1 });
         } else if (partsOp === 1) {
-          const said = JSON.parse(message.toString());
-          if (said.op === "share") say(JSON.stringify({ op: "want", codecs: said.encode.slice(0, 1) }));
+          let said = null;
+          try {
+            said = JSON.parse(message.toString());
+          } catch {
+            // Not JSON: nothing the stand-in answers.
+          }
+          if (said?.op === "share" && Array.isArray(said.encode)) say(JSON.stringify({ op: "want", codecs: said.encode.slice(0, 1) }));
         }
       }
     });
@@ -318,6 +337,9 @@ export function standInScreen(port) {
       sockets.delete(socket);
     };
     socket.on("close", end).on("error", end);
+  });
+  server.on("error", (error) => {
+    throw new Error(`the stand-in screen socket on port ${port}: ${error.message}`);
   });
   server.listen(port, "127.0.0.1");
   return {

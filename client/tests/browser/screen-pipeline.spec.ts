@@ -104,7 +104,12 @@ async function standIn(page: Page) {
     silent = on;
   };
   const behind = () => watch?.send(JSON.stringify({ op: "behind" }));
-  return { asked, offered, restart, endWatch, quiet, behind, hellos, sound };
+  /** The server moves the watch to `target`'s share, in the same format, with no `watch` asked. */
+  const moved = (target: string) => {
+    watch?.send(JSON.stringify({ op: "showing", target, codec: "vp8" }));
+    share?.send(JSON.stringify({ op: "keyframe", codec: "vp8" }));
+  };
+  return { asked, offered, restart, endWatch, quiet, behind, moved, hellos, sound };
 }
 
 /** How many packets of a share's sound this page has played: in the shell, or in the page. */
@@ -344,7 +349,10 @@ test("a watched screen's details line says what arrives and what's shown, and th
   await expect.poll(async () => Number(/(\d+) shown/.exec((await line.textContent()) ?? "")?.[1] ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
   // Another window follows it, off and back on.
   const other = await page.context().newPage();
+  await standIn(other);
   await other.goto("/tests/fixtures/screen-loop.html");
+  await other.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await other.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
   await other.evaluate(() => window.loop.stage());
   const otherMeter = other.getByRole("region", { name: "Somebody's screen" }).getByRole("button", { name: "Show the details" });
   await expect(otherMeter).toHaveAttribute("aria-pressed", "true");
@@ -363,6 +371,26 @@ test("a watched screen's details line says what arrives and what's shown, and th
   await page.evaluate(() => window.loop.stage());
   await expect(stage.getByRole("button", { name: "Show the details" })).toHaveAttribute("aria-pressed", "true");
   await expect(stage.getByText(/ fps in, \d+ shown/)).toHaveCount(1, { timeout: 15_000 });
+});
+
+test("a watched screen's details line keeps naming the format when the server moves the watch to another share in it (#1028)", async ({ page }) => {
+  const { moved } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.stage());
+  const stage = page.getByRole("region", { name: "Somebody's screen" });
+  await stage.getByRole("button", { name: "Show the details" }).click();
+  const named = stage.getByText(/^640×360 · VP8 · \d+ fps in, /);
+  await expect(named).toHaveCount(1, { timeout: 15_000 });
+  // Moved to another share in VP8: the decoder stays, and the new count still names its format.
+  moved("s-other");
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { target?: string } | null)?.target)).toBe("s-other");
+  const counted = () => page.evaluate(() => (window.loop.measure() as { watch: { codec: string | null; counts: { received: number } } | null }).watch);
+  await expect.poll(async () => (await counted())?.counts.received ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect((await counted())?.codec).toBe("vp8");
+  await page.waitForTimeout(2_500);
+  await expect(named).toHaveCount(1);
 });
 
 // A slide show runs in a window of its own, so PowerPoint's window, shared,

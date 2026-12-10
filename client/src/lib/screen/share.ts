@@ -486,6 +486,7 @@ class Sharing {
       for (const [codec, held] of this.#encoders) {
         if (!wanted.includes(codec)) {
           closeEncoder(held);
+          this.meter.encoderClosed(codec);
           this.#encoders.delete(codec);
         }
       }
@@ -702,7 +703,10 @@ class Sharing {
     const size = fitWithin(frame.displayWidth, frame.displayHeight, this.speed.maxWidth, this.speed.maxHeight);
     let held = this.#encoders.get(codec);
     if (!held || held.width !== size.width || held.height !== size.height) {
-      if (held) closeEncoder(held);
+      if (held) {
+        closeEncoder(held);
+        this.meter.encoderClosed(codec);
+      }
       const opened = this.openEncoder(codec, size.width, size.height);
       if (!opened) return;
       this.#encoders.set(codec, opened);
@@ -719,7 +723,7 @@ class Sharing {
     const key = forceKey || held.wantKey || now - held.keyAt > KEYFRAME_EVERY_MS;
     try {
       held.encoder.encode(frame, { keyFrame: key });
-      this.meter.codec(codec).encoding += 1;
+      this.meter.encoding(codec, frame.timestamp);
       if (key) {
         held.wantKey = false;
         held.keyAt = now;
@@ -744,7 +748,7 @@ class Sharing {
   }
 
   send(codec: ScreenCodec, chunk: EncodedVideoChunk): void {
-    this.meter.codec(codec).encoded += 1;
+    this.meter.encoded(codec, chunk.timestamp);
     const socket = this.#socket;
     if (!socket || socket.readyState !== WebSocket.OPEN || !this.#wanted.includes(codec)) return;
     const bytes = new Uint8Array(chunk.byteLength);
@@ -769,6 +773,7 @@ class Sharing {
   failed(codec: ScreenCodec): void {
     const held = this.#encoders.get(codec);
     if (held) closeEncoder(held);
+    this.meter.encoderClosed(codec);
     this.#encoders.delete(codec);
     const now = performance.now();
     const recent = [...(this.#fails.get(codec) ?? []), now].filter((at) => now - at < FAILS_WITHIN_MS);

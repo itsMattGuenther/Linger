@@ -480,6 +480,16 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1036 (2 catches): a share's details line got two things wrong that
+  its tests never reached.** It counted frames still inside the encoder as
+  skipped by it, and after the server moved a watch to another share in the
+  same format, it lost the format's name. Caught by the fresh review.
+  *Missed because* the count's test set the totals for a finished second,
+  never with a frame still being encoded, and the browser tests switched
+  shares only by asking, which opens a new decoder. *Changed:* a frame is
+  counted as skipped once a later one comes back, and a fresh count keeps
+  the format that's playing, each with a test that fails on the old code.
+
 - **#1019: a password shown in Settings stayed shown after it was changed.**
   Going back to dots hung on the form's send, but Settings' password block
   had no form, so after "Password changed" the emptied box showed the next
@@ -1235,6 +1245,14 @@ it, or another program, runs at the same time.
   (`ShareNonces`, `ShareSender.swift`), with a test.
 
 ## Files left behind
+
+- **#1036: the measuring scripts left a browser profile in the temp folder
+  on every run.** Its removal waited on a timer that didn't keep Node
+  running, and both scripts exit sooner. Caught by the fresh review.
+  *Missed because* the question for this kind was answered for the programs
+  the scripts start, not for the folders. *Changed:* closing the browser
+  waits for it to end and removes the profile before it returns; checked by
+  running both scripts and looking.
 
 - **#822: every share left its copies in the extension's temporary folder**,
   up to 5 GB, until iOS cleared it. *Missed because* nothing looked at what a

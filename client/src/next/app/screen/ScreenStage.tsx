@@ -110,7 +110,8 @@ export function ScreenStage({ sharer, others, status, behind = false, opensNext 
         </span>
         {others.length > 0 ? <span className="nx-stage-others">with {namesOf(others)} watching</span> : null}
         <span className="nx-stage-gap" />
-        {over ? null : <IconButton icon="details" label="Show the details" size={size} pressed={detailsShown} onClick={() => setDetailsShown(!detailsShown)} />}
+        {/* Only a screen being shown has a line to show. */}
+        {status === "showing" ? <IconButton icon="details" label="Show the details" size={size} pressed={detailsShown} onClick={() => setDetailsShown(!detailsShown)} /> : null}
         {sound && !over ? <SoundControls sound={sound} whose={whose} size={size} /> : null}
         {over ? null : (
           <IconButton icon={full ? "windowed" : "fullscreen"} label={full ? "Leave full screen" : "Full screen"} shortcut={full ? "Esc" : fullKey()} size={size} onClick={() => onFull(!full)} />

@@ -296,12 +296,13 @@ async function smoothness(engines, page, host, sharer, watcher) {
     }
   } finally {
     line?.close();
-    own.close();
+    await own.close();
   }
   printTable(results);
   // "Hidden" only means something if the page was: say so when it wasn't.
-  const hidden = results.find((one) => one.name === "hidden");
-  if (hidden && !hidden.shareVisibility.startsWith("hidden")) console.log("  The hidden case's page never hid, so it measured a visible page.");
+  for (const hidden of results.filter((one) => one.name.startsWith("hidden"))) {
+    if (!hidden.shareVisibility.startsWith("hidden")) console.log(`  ${hidden.name}: the page never hid, so it measured a visible page.`);
+  }
 }
 
 async function main() {

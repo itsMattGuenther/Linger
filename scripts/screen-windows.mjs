@@ -223,7 +223,7 @@ async function main() {
     await sharing.evaluate("window.loop.stop()");
   } finally {
     standIn.close();
-    own.close();
+    await own.close();
   }
   printTable(results, {
     extra: [

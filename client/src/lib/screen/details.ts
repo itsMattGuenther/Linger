@@ -75,8 +75,14 @@ export interface CodecCounts {
   encoderBehind: number;
   /** Handed to the encoder. */
   encoding: number;
-  /** Given back encoded. Fewer than handed over is the encoder skipping frames itself, to stay under its rate. */
+  /** Given back encoded. */
   encoded: number;
+  /**
+   * Handed to the encoder and never given back: it skipped them itself, to
+   * stay under its rate. Known once a later frame comes back, since frames
+   * come back in order; one still inside the encoder isn't counted.
+   */
+  skipped: number;
   /** Skipped: the line to the server was behind. */
   lineBehind: number;
   /** Too big for the server, so not sent. */
@@ -86,7 +92,7 @@ export interface CodecCounts {
 }
 
 function noCodecCounts(): CodecCounts {
-  return { encoderBehind: 0, encoding: 0, encoded: 0, lineBehind: 0, tooBig: 0, sent: 0, bytes: 0 };
+  return { encoderBehind: 0, encoding: 0, encoded: 0, skipped: 0, lineBehind: 0, tooBig: 0, sent: 0, bytes: 0 };
 }
 
 /** What a share did, since it started. */
@@ -100,6 +106,9 @@ export interface ShareCounts {
 }
 
 /** The counts for one share, and the times its frames came and went. */
+/** Frames kept as inside an encoder, at most: a second at 60 a second, twice over. */
+const MOST_INSIDE = 120;
+
 export class ShareMeter {
   readonly counts: ShareCounts = { captured: 0, capped: 0, codecs: {} };
   /** When frames came from the screen. */
@@ -111,6 +120,8 @@ export class ShareMeter {
   height = 0;
   /** Formats the server wants now, in its order. */
   wanted: ScreenCodec[] = [];
+  /** Each format's frames inside its encoder, by time stamp, oldest first. */
+  readonly #inside: Partial<Record<ScreenCodec, number[]>> = {};
 
   constructor(
     /** Frames a second the share was started at. */
@@ -128,6 +139,33 @@ export class ShareMeter {
   captured(at: number): void {
     this.counts.captured += 1;
     this.capturedAt.push(at);
+  }
+
+  /** A frame handed to `codec`'s encoder. */
+  encoding(codec: ScreenCodec, timestamp: number): void {
+    this.codec(codec).encoding += 1;
+    const inside = (this.#inside[codec] ??= []);
+    inside.push(timestamp);
+    // An encoder that never answers doesn't make this grow without end.
+    if (inside.length > MOST_INSIDE) inside.shift();
+  }
+
+  /** A frame given back by `codec`'s encoder: any handed over before it and not given back were skipped. */
+  encoded(codec: ScreenCodec, timestamp: number): void {
+    const counts = this.codec(codec);
+    counts.encoded += 1;
+    const inside = this.#inside[codec];
+    if (!inside) return;
+    while (inside.length > 0 && (inside[0] ?? 0) < timestamp) {
+      inside.shift();
+      counts.skipped += 1;
+    }
+    if (inside[0] === timestamp) inside.shift();
+  }
+
+  /** `codec`'s encoder closed: what was inside it went with it, not skipped. */
+  encoderClosed(codec: ScreenCodec): void {
+    this.#inside[codec] = [];
   }
 
   sent(codec: ScreenCodec, bytes: number, at: number): void {
@@ -221,7 +259,7 @@ function droppedOf(counts: ShareCounts, codec: ScreenCodec | undefined): Dropped
   return {
     capped: counts.capped,
     encoderBehind: each?.encoderBehind ?? 0,
-    encoderSkipped: each ? Math.max(0, each.encoding - each.encoded) : 0,
+    encoderSkipped: each?.skipped ?? 0,
     line: each ? each.lineBehind + each.tooBig : 0,
   };
 }

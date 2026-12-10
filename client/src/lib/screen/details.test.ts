@@ -54,13 +54,14 @@ describe("a share's details", () => {
     const reader = new ShareReader(meter);
     reader.read(0);
     // A second: 60 pictures in, 2 too soon, 3 with the encoder busy, the
-    // encoder handed 55 and giving back 50, 1 skipped for the line, 49 sent.
+    // encoder handed 55 and giving back 50 (it skipped every tenth), 1
+    // skipped for the line, 49 sent.
     for (let at = 0; at < 60; at += 1) meter.captured(at * 16.7);
     meter.counts.capped = 2;
     const counts = meter.codec("avc1");
     counts.encoderBehind = 3;
-    counts.encoding = 55;
-    counts.encoded = 50;
+    for (let at = 1; at <= 55; at += 1) meter.encoding("avc1", at);
+    for (let at = 1; at <= 55; at += 1) if (at % 10 !== 0) meter.encoded("avc1", at);
     counts.lineBehind = 1;
     for (let at = 0; at < 49; at += 1) meter.sent("avc1", 12_500, at * 20);
     const reading = reader.read(1_000);
@@ -75,6 +76,31 @@ describe("a share's details", () => {
     expect(quiet.captured).toBe(0);
     expect(quiet.dropped).toEqual({ capped: 0, encoderBehind: 0, encoderSkipped: 0, line: 0 });
     expect(quiet.droppedSince).toEqual({ capped: 2, encoderBehind: 3, encoderSkipped: 5, line: 1 });
+  });
+
+  it("counts a frame the encoder skipped once a later one comes back, never one still inside it (#1028)", () => {
+    const meter = new ShareMeter(60, new Set(), "page");
+    meter.wanted = ["vp8"];
+    const reader = new ShareReader(meter);
+    reader.read(0);
+    // Three handed over and none back yet: inside the encoder, not skipped.
+    for (const at of [1, 2, 3]) meter.encoding("vp8", at);
+    expect(reader.read(1_000).dropped.encoderSkipped).toBe(0);
+    // 1 and 3 come back: 2 was skipped.
+    meter.encoded("vp8", 1);
+    meter.encoded("vp8", 3);
+    expect(reader.read(2_000).dropped.encoderSkipped).toBe(1);
+    // An encoder closed with a frame inside didn't skip it.
+    meter.encoding("vp8", 4);
+    meter.encoderClosed("vp8");
+    meter.encoding("vp8", 5);
+    meter.encoded("vp8", 5);
+    // The same picture sent again comes back twice, and nothing was skipped.
+    meter.encoding("vp8", 5);
+    meter.encoding("vp8", 5);
+    meter.encoded("vp8", 5);
+    meter.encoded("vp8", 5);
+    expect(meter.codec("vp8").skipped).toBe(1);
   });
 
   it("leaves out the size it doesn't know, and says each format sent", () => {
