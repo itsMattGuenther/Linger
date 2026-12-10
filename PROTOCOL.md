@@ -2928,13 +2928,18 @@ different releases most of the time. Hosts update their servers when they get to
 an Android app installed from a release never updates itself, and an app store holds
 every update for review.
 
-- **Before 1.0, every change works both ways wherever it can**: a new app with an older
-  server, and an older app with a new server, as it has from the start. Nothing older is
-  promised in writing while the design is still settling.
-- **From 1.0, a promise.** An app works with every server released in the 12 months
-  before it or the two releases before it, whichever reaches further back, and a server
-  works with every app from the same window. A slow year still covers the last release,
-  and a busy month still covers a year.
+- **Before 1.0, one release back** (Matt, 2026-12-09). Each release works with the
+  release before it, both ways, wherever it can: a new app with the last release's
+  server, and the last release's app with a new server. Nothing older is promised, so
+  the release after 0.5.5 works with 0.5.5 and is designed and tested against it alone.
+  A new feature may need the app and the server both updated, but an app that isn't
+  updated yet keeps working, with fewer features, and is never broken by a server that
+  is. The update notice covers the rest.
+- **From 1.0, a promise, counted from 1.0.** An app works with every server released in
+  the 12 months before it or the two releases before it, whichever reaches further back,
+  and a server works with every app from the same window. A slow year still covers the
+  last release, and a busy month still covers a year. 1.0 is a clean slate: the window
+  counts from it and never covers a 0.x release.
 - **The app asks the server what it can do, not which version it is.** A feature that
   needs the server is announced by the server, in `GET /server` or `ready`, the way
   `voice` (#306) and the list of deleted accounts (#650) are. An app that doesn't find
@@ -2942,7 +2947,8 @@ every update for review.
   fails. `version` above is for telling a host their server is behind (#314), never for
   turning a feature on.
 - **A break is rare, chosen, and said ahead.** Something that can't work both ways may
-  only leave behind versions outside the window, and the release before it says so in
+  only leave behind versions outside the window (before 1.0, anything older than the
+  release before), and the release before it says so in
   its notes (`docs/releasing.md`). Anybody whose app meets it is told in plain words, the
   server needs an update and to ask the host, or this app needs one, rather than a
   feature quietly not working. An app too old for a server is told by the server's
