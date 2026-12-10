@@ -95,7 +95,8 @@ produces a green release that no installed copy will accept.
   feature needs the app and the server both updated, say so. From 1.0, a break may only
   leave behind versions outside the window (12 months or the two releases before,
   whichever reaches further back), and the release *before* it says it's coming. At
-  1.0 itself, the window starts, covering no 0.x release: say so in its notes.
+  1.0 itself, the window starts, covering no 0.x release, though 1.0 still works with
+  the release before it: say so in its notes.
 - **Raising `OLDEST_CLIENT`** (`crates/linger-core/src/lib.rs`, #793), the oldest
   app a server works with, which `GET /health` sends and every app compares with
   its own version. It's raised only when a change truly can't work with older

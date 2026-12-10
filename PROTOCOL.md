@@ -2938,8 +2938,10 @@ every update for review.
 - **From 1.0, a promise, counted from 1.0.** An app works with every server released in
   the 12 months before it or the two releases before it, whichever reaches further back,
   and a server works with every app from the same window. A slow year still covers the
-  last release, and a busy month still covers a year. 1.0 is a clean slate: the window
-  counts from it and never covers a 0.x release.
+  last release, and a busy month still covers a year. The window counts from 1.0 and
+  never covers a 0.x release, but 1.0 itself still works with the release before it, as
+  above: a 0.5.5 app keeps everything it had on a 1.0 server, and a 1.0 app on a 0.5.5
+  server, with none of what 1.0 adds (Matt, 2026-12-10).
 - **The app asks the server what it can do, not which version it is.** A feature that
   needs the server is announced by the server, in `GET /server` or `ready`, the way
   `voice` (#306) and the list of deleted accounts (#650) are. An app that doesn't find
