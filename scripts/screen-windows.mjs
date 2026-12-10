@@ -144,7 +144,12 @@ async function openApp(exe, port) {
     const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json()).catch(() => []);
     page = targets.find((target) => target.type === "page") ?? null;
   }
-  if (!page) throw new Error("the app's web view never opened its debugging port");
+  if (!page) {
+    // What the web view was started with, to tell an app that never started from switches it ignored.
+    const seen = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }"], { encoding: "utf8" });
+    const lists = await fetch(`http://127.0.0.1:${port}/json/version`).then((response) => response.text()).catch((error) => String(error));
+    throw new Error(`the app's web view never opened its debugging port. The app: ${app.exitCode === null ? "running" : `ended, ${app.exitCode}`}. Its web view started with: ${seen.stdout.trim() || "(none running)"}. The port: ${lists}`);
+  }
   console.log(`  the app's page: ${new URL(page.url).origin}`);
   return { pid: app.pid, page: await debugTarget(page.webSocketDebuggerUrl) };
 }
