@@ -342,6 +342,19 @@ test("a watched screen's details line says what arrives and what's shown, and th
   await expect(line).toHaveCount(1, { timeout: 10_000 });
   // The fed share sends 30 a second: they arrive, and they're shown.
   await expect.poll(async () => Number(/(\d+) shown/.exec((await line.textContent()) ?? "")?.[1] ?? 0), { timeout: 10_000 }).toBeGreaterThan(20);
+  // Another window follows it, off and back on.
+  const other = await page.context().newPage();
+  await other.goto("/tests/fixtures/screen-loop.html");
+  await other.evaluate(() => window.loop.stage());
+  const otherMeter = other.getByRole("region", { name: "Somebody's screen" }).getByRole("button", { name: "Show the details" });
+  await expect(otherMeter).toHaveAttribute("aria-pressed", "true");
+  await meter.click();
+  await expect(otherMeter).toHaveAttribute("aria-pressed", "false");
+  await expect(line).toHaveCount(0);
+  await otherMeter.click();
+  await expect(meter).toHaveAttribute("aria-pressed", "true");
+  await expect(line).toHaveCount(1, { timeout: 10_000 });
+  await other.close();
   // Kept on this computer: a page opened again starts with it on.
   await page.evaluate(() => window.loop.stop());
   await page.reload();
