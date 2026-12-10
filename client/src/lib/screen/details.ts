@@ -409,7 +409,11 @@ export function shareLine(reading: ShareReading): string {
     formats || null,
     `${whole(reading.captured)} fps in, ${whole(sent)} sent of ${reading.fps}`,
     `${reading.mbit.toFixed(1)} Mbit/s`,
-    `dropped a second: ${whole(reading.dropped.encoderBehind + reading.dropped.encoderSkipped)} encoder, ${whole(reading.dropped.line)} line, ${whole(reading.dropped.capped)} too soon`,
+    // The desktop app's own encoder (on Linux) drops where the page can't
+    // see: only the line's are known, so only they are named.
+    reading.source === "shell"
+      ? `dropped a second: ${whole(reading.dropped.line)} line`
+      : `dropped a second: ${whole(reading.dropped.encoderBehind + reading.dropped.encoderSkipped)} encoder, ${whole(reading.dropped.line)} line, ${whole(reading.dropped.capped)} too soon`,
   ];
   return parts.filter((part) => part !== null).join(" · ");
 }

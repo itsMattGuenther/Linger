@@ -1096,6 +1096,13 @@ on a world that has changed.
 
 ## Said of one platform from another's design
 
+- **#1036: on Linux, a share's details line said "0 encoder, 0 too soon"
+  for drops it can't see.** The desktop app encodes Linux shares itself,
+  so the page never sees its drops, and the line was written from the
+  page's own encoder. Caught by Greptile. *Missed because* the line's tests
+  read it for a page share, and the Linux one only for its formats.
+  *Changed:* a share the app encodes names only the line's drops, with a
+  test that fails on the old line.
 - **#850: a comment said a call carries on when the phone's page loads
   again.** On a computer voice lives in Rust; on a phone it runs in the page
   (`pageVoice.ts`), so the page loading again ends it. Caught by Greptile.

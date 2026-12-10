@@ -109,6 +109,15 @@ describe("a share's details", () => {
     const line = shareLine(new ShareReader(meter).read(1_000));
     expect(line.startsWith("VP8 and H.264 · 0 fps in, 0 sent of 30")).toBe(true);
   });
+
+  it("names only the drops it can see when the desktop app encodes, never a 0 for ones it can't (#1028)", () => {
+    const meter = new ShareMeter(30, new Set(), "shell");
+    meter.wanted = ["vp8"];
+    const line = shareLine(new ShareReader(meter).read(1_000));
+    expect(line.endsWith(" · dropped a second: 0 line")).toBe(true);
+    expect(line).not.toContain("encoder");
+    expect(line).not.toContain("too soon");
+  });
 });
 
 describe("a watch's details", () => {

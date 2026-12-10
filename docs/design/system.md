@@ -915,7 +915,8 @@ the format, frames a second in and sent or shown, bits a second, the gaps
 between shown pictures, and frames dropped a second and where, read once a
 second on that computer while it shows, and wraps rather than lose its end.
 Only the window making a share has its numbers, so only there is the meter
-offered in the box.
+offered in the box. A share the desktop app encodes itself (on Linux) names
+only the line's drops, and no size: the app's own are out of the page's sight.
 Share is an `IconButton` with the `share` glyph beside Mute, Deafen and
 Leave; it offers High quality and Low quality in a `Menu`, each with its size
 and speed as the item's `detail`, and is pressed while you
