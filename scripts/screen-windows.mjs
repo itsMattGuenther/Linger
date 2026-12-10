@@ -112,9 +112,15 @@ async function main() {
   const browser = browserPath();
   console.log(`Sharing from ${process.platform}, ${browser.name}, ${SOURCE === "screen" ? "the whole screen" : "a picture drawn in a worker"}, ${SECONDS}s a case, on ${cpus().length} processor threads (${cpus()[0]?.model ?? "?"})`);
 
-  const vite = spawn("pnpm", ["exec", "vite", "--port", String(PAGES), "--strictPort", "--host", "127.0.0.1"], { cwd: CLIENT, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
+  // No colours: GitHub's Windows machine asks for them, and they split "Local:".
+  const vite = spawn("pnpm", ["exec", "vite", "--port", String(PAGES), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: CLIENT,
+    shell: process.platform === "win32",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+  });
   children.push(vite);
-  await waitFor(vite, /Local:/, "vite", 120_000);
+  await waitFor(vite, /Local\W/, "vite", 120_000);
   const standIn = standInScreen(SCREEN);
 
   const args =
