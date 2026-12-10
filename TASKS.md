@@ -120,6 +120,13 @@ empties the list (`docs/releasing.md`).
   later. Anybody on an older app should update: the server's fresh start
   is new, and an app from before 0.5.1 can't follow it, so it would leave
   them silent instead.
+- **A details line for a share that looks choppy** (#1028, SPEC §4.20). A
+  meter button beside the eye on your share's box, and beside Full screen
+  on a screen you watch, shows one line of numbers: the picture's size and
+  format, frames a second sent or shown, bits a second, and frames dropped
+  and where. It's off until it's pressed, then stays on for both on that
+  computer. The numbers stay on your computer: nothing is sent or kept. If a
+  share looks choppy, turning it on and reading it out helps find out why.
 
 ## Written down, not planned
 

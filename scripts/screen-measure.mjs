@@ -229,7 +229,7 @@ export function printTable(cases, { extra = [], arrivedLabel = "arrived, fps" } 
     ["sharing page", (one) => one.shareVisibility ?? "-"],
     ["size, format", (one) => (one.share ? `${one.share.size} ${one.share.codec}` : "-")],
     ["the screen made, fps", (one) => fps(one.screen?.made)],
-    ["  dropped by the engine", (one) => fps(one.screen?.discarded)],
+    ["  dropped before the page", (one) => fps(one.screen?.discarded)],
     ["from the screen, fps", (one) => fps(one.share?.captured)],
     ["  gaps, ms", (one) => gapText(one.shareGaps?.capturedGaps)],
     ["sent, fps", (one) => fps(one.share?.sent)],

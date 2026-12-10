@@ -11,8 +11,9 @@ name: screen sharing on Windows
 # the screen code changes, not on every pull request.
 #
 # It measures in Edge, WebView2's engine as a browser. The app's own web
-# view can't be driven from a script: the app sets its own switches, and
-# WebView2 then ignores the one that would open its debugging port.
+# view didn't open its debugging port here when asked from outside, likely
+# because everything on this machine runs as administrator, and WebView2
+# ignores outside switches for such apps (scripts/screen-windows.mjs).
 on:
   pull_request:
     paths:

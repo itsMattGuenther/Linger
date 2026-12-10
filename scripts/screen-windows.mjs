@@ -13,10 +13,13 @@
 //
 // The browser is Microsoft Edge where it's installed, the closest thing to
 // the app's own web view (WebView2 is Edge's engine), and Playwright's
-// Chromium otherwise; LINGER_MEASURE_BROWSER names another. The app itself
-// can't be driven this way: it sets its own web view switches, and WebView2
-// then ignores any a script adds (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS), so
-// its debugging port never opens (tried on GitHub's Windows machine, #1028). The frames go to
+// Chromium otherwise; LINGER_MEASURE_BROWSER names another. The released
+// app was tried on GitHub's Windows machine (#1028): started with its web
+// view's debugging port asked for in WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
+// it ran, but its web view started with the app's own switches alone and
+// the port never opened. Microsoft's docs say an app running as
+// administrator ignores switches set that way, and everything on GitHub's
+// machine runs as administrator: likely why, not proven. The frames go to
 // a stand-in for the server's screen socket on this computer
 // (`screen-measure.mjs`), which counts what arrives. LINGER_MEASURE_SECONDS
 // (15) is how long each case is measured.
