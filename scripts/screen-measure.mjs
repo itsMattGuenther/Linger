@@ -88,8 +88,6 @@ export async function ownChromium(executable, { port, args = [] }) {
   return {
     browser,
     /** A new tab (or, with `window`, a new window) at `url`. */
-    /** The browser's own process, whose windows these are. */
-    pid: child.pid,
     async open(url, { window = false } = {}) {
       const { targetId } = await browser.send("Target.createTarget", { url, newWindow: window });
       const targets = await fetch(`${base}/json/list`).then((response) => response.json());

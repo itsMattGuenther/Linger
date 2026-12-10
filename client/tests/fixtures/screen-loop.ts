@@ -166,10 +166,9 @@ let picker: string | null = null;
 // a failed picker read nothing said (#843).
 //
 // `?real` keeps the engine's own picker, for a check that shares a real
-// screen (`scripts/screen-windows.mjs`, #1028), as does `lingerRealScreen`
-// for this code loaded into the app's own page. The screen's track is kept,
+// screen (`scripts/screen-windows.mjs`, #1028). The screen's track is kept,
 // for the engine's own count of the frames it made and dropped.
-const realScreen = new URLSearchParams(location.search).has("real") || Reflect.get(globalThis, "lingerRealScreen") === true;
+const realScreen = new URLSearchParams(location.search).has("real");
 let screenTrack: MediaStreamTrack | null = null;
 if (realScreen) {
   const engines = MediaDevices.prototype.getDisplayMedia;
