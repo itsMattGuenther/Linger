@@ -90,11 +90,13 @@ produces a green release that no installed copy will accept.
   they did belongs in each release's notes; listed in the README it would only
   grow, and the link stays up to date by itself. Never by how much.
 - Say whether anything stops working with an older app or server (PROTOCOL §9,
-  "Which apps and servers work together"). Before 1.0, a change works both ways
-  wherever it can. From 1.0, a break may only leave behind versions outside the window
-  (12 months or the two releases before, whichever reaches further back), and the
-  release *before* it says it's coming. At 1.0 itself, the window starts: say so in
-  its notes.
+  "Which apps and servers work together"). Before 1.0, a release works with the release
+  before it, both ways, wherever it can, and nothing older is promised: when a new
+  feature needs the app and the server both updated, say so. From 1.0, a break may only
+  leave behind versions outside the window (12 months or the two releases before,
+  whichever reaches further back), and the release *before* it says it's coming. At
+  1.0 itself, the window starts, covering no 0.x release, though 1.0 still works with
+  the release before it: say so in its notes.
 - **Raising `OLDEST_CLIENT`** (`crates/linger-core/src/lib.rs`, #793), the oldest
   app a server works with, which `GET /health` sends and every app compares with
   its own version. It's raised only when a change truly can't work with older

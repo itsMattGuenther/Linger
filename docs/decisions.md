@@ -1689,6 +1689,17 @@ servers work together", has the rules.
 - **One version number for the app and the server.** Releasing them apart (Matt's
   question on #315, 2026-10-05) would give each its own number and double every rule.
 
+**Changed by Matt, 2026-12-09: before 1.0, one release back.** "Wherever it can" had no
+limit, so every change was owed to every older release. Now each release works with the
+release before it, both ways, wherever it can, and nothing older is promised: the release
+after 0.5.5 works with 0.5.5. A new feature may need the app and the server both updated,
+but nobody's app breaks because they haven't updated yet: it keeps working, with fewer
+features, and the update notice covers the rest. The 1.0 window above stays, counted from
+1.0, and never covers a 0.x release. 1.0 itself still works with the release before it
+(Matt, 2026-12-10): a 0.5.5 app keeps everything it had on a 1.0 server, and the other way
+round, while what 1.0 adds needs both sides updated. The reason is less code kept for old
+versions and fewer versions to test, without stranding friends who update late.
+
 ---
 
 ## Decided — a Ko-fi link in the README
