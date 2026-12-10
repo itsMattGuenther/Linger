@@ -10,7 +10,7 @@
 // headless Chromium it's hidden, with its timers at one a second, as a
 // covered window's are.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -70,6 +70,22 @@ export async function ownChromium(executable, { port, args = [] }) {
   const child = spawn(executable, [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", ...args, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
   });
+  // The whole tree: on Windows, killing the browser leaves its helpers,
+  // which keep the profile's files open.
+  const end = () => {
+    if (process.platform === "win32" && child.pid) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    else child.kill();
+  };
+  // A script that crashes before `close()` still ends the browser and removes its profile.
+  const leftRunning = () => {
+    end();
+    try {
+      rmSync(profile, { recursive: true, force: true });
+    } catch {
+      // Still held: the temp folder keeps it.
+    }
+  };
+  process.once("exit", leftRunning);
   let said = "";
   child.stderr.on("data", (chunk) => {
     said = (said + chunk.toString()).slice(-4_000);
@@ -98,16 +114,21 @@ export async function ownChromium(executable, { port, args = [] }) {
     },
     /** Ends the browser and removes its profile, once it has let go of the files. */
     async close() {
+      process.off("exit", leftRunning);
       browser.close();
       const ended = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((done) => child.once("exit", done));
-      child.kill();
-      await Promise.race([ended, sleep(5_000)]);
+      end();
+      await Promise.race([ended, new Promise((done) => setTimeout(done, 5_000).unref())]);
       // Windows can hold a file a moment after the process ends.
-      for (let tries = 0; tries < 10; tries += 1) {
+      for (let tries = 0; ; tries += 1) {
         try {
           rmSync(profile, { recursive: true, force: true });
           return;
-        } catch {
+        } catch (error) {
+          if (tries === 9) {
+            console.log(`  Couldn't remove the browser's profile at ${profile}: ${error instanceof Error ? error.message : error}`);
+            return;
+          }
           await sleep(300);
         }
       }

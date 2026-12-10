@@ -29,6 +29,8 @@ async function standIn(page: Page) {
   let watch: WebSocketRoute | null = null;
   let restarted = false;
   let silent = false;
+  /** A `watch` the server hasn't answered yet: the share it asked for. */
+  let holding: string | null | false = false;
   const asked: string[] = [];
   /** What each share's hello said it encodes. */
   const offered: unknown[] = [];
@@ -91,7 +93,8 @@ async function standIn(page: Page) {
       } else if (said.op === "watch") {
         watch = socket;
         sound.asked = said.sound === true;
-        socket.send(JSON.stringify({ op: "showing", target: said.target, codec: "vp8", ...(sound.carried ? { sound: true } : {}) }));
+        if (holding !== false) holding = said.target ?? null;
+        else socket.send(JSON.stringify({ op: "showing", target: said.target, codec: "vp8", ...(sound.carried ? { sound: true } : {}) }));
         share?.send(want());
         share?.send(JSON.stringify({ op: "keyframe", codec: "vp8" }));
       }
@@ -109,7 +112,15 @@ async function standIn(page: Page) {
     watch?.send(JSON.stringify({ op: "showing", target, codec: "vp8" }));
     share?.send(JSON.stringify({ op: "keyframe", codec: "vp8" }));
   };
-  return { asked, offered, restart, endWatch, quiet, behind, moved, hellos, sound };
+  /** Answer the next `watch` only at `release()`: until then, the share's frames still come. */
+  const hold = () => {
+    holding = null;
+  };
+  const release = () => {
+    watch?.send(JSON.stringify({ op: "showing", target: holding, codec: "vp8" }));
+    holding = false;
+  };
+  return { asked, offered, restart, endWatch, quiet, behind, moved, hold, release, hellos, sound };
 }
 
 /** How many packets of a share's sound this page has played: in the shell, or in the page. */
@@ -391,6 +402,23 @@ test("a watched screen's details line keeps naming the format when the server mo
   expect((await counted())?.codec).toBe("vp8");
   await page.waitForTimeout(2_500);
   await expect(named).toHaveCount(1);
+});
+
+test("a watched screen's details count a share's frames only once the server says it's showing that share (#1028)", async ({ page }) => {
+  const { hold, release } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  const received = () => page.evaluate(() => (window.loop.measure() as { watch: { counts: { received: number } } | null }).watch?.counts.received ?? 0);
+  await expect.poll(received, { timeout: 15_000 }).toBeGreaterThan(0);
+  // Switched to another share: the server hasn't said it's showing it, and the old share's frames still come.
+  hold();
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-other"), SERVER);
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { target?: string } | null)?.target)).toBe("s-other");
+  await page.waitForTimeout(1_500);
+  expect(await received()).toBe(0);
+  release();
+  await expect.poll(received, { timeout: 10_000 }).toBeGreaterThan(0);
 });
 
 // A slide show runs in a window of its own, so PowerPoint's window, shared,

@@ -105,10 +105,10 @@ export interface ShareCounts {
   codecs: Partial<Record<ScreenCodec, CodecCounts>>;
 }
 
-/** The counts for one share, and the times its frames came and went. */
 /** Frames kept as inside an encoder, at most: a second at 60 a second, twice over. */
 const MOST_INSIDE = 120;
 
+/** The counts for one share, and the times its frames came and went. */
 export class ShareMeter {
   readonly counts: ShareCounts = { captured: 0, capped: 0, codecs: {} };
   /** When frames came from the screen. */

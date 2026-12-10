@@ -234,7 +234,7 @@ async function main() {
     arrivedLabel: "arrived at the stand-in, fps",
   });
   for (const one of results.slice(1)) {
-    if (!one.shareVisibility.includes("hidden")) console.log(`  ${one.name}: the page never counted as hidden here, so this measured a visible page.`);
+    if (!one.shareVisibility.split(", ").every((each) => each.startsWith("hidden"))) console.log(`  ${one.name}: the page didn't count as hidden all along here, so this measured a visible page.`);
   }
 }
 

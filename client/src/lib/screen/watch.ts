@@ -334,6 +334,8 @@ class Watching {
     if (target === null) {
       this.#closeDecoder();
       this.#codec = null;
+      // Shared again, it's counted afresh.
+      this.#meterFor = null;
       if (shown) {
         const { sound: _gone, ...rest } = shown;
         publish({ ...rest, status: "ended" });
@@ -346,6 +348,7 @@ class Watching {
     if (codec === null) {
       this.#closeDecoder();
       this.#codec = null;
+      this.meter.codec = null;
       publish(this.#state("unplayable"));
       return;
     }
