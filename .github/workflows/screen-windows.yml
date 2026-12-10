@@ -1,0 +1,54 @@
+name: screen sharing on Windows
+
+# How evenly a Windows share's frames go (#1028): today's Windows path, the
+# engine's own picker and WebCodecs on the page's main thread, shares the
+# whole screen while a window of its own draws a busy picture, with the
+# sharing window in front, then covered, then minimized
+# (scripts/screen-windows.mjs). It prints a table of frames a second and the
+# gaps between them, in the log and the run's summary, and fails only if the
+# share can't run at all: the numbers depend on the machine, and GitHub's has
+# no graphics card, so they're read, not judged. It runs when asked and when
+# the screen code changes, not on every pull request.
+on:
+  pull_request:
+    paths:
+      - client/src/lib/screen/**
+      - client/tests/fixtures/screen-loop.*
+      - scripts/screen-windows.mjs
+      - scripts/screen-measure.mjs
+      - .github/workflows/screen-windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screen-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  measure:
+    name: a Windows share, in front, covered and minimized
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: corepack enable
+      # The page is served from the checkout; the browser is the runner's own Edge.
+      - name: install the page's packages
+        working-directory: client
+        run: pnpm install --frozen-lockfile
+      - name: measure
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/screen-windows.mjs | tee "$RUNNER_TEMP/measured.txt"
+      - name: the table in the run's summary
+        if: always()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/measured.txt" ] || exit 0
+          { echo '```'; cat "$RUNNER_TEMP/measured.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

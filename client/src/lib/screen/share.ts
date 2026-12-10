@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
 import { BlackWatch, LOOK_EVERY_MS, LOOK_HEIGHT, LOOK_WIDTH, looksBlack } from "./black";
+import { ShareMeter } from "./details";
 import { MAX_FRAME_BYTES, packFrame, readFrame, readSound } from "./frames";
 import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, SCREEN_SPEEDS, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
@@ -291,6 +292,11 @@ export function stopSharing(): void {
   running?.finish(null);
 }
 
+/** What the share running in this window has done, for its details line and the tests (#1028). */
+export function shareMeter(): ShareMeter | null {
+  return running?.meter ?? null;
+}
+
 /** Whether this window is sharing on `server`. */
 export function sharingOn(server: string): boolean {
   return running !== null && shown?.server === server;
@@ -370,6 +376,8 @@ class Sharing {
   #clock: { micros: number; at: number } | null = null;
   /** From the shell's clock to the frames', set by the first sound packet. */
   #soundOffset: number | null = null;
+  /** What this share has done, counted for its details line (#1028). */
+  readonly meter: ShareMeter;
 
   constructor(
     readonly server: string,
@@ -381,7 +389,9 @@ class Sharing {
     readonly hardware: ReadonlySet<ScreenCodec>,
     /** The computer's sound, when it was asked for and could be captured. */
     public sound: SoundCapture | null = null,
-  ) {}
+  ) {
+    this.meter = new ShareMeter(speed.fps, hardware, source.kind === "shell" ? "shell" : "page");
+  }
 
   start(): void {
     this.#firstFrameTimer = window.setTimeout(() => {
@@ -480,6 +490,7 @@ class Sharing {
         }
       }
       this.#wanted = wanted;
+      this.meter.wanted = wanted;
       // Only a server that passes sound on says so, and only once somebody
       // watching has asked: an older one never does, and gets none.
       this.#soundWanted = said.sound === true;
@@ -511,23 +522,34 @@ class Sharing {
     const read = readFrame(frame);
     if (!read || this.#done) return;
     this.#seen = true;
-    this.#clock = { micros: read.micros, at: performance.now() };
+    const now = performance.now();
+    this.#clock = { micros: read.micros, at: now };
+    // The shell makes a frame of each format it's asked for: one picture is counted once.
+    if (read.codec === (this.#wanted[0] ?? this.codecs[0])) this.meter.captured(now);
     const socket = this.#socket;
     if (!socket || socket.readyState !== WebSocket.OPEN || !this.#wanted.includes(read.codec)) return;
-    if (this.#shellWaitsForKey.has(read.codec) && !read.key) return;
+    const counts = this.meter.codec(read.codec);
+    // After one skipped for the line, the frames until a key frame go too.
+    if (this.#shellWaitsForKey.has(read.codec) && !read.key) {
+      counts.lineBehind += 1;
+      return;
+    }
     // Bigger than the server passes on: not sent, and the next a key frame.
     if (frame.byteLength > MAX_FRAME_BYTES) {
+      counts.tooBig += 1;
       this.#shellWaitsForKey.add(read.codec);
       if (this.source.kind === "shell") this.source.capture.keyframe(read.codec);
       return;
     }
     if (socket.bufferedAmount > MOST_WAITING) {
+      counts.lineBehind += 1;
       this.#shellWaitsForKey.add(read.codec);
       if (this.source.kind === "shell") this.source.capture.keyframe(read.codec);
       return;
     }
     this.#shellWaitsForKey.delete(read.codec);
     socket.send(frame);
+    this.meter.sent(read.codec, frame.byteLength, now);
   }
 
   /**
@@ -652,8 +674,10 @@ class Sharing {
     this.#seen = true;
     this.#clock = { micros: frame.timestamp, at: performance.now() };
     const now = performance.now();
+    if (!this.#done) this.meter.captured(now);
     // No faster than the speed it was started at.
     if (this.#done || now - this.#lastFrameAt < 800 / this.speed.fps) {
+      if (!this.#done) this.meter.counts.capped += 1;
       frame.close();
       return;
     }
@@ -671,7 +695,10 @@ class Sharing {
     // it. Skipped before it's encoded, it leaves the next one nothing
     // missing, so that one needn't be a key frame: one asked for here, five
     // to fifteen times the size, only put the line further behind.
-    if (socket.bufferedAmount > MOST_WAITING) return;
+    if (socket.bufferedAmount > MOST_WAITING) {
+      this.meter.codec(codec).lineBehind += 1;
+      return;
+    }
     const size = fitWithin(frame.displayWidth, frame.displayHeight, this.speed.maxWidth, this.speed.maxHeight);
     let held = this.#encoders.get(codec);
     if (!held || held.width !== size.width || held.height !== size.height) {
@@ -681,12 +708,18 @@ class Sharing {
       this.#encoders.set(codec, opened);
       held = opened;
     }
+    this.meter.width = size.width;
+    this.meter.height = size.height;
     // The computer is behind: skip it, before it's encoded, as above.
-    if (held.encoder.encodeQueueSize > MOST_ENCODING) return;
+    if (held.encoder.encodeQueueSize > MOST_ENCODING) {
+      this.meter.codec(codec).encoderBehind += 1;
+      return;
+    }
     const now = performance.now();
     const key = forceKey || held.wantKey || now - held.keyAt > KEYFRAME_EVERY_MS;
     try {
       held.encoder.encode(frame, { keyFrame: key });
+      this.meter.codec(codec).encoding += 1;
       if (key) {
         held.wantKey = false;
         held.keyAt = now;
@@ -711,6 +744,7 @@ class Sharing {
   }
 
   send(codec: ScreenCodec, chunk: EncodedVideoChunk): void {
+    this.meter.codec(codec).encoded += 1;
     const socket = this.#socket;
     if (!socket || socket.readyState !== WebSocket.OPEN || !this.#wanted.includes(codec)) return;
     const bytes = new Uint8Array(chunk.byteLength);
@@ -718,11 +752,13 @@ class Sharing {
     const packed = packFrame(codec, chunk.type === "key", chunk.timestamp, bytes);
     // Bigger than the server passes on: not sent, and the next a key frame.
     if (packed.byteLength > MAX_FRAME_BYTES) {
+      this.meter.codec(codec).tooBig += 1;
       const held = this.#encoders.get(codec);
       if (held) held.wantKey = true;
       return;
     }
     socket.send(packed);
+    this.meter.sent(codec, packed.byteLength, performance.now());
   }
 
   /**

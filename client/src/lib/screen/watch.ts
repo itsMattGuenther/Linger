@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
+import { WatchMeter } from "./details";
 import { isSound, readFrame } from "./frames";
 import { playsSound, type SoundPlayer, soundPlayer } from "./listen";
 import { decoderConfig } from "./presets";
@@ -108,6 +109,11 @@ export async function startWatching(options: { server: string; api: AuthedApi; s
   void watching.connect();
 }
 
+/** What the watch running in this window has done, for its details line and the tests (#1028). */
+export function watchMeter(): WatchMeter | null {
+  return running?.meter ?? null;
+}
+
 /** Stop watching. */
 export function stopWatching(): void {
   running?.finish();
@@ -140,7 +146,11 @@ class Watching {
   #codec: ScreenCodec | null = null;
   #waitingForKey = true;
   #pending: VideoFrame | null = null;
+  /** The pending picture has been drawn at least once. */
+  #pendingDrawn = false;
   #drawing = 0;
+  /** What this watch has done, counted for its details line (#1028); counted afresh for each share. */
+  meter = new WatchMeter();
   #fails: number[] = [];
   #done = false;
   /** The share being shown carries sound (`showing`'s `sound`). */
@@ -268,6 +278,7 @@ class Watching {
     this.#waitingForKey = true;
     this.#closeDecoder();
     this.#codec = null;
+    this.meter = new WatchMeter();
     // Another share: whether it has sound, its `showing` says.
     this.#carries = false;
     this.#listen();
@@ -288,6 +299,7 @@ class Watching {
 
   /** The server skipped this window forward: its picture is behind, said for a while. */
   #behind(): void {
+    this.meter.counts.behind += 1;
     window.clearTimeout(this.#behindTimer);
     if (shown?.server === this.server && shown.behind !== true) publish({ ...shown, behind: true });
     this.#behindTimer = window.setTimeout(() => {
@@ -316,6 +328,8 @@ class Watching {
       }
       return;
     }
+    // Another share on this socket: counted afresh.
+    if (target !== this.target) this.meter = new WatchMeter();
     this.target = target;
     if (codec === null) {
       this.#closeDecoder();
@@ -335,11 +349,16 @@ class Watching {
 
   frame(buffer: ArrayBuffer): void {
     const frame = readFrame(buffer);
+    if (frame) this.meter.arrived(buffer.byteLength, frame.micros, performance.now());
     const decoder = this.#decoder;
     if (!frame || !decoder || frame.codec !== this.#codec || decoder.state !== "configured") return;
-    if (this.#waitingForKey && !frame.key) return;
+    if (this.#waitingForKey && !frame.key) {
+      this.meter.counts.waitingForKey += 1;
+      return;
+    }
     if (!frame.key && decoder.decodeQueueSize > MOST_DECODING) {
       // This computer is behind: skip to the next key frame and ask for one.
+      this.meter.counts.decoderBehind += 1;
       this.#waitingForKey = true;
       this.#ask({ op: "keyframe" });
       return;
@@ -355,6 +374,7 @@ class Watching {
   #openDecoder(codec: ScreenCodec): void {
     this.#closeDecoder();
     this.#codec = codec;
+    this.meter.codec = codec;
     try {
       const decoder = new VideoDecoder({
         output: (picture) => this.#show(picture),
@@ -411,15 +431,22 @@ class Watching {
       picture.close();
       return;
     }
+    this.meter.counts.decoded += 1;
+    this.meter.width = picture.displayWidth;
+    this.meter.height = picture.displayHeight;
+    // A newer one came before the screen drew this: it's never seen.
+    if (this.#pending && !this.#pendingDrawn) this.meter.counts.replaced += 1;
     this.#pending?.close();
     this.#pending = picture;
+    this.#pendingDrawn = false;
     if (shown && (shown.status !== "showing" || shown.width !== picture.displayWidth || shown.height !== picture.displayHeight)) {
       publish({ ...shown, status: "showing", width: picture.displayWidth, height: picture.displayHeight });
     }
-    if (this.#drawing === 0) this.#drawing = requestAnimationFrame(() => this.#draw());
+    if (this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
   }
 
-  #draw(): void {
+  /** Draw the newest picture; `at` is the screen's frame it's drawn for. */
+  #draw(at: number): void {
     this.#drawing = 0;
     const picture = this.#pending;
     const canvas = canvasNow;
@@ -427,11 +454,14 @@ class Watching {
     if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
     if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
     canvas.getContext("2d")?.drawImage(picture, 0, 0);
+    // Drawn again on a new canvas is the same picture, not another shown.
+    if (!this.#pendingDrawn) this.meter.drawn(at);
+    this.#pendingDrawn = true;
     // The last picture stays drawn; it's closed when the next arrives.
   }
 
   redraw(): void {
-    if (this.#pending && this.#drawing === 0) this.#drawing = requestAnimationFrame(() => this.#draw());
+    if (this.#pending && this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
   }
 
   end(status: "ended" | "lost"): void {
