@@ -107,20 +107,26 @@ async function standIn(page: Page) {
     silent = on;
   };
   const behind = () => watch?.send(JSON.stringify({ op: "behind" }));
-  /** The server moves the watch to `target`'s share, in the same format, with no `watch` asked. */
-  const moved = (target: string) => {
-    watch?.send(JSON.stringify({ op: "showing", target, codec: "vp8" }));
-    share?.send(JSON.stringify({ op: "keyframe", codec: "vp8" }));
+  /**
+   * The server says it's showing `target`'s share with no `watch` asked: moved
+   * to another share, the same one started again, or (`codec` null) one this
+   * computer can't play.
+   */
+  const moved = (target: string, codec: "vp8" | null = "vp8") => {
+    watch?.send(JSON.stringify({ op: "showing", target, codec }));
+    if (codec) share?.send(JSON.stringify({ op: "keyframe", codec }));
   };
   /** Answer the next `watch` only at `release()`: until then, the share's frames still come. */
   const hold = () => {
     holding = null;
   };
+  /** The share the held `watch` asked for: null until it has come. */
+  const held = () => (holding === false ? null : holding);
   const release = () => {
     watch?.send(JSON.stringify({ op: "showing", target: holding, codec: "vp8" }));
     holding = false;
   };
-  return { asked, offered, restart, endWatch, quiet, behind, moved, hold, release, hellos, sound };
+  return { asked, offered, restart, endWatch, quiet, behind, moved, hold, held, release, hellos, sound };
 }
 
 /** How many packets of a share's sound this page has played: in the shell, or in the page. */
@@ -405,7 +411,7 @@ test("a watched screen's details line keeps naming the format when the server mo
 });
 
 test("a watched screen's details count a share's frames only once the server says it's showing that share (#1028)", async ({ page }) => {
-  const { hold, release } = await standIn(page);
+  const { hold, held, release } = await standIn(page);
   await page.goto("/tests/fixtures/screen-loop.html");
   await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
   await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
@@ -415,10 +421,27 @@ test("a watched screen's details count a share's frames only once the server say
   hold();
   await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-other"), SERVER);
   await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { target?: string } | null)?.target)).toBe("s-other");
+  await expect.poll(held).toBe("s-other");
   await page.waitForTimeout(1_500);
   expect(await received()).toBe(0);
   release();
   await expect.poll(received, { timeout: 10_000 }).toBeGreaterThan(0);
+});
+
+test("a watched screen's details start over when the same person's share starts again, and forget the format when one can't be played (#1028)", async ({ page }) => {
+  const { moved } = await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  const counted = () => page.evaluate(() => (window.loop.measure() as { watch: { codec: string | null; counts: { received: number } } | null }).watch);
+  await expect.poll(async () => (await counted())?.counts.received ?? 0, { timeout: 15_000 }).toBeGreaterThan(40);
+  // Started again under the same name, with no ending between: counted from nothing.
+  moved("s-sharer");
+  await expect.poll(async () => (await counted())?.counts.received ?? 0).toBeLessThan(20);
+  // Another share this computer can't play: no format named.
+  moved("s-other", null);
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status)).toBe("unplayable");
+  expect((await counted())?.codec).toBeNull();
 });
 
 // A slide show runs in a window of its own, so PowerPoint's window, shared,

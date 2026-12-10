@@ -110,7 +110,7 @@ export function ScreenStage({ sharer, others, status, behind = false, opensNext 
         </span>
         {others.length > 0 ? <span className="nx-stage-others">with {namesOf(others)} watching</span> : null}
         <span className="nx-stage-gap" />
-        {/* There all along, so the buttons don't move when a share restarts; the line shows once the picture does. */}
+        {/* There while the screen waits too, so the buttons stay put while a share starts again or the watch moves to another; the line shows once the picture does. */}
         {over ? null : <IconButton icon="details" label="Show the details" size={size} pressed={detailsShown} onClick={() => setDetailsShown(!detailsShown)} />}
         {sound && !over ? <SoundControls sound={sound} whose={whose} size={size} /> : null}
         {over ? null : (

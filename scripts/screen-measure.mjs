@@ -73,6 +73,8 @@ export async function ownChromium(executable, { port, args = [] }) {
   // The whole tree: on Windows, killing the browser leaves its helpers,
   // which keep the profile's files open.
   const end = () => {
+    // Ended already, its number may be another program's by now.
+    if (child.exitCode !== null || child.signalCode !== null) return;
     if (process.platform === "win32" && child.pid) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     else child.kill();
   };
@@ -97,7 +99,8 @@ export async function ownChromium(executable, { port, args = [] }) {
     version = await fetch(`${base}/json/version`).then((response) => response.json()).catch(() => null);
   }
   if (!version) {
-    child.kill();
+    process.off("exit", leftRunning);
+    leftRunning();
     throw new Error(`Chromium didn't open its debugging port:\n${said}`);
   }
   const browser = await debugTarget(version.webSocketDebuggerUrl);

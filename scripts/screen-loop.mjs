@@ -301,7 +301,7 @@ async function smoothness(engines, page, host, sharer, watcher) {
   printTable(results);
   // "Hidden" only means something if the page was: say so when it wasn't.
   for (const hidden of results.filter((one) => one.name.startsWith("hidden"))) {
-    if (!hidden.shareVisibility.split(", ").every((one) => one.startsWith("hidden"))) console.log(`  ${hidden.name}: the page never hid, so it measured a visible page.`);
+    if (!hidden.shareVisibility.split(", ").every((one) => one.startsWith("hidden"))) console.log(`  ${hidden.name}: the page wasn't hidden all along, so this measured a visible page.`);
   }
 }
 

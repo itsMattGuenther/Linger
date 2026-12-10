@@ -334,7 +334,7 @@ class Watching {
     if (target === null) {
       this.#closeDecoder();
       this.#codec = null;
-      // Shared again, it's counted afresh.
+      // Nothing shown: frames still on their way aren't counted.
       this.#meterFor = null;
       if (shown) {
         const { sound: _gone, ...rest } = shown;
@@ -342,8 +342,10 @@ class Watching {
       }
       return;
     }
-    // Another share on this socket: counted afresh.
-    if (target !== this.#meterFor) this.#countAfresh(target);
+    // The server says `showing` only when what's shown starts: a new watch,
+    // another share, a new format, or the same person's share started again
+    // under the same name. Each is counted afresh.
+    this.#countAfresh(target);
     this.target = target;
     if (codec === null) {
       this.#closeDecoder();

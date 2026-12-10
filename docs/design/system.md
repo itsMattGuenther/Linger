@@ -905,8 +905,8 @@ that has gone black for a while (#722, `lib/screen/black.ts`) says so in
 and on a line of its own under the band, until that share stops.
 **The details line** (#1028): the `details` meter, an `IconButton` pressed
 while the line shows, sits after the eye in your box, and first among a
-watched screen's buttons (there while it waits too, so they don't move;
-the line shows once the picture does). One switch for both, kept
+watched screen's buttons (there while it waits too; the line shows once the
+picture does). One switch for both, kept
 on that computer and off until it's turned on (Matt, 2026-12-10), shows a
 line of `--font-mono` meta text in `--text-secondary`: in your box under who
 is watching (under the band, like

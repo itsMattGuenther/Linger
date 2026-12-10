@@ -480,18 +480,20 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
-- **#1036 (4 catches): a share's details line got things wrong that its
+- **#1036 (5 catches): a share's details line got things wrong that its
   tests never reached.** It counted frames still inside the encoder as
   skipped by it; after the server moved a watch to another share in the
   same format, it lost the format's name; frames that came between asking
   for another share and the server showing it were counted for the new
-  one; and a share ended and started again added onto the old numbers.
-  Caught by the fresh review, in two rounds. *Missed because* the count's
-  test set the totals for a finished second, never with a frame still being
-  encoded, and the browser tests switched shares only by asking, answered at
-  once. *Changed:* a frame is counted as skipped once a later one comes
-  back, and the watch counts a share only from the server's saying it's
-  showing it, with tests that fail on the old code for the first three.
+  one; and a share started again, with an ending between or without one,
+  added onto the old numbers. Caught by the fresh review, in three rounds.
+  *Missed because* the count's test set the totals for a finished second,
+  never with a frame still being encoded; the browser tests switched shares
+  only by asking, answered at once; and the watch guessed that a share's
+  name tells one share from the next, which a share started again breaks.
+  *Changed:* a frame is counted as skipped once a later one comes back, and
+  the watch counts afresh each time the server says what it's showing, and
+  nothing before, each with a test that fails on the old code.
 
 - **#1019: a password shown in Settings stayed shown after it was changed.**
   Going back to dots hung on the form's send, but Settings' password block
@@ -1258,7 +1260,9 @@ it, or another program, runs at the same time.
   whole process tree on Windows (the second round caught that ending Edge
   alone leaves its helpers holding the files), and a script that crashes
   does the same on its way out; checked by running both scripts, and one
-  that crashes on purpose, and looking.
+  that crashes on purpose, and looking. The third round caught that ending
+  the tree could hit another program given a crashed browser's number; it
+  ends the browser only while it runs.
 
 - **#822: every share left its copies in the extension's temporary folder**,
   up to 5 GB, until iOS cleared it. *Missed because* nothing looked at what a
