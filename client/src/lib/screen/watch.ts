@@ -4,7 +4,7 @@ import type { AuthedApi } from "../api";
 import { WatchMeter } from "./details";
 import { isSound, readFrame } from "./frames";
 import { CUSHION_S, playsSound, type SoundPlayer, soundPlayer } from "./listen";
-import { MOST_HELD, Playout } from "./playout";
+import { Playout } from "./playout";
 import { decoderConfig } from "./presets";
 import { playable } from "./probe";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter } from "./socket";
@@ -140,6 +140,8 @@ const MOST_DECODING = 6;
 /** A format whose decoder fails this many times in this long is given up on. */
 const FAILS = 3;
 const FAILS_WITHIN_MS = 10_000;
+/** Spare canvases kept to copy pictures onto (`#spare`). */
+const SPARES = 3;
 
 class Watching {
   #socket: WebSocket | null = null;
@@ -291,7 +293,7 @@ class Watching {
   /** The share the meter counts, once the server has said it's showing it. */
   #meterFor: string | null = null;
 
-  /** Count afresh for `target`'s share, naming the format already playing: a share in the same one keeps its decoder. */
+  /** Count afresh for `target`'s share, naming the format already playing until its decoder is opened. */
   #countAfresh(target: string | null): void {
     this.meter = new WatchMeter();
     this.meter.codec = this.#codec;
@@ -480,15 +482,16 @@ class Watching {
       picture.close();
       return;
     }
-    this.meter.counts.decoded += 1;
-    this.meter.width = picture.displayWidth;
-    this.meter.height = picture.displayHeight;
-    // The first picture: the screen shows at its size. A later size is said when it's drawn (`#draw`).
-    if (shown && shown.status !== "showing") publish({ ...shown, status: "showing", width: picture.displayWidth, height: picture.displayHeight });
     const stamp = picture.timestamp / 1_000;
     const copy = this.#copy(picture);
     picture.close();
+    // A canvas the engine wouldn't give a picture to: nothing to show, so nothing said.
     if (!copy) return;
+    this.meter.counts.decoded += 1;
+    this.meter.width = copy.width;
+    this.meter.height = copy.height;
+    // The first picture: the screen shows at its size. A later size is said when it's drawn (`#draw`).
+    if (shown && shown.status !== "showing") publish({ ...shown, status: "showing", width: copy.width, height: copy.height });
     this.#playout.add(copy, stamp, performance.now());
     if (this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
   }
@@ -504,14 +507,27 @@ class Watching {
     if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
     if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
     const context = canvas.getContext("2d", { alpha: false });
-    if (!context) return null;
+    if (!context) {
+      this.#spare(canvas);
+      return null;
+    }
     context.drawImage(picture, 0, 0);
     return canvas;
   }
 
-  /** A canvas whose picture is done with, to copy a later one onto: a few are kept, enough for what the playout holds. */
+  /**
+   * A canvas whose picture is done with: kept to copy a later one onto, as
+   * one is let go for each that comes, or emptied. A picture is 8 MB at
+   * 1080p, and only those held and on the screen are kept beyond these.
+   */
   #spare(canvas: HTMLCanvasElement): void {
-    if (!this.#done && this.#spares.length < MOST_HELD + 2) this.#spares.push(canvas);
+    if (!this.#done && this.#spares.length < SPARES) {
+      this.#spares.push(canvas);
+      return;
+    }
+    // Emptied now, not whenever the page's memory is next tidied.
+    canvas.width = 0;
+    canvas.height = 0;
   }
 
   /**
@@ -572,8 +588,9 @@ class Watching {
     this.#player = null;
     this.#closeDecoder();
     this.#playout.clear();
+    if (this.#current) this.#spare(this.#current);
     this.#current = null;
-    this.#spares = [];
+    for (const spare of this.#spares.splice(0)) this.#spare(spare);
     const socket = this.#socket;
     this.#socket = null;
     socket?.close(1000);
