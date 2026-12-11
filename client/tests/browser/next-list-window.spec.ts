@@ -393,7 +393,9 @@ test("a server not reached yet, signed out of while a try is under way, stays si
   await page.waitForTimeout(300);
   await expect(notes).toHaveCount(0);
   const asked = await did(page);
-  const told = asked.slice(asked.indexOf(`forget ${GUILD}`)).filter((line) => line.startsWith("emit next:waiting:"));
+  const forgot = asked.indexOf(`forget ${GUILD}`);
+  expect(forgot).toBeGreaterThanOrEqual(0);
+  const told = asked.slice(forgot).filter((line) => line.startsWith("emit next:waiting:"));
   expect(told.map((line) => (JSON.parse(line.slice("emit next:waiting:".length)) as { servers: string[] }).servers)).toEqual([[]]);
 });
 
@@ -406,10 +408,22 @@ test("a server not reached yet that renewed the sign-in is told when it's signed
   // With the token it renewed, not the one it started with.
   await expect.poll(async () => (await did(page)).filter((line) => line.startsWith(`logout ${GUILD} `))).toEqual([expect.stringMatching(/^logout \S+ refresh-[2-9]-/)]);
 
+  // Signed out of while it was still being asked who you are: that renewed sign-in is ended once the answer fails.
+  await open(page, "?mebusy&slow");
+  await expect(notes).toContainText("Connecting to ashen-lanterns.example…");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  await page.evaluate(() => window.core?.fail());
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith(`logout ${GUILD} `))).toEqual([expect.stringMatching(/^logout \S+ refresh-[2-9]-/)]);
+  await page.waitForTimeout(300);
+  await expect(notes).toHaveCount(0);
+
   await open(page, "?down");
   await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
   await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
   await expect(notes).toHaveCount(0);
+  await expect.poll(() => did(page)).toContain(`forget ${GUILD}`);
+  await page.waitForTimeout(300);
   expect((await did(page)).filter((line) => line.includes(`${GUILD}/auth/logout`))).toEqual([]);
 });
 

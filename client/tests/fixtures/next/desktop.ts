@@ -182,7 +182,7 @@ export function fakeDesktop({ label, ownerState, others = {}, waiting = [], info
             position: { epoch: state.sessionId, seq: server === SERVER ? seq : 1 },
             lent: { token: `token-${tokens}`, expiresAt: Date.now() + 3_600_000 },
           })),
-          waiting: { n: 0, servers: waiting },
+          waiting: { owner: "main", n: 0, servers: waiting },
         });
         return;
       case "next:token":

@@ -417,8 +417,12 @@ export function useSessions(): Sessions {
   /** A try failed without ending the sign-in: say why, and try again later. */
   function wait(baseUrl: string, why: string, api: AuthedApi | null): void {
     // Signed out of while the try was under way (#1040): it stays off the
-    // list, and nothing tries it again.
-    if (forgotten.has(baseUrl)) return;
+    // list, and nothing tries it again. A sign-in the try renewed on its way
+    // is ended too, so none is left live on the server.
+    if (forgotten.has(baseUrl)) {
+      if (api) void new PublicApi(baseUrl).logout(api.refreshToken).catch(() => undefined);
+      return;
+    }
     const was = retries.current.get(baseUrl);
     if (was?.timer != null) window.clearTimeout(was.timer);
     const failed = (was?.tries ?? 0) + 1;

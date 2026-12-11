@@ -88,10 +88,12 @@ export const WAITING = "next:waiting";
 
 /**
  * The saved servers the owner hasn't reached since Linger started, by
- * address (#1040). `n` counts the changes, so a window that hears a message
- * and a snapshot cross keeps whichever is newer.
+ * address (#1040). `n` counts one owner's changes, so a window that hears a
+ * message and a snapshot cross keeps whichever is newer; `owner` says whose
+ * count it is, so a list window started afresh is never taken for an old one.
  */
 export interface WaitingList {
+  owner: string;
   n: number;
   servers: string[];
 }
@@ -403,11 +405,11 @@ export async function shareAsOwner(
   sessions: () => ReadonlyMap<string, AuthedApi>,
   { opener, store = null, accounts, list, waiting }: ShareOptions = {},
 ): Promise<Sharing> {
-  // The servers not reached yet, numbered at each change (WAITING). It
-  // starts from the clock, so a window that followed an earlier owner never
-  // takes this one's word for an older one.
-  let waitingChanges = Date.now();
-  const waitingNow = (): WaitingList => ({ n: waitingChanges, servers: [...(waiting?.() ?? [])] });
+  // The servers not reached yet, numbered at each change (WAITING), under
+  // this owner's own name.
+  const waitingOwner = crypto.randomUUID();
+  let waitingChanges = 0;
+  const waitingNow = (): WaitingList => ({ owner: waitingOwner, n: waitingChanges, servers: [...(waiting?.() ?? [])] });
   // What Settings last chose for the microphone's clean-up (#904), told to
   // the shell as the owner starts: the shell begins with everything on, and
   // somebody who turned a part off must not be levelled until they open

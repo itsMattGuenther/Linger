@@ -98,12 +98,13 @@ export async function followOwner(bus: Bus): Promise<Following> {
   const welcomed = new Set<(server: string) => void>();
 
   // The servers not reached yet: the newest list heard, whether from the
-  // owner's answer or a message that crossed it (WAITING).
-  let waiting: WaitingList = { n: -1, servers: [] };
+  // owner's answer or a message that crossed it (WAITING). A list window
+  // started afresh counts from the start again, under a name of its own.
+  let waiting: WaitingList = { owner: "", n: -1, servers: [] };
   const waitingHeard = new Set<(waiting: readonly string[]) => void>();
   const takeWaiting = (heard: WaitingList | undefined) => {
-    if (!heard || heard.n <= waiting.n) return;
-    waiting = { n: heard.n, servers: [...heard.servers] };
+    if (!heard || (heard.owner === waiting.owner && heard.n <= waiting.n)) return;
+    waiting = { owner: heard.owner, n: heard.n, servers: [...heard.servers] };
     for (const hear of waitingHeard) hear(waiting.servers);
   };
   let opened: Promise<void> = Promise.resolve();

@@ -438,10 +438,18 @@ describe("a viewer window sharing the owner's connection", () => {
     sharing.waitingChanged();
     await vi.waitFor(() => expect(follower.waiting).toEqual([GONE, LATE]));
     expect(heard).toEqual([[GONE, LATE]]);
-    // An older word that arrives late changes nothing.
-    hub.broadcast(owner.share.WAITING, { v: 1, n: 0, servers: [GONE] });
+    // An older word from the same list window that arrives late changes nothing.
+    const said = await new Promise<{ owner: string; n: number }>((settle) => {
+      void hub.bus("spy").listen<{ owner: string; n: number }>(owner.share.WAITING, settle);
+      sharing.waitingChanged();
+    });
+    expect(heard).toHaveLength(2);
+    hub.broadcast(owner.share.WAITING, { v: 1, owner: said.owner, n: said.n - 1, servers: [GONE] });
     expect(follower.waiting).toEqual([GONE, LATE]);
-    expect(heard).toHaveLength(1);
+    expect(heard).toHaveLength(2);
+    // A list window started afresh counts from the start again, and is heard.
+    hub.broadcast(owner.share.WAITING, { v: 1, owner: "a-new-list-window", n: 0, servers: [LATE] });
+    expect(follower.waiting).toEqual([LATE]);
 
     // Signing out of one the owner is still trying goes through, and of a
     // server it has never heard of doesn't.

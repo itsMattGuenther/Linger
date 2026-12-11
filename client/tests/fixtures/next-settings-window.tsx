@@ -236,7 +236,7 @@ window.shell = {
   signedOut: (server) => desktop.deliver("next:signedout", { v: 1, server }),
   prefs: (prefs) => desktop.deliver("next:serverprefs", { v: 1, prefs }),
   updateSaid: (said) => desktop.deliver("next:update-said", { v: 1, ...said }),
-  waiting: (servers, n) => desktop.deliver("next:waiting", { v: 1, n, servers }),
+  waiting: (servers, n) => desktop.deliver("next:waiting", { v: 1, owner: "main", n, servers }),
 };
 
 const root = document.getElementById("root");

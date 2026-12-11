@@ -28,7 +28,8 @@
  * as `reuse`. `?down` has Ashen Lanterns unreachable (`?down=<hostname>`,
  * another) until `window.core.up()`, and `?down&slow` has its first request
  * hang until `window.core.fail()` before failing (#1040); `?mebusy` has it renew
- * the sign-in and then refuse to say who you are; `?stall` has its first refresh wait until
+ * the sign-in and then refuse to say who you are (`?mebusy&slow`: the first
+ * refusal hangs until `window.core.fail()`); `?stall` has its first refresh wait until
  * `window.core.unstall()`. `window.core.refuseNext()` has the next refresh
  * of any server wait for `unstall()` too, and then be refused, as for an
  * account deleted meanwhile (#650).
@@ -599,7 +600,7 @@ declare global {
       shareRead: () => void;
       /** With `?down`, the server that was down answers from now on. */
       up: () => void;
-      /** With `?down&slow`, the down server's hanging request fails now. */
+      /** With `?slow`, the hanging request fails now. */
       fail: () => void;
       /** With `?stall`, Ashen Lanterns' first refresh is answered now. */
       unstall: () => void;
@@ -730,7 +731,7 @@ const stalled = new Promise<void>((settle) => {
   unstall = settle;
 });
 let stalling = query.has("stall");
-/** `?down&slow`: the down server's first request hangs until `window.core.fail()` (#1040). */
+/** `?slow`: the down server's first request, or with `?mebusy` the first `/me`, hangs until `window.core.fail()` (#1040). */
 let failNow: () => void = () => undefined;
 let slowDown: Promise<void> | null = query.has("slow")
   ? new Promise<void>((settle) => {
@@ -1317,7 +1318,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     });
   }
   // `?mebusy`: Ashen Lanterns renews the sign-in, then can't say who you are (#1040).
-  if (path === "/me" && method === "GET" && query.has("mebusy") && server === GUILD) return refuse(503, "UNAVAILABLE", "The server is starting up.");
+  if (path === "/me" && method === "GET" && query.has("mebusy") && server === GUILD) {
+    // With `?slow` too, the first one hangs until `window.core.fail()`.
+    const hanging = slowDown;
+    slowDown = null;
+    if (hanging) await hanging;
+    return refuse(503, "UNAVAILABLE", "The server is starting up.");
+  }
   if (path === "/me" && method === "GET") return json(state.me);
   if (path === "/me" && method === "PATCH") return json({ ...state.me, status: body.status ?? state.me?.status ?? null });
   return json({ error: { code: "NOT_FOUND", message: "Not in this fixture.", retry_after_ms: null } }, 404);
