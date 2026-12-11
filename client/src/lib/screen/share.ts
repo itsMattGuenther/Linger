@@ -274,12 +274,14 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
   if (typeof capture === "string") {
     picking = null;
     publish(null);
-    // On Windows the page can share instead, from the next press: the
-    // picker it opens can only be asked from one.
-    if (capture === "no-encoder" && mayShareThroughShell()) {
+    // On Windows the page can share instead, from the next press (the
+    // picker it opens can only be asked from one), whatever failed: the
+    // shell's picker, the card's encoder or the capture.
+    if (capture === "declined") return;
+    if (mayShareThroughShell()) {
       shellFailed();
       stopped(options.server, "shell-failed");
-    } else if (capture !== "declined") stopped(options.server, capture);
+    } else stopped(options.server, capture);
     return;
   }
   const sound = options.sound === true ? await captureSound() : null;

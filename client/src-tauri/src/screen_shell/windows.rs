@@ -128,9 +128,15 @@ const STOP_WAIT: Duration = Duration::from_secs(2);
 /// How often a picture being copied back from the card is asked about.
 const READ_BACK_EVERY: Duration = Duration::from_millis(4);
 
-/// Set once a share from here failed: the rest of this run shares from
-/// the page instead (`available`), rather than fail the same way again.
+/// Set once a share from here failed, at the picker, at its start or
+/// partway: the rest of this run shares from the page instead
+/// (`available`), in every window, rather than fail the same way again.
 static FAILED: AtomicBool = AtomicBool::new(false);
+
+/// A share from here failed (`FAILED`).
+fn failed() {
+    FAILED.store(true, Ordering::Relaxed);
+}
 
 /// Where a share's H.264 comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,6 +338,7 @@ pub fn pick(hwnd: isize, answer: mpsc::Sender<Result<GraphicsCaptureItem, Refuse
     let picking = match opened {
         Ok(picking) => picking,
         Err(error) => {
+            failed();
             let _ = answer.send(Err(Refused::NoScreen(said(&error))));
             return;
         }
@@ -344,7 +351,10 @@ pub fn pick(hwnd: isize, answer: mpsc::Sender<Result<GraphicsCaptureItem, Refuse
                 Ok(item) => Ok(item),
                 // Closed without a pick: no item, and no error.
                 Err(error) if error.code().is_ok() => Err(Refused::Declined),
-                Err(error) => Err(Refused::NoScreen(said(&error))),
+                Err(error) => {
+                    failed();
+                    Err(Refused::NoScreen(said(&error)))
+                }
             });
         });
     // No thread: `answer` went with the closure, and its end hears nothing.
@@ -1849,7 +1859,7 @@ impl Ending {
         let said = lock(&self.0).take();
         if let Some(say) = said {
             if matches!(ended, Ended::Failed(_)) {
-                FAILED.store(true, Ordering::Relaxed);
+                failed();
             }
             say(ended);
         }
@@ -1944,8 +1954,11 @@ impl Capture {
                     }
                 }
             })
-            .map_err(|error| format!("no thread: {error}"))?;
-        match answer.recv() {
+            .map_err(|error| {
+                failed();
+                format!("no thread: {error}")
+            })?;
+        let begun = match answer.recv() {
             Ok(Ok(())) => Ok(Self {
                 shared,
                 ending,
@@ -1956,7 +1969,11 @@ impl Capture {
                 Err(why)
             }
             Err(_) => Err("the share's thread stopped".into()),
+        };
+        if begun.is_err() {
+            failed();
         }
+        begun
     }
 
     /// The formats it makes: H.264 alone, the one the card makes.
