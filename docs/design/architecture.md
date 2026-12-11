@@ -297,6 +297,16 @@ was already on its way. A conversation's own window on that server closes, the
 tabs beside the list lose that server's tabs, and Settings closes when no
 server is left.
 
+**And which saved servers haven't been reached yet** (#1040). A saved server
+that didn't answer when Linger started isn't signed in to yet: the list
+window keeps trying it (`lib/session.ts`), and no window has a sign-in to
+borrow for it. Settings still needs to know of it, so it can be signed out
+of. The owner's snapshot carries the list (`waiting`), and every change to
+it is sent to every window (`next:waiting`), numbered, so a window that
+hears the message and the snapshot cross keeps the newer. `signout` is
+carried out for a server on that list too, and for no other server the owner
+doesn't hold.
+
 **So does signing in.** A server signed in to while windows are open (Add a
 server, or back after a sign-out) is announced too (`next:signedin`). Each open
 window catches up with that one server the way it caught up when it opened:

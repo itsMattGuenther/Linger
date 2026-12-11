@@ -636,6 +636,17 @@ function Servers({
   // The same map until the sign-ins change, so what's handed it isn't drawn again for nothing (#533).
   const apis = useMemo(() => new Map(signedIn.map((session) => [session.baseUrl, session.api])), [signedIn]);
   apisRef.current = apis;
+  // The saved servers not reached yet, by address: Settings lists them, to
+  // sign out of (#1040). The same array until the list changes.
+  const waitingKey = waiting.map((one) => one.baseUrl).join(" ");
+  const unreached = useMemo((): readonly string[] => (waitingKey === "" ? [] : waitingKey.split(" ")), [waitingKey]);
+  const unreachedRef = useRef(unreached);
+  unreachedRef.current = unreached;
+  const unreachedHeard = useRef(new Set<(waiting: readonly string[]) => void>());
+  useEffect(() => {
+    sharing?.waitingChanged();
+    for (const heard of unreachedHeard.current) heard(unreached);
+  }, [unreached]);
 
   // Phone notifications (#830). Each server this phone hears from is told
   // again once its info has come, as the app starts: that carries a push
@@ -712,7 +723,7 @@ function Servers({
     };
     // What closing the list does, as kept on this computer (core/closing.ts).
     closeToTray(loadCloseList(localStore()) === "tray");
-    void shareAsOwner(tauriBus(), () => apisRef.current, { opener: shell, store: localStore(), accounts: accountsNow, list }).then((started) => {
+    void shareAsOwner(tauriBus(), () => apisRef.current, { opener: shell, store: localStore(), accounts: accountsNow, list, waiting: () => unreachedRef.current }).then((started) => {
       if (gone) started.stop();
       else held = sharing = started;
     });
@@ -907,6 +918,13 @@ function Servers({
         onSignedIn: (heard) => {
           signedInNow.current.add(heard);
           return () => void signedInNow.current.delete(heard);
+        },
+        get waiting() {
+          return unreachedRef.current;
+        },
+        onWaiting: (heard) => {
+          unreachedHeard.current.add(heard);
+          return () => void unreachedHeard.current.delete(heard);
         },
         stop: () => undefined,
       },

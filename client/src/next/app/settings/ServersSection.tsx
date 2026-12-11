@@ -8,8 +8,12 @@ export interface ServerEntry {
   name: string;
   /** The host's accent, a palette key, or null (HOST-9). */
   accent: string | null;
-  /** You, on that server: a different you on each (MULTI-9). */
-  me: User;
+  /**
+   * You, on that server: a different you on each (MULTI-9). Null for a saved
+   * server Linger hasn't reached since it started (#1040): there's no you to
+   * show, and it can only be moved or signed out of.
+   */
+  me: User | null;
   /** Per-server quiet (MULTI-7): present only once it's built. */
   quiet?: boolean;
   /** Its own list window (MULTI-7): present only once it's built. */
@@ -51,9 +55,15 @@ export function ServersSection({ servers, onMove, onQuiet, onOwnWindow, onSignOu
                     <IconButton icon="down" label={`Move ${server.name} down`} size="sm" disabled={index === servers.length - 1} onClick={() => onMove(server.id, 1)} />
                   </span>
                 </div>
-                <p className="nx-set-server-you">
-                  You're <Name person={server.me} size="inline" /> here
-                </p>
+                {server.me === null ? (
+                  <p className="nx-set-server-you" data-unreached="">
+                    Can't reach it yet. Linger keeps trying.
+                  </p>
+                ) : (
+                  <p className="nx-set-server-you">
+                    You're <Name person={server.me} size="inline" /> here
+                  </p>
+                )}
                 {onQuiet && server.quiet !== undefined ? (
                   <SettingRow
                     title="Quiet"
@@ -69,7 +79,7 @@ export function ServersSection({ servers, onMove, onQuiet, onOwnWindow, onSignOu
                   />
                 ) : null}
                 <div className="nx-set-server-foot">
-                  {onProfile ? (
+                  {onProfile && server.me !== null ? (
                     <Button size="sm" icon="tag" onClick={() => onProfile(server.id)}>
                       Edit your profile on {server.name}
                     </Button>

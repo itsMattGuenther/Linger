@@ -885,6 +885,14 @@
   text-overflow: ellipsis;
 }
 
+/* A server not reached yet (#1040) has no rows under its line: the line
+   keeps the room a row's padding would give, so the hairline sits where it
+   does on every other card, and its sentence wraps rather than being cut. */
+.nx-set-server-you[data-unreached] {
+  margin-bottom: var(--space-2-5);
+  white-space: normal;
+}
+
 .nx-set-server-foot {
   display: flex;
   flex-wrap: wrap;

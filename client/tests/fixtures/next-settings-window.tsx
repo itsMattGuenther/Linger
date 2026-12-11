@@ -10,7 +10,9 @@
  * the host; `?cohost` is you as a co-host, with Eli the host (#424); `?refuse` has the list window refuse a rule or a password;
  * `?servers` signs in to the guild and Lisbon too, so Servers shows, and the
  * server picker above the sections (#719); `&server=` (an address) opens on
- * that one, as the shell's `next_open_settings` does.
+ * that one, as the shell's `next_open_settings` does. `?waiting` has the
+ * list window still trying a saved server it hasn't reached (#1040), and
+ * `window.shell.waiting(servers)` is it saying that list changed.
  * Starting at sign-in (#228) is off on this computer; `?autostart=on` has it
  * on already, `?autostart=refuse` has the computer refuse to change it,
  * `?autostart=ignores` has it take the change without keeping it,
@@ -43,6 +45,8 @@ import { NOW, SERVER, SERVER_NAME, evening, messages, people } from "./next/even
 import { GUILD, guild, LISBON, lisbon, serverInfo } from "./next/servers";
 
 const query = new URLSearchParams(location.search);
+/** A saved server that has shut down, which the list window keeps trying (#1040). */
+const GONE = "https://linger.gone.example";
 const night = evening(serverState(SERVER));
 // `?cohost`: Eli hosts, and you're a co-host (#424).
 const cohost = query.has("cohost");
@@ -87,6 +91,7 @@ const desktop = fakeDesktop({
   label: "settings",
   query,
   others: query.has("servers") ? { [GUILD]: guild(serverState(GUILD)), [LISBON]: lisbon(serverState(LISBON)) } : {},
+  waiting: query.has("waiting") ? [GONE] : [],
   infos: query.has("servers") ? serverInfo : {},
   ownerState: { ...night, me, users: night.users.map((user) => (user.id === me.id ? me : cohost && user.id === people.eli.id ? { ...user, is_host: true } : user)), blocked, reports },
   asks: {
@@ -221,6 +226,8 @@ declare global {
       prefs: (prefs: { order: string[]; quiet: string[] }) => void;
       /** The list window says how a Restart now went (#794 review). */
       updateSaid: (said: { problem: string | null; waiting: boolean }) => void;
+      /** The list window says which saved servers it hasn't reached yet, the `n`th time that changed (#1040). */
+      waiting: (servers: string[], n: number) => void;
     };
   }
 }
@@ -229,6 +236,7 @@ window.shell = {
   signedOut: (server) => desktop.deliver("next:signedout", { v: 1, server }),
   prefs: (prefs) => desktop.deliver("next:serverprefs", { v: 1, prefs }),
   updateSaid: (said) => desktop.deliver("next:update-said", { v: 1, ...said }),
+  waiting: (servers, n) => desktop.deliver("next:waiting", { v: 1, n, servers }),
 };
 
 const root = document.getElementById("root");

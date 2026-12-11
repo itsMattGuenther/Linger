@@ -313,6 +313,8 @@ test("signing out asks the list window, and Settings closes", async ({ page }) =
 test.describe("your servers", () => {
   const GUILD = "https://ashen-lanterns.example";
   const LISBON = "https://casa-da-ribeira.example";
+  /** A saved server that has shut down, which the list window keeps trying (#1040). */
+  const GONE = "https://linger.gone.example";
 
   const picker = (page: Page) => page.getByRole("combobox", { name: "Server" });
   const lead = (page: Page) => page.getByRole("tabpanel").locator(".nx-set-intro");
@@ -445,6 +447,40 @@ test.describe("your servers", () => {
     await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "signout", server: GUILD });
     await page.getByRole("button", { name: "Add a server" }).click();
     await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "addserver" });
+  });
+
+  test("a saved server Linger can't reach is in Servers, to sign out of, and goes once the list window lets it go (#1040)", async ({ page }) => {
+    await open(page, "?section=servers&waiting");
+    // One server reached and one not is two: Servers is there.
+    const list = page.getByRole("list", { name: "Your servers, in order" });
+    await expect(list.getByRole("heading")).toHaveText(["The Good Company", "linger.gone.example"]);
+    const gone = list.getByRole("listitem").nth(1);
+    await expect(gone).toContainText("Can't reach it yet. Linger keeps trying.");
+    // There's no you there to edit or quiet, and nothing to pick between above the sections.
+    await expect(gone.getByRole("button", { name: /^Edit your profile/ })).toHaveCount(0);
+    await expect(gone.getByRole("switch")).toHaveCount(0);
+    await expect(picker(page)).toHaveCount(0);
+
+    await gone.getByRole("button", { name: "Sign out of linger.gone.example" }).click();
+    await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "signout", server: GONE });
+    // The list window signs out of it and says so: one server again, so Servers goes.
+    await page.evaluate(() => window.shell?.waiting([], 1));
+    await expect(page.getByRole("tab", { name: "Servers" })).toHaveCount(0);
+    await expect(page.getByRole("tabpanel")).toHaveAccessibleName("Profile");
+  });
+
+  test("a server the list window starts trying while Settings is open shows up, and Sign out of everything takes it too (#1040)", async ({ page }) => {
+    await open(page, "?section=account");
+    await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+    await page.evaluate((server) => window.shell?.waiting([server], 1), GONE);
+    await expect(page.getByRole("tab", { name: "Servers" })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out of everything" }).click();
+    await expect.poll(() => did(page)).toContain("window:close");
+    // The one not reached first: once the last connected server goes, the list window stops listening.
+    expect(intents(await did(page)).filter((intent) => intent.kind === "signout")).toEqual([
+      { kind: "signout", server: GONE },
+      { kind: "signout", server: SERVER },
+    ]);
   });
 
   test("shows the order the list window says, however it was changed", async ({ page }) => {
