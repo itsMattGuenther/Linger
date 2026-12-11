@@ -4,7 +4,7 @@ import type { AuthedApi } from "../api";
 import { WatchMeter } from "./details";
 import { isSound, readFrame } from "./frames";
 import { CUSHION_S, playsSound, type SoundPlayer, soundPlayer } from "./listen";
-import { Playout } from "./playout";
+import { MOST_HELD, Playout } from "./playout";
 import { decoderConfig } from "./presets";
 import { playable } from "./probe";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter } from "./socket";
@@ -140,8 +140,12 @@ const MOST_DECODING = 6;
 /** A format whose decoder fails this many times in this long is given up on. */
 const FAILS = 3;
 const FAILS_WITHIN_MS = 10_000;
-/** Spare canvases kept to copy pictures onto (`#spare`). */
-const SPARES = 3;
+/**
+ * The most canvases a watch keeps, held, on the screen and spare
+ * (`#spare`): what the playout holds at most, the one on the screen, and
+ * one being copied onto.
+ */
+const MOST_CANVASES = MOST_HELD + 2;
 
 class Watching {
   #socket: WebSocket | null = null;
@@ -483,10 +487,20 @@ class Watching {
       return;
     }
     const stamp = picture.timestamp / 1_000;
-    const copy = this.#copy(picture);
-    picture.close();
-    // A canvas the engine wouldn't give a picture to: nothing to show, so nothing said.
-    if (!copy) return;
+    let copy: HTMLCanvasElement | null = null;
+    try {
+      copy = this.#copy(picture);
+    } finally {
+      picture.close();
+    }
+    // The engine wouldn't copy it (out of canvases, or a picture it can't
+    // draw): nothing to show, so nothing said, and the player starts again,
+    // giving up on this format if it keeps happening, as for a decoder
+    // that breaks.
+    if (!copy) {
+      this.#broken();
+      return;
+    }
     this.meter.counts.decoded += 1;
     this.meter.width = copy.width;
     this.meter.height = copy.height;
@@ -506,22 +520,27 @@ class Watching {
     const canvas = this.#spares.pop() ?? document.createElement("canvas");
     if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
     if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
-    const context = canvas.getContext("2d", { alpha: false });
-    if (!context) {
-      this.#spare(canvas);
+    try {
+      const context = canvas.getContext("2d", { alpha: false });
+      if (!context) throw new Error("no canvas to copy onto");
+      context.drawImage(picture, 0, 0);
+      return canvas;
+    } catch {
+      // Not kept: a canvas that gave no context gives none next time either.
+      canvas.width = 0;
+      canvas.height = 0;
       return null;
     }
-    context.drawImage(picture, 0, 0);
-    return canvas;
   }
 
   /**
-   * A canvas whose picture is done with: kept to copy a later one onto, as
-   * one is let go for each that comes, or emptied. A picture is 8 MB at
-   * 1080p, and only those held and on the screen are kept beyond these.
+   * A canvas whose picture is done with: kept to copy a later one onto, so
+   * a burst of frames reuses canvases rather than making new ones, or
+   * emptied once the watch has `MOST_CANVASES` with it. A picture is 8 MB
+   * at 1080p.
    */
   #spare(canvas: HTMLCanvasElement): void {
-    if (!this.#done && this.#spares.length < SPARES) {
+    if (!this.#done && this.#spares.length + this.#playout.size + 1 < MOST_CANVASES) {
       this.#spares.push(canvas);
       return;
     }
@@ -557,7 +576,7 @@ class Watching {
       this.#currentDrawn = true;
       this.#redrawAsked = false;
     }
-    // The last picture stays drawn; it's closed when the next is.
+    // The last picture stays drawn; its canvas is a spare once the next is.
     if (this.#playout.size > 0) this.#drawing = requestAnimationFrame((when) => this.#draw(when));
   }
 
