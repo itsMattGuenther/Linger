@@ -1007,7 +1007,8 @@ The box in the voice bar shows a copy of what everybody sees. The eye beside
 Stop hides it, and it stays hidden next time on that computer: with it
 hidden, your computer doesn't make the copy at all.
 
-**Showing a PowerPoint?** Share **Entire screen**, then start the slide show.
+**Showing a PowerPoint?** Share your whole screen (the screen or monitor in
+the picker, not a window), then start the slide show.
 Sharing just the PowerPoint window can come out black, because the slide show
 runs in a window of its own. If your share stays black for a few seconds,
 Linger says so under it until you stop, and once as a desktop notice.
@@ -1022,8 +1023,8 @@ its display settings, and share it again. Linger says this too, if your
 share stays black.
 
 **Two monitors?** PowerPoint's Presenter View puts your notes on one monitor
-and the slides on the other. Share the monitor with the slides: under
-**Entire screen**, the picker shows a picture of each monitor. Picked the one
+and the slides on the other. Share the monitor with the slides: the
+picker shows a picture of each monitor. Picked the one
 with your notes? You don't have to share again: Presenter View's **Display
 Settings** has **Swap Presenter View and Slide Show**. The small copy beside
 Stop shows what everybody sees.

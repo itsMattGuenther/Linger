@@ -96,7 +96,7 @@ export const SOUND_FAILED_WORDS = "The computer's sound couldn't be shared, so e
  * too late to see it while it was black.
  */
 export const WENT_BLACK_WORDS =
-  "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick Entire screen. PowerPoint plays a slide show in a window of its own, so sharing only the PowerPoint window comes out black. If it's a game, switch the game to borderless or windowed in its settings: a game that takes over the whole screen can come out black too.";
+  "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick your whole screen, not the PowerPoint window: PowerPoint plays a slide show in a window of its own, so sharing only its window comes out black. If it's a game, switch the game to borderless or windowed in its settings: a game that takes over the whole screen can come out black too.";
 
 /**
  * Why a share ended by itself, in words for the voice bar (#360); null when

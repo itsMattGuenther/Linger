@@ -511,7 +511,7 @@ test("a watched screen's details start over when the same person's share starts 
 // A slide show runs in a window of its own, so PowerPoint's window, shared,
 // comes out black (lib/screen/black.ts). Where the page shares for itself
 // (Windows), it looks at a small copy once a second.
-const WENT_BLACK = "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick Entire screen. PowerPoint plays a slide show in a window of its own, so sharing only the PowerPoint window comes out black. If it's a game, switch the game to borderless or windowed in its settings: a game that takes over the whole screen can come out black too.";
+const WENT_BLACK = "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick your whole screen, not the PowerPoint window: PowerPoint plays a slide show in a window of its own, so sharing only its window comes out black. If it's a game, switch the game to borderless or windowed in its settings: a game that takes over the whole screen can come out black too.";
 const NOTICE = { title: "Everyone watching sees a black screen", body: "If you're showing slides, stop sharing and share your entire screen, not just the PowerPoint window. If it's a game, switch the game to borderless or windowed." };
 
 const wentBlack = (page: Page) => page.evaluate(() => (window.loop.share_state() as { wentBlack?: boolean } | null)?.wentBlack ?? null);
