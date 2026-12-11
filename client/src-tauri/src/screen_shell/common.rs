@@ -158,7 +158,8 @@ impl Pacer {
     }
 
     /// Whether the picture captured at `micros` goes out, and if so, that
-    /// it went.
+    /// it went: the tests' shorthand for `wait_for` then `took`.
+    #[cfg(test)]
     pub fn take(&mut self, micros: u64) -> bool {
         if self.wait_for(micros) > 0 {
             return false;
