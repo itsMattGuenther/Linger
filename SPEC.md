@@ -1575,7 +1575,15 @@ the computer can't play it, without trying (#729). The Linux app plays shared sc
 GStreamer's software decoders, since WebKit can't drive the hardware ones (#730). It makes
 them with the graphics card's H.264 encoder where GStreamer has one that works (NVIDIA's,
 or VA-API's for AMD and Intel), offered first as the Windows app offers it, and VP8 on the
-processor otherwise; each format only while somebody watching wants it (#733).
+processor otherwise; each format only while somebody watching wants it (#733). The Windows
+app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
+into the encoder's format on the graphics card, and encoded by the card's own H.264
+encoder (NVIDIA's, AMD's or Intel's, through Media Foundation), so the picture stays on
+the card until it's encoded. It offers H.264 alone that way: every app that watches
+plays it. The pointer is in the picture, and Windows 11 leaves off its yellow border. Where
+the card has no H.264 encoder that works, or a share made that way fails, the Windows app
+shares from the page as before (WebCodecs, H.264 or VP8), and says "Sharing didn't start.
+Press Share to try again." when the failure was at the start.
 
 **The system's own picker, never Linger's.** Share opens the operating system's own
 "choose what to share" window, which the system draws, not Linger. Linger receives only
@@ -1688,7 +1696,8 @@ alone. The person sharing still talks through their microphone as usual.
 
 **A details line, for reading a share that looks choppy** (Matt, 2026-12-10, #1028). Your
 share's box and a watched screen each have a meter button that shows a line of numbers:
-the picture's size and format, frames a second sent or shown, bits a second, and frames
+the picture's size and format (and "by the app" where the desktop app made the frames
+itself, not its window, #1030), frames a second sent or shown, bits a second, and frames
 dropped and where (the sharing computer falling behind, its line to the server, or the
 watcher's end). It's off until it's turned on, then kept on that computer for both. The
 numbers are counted on that computer and stay there: nothing is sent or kept (no

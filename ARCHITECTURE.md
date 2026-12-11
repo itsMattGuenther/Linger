@@ -157,8 +157,7 @@ Consequences:
    (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the system's
    picker, shaders that shrink the picture and turn it into NV12 on the graphics
    card, and the card's own H.264 encoder through Media Foundation, so the picture
-   never leaves the card until it's encoded and a game in front doesn't slow the
-   share. The shell asks once a run whether its card's encoder makes frames; where
+   never leaves the card until it's encoded. The shell asks once a run whether its card's encoder makes frames; where
    it doesn't, or a share from the shell fails, the page shares by itself as above.
    `docs/decisions.md` has why it isn't a WebRTC track, and why Linux captures in
    the shell. **A share's sound is Rust's at both ends**

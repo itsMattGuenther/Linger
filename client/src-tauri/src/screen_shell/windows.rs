@@ -1,7 +1,6 @@
 //! Sharing a screen from the Windows app (#1030, SPEC §4.20): captured,
 //! shrunk and encoded on the graphics card, so the picture never leaves it
-//! until it's H.264, and a game in front of Linger costs the share next to
-//! nothing.
+//! until it's H.264.
 //!
 //! - **Windows Graphics Capture**, from the system's own picker (`pick`).
 //!   What was picked is never asked its name (hard rule 2): the item gives

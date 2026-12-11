@@ -10,8 +10,8 @@ import type { ScreenFps } from "./presets";
  * WebKitGTK reads a shared screen only as GPU buffers, and on many computers
  * can't turn those into pictures. On Windows (#1030) the shell captures with
  * Windows Graphics Capture and encodes on the graphics card, where the card
- * has an H.264 encoder that works, so a game in front of Linger doesn't slow
- * the share; elsewhere the page shares by itself. This gives `share.ts` the
+ * has an H.264 encoder that works, so the picture stays on the card until
+ * it's encoded; elsewhere the page shares by itself. This gives `share.ts` the
  * shell's frames, already in the screen socket's shape (`frames.ts`), and
  * passes on what the share asks of the shell: the formats somebody watching
  * wants, a key frame, and stop.
