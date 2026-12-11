@@ -2680,6 +2680,11 @@ encoded frame as WebCodecs made it (`EncodedVideoChunk`).
 | 3 | `0` |
 | 4–11 | When the frame was captured, in microseconds on the sharer's clock, big-endian |
 
+A watcher draws each picture by this stamp (#1029), so a sharing app stamps every frame
+with when it was captured, later for each newer picture. A key frame made again from a
+picture already sent (for somebody who starts watching) keeps that picture's stamp, and a
+watcher that has shown it doesn't show it twice.
+
 The server reads bytes 0–2 and passes the message on as it came. Anything else on a share
 socket is dropped, as is a frame over `MAX_SCREEN_FRAME_BYTES` (1 MiB), one with an
 unknown version or format, or one in a format the server didn't ask for. The socket
@@ -2797,9 +2802,11 @@ app can play it.
 | 3 | `0` |
 | 4–11 | When the sound was captured, in microseconds on the same clock as the share's frames, big-endian |
 
-The time stamp lets a watcher line sound up with the picture. Today's apps play each as
-it comes, the sound through a small buffer of 60 to 120 ms that drops what comes late
-rather than falling behind, and the stamp to tell a lost packet from a pause.
+The time stamp lets a watcher line sound up with the picture. Today's apps play the sound
+as it comes, through a small buffer of 80 to 160 ms that drops what comes late rather than
+falling behind, and use the stamp to tell a lost packet from a pause. They draw the
+picture by its frames' stamps, 80 ms behind the quickest frame of the last few seconds
+(#1029): about as far behind as the sound, so the two line up.
 
 - **The server passes sound on as it came**, read only for its first two bytes and its
   length. A sound packet is dropped when the share's hello didn't say `sound: true`, when

@@ -1706,6 +1706,12 @@ not opt-in. Stopping, leaving voice, closing the app or losing the connection en
 share, and ends watching it; leaving voice closes the screen you were watching. A phone
 out of sight for half a minute stops watching.
 
+**Smooth over an uneven connection** (#1029). Many home connections and wifi deliver in
+bursts, three or four frames at once and then nothing for a moment. Drawn as they came,
+most of each burst was never seen and the picture moved in jerks, so watchers draw each
+picture at the pace it was captured, 80 ms behind, the same as the share's sound, so the
+two stay together. A picture that comes later than that is drawn as soon as it's there.
+
 **A slow connection gets fewer frames, not a frozen room.** When somebody's connection
 can't keep up, they get fewer frames until it does, and their screen says so ("Your
 connection is slow, so Jules's screen is behind"): the slowness is theirs, so the person

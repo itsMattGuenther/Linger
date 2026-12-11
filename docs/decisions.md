@@ -1880,6 +1880,19 @@ Watch in a conversation they weren't reading. Matt picked from mockups of five i
   sound already reaches somebody looking at another app, and over a game it would be one
   more pop-up.
 
+**Watchers draw at the pace frames were captured, 80 ms behind** (2026-12-10, #1029).
+#1028 measured a line that delivers every 50 ms at 10 Mbit/s: every frame of a 60 fps
+share arrived, but watchers showed 26 to 31 a second, since each was drawn the moment it
+was decoded and most of a burst was replaced before the screen showed it. Now each
+picture waits for its time, by the stamp every frame already carries
+(`client/src/lib/screen/playout.ts`). The sharer's clock is put onto the watcher's by the
+frame that came quickest over the last few seconds, so no picture waits more than 80 ms
+after it came, and two clocks drifting apart don't add up. 80 ms is what the share's
+sound already waits, so the picture now lines up with it better than when it was drawn
+at once, ahead of its sound. The cost is 80 ms more delay on the picture, which slides
+and a game somebody watches don't notice. Pictures later than that are drawn as soon as
+they're there, so a bad line is no worse than before.
+
 ---
 
 ## Decided — the phone's own Text size (#690)
