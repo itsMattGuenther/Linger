@@ -493,14 +493,11 @@ class Watching {
     } finally {
       picture.close();
     }
-    // The engine wouldn't copy it (out of canvases, or a picture it can't
-    // draw): nothing to show, so nothing said, and the player starts again,
-    // giving up on this format if it keeps happening, as for a decoder
-    // that breaks.
-    if (!copy) {
-      this.#broken();
-      return;
-    }
+    // The engine wouldn't copy it (out of canvas memory, or a picture it
+    // can't draw): that picture is skipped, and nothing said for it. The
+    // decoder is fine, and the pictures after it still build on this one,
+    // so it isn't started again or given up on, as one that breaks is.
+    if (!copy) return;
     this.meter.counts.decoded += 1;
     this.meter.width = copy.width;
     this.meter.height = copy.height;
