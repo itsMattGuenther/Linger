@@ -19,8 +19,12 @@ import { desktopShell } from "./sound";
  * `MOST_S` is dropped rather than played late.
  */
 
-/** How far behind the sound starts, in seconds. */
-const CUSHION_S = 0.08;
+/**
+ * How far behind the sound starts, in seconds: the shell's
+ * `SCREEN_CUSHION_MS` is the same. A watched screen's pictures are drawn
+ * this far behind too (`playout.ts`), so the two line up.
+ */
+export const CUSHION_S = 0.08;
 /** The most it falls behind before sound is dropped rather than played late. */
 const MOST_S = 0.16;
 

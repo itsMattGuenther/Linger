@@ -3,7 +3,8 @@ import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
 import { WatchMeter } from "./details";
 import { isSound, readFrame } from "./frames";
-import { playsSound, type SoundPlayer, soundPlayer } from "./listen";
+import { CUSHION_S, playsSound, type SoundPlayer, soundPlayer } from "./listen";
+import { Playout } from "./playout";
 import { decoderConfig } from "./presets";
 import { playable } from "./probe";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter } from "./socket";
@@ -12,8 +13,9 @@ import { onWatchSound, watchSoundOn, watchVolume } from "./sound";
 /**
  * Watching somebody's screen (SPEC §4.20, PROTOCOL §8, #360), in the window
  * that shows it. The frames come on this window's own screen socket, the web
- * engine's WebCodecs plays them, and the newest is drawn on whatever canvas
- * the screen above the conversation gives it. One share at a time.
+ * engine's WebCodecs plays them, and each is drawn on whatever canvas the
+ * screen above the conversation gives it, at the pace it was captured, a
+ * little behind (`playout.ts`, #1029). One share at a time.
  *
  * A share that carries the computer's sound (#736) says so, and its sound
  * comes on the same socket while this window's sound button is on: played
@@ -145,9 +147,21 @@ class Watching {
   #decoder: VideoDecoder | null = null;
   #codec: ScreenCodec | null = null;
   #waitingForKey = true;
-  #pending: VideoFrame | null = null;
-  /** The pending picture has been drawn at least once. */
-  #pendingDrawn = false;
+  /**
+   * Decoded pictures waiting for their time (#1029). One it lets go
+   * without drawing was replaced before the screen showed it; one made
+   * again from a picture already shown isn't counted.
+   */
+  #playout = new Playout<VideoFrame>(CUSHION_S * 1_000, (picture, skipped) => {
+    picture.close();
+    if (skipped) this.meter.counts.replaced += 1;
+  });
+  /** The picture on the screen now, kept to draw again on a new canvas. */
+  #current: VideoFrame | null = null;
+  /** The current picture has been drawn at least once. */
+  #currentDrawn = false;
+  /** A new canvas wants the current picture drawn again. */
+  #redrawAsked = false;
   #drawing = 0;
   /** What this watch has done, counted for its details line (#1028); counted afresh for each share. */
   meter = new WatchMeter();
@@ -288,6 +302,8 @@ class Watching {
     this.#waitingForKey = true;
     this.#closeDecoder();
     this.#codec = null;
+    // What's waiting is the last share's, on its clock.
+    this.#playout.clear();
     // Counted afresh once the server says it's showing that share: until
     // then, what arrives is still the last one's.
     this.#countAfresh(null);
@@ -334,6 +350,7 @@ class Watching {
     if (target === null) {
       this.#closeDecoder();
       this.#codec = null;
+      this.#playout.clear();
       // Nothing shown: frames still on their way aren't counted.
       this.#meterFor = null;
       if (shown) {
@@ -344,7 +361,9 @@ class Watching {
     }
     // The server says `showing` only when what's shown starts: a new watch,
     // another share, a new format, or the same person's share started again
-    // under the same name. Each is counted afresh.
+    // under the same name. Each is counted afresh, and its pictures are
+    // drawn by its own clock: what's still waiting is let go.
+    this.#playout.clear();
     this.#countAfresh(target);
     this.target = target;
     if (codec === null) {
@@ -366,7 +385,12 @@ class Watching {
 
   frame(buffer: ArrayBuffer): void {
     const frame = readFrame(buffer);
-    if (frame && this.#meterFor === this.target) this.meter.arrived(buffer.byteLength, frame.micros, performance.now());
+    if (frame && this.#meterFor === this.target) {
+      const now = performance.now();
+      this.meter.arrived(buffer.byteLength, frame.micros, now);
+      // How long it took to come tells the playout this share's clock, even for a frame not decoded.
+      this.#playout.came(frame.micros / 1_000, now);
+    }
     const decoder = this.#decoder;
     if (!frame || !decoder || frame.codec !== this.#codec || decoder.state !== "configured") return;
     if (this.#waitingForKey && !frame.key) {
@@ -442,7 +466,7 @@ class Watching {
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(ask));
   }
 
-  /** A new picture: keep only the newest, and draw it on the next frame of the screen. */
+  /** A new picture: held until its time comes (`playout.ts`), then drawn on a frame of the screen. */
   #show(picture: VideoFrame): void {
     if (this.#done) {
       picture.close();
@@ -451,34 +475,45 @@ class Watching {
     this.meter.counts.decoded += 1;
     this.meter.width = picture.displayWidth;
     this.meter.height = picture.displayHeight;
-    // A newer one came before the screen drew this: it's never seen.
-    if (this.#pending && !this.#pendingDrawn) this.meter.counts.replaced += 1;
-    this.#pending?.close();
-    this.#pending = picture;
-    this.#pendingDrawn = false;
     if (shown && (shown.status !== "showing" || shown.width !== picture.displayWidth || shown.height !== picture.displayHeight)) {
       publish({ ...shown, status: "showing", width: picture.displayWidth, height: picture.displayHeight });
     }
+    this.#playout.add(picture, picture.timestamp / 1_000, performance.now());
     if (this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
   }
 
-  /** Draw the newest picture; `at` is the screen's frame it's drawn for. */
+  /**
+   * A frame of the screen, at `at`: draw the picture whose time has come,
+   * if one has, and come back next frame while any are waiting.
+   */
   #draw(at: number): void {
     this.#drawing = 0;
-    const picture = this.#pending;
+    const next = this.#playout.next(at);
+    if (next) {
+      // A newer one's time came before the screen drew this (no canvas): it's never seen.
+      if (this.#current && !this.#currentDrawn) this.meter.counts.replaced += 1;
+      this.#current?.close();
+      this.#current = next;
+      this.#currentDrawn = false;
+    }
+    const picture = this.#current;
     const canvas = canvasNow;
-    if (!picture || !canvas) return;
-    if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
-    if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
-    canvas.getContext("2d")?.drawImage(picture, 0, 0);
-    // Drawn again on a new canvas is the same picture, not another shown.
-    if (!this.#pendingDrawn) this.meter.drawn(at);
-    this.#pendingDrawn = true;
-    // The last picture stays drawn; it's closed when the next arrives.
+    if (picture && canvas && (!this.#currentDrawn || this.#redrawAsked)) {
+      if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
+      if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
+      canvas.getContext("2d")?.drawImage(picture, 0, 0);
+      // Drawn again on a new canvas is the same picture, not another shown.
+      if (!this.#currentDrawn) this.meter.drawn(at);
+      this.#currentDrawn = true;
+      this.#redrawAsked = false;
+    }
+    // The last picture stays drawn; it's closed when the next is.
+    if (this.#playout.size > 0) this.#drawing = requestAnimationFrame((when) => this.#draw(when));
   }
 
   redraw(): void {
-    if (this.#pending && this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
+    this.#redrawAsked = true;
+    if ((this.#current || this.#playout.size > 0) && this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
   }
 
   end(status: "ended" | "lost"): void {
@@ -502,8 +537,9 @@ class Watching {
     this.#player?.stop();
     this.#player = null;
     this.#closeDecoder();
-    this.#pending?.close();
-    this.#pending = null;
+    this.#playout.clear();
+    this.#current?.close();
+    this.#current = null;
     const socket = this.#socket;
     this.#socket = null;
     socket?.close(1000);
