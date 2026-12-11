@@ -212,7 +212,12 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_Packaging_Appx", "W
 # package's startup task (`autostart.rs`). These features and nothing else:
 # `privacy.test.ts` refuses any other, and refuses the code naming any
 # process but Linger's own, listing processes, or reading audio sessions.
-windows = { version = "0.62", default-features = false, features = ["ApplicationModel", "Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"] }
+# And a screen share captured, shrunk and encoded on the graphics card
+# (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the
+# system's picker, Direct3D 11 and its shader compiler, Media Foundation's
+# H.264 encoders, and Windows' JPEG encoder for the preview. Nothing in them
+# asks the picked window its name: the privacy test refuses it.
+windows = { version = "0.62", default-features = false, features = ["ApplicationModel", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Security_Authorization_AppCapabilityAccess", "Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT_Direct3D11"] }
 # What `windows`' `#[implement]` builds the loopback's completion handler on.
 windows-core = { version = "0.62", default-features = false, features = ["std"] }
 

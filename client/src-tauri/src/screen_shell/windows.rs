@@ -1,0 +1,2749 @@
+//! Sharing a screen from the Windows app (#1030, SPEC §4.20): captured,
+//! shrunk and encoded on the graphics card, so the picture never leaves it
+//! until it's H.264, and a game in front of Linger costs the share next to
+//! nothing.
+//!
+//! - **Windows Graphics Capture**, from the system's own picker (`pick`).
+//!   What was picked is never asked its name (hard rule 2): the item gives
+//!   pictures, and how big they are.
+//! - **Shrunk and turned into NV12 by shaders** (`windows.hlsl`): the
+//!   screen's BGRA into the encoder's NV12, in BT.709's limited range, at the
+//!   share's size, black around a picture of another shape. Direct3D 11's
+//!   video processor would do the same, but GitHub's Windows machines have
+//!   none, and shaders run on every card, so the tests there run this.
+//! - **H.264 from the card's own encoder**, through Media Foundation:
+//!   NVIDIA's, AMD's and Intel's, on the card that draws the share. Its
+//!   frames go out in the screen socket's shape, as the Linux shell's do.
+//! - **The page shares by itself otherwise** (`share.ts`): a Windows without
+//!   Graphics Capture, or a card with no encoder that works (`available`).
+//!
+//! Threads: Windows hands each new picture to a thread of its own, which
+//! keeps the ones the speed allows (`Pacer`); one thread here (`Pump`) does
+//! all the drawing on the card, hands pictures to the encoder, and makes
+//! the preview and the look; the card's encoder, which works by itself,
+//! says when it's ready for a picture and when a frame is done, on one more
+//! (`events`).
+
+use std::collections::VecDeque;
+use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use linger_core::screen::ScreenCodec;
+use windows::core::{s, IInspectable, Interface, GUID, HRESULT, PCSTR};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureAccess,
+    GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCapturePicker, GraphicsCaptureSession,
+};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Win32::Foundation::{HGLOBAL, HMODULE, HWND};
+use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
+use windows::Win32::Graphics::Direct3D::{
+    ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_SRV_DIMENSION_TEXTURE2D,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
+    ID3D11PixelShader, ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView,
+    ID3D11Texture2D, ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC, D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+    D3D11_FORMAT_SUPPORT_SHADER_SAMPLE, D3D11_FORMAT_SUPPORT_TEXTURE2D, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_RENDER_TARGET_VIEW_DESC,
+    D3D11_RENDER_TARGET_VIEW_DESC_0, D3D11_RTV_DIMENSION_TEXTURE2D, D3D11_SAMPLER_DESC,
+    D3D11_SDK_VERSION, D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC_0,
+    D3D11_TEX2D_RTV, D3D11_TEX2D_SRV, D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
+    D3D11_USAGE, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8_UNORM,
+    DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, DXGI_ERROR_WAS_STILL_DRAWING};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
+    IWICImagingFactory, WICBitmapEncoderNoCache,
+};
+use windows::Win32::Media::MediaFoundation::{
+    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Base, eAVEncH264VProfile_ConstrainedBase,
+    CLSID_MSH264EncoderMFT, CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer,
+    IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType,
+    IMFSample, IMFShutdown, IMFTransform, METransformHaveOutput, METransformNeedInput,
+    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFNominalRange_16_235,
+    MFSampleExtension_CleanPoint, MFStartup, MFTEnum2, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
+    MFVideoTransferMatrix_BT709, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MFSTARTUP_LITE,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_INFO,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE,
+    MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
+    MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
+};
+use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_MULTITHREADED, STREAM_SEEK_CUR, STREAM_SEEK_SET,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::WinRT::Direct3D11::{
+    CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
+};
+
+use super::common::{
+    fit, looks_black, nal_types, packed, with_parameter_sets, Ended, Outlets, Pacer, Speed,
+    KEYFRAME_EVERY_S, LOOK_FPS, LOOK_HEIGHT, LOOK_WIDTH, PREVIEW_FPS, PREVIEW_HEIGHT,
+    PREVIEW_WIDTH, STILL_EVERY_MS,
+};
+
+/// The shaders, compiled once a run by Windows' own compiler
+/// (`d3dcompiler_47`, part of Windows since 8.1).
+const SHADERS: &str = include_str!("windows.hlsl");
+
+/// Pictures the capture keeps ready: two, as Windows' own samples use.
+const POOL_BUFFERS: i32 = 2;
+/// Pictures in the encoder's format at once: the newest captured, the last
+/// sent (kept to send again on a still screen), and two the encoder may
+/// still be reading. With none free, a new picture is let go.
+const SLOTS: usize = 4;
+/// The smallest picture sent: a card's encoder has a smallest size (160 by
+/// 64 on NVIDIA's), so a tiny window goes out at this size, black around
+/// it, rather than fail (as the Linux shell's `SMALLEST_H264`).
+const SMALLEST: (u32, u32) = (320, 180);
+/// How long a card's encoder has to make a frame when asked whether it works.
+const TRIAL_FOR: Duration = Duration::from_secs(5);
+/// How long stopping waits for the encoder's own thread, which only a
+/// broken driver would hold: past it, the thread is left to end by itself.
+const STOP_WAIT: Duration = Duration::from_secs(2);
+/// How often a picture being copied back from the card is asked about.
+const READ_BACK_EVERY: Duration = Duration::from_millis(4);
+
+/// Set once a share from here failed: the rest of this run shares from
+/// the page instead (`available`), rather than fail the same way again.
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Where a share's H.264 comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// The graphics card's own encoder: what the app uses.
+    Card,
+    /// Microsoft's encoder, on the processor: for the tests, on GitHub's
+    /// Windows machines, which have no graphics card. The app never uses
+    /// it: without a card's encoder, the page shares.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Software,
+}
+
+/// Why the picker gave no screen.
+pub enum Refused {
+    /// The picker was closed.
+    Declined,
+    /// It couldn't open, or Windows refused: its words.
+    NoScreen(String),
+}
+
+/// `IInitializeWithWindow`, which puts the picker over Linger's window.
+/// Declared here rather than taken from the `windows` crate, whose shell
+/// part would be the biggest thing the app builds for one call.
+/// Its method is `Initialize`: the name doesn't matter, its place does.
+#[windows::core::interface("3E68D4BD-7135-4D10-8018-9FB6D9F33FA1")]
+unsafe trait IInitializeWithWindow: windows::core::IUnknown {
+    fn initialize(&self, hwnd: HWND) -> HRESULT;
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn said(error: &windows::core::Error) -> String {
+    format!("{} ({:#010x})", error.message(), error.code().0)
+}
+
+/// COM on this thread, for as long as it's held: the multithreaded kind,
+/// which Media Foundation and the capture's free-threaded pool want.
+struct Com;
+
+impl Com {
+    fn new() -> Result<Self, String> {
+        // SAFETY: undone in `drop`, on the same thread.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+            .ok()
+            .map_err(|error| format!("COM: {}", said(&error)))?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        // SAFETY: this thread's own `CoInitializeEx`, which succeeded.
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// Media Foundation, started once a run and left running.
+fn media_foundation() -> Result<(), String> {
+    static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
+    STARTED
+        .get_or_init(|| {
+            // SAFETY: no arguments but constants.
+            unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }
+                .map_err(|error| format!("Media Foundation: {}", said(&error)))
+        })
+        .clone()
+}
+
+/// Run `work` on a thread of its own with COM, and wait for it: the
+/// Tauri commands' threads are the async runtime's, whose COM isn't ours
+/// to set.
+fn on_a_com_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    std::thread::Builder::new()
+        .name("linger-screen-ask".into())
+        .spawn(move || {
+            let _com = Com::new()?;
+            work()
+        })
+        .map_err(|error| format!("no thread: {error}"))?
+        .join()
+        .map_err(|_| "the thread stopped".to_string())?
+}
+
+/// Whether this computer shares a screen from the shell: Windows Graphics
+/// Capture, a graphics card that draws NV12, and an H.264 encoder on that
+/// card that really makes frames, found once a run by encoding a few. A
+/// share from here that failed says no for the rest of the run. Opens
+/// nothing anybody sees.
+pub fn available() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    let found = *FOUND.get_or_init(|| match on_a_com_thread(|| trial(Which::Card)) {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("linger: screens share from the page: {why}");
+            false
+        }
+    });
+    found && !FAILED.load(Ordering::Relaxed)
+}
+
+/// Encode a few frames of a plain picture with `which`, as a share would.
+fn trial(which: Which) -> Result<(), String> {
+    if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
+        return Err("no Windows Graphics Capture".into());
+    }
+    media_foundation()?;
+    let gpu = Gpu::new()?;
+    let size = (640, 360);
+    let slot = Arc::new(gpu.slot(size)?);
+    gpu.fill(&slot);
+    let speed = super::common::speed(60).ok_or("no speed")?;
+    let (made, frames) = mpsc::channel();
+    let encoder = Encoder::open(
+        &gpu,
+        size,
+        speed,
+        which,
+        Box::new(move |_, _, _| {
+            let _ = made.send(());
+        }),
+        Box::new(|_| {}),
+    )?;
+    for frame in 0..10u64 {
+        encoder.submit(
+            &gpu,
+            Job {
+                slot: slot.clone(),
+                micros: frame * 16_667,
+                key: frame == 0,
+            },
+        )?;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let worked = frames.recv_timeout(TRIAL_FOR).is_ok();
+    encoder.close();
+    if worked {
+        Ok(())
+    } else {
+        Err("the graphics card's H.264 encoder made no frames".into())
+    }
+}
+
+/// Open the system's picker over the window `hwnd`, which Windows wants
+/// done on that window's own thread, the app's main one. It answers on
+/// `answer` once the picker closes, from a thread of its own.
+pub fn pick(hwnd: isize, answer: mpsc::Sender<Result<GraphicsCaptureItem, Refused>>) {
+    let opened = (|| {
+        let picker = GraphicsCapturePicker::new()?;
+        let over: IInitializeWithWindow = picker.cast()?;
+        // SAFETY: the window is Linger's own, open while the picker is.
+        unsafe { over.initialize(HWND(hwnd as *mut core::ffi::c_void)) }.ok()?;
+        picker.PickSingleItemAsync()
+    })();
+    let picking = match opened {
+        Ok(picking) => picking,
+        Err(error) => {
+            let _ = answer.send(Err(Refused::NoScreen(said(&error))));
+            return;
+        }
+    };
+    let waiting = std::thread::Builder::new()
+        .name("linger-screen-pick".into())
+        .spawn(move || {
+            let _ = answer.send(match picking.join() {
+                Ok(item) => Ok(item),
+                // Closed without a pick: no item, and no error.
+                Err(error) if error.code().is_ok() => Err(Refused::Declined),
+                Err(error) => Err(Refused::NoScreen(said(&error))),
+            });
+        });
+    // No thread: `answer` went with the closure, and its end hears nothing.
+    drop(waiting);
+}
+
+/// The size a share of a `width` by `height` screen is sent at: fitted to
+/// the speed's largest, its shape kept, never bigger, and never smaller
+/// than `SMALLEST`. Fixed for the share: a window that changes size is
+/// fitted into it, black around it.
+fn sent(width: u32, height: u32, speed: Speed) -> (u32, u32) {
+    let (width, height) = fit(width, height, speed.max_width, speed.max_height);
+    (width.max(SMALLEST.0), height.max(SMALLEST.1))
+}
+
+/// Where a picture goes in a bigger one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+/// `width` by `height` fitted into `into`, its shape kept, never bigger,
+/// in even numbers, in the middle: black around it, where the shapes differ.
+fn placed(width: u32, height: u32, into: (u32, u32)) -> Place {
+    let (fitted_width, fitted_height) = fit(width, height, into.0, into.1);
+    Place {
+        x: (into.0.saturating_sub(fitted_width) / 2) & !1,
+        y: (into.1.saturating_sub(fitted_height) / 2) & !1,
+        width: fitted_width,
+        height: fitted_height,
+    }
+}
+
+/// How far from a pixel's middle each of its four taps sits, in the
+/// source's pixels, for a pixel `scale` of them across. From two across,
+/// on the corners between pixels, so each tap's bilinear read averages four
+/// and the four taps all sixteen of a four-across pixel (and two by two of
+/// a two-across one, from their middles). Less than two across, closer in,
+/// down to the middle itself when nothing shrinks, so a share at its own
+/// size is sent as sharp as it is.
+fn tap(scale: f32) -> f32 {
+    if scale >= 2.0 {
+        scale / 4.0
+    } else {
+        (scale - 1.0).max(0.0) / 2.0
+    }
+}
+
+/// A picture in the encoder's NV12, at the share's size, with the views
+/// that draw into it and read it.
+struct Slot {
+    texture: ID3D11Texture2D,
+    luma: ID3D11RenderTargetView,
+    chroma: ID3D11RenderTargetView,
+    planes: [Option<ID3D11ShaderResourceView>; 2],
+    size: (u32, u32),
+}
+
+// SAFETY: Direct3D 11's resources and views are free-threaded, as its
+// device is. A slot's views are only used on the pump's thread; other
+// threads only hand its texture to the encoder.
+unsafe impl Send for Slot {}
+// SAFETY: as for Send.
+unsafe impl Sync for Slot {}
+
+/// A small picture, BGRA, drawn on the card and copied back: the preview's
+/// or the look's.
+struct Small {
+    texture: ID3D11Texture2D,
+    target: ID3D11RenderTargetView,
+    read: Option<ID3D11ShaderResourceView>,
+    staging: ID3D11Texture2D,
+    size: (u32, u32),
+    /// Copied to `staging`, not read back yet.
+    waiting: bool,
+}
+
+/// One share's graphics card: its device, and what draws on it. Used on
+/// one thread at a time.
+struct Gpu {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    /// The card's id this boot, to find an encoder on the same card.
+    luid: [u8; 8],
+    cover: ID3D11VertexShader,
+    to_luma: ID3D11PixelShader,
+    to_chroma: ID3D11PixelShader,
+    from_nv12: ID3D11PixelShader,
+    shrink: ID3D11PixelShader,
+    smooth: ID3D11SamplerState,
+    fit: ID3D11Buffer,
+}
+
+/// The shaders' code, compiled.
+struct Compiled {
+    cover: Vec<u8>,
+    to_luma: Vec<u8>,
+    to_chroma: Vec<u8>,
+    from_nv12: Vec<u8>,
+    shrink: Vec<u8>,
+}
+
+fn compiled() -> Result<&'static Compiled, String> {
+    static CODE: OnceLock<Result<Compiled, String>> = OnceLock::new();
+    CODE.get_or_init(|| {
+        Ok(Compiled {
+            cover: compile(s!("cover"), s!("vs_4_0"))?,
+            to_luma: compile(s!("to_luma"), s!("ps_4_0"))?,
+            to_chroma: compile(s!("to_chroma"), s!("ps_4_0"))?,
+            from_nv12: compile(s!("from_nv12"), s!("ps_4_0"))?,
+            shrink: compile(s!("shrink"), s!("ps_4_0"))?,
+        })
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+fn blob_bytes(blob: &ID3DBlob) -> Vec<u8> {
+    // SAFETY: the blob's own pointer and size, read while it's held.
+    unsafe {
+        std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+    }
+    .to_vec()
+}
+
+fn compile(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>, String> {
+    let mut code: Option<ID3DBlob> = None;
+    let mut errors: Option<ID3DBlob> = None;
+    // SAFETY: the source is a static string, its length given; the blobs
+    // are ours on return.
+    let done = unsafe {
+        D3DCompile(
+            SHADERS.as_ptr().cast(),
+            SHADERS.len(),
+            s!("windows.hlsl"),
+            None,
+            None,
+            entry,
+            target,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            &mut code,
+            Some(&mut errors),
+        )
+    };
+    match (done, code) {
+        (Ok(()), Some(code)) => Ok(blob_bytes(&code)),
+        (done, _) => Err(format!(
+            "the shaders didn't compile: {} {}",
+            done.err().map(|error| said(&error)).unwrap_or_default(),
+            errors
+                .map(|errors| String::from_utf8_lossy(&blob_bytes(&errors)).into_owned())
+                .unwrap_or_default()
+        )),
+    }
+}
+
+fn texture(
+    device: &ID3D11Device,
+    size: (u32, u32),
+    format: DXGI_FORMAT,
+    usage: D3D11_USAGE,
+    bind: u32,
+    cpu: u32,
+) -> Result<ID3D11Texture2D, String> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size.0,
+        Height: size.1,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: usage,
+        BindFlags: bind,
+        CPUAccessFlags: cpu,
+        MiscFlags: 0,
+    };
+    let mut made = None;
+    // SAFETY: the description is a local, the out pointer too.
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut made)) }
+        .map_err(|error| format!("a texture: {}", said(&error)))?;
+    made.ok_or_else(|| "no texture".into())
+}
+
+fn render_view(
+    device: &ID3D11Device,
+    texture: &ID3D11Texture2D,
+    format: DXGI_FORMAT,
+) -> Result<ID3D11RenderTargetView, String> {
+    let desc = D3D11_RENDER_TARGET_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
+            Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+        },
+    };
+    let mut view = None;
+    // SAFETY: as for `texture`.
+    unsafe { device.CreateRenderTargetView(texture, Some(&desc), Some(&mut view)) }
+        .map_err(|error| format!("a view to draw in: {}", said(&error)))?;
+    view.ok_or_else(|| "no view to draw in".into())
+}
+
+fn read_view(
+    device: &ID3D11Device,
+    texture: &ID3D11Texture2D,
+    format: DXGI_FORMAT,
+) -> Result<ID3D11ShaderResourceView, String> {
+    let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D11_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+            },
+        },
+    };
+    let mut view = None;
+    // SAFETY: as for `texture`.
+    unsafe { device.CreateShaderResourceView(texture, Some(&desc), Some(&mut view)) }
+        .map_err(|error| format!("a view to read: {}", said(&error)))?;
+    view.ok_or_else(|| "no view to read".into())
+}
+
+impl Gpu {
+    /// The default graphics card, the one Windows draws the desktop with
+    /// (or the one picked for Linger in Windows' graphics settings).
+    fn new() -> Result<Self, String> {
+        let mut device = None;
+        let mut context = None;
+        let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+        // SAFETY: the out pointers are to locals.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        }
+        .map_err(|error| format!("no graphics card: {}", said(&error)))?;
+        let (Some(device), Some(context)) = (device, context) else {
+            return Err("no graphics card".into());
+        };
+        // The encoder uses the same device from its own threads.
+        if let Ok(guarded) = device.cast::<ID3D11Multithread>() {
+            // SAFETY: a plain switch on the device.
+            let _ = unsafe { guarded.SetMultithreadProtected(true) };
+        }
+        // SAFETY: a plain question of the device.
+        let nv12 = unsafe { device.CheckFormatSupport(DXGI_FORMAT_NV12) }.unwrap_or(0);
+        let needed = u32::try_from(
+            D3D11_FORMAT_SUPPORT_TEXTURE2D.0
+                | D3D11_FORMAT_SUPPORT_RENDER_TARGET.0
+                | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0,
+        )
+        .unwrap_or(u32::MAX);
+        if nv12 & needed != needed {
+            return Err("the graphics card can't draw NV12".into());
+        }
+        let adapter = device
+            .cast::<IDXGIDevice>()
+            // SAFETY: plain questions of the device and its card.
+            .and_then(|dxgi| unsafe { dxgi.GetAdapter() })
+            .and_then(|adapter| unsafe { adapter.GetDesc() })
+            .map_err(|error| format!("the graphics card: {}", said(&error)))?;
+        let mut luid = [0u8; 8];
+        luid[..4].copy_from_slice(&adapter.AdapterLuid.LowPart.to_le_bytes());
+        luid[4..].copy_from_slice(&adapter.AdapterLuid.HighPart.to_le_bytes());
+        let code = compiled()?;
+        let pixel = |bytes: &[u8]| {
+            let mut shader = None;
+            // SAFETY: compiled bytecode, the out pointer a local.
+            unsafe { device.CreatePixelShader(bytes, None, Some(&mut shader)) }
+                .map_err(|error| format!("a shader: {}", said(&error)))?;
+            shader.ok_or_else(|| "no shader".to_string())
+        };
+        let mut cover = None;
+        // SAFETY: as for `pixel`.
+        unsafe { device.CreateVertexShader(&code.cover, None, Some(&mut cover)) }
+            .map_err(|error| format!("a shader: {}", said(&error)))?;
+        let sampler = D3D11_SAMPLER_DESC {
+            Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+            AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+            AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+            ComparisonFunc: D3D11_COMPARISON_NEVER,
+            MaxLOD: f32::MAX,
+            ..Default::default()
+        };
+        let mut smooth = None;
+        // SAFETY: the description is a local.
+        unsafe { device.CreateSamplerState(&sampler, Some(&mut smooth)) }
+            .map_err(|error| format!("a sampler: {}", said(&error)))?;
+        let constants = D3D11_BUFFER_DESC {
+            ByteWidth: 16,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: u32::try_from(D3D11_BIND_CONSTANT_BUFFER.0).unwrap_or(0),
+            ..Default::default()
+        };
+        let mut fit = None;
+        // SAFETY: the description is a local.
+        unsafe { device.CreateBuffer(&constants, None, Some(&mut fit)) }
+            .map_err(|error| format!("a buffer: {}", said(&error)))?;
+        Ok(Self {
+            to_luma: pixel(&code.to_luma)?,
+            to_chroma: pixel(&code.to_chroma)?,
+            from_nv12: pixel(&code.from_nv12)?,
+            shrink: pixel(&code.shrink)?,
+            cover: cover.ok_or("no shader")?,
+            smooth: smooth.ok_or("no sampler")?,
+            fit: fit.ok_or("no buffer")?,
+            device,
+            context,
+            luid,
+        })
+    }
+
+    fn slot(&self, size: (u32, u32)) -> Result<Slot, String> {
+        let bind =
+            u32::try_from(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0).unwrap_or(0);
+        let texture = texture(
+            &self.device,
+            size,
+            DXGI_FORMAT_NV12,
+            D3D11_USAGE_DEFAULT,
+            bind,
+            0,
+        )?;
+        Ok(Slot {
+            luma: render_view(&self.device, &texture, DXGI_FORMAT_R8_UNORM)?,
+            chroma: render_view(&self.device, &texture, DXGI_FORMAT_R8G8_UNORM)?,
+            planes: [
+                Some(read_view(&self.device, &texture, DXGI_FORMAT_R8_UNORM)?),
+                Some(read_view(&self.device, &texture, DXGI_FORMAT_R8G8_UNORM)?),
+            ],
+            texture,
+            size,
+        })
+    }
+
+    fn small(&self, size: (u32, u32)) -> Result<Small, String> {
+        let bind =
+            u32::try_from(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0).unwrap_or(0);
+        let made = texture(
+            &self.device,
+            size,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            D3D11_USAGE_DEFAULT,
+            bind,
+            0,
+        )?;
+        let cpu = u32::try_from(D3D11_CPU_ACCESS_READ.0).unwrap_or(0);
+        Ok(Small {
+            target: render_view(&self.device, &made, DXGI_FORMAT_B8G8R8A8_UNORM)?,
+            read: Some(read_view(&self.device, &made, DXGI_FORMAT_B8G8R8A8_UNORM)?),
+            staging: texture(
+                &self.device,
+                size,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                D3D11_USAGE_STAGING,
+                0,
+                cpu,
+            )?,
+            texture: made,
+            size,
+            waiting: false,
+        })
+    }
+
+    /// Draw `shader` over `place` in `target`, reading `views` from
+    /// register `first`, with the picture filling `extent` of them and the
+    /// taps `tap` from each pixel's middle (both in the views' uv).
+    #[allow(clippy::too_many_arguments)] // One draw, each part of it named.
+    fn draw(
+        &self,
+        target: &ID3D11RenderTargetView,
+        place: Place,
+        shader: &ID3D11PixelShader,
+        first: u32,
+        views: &[Option<ID3D11ShaderResourceView>],
+        extent: [f32; 2],
+        tap: [f32; 2],
+    ) {
+        let fit = [extent[0], extent[1], tap[0], tap[1]];
+        let viewport = D3D11_VIEWPORT {
+            TopLeftX: place.x as f32,
+            TopLeftY: place.y as f32,
+            Width: place.width as f32,
+            Height: place.height as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        let none: Vec<Option<ID3D11ShaderResourceView>> = vec![None; views.len()];
+        // SAFETY: every argument is held for the call; the constants are a
+        // local of the buffer's size.
+        unsafe {
+            self.context
+                .UpdateSubresource(&self.fit, 0, None, fit.as_ptr().cast(), 0, 0);
+            self.context
+                .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            self.context.IASetInputLayout(None);
+            self.context.VSSetShader(&self.cover, None);
+            self.context
+                .VSSetConstantBuffers(0, Some(&[Some(self.fit.clone())]));
+            self.context.PSSetShader(shader, None);
+            self.context
+                .PSSetConstantBuffers(0, Some(&[Some(self.fit.clone())]));
+            self.context
+                .PSSetSamplers(0, Some(&[Some(self.smooth.clone())]));
+            self.context.PSSetShaderResources(first, Some(views));
+            self.context.RSSetViewports(Some(&[viewport]));
+            self.context
+                .OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+            self.context.Draw(3, 0);
+            // Let go of what was read and drawn in: a captured picture goes
+            // back to Windows' pool once nothing holds it.
+            self.context.PSSetShaderResources(first, Some(&none));
+            self.context.OMSetRenderTargets(None, None);
+        }
+    }
+
+    /// A captured picture, `content` of `source` (the top left of it), into
+    /// `slot` at the slot's size: fitted, black around it, in NV12.
+    fn to_nv12(
+        &self,
+        source: &ID3D11Texture2D,
+        content: (u32, u32),
+        slot: &Slot,
+    ) -> Result<(), String> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: the out pointer is a local.
+        unsafe { source.GetDesc(&mut desc) };
+        let content = (
+            content.0.clamp(1, desc.Width.max(1)),
+            content.1.clamp(1, desc.Height.max(1)),
+        );
+        let view = read_view(&self.device, source, desc.Format)?;
+        let place = placed(content.0, content.1, slot.size);
+        let texels = (desc.Width as f32, desc.Height as f32);
+        let extent = [content.0 as f32 / texels.0, content.1 as f32 / texels.1];
+        let scale = (
+            content.0 as f32 / place.width.max(1) as f32,
+            content.1 as f32 / place.height.max(1) as f32,
+        );
+        // SAFETY: the views are the slot's own.
+        unsafe {
+            self.context
+                .ClearRenderTargetView(&slot.luma, &[16.0 / 255.0, 0.0, 0.0, 0.0]);
+            self.context
+                .ClearRenderTargetView(&slot.chroma, &[128.0 / 255.0, 128.0 / 255.0, 0.0, 0.0]);
+        }
+        let views = [Some(view)];
+        self.draw(
+            &slot.luma,
+            place,
+            &self.to_luma,
+            0,
+            &views,
+            extent,
+            [tap(scale.0) / texels.0, tap(scale.1) / texels.1],
+        );
+        let half = Place {
+            x: place.x / 2,
+            y: place.y / 2,
+            width: place.width / 2,
+            height: place.height / 2,
+        };
+        self.draw(
+            &slot.chroma,
+            half,
+            &self.to_chroma,
+            0,
+            &views,
+            extent,
+            [tap(scale.0 * 2.0) / texels.0, tap(scale.1 * 2.0) / texels.1],
+        );
+        Ok(())
+    }
+
+    /// A slot filled with a plain grey, for `trial`.
+    fn fill(&self, slot: &Slot) {
+        // SAFETY: the views are the slot's own.
+        unsafe {
+            self.context
+                .ClearRenderTargetView(&slot.luma, &[0.5, 0.0, 0.0, 0.0]);
+            self.context
+                .ClearRenderTargetView(&slot.chroma, &[0.5, 0.5, 0.0, 0.0]);
+        }
+    }
+
+    /// What `slot` holds, back in colour, into `small`, fitted.
+    fn back_to_colour(&self, slot: &Slot, small: &Small) {
+        let place = placed(slot.size.0, slot.size.1, small.size);
+        let scale = (
+            slot.size.0 as f32 / place.width.max(1) as f32,
+            slot.size.1 as f32 / place.height.max(1) as f32,
+        );
+        // SAFETY: the view is the small picture's own.
+        unsafe {
+            self.context
+                .ClearRenderTargetView(&small.target, &[0.0, 0.0, 0.0, 1.0]);
+        }
+        self.draw(
+            &small.target,
+            place,
+            &self.from_nv12,
+            1,
+            &slot.planes,
+            [1.0, 1.0],
+            [
+                tap(scale.0) / slot.size.0 as f32,
+                tap(scale.1) / slot.size.1 as f32,
+            ],
+        );
+    }
+
+    /// `from` made smaller into `to`, fitted.
+    fn shrink(&self, from: &Small, to: &Small) {
+        let place = placed(from.size.0, from.size.1, to.size);
+        let scale = (
+            from.size.0 as f32 / place.width.max(1) as f32,
+            from.size.1 as f32 / place.height.max(1) as f32,
+        );
+        // SAFETY: the view is the small picture's own.
+        unsafe {
+            self.context
+                .ClearRenderTargetView(&to.target, &[0.0, 0.0, 0.0, 1.0]);
+        }
+        self.draw(
+            &to.target,
+            place,
+            &self.shrink,
+            0,
+            std::slice::from_ref(&from.read),
+            [1.0, 1.0],
+            [
+                tap(scale.0) / from.size.0 as f32,
+                tap(scale.1) / from.size.1 as f32,
+            ],
+        );
+    }
+
+    /// Start copying `small` back from the card.
+    fn copy_back(&self, small: &mut Small) {
+        // SAFETY: both are the small picture's own, the same size and format.
+        unsafe { self.context.CopyResource(&small.staging, &small.texture) };
+        small.waiting = true;
+    }
+
+    /// `small`'s pixels, BGRA, row after row, once the card has copied them
+    /// back; None while it hasn't. Never waits for the card, which may be
+    /// busy drawing a game.
+    fn read_back(&self, small: &mut Small) -> Option<Vec<u8>> {
+        if !small.waiting {
+            return None;
+        }
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the staging texture is the small picture's own; the out
+        // pointer a local.
+        let done = unsafe {
+            self.context.Map(
+                &small.staging,
+                0,
+                D3D11_MAP_READ,
+                u32::try_from(D3D11_MAP_FLAG_DO_NOT_WAIT.0).unwrap_or(0),
+                Some(&mut mapped),
+            )
+        };
+        match done {
+            Err(error) if error.code() == DXGI_ERROR_WAS_STILL_DRAWING => return None,
+            Err(_) => {
+                small.waiting = false;
+                return None;
+            }
+            Ok(()) => {}
+        }
+        small.waiting = false;
+        let row = small.size.0 as usize * 4;
+        let mut pixels = Vec::with_capacity(row * small.size.1 as usize);
+        for line in 0..small.size.1 as usize {
+            // SAFETY: Windows mapped `RowPitch` bytes a row, for every row,
+            // each at least `row` long.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    mapped
+                        .pData
+                        .cast::<u8>()
+                        .add(line * mapped.RowPitch as usize),
+                    row,
+                )
+            };
+            pixels.extend_from_slice(bytes);
+        }
+        // SAFETY: mapped just above.
+        unsafe { self.context.Unmap(&small.staging, 0) };
+        Some(pixels)
+    }
+
+    /// `slot`'s picture as NV12 bytes, row after row, for Microsoft's
+    /// encoder, which reads memory. Waits for the card: the tests' only.
+    fn nv12_bytes(&self, slot: &Slot) -> Result<Vec<u8>, String> {
+        let cpu = u32::try_from(D3D11_CPU_ACCESS_READ.0).unwrap_or(0);
+        let staging = texture(
+            &self.device,
+            slot.size,
+            DXGI_FORMAT_NV12,
+            D3D11_USAGE_STAGING,
+            0,
+            cpu,
+        )?;
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: both textures are the same size and format.
+        unsafe {
+            self.context.CopyResource(&staging, &slot.texture);
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(|error| format!("reading back: {}", said(&error)))?;
+        }
+        let (width, height) = (slot.size.0 as usize, slot.size.1 as usize);
+        let pitch = mapped.RowPitch as usize;
+        let mut bytes = Vec::with_capacity(width * height * 3 / 2);
+        // NV12: every row of brightness, then half as many of colour, each
+        // `width` bytes, the colour after the brightness's last row.
+        for line in 0..height + height / 2 {
+            // SAFETY: Windows mapped both planes, `pitch` bytes a row.
+            let row = unsafe {
+                std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(line * pitch), width)
+            };
+            bytes.extend_from_slice(row);
+        }
+        // SAFETY: mapped just above.
+        unsafe { self.context.Unmap(&staging, 0) };
+        Ok(bytes)
+    }
+}
+
+/// A picture for the encoder: which, when it was captured, and whether
+/// it's to be a key frame.
+struct Job {
+    slot: Arc<Slot>,
+    micros: u64,
+    key: bool,
+}
+
+/// What the encoder makes: each frame, with its capture time and whether
+/// it's a key frame, in Annex B with its parameter sets in front when it is.
+type Made = Box<dyn Fn(u64, bool, Vec<u8>) + Send + Sync>;
+/// Told once if the encoder fails.
+type Failed = Box<dyn Fn(String) + Send + Sync>;
+
+/// The encoder, as Media Foundation hands it out, and its settings.
+struct Transform {
+    mft: IMFTransform,
+    codec: Option<ICodecAPI>,
+}
+
+// SAFETY: a card's encoder is asynchronous, and Media Foundation's rules
+// for those are that they're called from any thread; Microsoft's own, the
+// tests', is only called from one. Calls into either are one at a time,
+// under `Feed::state`'s lock, from threads with the multithreaded COM.
+unsafe impl Send for Transform {}
+// SAFETY: as for Send.
+unsafe impl Sync for Transform {}
+
+/// The capture's device, as Windows' capture takes it, for the thread
+/// Windows hands pictures to.
+struct CaptureDevice(IDirect3DDevice);
+
+// SAFETY: the device is Direct3D 11's, wrapped for WinRT, and free-threaded
+// as Direct3D 11's devices are.
+unsafe impl Send for CaptureDevice {}
+// SAFETY: as for Send.
+unsafe impl Sync for CaptureDevice {}
+
+impl CaptureDevice {
+    /// The device, by a method: a closure that names the field alone would
+    /// capture the field, which isn't Send, not this.
+    fn get(&self) -> &IDirect3DDevice {
+        &self.0
+    }
+}
+
+/// The encoder's event queue, for `events`.
+struct Generator(IMFMediaEventGenerator);
+
+// SAFETY: as for `Transform`: it's the same object.
+unsafe impl Send for Generator {}
+
+/// What's handed to the encoder and what's waiting to be.
+struct FeedState {
+    /// Pictures the encoder has asked for and not been given (a card's).
+    needs: u32,
+    /// The newest picture, waiting for the encoder to ask.
+    pending: Option<(Job, Option<Vec<u8>>)>,
+    /// Pictures the encoder may still be reading, by sample time: kept
+    /// from being drawn over until a frame at or after it comes out.
+    reading: VecDeque<(i64, Arc<Slot>)>,
+    /// The parameter sets, Annex B, from the encoder's output type.
+    sets: Vec<u8>,
+    info: MFT_OUTPUT_STREAM_INFO,
+    done: bool,
+}
+
+struct Feed {
+    transform: Transform,
+    asynchronous: bool,
+    /// A frame's length, in Media Foundation's 100 ns.
+    duration: i64,
+    state: Mutex<FeedState>,
+    made: Made,
+    failed: Failed,
+    said_failed: AtomicBool,
+}
+
+/// The H.264 encoder of one share.
+struct Encoder {
+    feed: Arc<Feed>,
+    activate: Option<IMFActivate>,
+    /// Kept for the encoder's sake: the card's device, as it's handed it.
+    _manager: Option<IMFDXGIDeviceManager>,
+    /// Told when `events` has ended.
+    events_ended: Option<mpsc::Receiver<()>>,
+}
+
+fn video_type(subtype: &GUID, size: (u32, u32), fps: u32) -> windows::core::Result<IMFMediaType> {
+    // SAFETY: a new media type, set with values only.
+    unsafe {
+        let kind = MFCreateMediaType()?;
+        kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        kind.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+        kind.SetUINT64(
+            &MF_MT_FRAME_SIZE,
+            (u64::from(size.0) << 32) | u64::from(size.1),
+        )?;
+        kind.SetUINT64(&MF_MT_FRAME_RATE, (u64::from(fps) << 32) | 1)?;
+        kind.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1 << 32) | 1)?;
+        kind.SetUINT32(
+            &MF_MT_INTERLACE_MODE,
+            u32::try_from(MFVideoInterlace_Progressive.0).unwrap_or(2),
+        )?;
+        Ok(kind)
+    }
+}
+
+/// The pictures' colour, as the shaders make it: BT.709, limited range.
+fn with_colour(kind: &IMFMediaType) -> windows::core::Result<()> {
+    // SAFETY: values only.
+    unsafe {
+        kind.SetUINT32(
+            &MF_MT_VIDEO_PRIMARIES,
+            u32::try_from(MFVideoPrimaries_BT709.0).unwrap_or(2),
+        )?;
+        kind.SetUINT32(
+            &MF_MT_TRANSFER_FUNCTION,
+            u32::try_from(MFVideoTransFunc_709.0).unwrap_or(5),
+        )?;
+        kind.SetUINT32(
+            &MF_MT_YUV_MATRIX,
+            u32::try_from(MFVideoTransferMatrix_BT709.0).unwrap_or(1),
+        )?;
+        kind.SetUINT32(
+            &MF_MT_VIDEO_NOMINAL_RANGE,
+            u32::try_from(MFNominalRange_16_235.0).unwrap_or(2),
+        )
+    }
+}
+
+/// A share's settings, as the Linux shell's encoders have them: constant
+/// bits a second, made for low latency, no B-frames, a key frame at least
+/// every `KEYFRAME_EVERY_S`. Set before the types, and again after, as
+/// encoders differ in which they keep.
+fn settings(codec: &ICodecAPI, speed: Speed) {
+    let set = |key: &GUID, value: VARIANT| {
+        // SAFETY: a value for a key, both held for the call.
+        let _ = unsafe { codec.SetValue(key, &value) };
+    };
+    set(
+        &CODECAPI_AVEncCommonRateControlMode,
+        VARIANT::from(u32::try_from(eAVEncCommonRateControlMode_CBR.0).unwrap_or(0)),
+    );
+    set(
+        &CODECAPI_AVEncCommonMeanBitRate,
+        VARIANT::from(speed.bits_per_second),
+    );
+    set(&CODECAPI_AVLowLatencyMode, VARIANT::from(true));
+    set(
+        &CODECAPI_AVEncMPVGOPSize,
+        VARIANT::from(speed.fps * KEYFRAME_EVERY_S),
+    );
+    set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
+}
+
+/// The H.264 encoders on the card `luid` names, best first.
+fn card_encoders(luid: &[u8; 8]) -> Result<Vec<IMFActivate>, String> {
+    let mut attributes: Option<IMFAttributes> = None;
+    // SAFETY: the out pointer is a local.
+    unsafe { MFCreateAttributes(&mut attributes, 1) }
+        .map_err(|error| format!("attributes: {}", said(&error)))?;
+    let attributes = attributes.ok_or("no attributes")?;
+    // SAFETY: a value for a key.
+    unsafe { attributes.SetBlob(&MFT_ENUM_ADAPTER_LUID, luid) }
+        .map_err(|error| format!("attributes: {}", said(&error)))?;
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_NV12,
+    };
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_H264,
+    };
+    let mut found: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count = 0u32;
+    // SAFETY: the out pointers are locals; the list is freed below.
+    unsafe {
+        MFTEnum2(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            Some(&input),
+            Some(&output),
+            &attributes,
+            &mut found,
+            &mut count,
+        )
+    }
+    .map_err(|error| format!("listing encoders: {}", said(&error)))?;
+    let mut encoders = Vec::new();
+    if !found.is_null() {
+        // SAFETY: Media Foundation's list of `count`, each taken once, and
+        // the list freed as it says to.
+        unsafe {
+            for entry in std::slice::from_raw_parts_mut(found, count as usize) {
+                if let Some(encoder) = entry.take() {
+                    encoders.push(encoder);
+                }
+            }
+            CoTaskMemFree(Some(found.cast_const().cast()));
+        }
+    }
+    Ok(encoders)
+}
+
+impl Encoder {
+    /// The first encoder of `which` that takes a share's settings at
+    /// `size`: on the card, NVIDIA's, AMD's or Intel's, on the card `gpu` is.
+    fn open(
+        gpu: &Gpu,
+        size: (u32, u32),
+        speed: Speed,
+        which: Which,
+        made: Made,
+        failed: Failed,
+    ) -> Result<Self, String> {
+        let candidates: Vec<(Option<IMFActivate>, windows::core::Result<IMFTransform>)> =
+            match which {
+                Which::Card => card_encoders(&gpu.luid)?
+                    .into_iter()
+                    .map(|activate| {
+                        // SAFETY: Media Foundation's own activation object.
+                        let transform = unsafe { activate.ActivateObject::<IMFTransform>() };
+                        (Some(activate), transform)
+                    })
+                    .collect(),
+                Which::Software => vec![(
+                    None,
+                    // SAFETY: a plain COM object, made in this process.
+                    unsafe {
+                        CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)
+                    },
+                )],
+            };
+        let mut why = "no H.264 encoder on this graphics card".to_string();
+        let mut made = Some(made);
+        let mut failed = Some(failed);
+        for (activate, transform) in candidates {
+            let tried = transform
+                .map_err(|error| said(&error))
+                .and_then(|mft| Self::configure(gpu, mft, size, speed, which == Which::Card));
+            match tried {
+                Ok((transform, asynchronous, manager)) => {
+                    let (Some(made), Some(failed)) = (made.take(), failed.take()) else {
+                        break;
+                    };
+                    return Self::begin(
+                        transform,
+                        asynchronous,
+                        manager,
+                        activate,
+                        speed,
+                        made,
+                        failed,
+                    );
+                }
+                Err(error) => {
+                    why = error;
+                    if let Some(activate) = activate {
+                        // SAFETY: the object it made is dropped above.
+                        let _ = unsafe { activate.ShutdownObject() };
+                    }
+                }
+            }
+        }
+        Err(why)
+    }
+
+    fn configure(
+        gpu: &Gpu,
+        mft: IMFTransform,
+        size: (u32, u32),
+        speed: Speed,
+        on_card: bool,
+    ) -> Result<(Transform, bool, Option<IMFDXGIDeviceManager>), String> {
+        let fail = |what: &'static str| {
+            move |error: windows::core::Error| format!("{what}: {}", said(&error))
+        };
+        // SAFETY: questions and settings of a new encoder, its arguments
+        // held for each call.
+        unsafe {
+            let attributes = mft.GetAttributes().ok();
+            let asynchronous = attributes.as_ref().is_some_and(|attributes| {
+                attributes.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) != 0
+            });
+            if let (true, Some(attributes)) = (asynchronous, attributes.as_ref()) {
+                attributes
+                    .SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)
+                    .map_err(fail("unlocking the encoder"))?;
+            }
+            let mut manager = None;
+            if on_card {
+                let aware = attributes.as_ref().is_some_and(|attributes| {
+                    attributes.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0) != 0
+                });
+                if !aware {
+                    return Err("the encoder doesn't take pictures on the graphics card".into());
+                }
+                let mut token = 0u32;
+                let mut made: Option<IMFDXGIDeviceManager> = None;
+                MFCreateDXGIDeviceManager(&mut token, &mut made).map_err(fail("device manager"))?;
+                let made = made.ok_or("no device manager")?;
+                made.ResetDevice(&gpu.device, token)
+                    .map_err(fail("device manager"))?;
+                mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, made.as_raw() as usize)
+                    .map_err(fail("giving the encoder the card"))?;
+                manager = Some(made);
+            }
+            let codec = mft.cast::<ICodecAPI>().ok();
+            if let Some(codec) = &codec {
+                settings(codec, speed);
+            }
+            let output =
+                video_type(&MFVideoFormat_H264, size, speed.fps).map_err(fail("output type"))?;
+            output
+                .SetUINT32(&MF_MT_AVG_BITRATE, speed.bits_per_second)
+                .map_err(fail("output type"))?;
+            let _ = with_colour(&output);
+            let mut set = Err("no profile".to_string());
+            for profile in [eAVEncH264VProfile_ConstrainedBase, eAVEncH264VProfile_Base] {
+                output
+                    .SetUINT32(&MF_MT_MPEG2_PROFILE, u32::try_from(profile.0).unwrap_or(66))
+                    .map_err(fail("output type"))?;
+                set = mft
+                    .SetOutputType(0, &output, 0)
+                    .map_err(fail("output type"));
+                if set.is_ok() {
+                    break;
+                }
+            }
+            set?;
+            let input =
+                video_type(&MFVideoFormat_NV12, size, speed.fps).map_err(fail("input type"))?;
+            let _ = with_colour(&input);
+            if mft.SetInputType(0, &input, 0).is_err() {
+                // Some cards' encoders take only a type they offer: theirs,
+                // with the share's size and speed.
+                let mut index = 0;
+                loop {
+                    let offered = mft
+                        .GetInputAvailableType(0, index)
+                        .map_err(fail("input type"))?;
+                    index += 1;
+                    if offered.GetGUID(&MF_MT_SUBTYPE).ok() != Some(MFVideoFormat_NV12) {
+                        continue;
+                    }
+                    offered
+                        .SetUINT64(
+                            &MF_MT_FRAME_SIZE,
+                            (u64::from(size.0) << 32) | u64::from(size.1),
+                        )
+                        .map_err(fail("input type"))?;
+                    offered
+                        .SetUINT64(&MF_MT_FRAME_RATE, (u64::from(speed.fps) << 32) | 1)
+                        .map_err(fail("input type"))?;
+                    let _ = with_colour(&offered);
+                    mft.SetInputType(0, &offered, 0)
+                        .map_err(fail("input type"))?;
+                    break;
+                }
+            }
+            if let Some(codec) = &codec {
+                settings(codec, speed);
+            }
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
+                .map_err(fail("starting the encoder"))?;
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
+                .map_err(fail("starting the encoder"))?;
+            Ok((Transform { mft, codec }, asynchronous, manager))
+        }
+    }
+
+    fn begin(
+        transform: Transform,
+        asynchronous: bool,
+        manager: Option<IMFDXGIDeviceManager>,
+        activate: Option<IMFActivate>,
+        speed: Speed,
+        made: Made,
+        failed: Failed,
+    ) -> Result<Self, String> {
+        // SAFETY: a question of the encoder.
+        let info = unsafe { transform.mft.GetOutputStreamInfo(0) }
+            .map_err(|error| format!("the encoder's output: {}", said(&error)))?;
+        let generator = if asynchronous {
+            Some(Generator(
+                transform
+                    .mft
+                    .cast::<IMFMediaEventGenerator>()
+                    .map_err(|error| format!("the encoder's events: {}", said(&error)))?,
+            ))
+        } else {
+            None
+        };
+        let feed = Arc::new(Feed {
+            transform,
+            asynchronous,
+            duration: 10_000_000 / i64::from(speed.fps.max(1)),
+            state: Mutex::new(FeedState {
+                needs: 0,
+                pending: None,
+                reading: VecDeque::new(),
+                sets: Vec::new(),
+                info,
+                done: false,
+            }),
+            made,
+            failed,
+            said_failed: AtomicBool::new(false),
+        });
+        let events_ended = match generator {
+            Some(generator) => {
+                let (ended, events_ended) = mpsc::channel();
+                let feed = feed.clone();
+                std::thread::Builder::new()
+                    .name("linger-screen-encoder".into())
+                    .spawn(move || {
+                        events(&feed, &generator);
+                        let _ = ended.send(());
+                    })
+                    .map_err(|error| format!("no thread: {error}"))?;
+                Some(events_ended)
+            }
+            None => None,
+        };
+        Ok(Self {
+            feed,
+            activate,
+            _manager: manager,
+            events_ended,
+        })
+    }
+
+    /// Hand the encoder `job`: at once if it has asked for a picture, or
+    /// kept until it does, in place of an older one waiting, which is let
+    /// go (a key frame asked of it goes to the newer).
+    fn submit(&self, gpu: &Gpu, job: Job) -> Result<(), String> {
+        // Microsoft's encoder reads memory; a card's, the card.
+        let bytes = if self.feed.asynchronous || self.activate.is_some() {
+            None
+        } else {
+            Some(gpu.nv12_bytes(&job.slot)?)
+        };
+        let made = {
+            let mut state = lock(&self.feed.state);
+            if state.done {
+                return Ok(());
+            }
+            if !self.feed.asynchronous {
+                self.feed.input(&mut state, job, bytes)?;
+                self.feed.drain(&mut state)?
+            } else if state.needs > 0 {
+                state.needs -= 1;
+                self.feed.input(&mut state, job, bytes)?;
+                Vec::new()
+            } else {
+                let key = state.pending.as_ref().is_some_and(|(older, _)| older.key);
+                state.pending = Some((
+                    Job {
+                        key: job.key || key,
+                        ..job
+                    },
+                    bytes,
+                ));
+                Vec::new()
+            }
+        };
+        for (micros, key, frame) in made {
+            (self.feed.made)(micros, key, frame);
+        }
+        Ok(())
+    }
+
+    /// Stop the encoder, and wait (briefly) for its own thread to end.
+    fn close(self) {
+        lock(&self.feed.state).done = true;
+        // SAFETY: plain messages to the encoder, then shutting it down,
+        // which ends a card's event queue, and so `events`.
+        unsafe {
+            let _ = self
+                .feed
+                .transform
+                .mft
+                .ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            if let Ok(shutdown) = self.feed.transform.mft.cast::<IMFShutdown>() {
+                let _ = shutdown.Shutdown();
+            }
+            if let Some(activate) = &self.activate {
+                let _ = activate.ShutdownObject();
+            }
+        }
+        if let Some(ended) = self.events_ended {
+            let _ = ended.recv_timeout(STOP_WAIT);
+        }
+    }
+}
+
+impl Feed {
+    fn fail(&self, why: String) {
+        if !self.said_failed.swap(true, Ordering::Relaxed) {
+            (self.failed)(why);
+        }
+    }
+
+    fn input(&self, state: &mut FeedState, job: Job, bytes: Option<Vec<u8>>) -> Result<(), String> {
+        let time = i64::try_from(job.micros).unwrap_or(i64::MAX / 10) * 10;
+        // SAFETY: a new sample, its buffer the slot's texture (which the
+        // slot keeps from being drawn over until the encoder is done with
+        // it) or memory of ours; the encoder's own calls, under the lock.
+        let given = unsafe {
+            (|| {
+                if job.key {
+                    if let Some(codec) = &self.transform.codec {
+                        let _ =
+                            codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                    }
+                }
+                let buffer = match &bytes {
+                    Some(bytes) => {
+                        let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+                        let buffer = MFCreateMemoryBuffer(length)?;
+                        let mut data = std::ptr::null_mut();
+                        buffer.Lock(&mut data, None, None)?;
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+                        buffer.Unlock()?;
+                        buffer.SetCurrentLength(length)?;
+                        buffer
+                    }
+                    None => {
+                        let buffer = MFCreateDXGISurfaceBuffer(
+                            &ID3D11Texture2D::IID,
+                            &job.slot.texture,
+                            0,
+                            false,
+                        )?;
+                        if let Ok(length) = buffer
+                            .cast::<IMF2DBuffer>()
+                            .and_then(|planes| planes.GetContiguousLength())
+                        {
+                            buffer.SetCurrentLength(length)?;
+                        }
+                        buffer
+                    }
+                };
+                let sample: IMFSample = MFCreateSample()?;
+                sample.AddBuffer(&buffer)?;
+                sample.SetSampleTime(time)?;
+                sample.SetSampleDuration(self.duration)?;
+                self.transform.mft.ProcessInput(0, &sample, 0)
+            })()
+        };
+        given.map_err(|error| format!("encoding: {}", said(&error)))?;
+        state.reading.push_back((time, job.slot));
+        Ok(())
+    }
+
+    /// Every frame the encoder has ready.
+    fn drain(&self, state: &mut FeedState) -> Result<Vec<(u64, bool, Vec<u8>)>, String> {
+        let mut made = Vec::new();
+        while let Some(frame) = self.output(state)? {
+            made.push(frame);
+        }
+        Ok(made)
+    }
+
+    /// The encoder's next frame, or None when it wants more first.
+    fn output(&self, state: &mut FeedState) -> Result<Option<(u64, bool, Vec<u8>)>, String> {
+        loop {
+            let provides = state.info.dwFlags
+                & u32::try_from(
+                    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0,
+                )
+                .unwrap_or(0)
+                != 0;
+            // SAFETY: the encoder's own calls, under the lock; the sample
+            // and events handed back are taken out of the ManuallyDrops
+            // once, whatever the answer.
+            let (done, sample) = unsafe {
+                let given = if provides {
+                    None
+                } else {
+                    let sample = MFCreateSample().map_err(|error| said(&error))?;
+                    let buffer = MFCreateMemoryBuffer(state.info.cbSize.max(1 << 20))
+                        .map_err(|error| said(&error))?;
+                    sample.AddBuffer(&buffer).map_err(|error| said(&error))?;
+                    Some(sample)
+                };
+                let mut out = [MFT_OUTPUT_DATA_BUFFER {
+                    dwStreamID: 0,
+                    pSample: ManuallyDrop::new(given),
+                    dwStatus: 0,
+                    pEvents: ManuallyDrop::new(None),
+                }];
+                let mut status = 0u32;
+                let done = self.transform.mft.ProcessOutput(0, &mut out, &mut status);
+                let sample = ManuallyDrop::take(&mut out[0].pSample);
+                drop(ManuallyDrop::take(&mut out[0].pEvents));
+                (done, sample)
+            };
+            match done {
+                Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
+                Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    // SAFETY: the encoder's own calls, under the lock.
+                    unsafe {
+                        let offered = self
+                            .transform
+                            .mft
+                            .GetOutputAvailableType(0, 0)
+                            .map_err(|error| format!("the encoder's output: {}", said(&error)))?;
+                        self.transform
+                            .mft
+                            .SetOutputType(0, &offered, 0)
+                            .map_err(|error| format!("the encoder's output: {}", said(&error)))?;
+                        state.info =
+                            self.transform.mft.GetOutputStreamInfo(0).map_err(|error| {
+                                format!("the encoder's output: {}", said(&error))
+                            })?;
+                    }
+                    state.sets.clear();
+                }
+                Err(error) => return Err(format!("encoding: {}", said(&error))),
+                Ok(()) => {
+                    let Some(sample) = sample else { continue };
+                    return self.frame(state, &sample).map(Some);
+                }
+            }
+        }
+    }
+
+    fn frame(
+        &self,
+        state: &mut FeedState,
+        sample: &IMFSample,
+    ) -> Result<(u64, bool, Vec<u8>), String> {
+        // SAFETY: the sample the encoder handed back, read while held.
+        let (time, bytes) = unsafe {
+            let time = sample.GetSampleTime().unwrap_or(0);
+            let buffer = sample
+                .ConvertToContiguousBuffer()
+                .map_err(|error| format!("a frame: {}", said(&error)))?;
+            let mut data = std::ptr::null_mut();
+            let mut length = 0u32;
+            buffer
+                .Lock(&mut data, None, Some(&mut length))
+                .map_err(|error| format!("a frame: {}", said(&error)))?;
+            let bytes = std::slice::from_raw_parts(data, length as usize).to_vec();
+            let _ = buffer.Unlock();
+            (time, bytes)
+        };
+        // A picture the encoder is done with can be drawn over.
+        while state.reading.front().is_some_and(|(read, _)| *read <= time) {
+            state.reading.pop_front();
+        }
+        let key = nal_types(&bytes).contains(&5)
+            // SAFETY: a question of the sample.
+            || unsafe { sample.GetUINT32(&MFSampleExtension_CleanPoint) }.unwrap_or(0) != 0;
+        let bytes = if key {
+            if state.sets.is_empty() {
+                state.sets = self.parameter_sets();
+            }
+            with_parameter_sets(&bytes, &state.sets)
+        } else {
+            bytes
+        };
+        Ok((u64::try_from(time / 10).unwrap_or(0), key, bytes))
+    }
+
+    /// The encoder's SPS and PPS, from its output type, when it gives them
+    /// in Annex B; else none, and key frames go as the encoder made them.
+    fn parameter_sets(&self) -> Vec<u8> {
+        // SAFETY: questions of the encoder's output type, into a buffer of
+        // the size it gives.
+        unsafe {
+            let Ok(output) = self.transform.mft.GetOutputCurrentType(0) else {
+                return Vec::new();
+            };
+            let Ok(size) = output.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) else {
+                return Vec::new();
+            };
+            let mut sets = vec![0u8; size as usize];
+            if output
+                .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut sets, None)
+                .is_err()
+            {
+                return Vec::new();
+            }
+            if sets.starts_with(&[0, 0, 1]) || sets.starts_with(&[0, 0, 0, 1]) {
+                sets
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    /// The encoder asked for a picture: the one waiting, or the next.
+    fn needs_input(&self) {
+        let mut state = lock(&self.state);
+        if state.done {
+            return;
+        }
+        match state.pending.take() {
+            Some((job, bytes)) => {
+                if let Err(why) = self.input(&mut state, job, bytes) {
+                    drop(state);
+                    self.fail(why);
+                }
+            }
+            None => state.needs += 1,
+        }
+    }
+
+    /// The encoder has a frame.
+    fn has_output(&self) {
+        let made = {
+            let mut state = lock(&self.state);
+            if state.done {
+                return;
+            }
+            self.output(&mut state)
+        };
+        match made {
+            Ok(Some((micros, key, frame))) => (self.made)(micros, key, frame),
+            Ok(None) => {}
+            Err(why) => self.fail(why),
+        }
+    }
+}
+
+/// A card's encoder's events, until it's shut down.
+fn events(feed: &Feed, generator: &Generator) {
+    let Ok(_com) = Com::new() else {
+        feed.fail("COM on the encoder's thread".into());
+        return;
+    };
+    loop {
+        // SAFETY: waits for the encoder's next event; shutting it down
+        // ends the wait with an error.
+        let event = match unsafe {
+            generator
+                .0
+                .GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))
+        } {
+            Ok(event) => event,
+            Err(error) => {
+                if !lock(&feed.state).done {
+                    feed.fail(format!("the encoder stopped: {}", said(&error)));
+                }
+                return;
+            }
+        };
+        // SAFETY: a question of the event.
+        let kind = unsafe { event.GetType() }.unwrap_or(0);
+        if kind == u32::try_from(METransformNeedInput.0).unwrap_or(u32::MAX) {
+            feed.needs_input();
+        } else if kind == u32::try_from(METransformHaveOutput.0).unwrap_or(u32::MAX) {
+            feed.has_output();
+        }
+    }
+}
+
+/// A small picture as JPEG, for the preview: Windows' own encoder (WIC).
+fn jpeg(factory: &IWICImagingFactory, bgra: &[u8], size: (u32, u32)) -> Result<Vec<u8>, String> {
+    let bgr: Vec<u8> = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    let fail = |error: windows::core::Error| format!("a JPEG: {}", said(&error));
+    // SAFETY: Windows' own JPEG encoder, writing into a stream of its own,
+    // read back after; every argument held for its call.
+    unsafe {
+        let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true).map_err(fail)?;
+        let encoder = factory
+            .CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())
+            .map_err(fail)?;
+        encoder
+            .Initialize(&stream, WICBitmapEncoderNoCache)
+            .map_err(fail)?;
+        let mut frame = None;
+        let mut options = None;
+        encoder
+            .CreateNewFrame(&mut frame, &mut options)
+            .map_err(fail)?;
+        let frame = frame.ok_or("no JPEG frame")?;
+        frame.Initialize(options.as_ref()).map_err(fail)?;
+        frame.SetSize(size.0, size.1).map_err(fail)?;
+        let mut format = GUID_WICPixelFormat24bppBGR;
+        frame.SetPixelFormat(&mut format).map_err(fail)?;
+        if format != GUID_WICPixelFormat24bppBGR {
+            return Err("the JPEG encoder wants another format".into());
+        }
+        frame.WritePixels(size.1, size.0 * 3, &bgr).map_err(fail)?;
+        frame.Commit().map_err(fail)?;
+        encoder.Commit().map_err(fail)?;
+        let mut length = 0u64;
+        stream
+            .Seek(0, STREAM_SEEK_CUR, Some(&mut length))
+            .map_err(fail)?;
+        stream.Seek(0, STREAM_SEEK_SET, None).map_err(fail)?;
+        let mut bytes = vec![0u8; usize::try_from(length).unwrap_or(0)];
+        let mut read = 0u32;
+        stream
+            .Read(
+                bytes.as_mut_ptr().cast(),
+                u32::try_from(length).unwrap_or(0),
+                Some(&mut read),
+            )
+            .ok()
+            .map_err(fail)?;
+        bytes.truncate(read as usize);
+        Ok(bytes)
+    }
+}
+
+/// What the pump is asked to do.
+#[derive(Default)]
+struct Asked {
+    /// The newest picture Windows gave that the speed keeps, not drawn yet.
+    arrived: Option<(Direct3D11CaptureFrame, u64)>,
+    key: bool,
+    /// Somebody watching wants H.264.
+    wanted: bool,
+    shown: bool,
+    stop: bool,
+}
+
+struct Shared {
+    asked: Mutex<Asked>,
+    wake: Condvar,
+}
+
+impl Shared {
+    fn ask(&self, change: impl FnOnce(&mut Asked)) {
+        change(&mut lock(&self.asked));
+        self.wake.notify_all();
+    }
+}
+
+/// How a share ended by itself, said once, and never after it's stopped.
+struct Ending(Mutex<Option<Say>>);
+
+/// Says how a share ended.
+type Say = Box<dyn Fn(Ended) + Send + Sync>;
+
+impl Ending {
+    fn say(&self, ended: Ended) {
+        let said = lock(&self.0).take();
+        if let Some(say) = said {
+            if matches!(ended, Ended::Failed(_)) {
+                FAILED.store(true, Ordering::Relaxed);
+            }
+            say(ended);
+        }
+    }
+
+    fn hush(&self) {
+        lock(&self.0).take();
+    }
+}
+
+/// The capture's clock, in microseconds: Windows' time for each picture
+/// (`SystemRelativeTime`), and, for a picture sent again on a still
+/// screen, the time since the last, on the same clock.
+#[derive(Default)]
+struct Clock {
+    since: Option<(u64, Instant)>,
+    last: u64,
+}
+
+impl Clock {
+    fn captured(&mut self, micros: u64) -> u64 {
+        self.since = Some((micros, Instant::now()));
+        self.last = micros.max(self.last + 1);
+        self.last
+    }
+
+    fn now(&mut self) -> u64 {
+        let now = self.since.map_or(0, |(micros, at)| {
+            micros + u64::try_from(at.elapsed().as_micros()).unwrap_or(0)
+        });
+        self.last = now.max(self.last + 1);
+        self.last
+    }
+}
+
+/// A share from the shell, running.
+pub struct Capture {
+    shared: Arc<Shared>,
+    ending: Arc<Ending>,
+    pump: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Capture {
+    /// Share `item` at `speed`: frames go to `outlets.frame` once `want`
+    /// asks for H.264, the preview's pictures while it's `shown`. Answers
+    /// once the capture runs, or why it couldn't start.
+    pub fn start<F, P, L, E>(
+        item: GraphicsCaptureItem,
+        speed: Speed,
+        shown: bool,
+        outlets: Outlets<F, P, L, E>,
+        which: Which,
+    ) -> Result<Self, String>
+    where
+        F: Fn(Vec<u8>) + Send + Sync + 'static,
+        P: Fn(Vec<u8>) + Send + Sync + 'static,
+        L: Fn(bool) + Send + Sync + 'static,
+        E: Fn(Ended) + Send + Sync + 'static,
+    {
+        let shared = Arc::new(Shared {
+            asked: Mutex::new(Asked {
+                shown,
+                ..Asked::default()
+            }),
+            wake: Condvar::new(),
+        });
+        let ending = Arc::new(Ending(Mutex::new(Some(Box::new(outlets.ended)))));
+        let (started, answer) = mpsc::channel();
+        let pump = std::thread::Builder::new()
+            .name("linger-screen".into())
+            .spawn({
+                let shared = shared.clone();
+                let ending = ending.clone();
+                let frame = outlets.frame;
+                let picture = outlets.picture;
+                let looked = outlets.looked;
+                move || {
+                    let com = Com::new();
+                    let pump = com.and_then(|_com| {
+                        let pump = Pump::open(&item, speed, which, &shared, &ending, frame)?;
+                        let _ = started.send(Ok(()));
+                        pump.run(&shared, &ending, &picture, &looked);
+                        Ok(())
+                    });
+                    if let Err(why) = pump {
+                        let _ = started.send(Err(why));
+                    }
+                }
+            })
+            .map_err(|error| format!("no thread: {error}"))?;
+        match answer.recv() {
+            Ok(Ok(())) => Ok(Self {
+                shared,
+                ending,
+                pump: Some(pump),
+            }),
+            Ok(Err(why)) => {
+                let _ = pump.join();
+                Err(why)
+            }
+            Err(_) => Err("the share's thread stopped".into()),
+        }
+    }
+
+    /// The formats it makes: H.264 alone, the one the card makes.
+    pub fn formats(&self) -> Vec<ScreenCodec> {
+        vec![ScreenCodec::Avc1]
+    }
+
+    /// Encode H.264 while somebody watching wants it; started again, it
+    /// begins with a key frame.
+    pub fn want(&self, codecs: &[ScreenCodec]) {
+        let wanted = codecs.contains(&ScreenCodec::Avc1);
+        self.shared.ask(|asked| {
+            if wanted && !asked.wanted {
+                asked.key = true;
+            }
+            asked.wanted = wanted;
+        });
+    }
+
+    /// Make the next frame a key frame: somebody new is watching, or a
+    /// watcher fell behind.
+    pub fn keyframe(&self, codec: Option<ScreenCodec>) {
+        if codec.is_none_or(|codec| codec == ScreenCodec::Avc1) {
+            self.shared.ask(|asked| asked.key = true);
+        }
+    }
+
+    /// Show the preview or hide it. Hidden, none of its pictures are made.
+    pub fn show_preview(&self, shown: bool) {
+        self.shared.ask(|asked| asked.shown = shown);
+    }
+
+    /// Stop: the capture, its encoder and its threads, and Windows' yellow
+    /// border, where it drew one. Says nothing of how it ended.
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.ending.hush();
+        self.shared.ask(|asked| asked.stop = true);
+        if let Some(pump) = self.pump.take() {
+            let _ = pump.join();
+        }
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+/// The pump's thread: the card, the capture, the encoder.
+struct Pump {
+    gpu: Gpu,
+    size: (u32, u32),
+    slots: Vec<Arc<Slot>>,
+    preview: Small,
+    look: Small,
+    encoder: Option<Encoder>,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    item: GraphicsCaptureItem,
+    tokens: (i64, i64),
+    wic: Option<IWICImagingFactory>,
+}
+
+impl Pump {
+    fn open<F>(
+        item: &GraphicsCaptureItem,
+        speed: Speed,
+        which: Which,
+        shared: &Arc<Shared>,
+        ending: &Arc<Ending>,
+        frame: F,
+    ) -> Result<Self, String>
+    where
+        F: Fn(Vec<u8>) + Send + Sync + 'static,
+    {
+        let fail = |what: &'static str| {
+            move |error: windows::core::Error| format!("{what}: {}", said(&error))
+        };
+        media_foundation()?;
+        let gpu = Gpu::new()?;
+        let picked = item.Size().map_err(fail("the screen's size"))?;
+        let size = sent(
+            u32::try_from(picked.Width).unwrap_or(0),
+            u32::try_from(picked.Height).unwrap_or(0),
+            speed,
+        );
+        let slots = (0..SLOTS)
+            .map(|_| gpu.slot(size).map(Arc::new))
+            .collect::<Result<Vec<_>, _>>()?;
+        let preview = gpu.small((PREVIEW_WIDTH, PREVIEW_HEIGHT))?;
+        let look = gpu.small((LOOK_WIDTH, LOOK_HEIGHT))?;
+        let encoder = Encoder::open(
+            &gpu,
+            size,
+            speed,
+            which,
+            Box::new(move |micros, key, bytes| {
+                frame(packed(ScreenCodec::Avc1, key, micros, &bytes))
+            }),
+            Box::new({
+                let ending = ending.clone();
+                move |why| ending.say(Ended::Failed(why))
+            }),
+        )?;
+        let dxgi = gpu.device.cast::<IDXGIDevice>().map_err(fail("the card"))?;
+        // SAFETY: the share's own device.
+        let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
+            .and_then(|device| device.cast())
+            .map_err(fail("the card, for the capture"))?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+            &device,
+            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            POOL_BUFFERS,
+            picked,
+        )
+        .map_err(fail("the capture"))?;
+        let session = pool
+            .CreateCaptureSession(item)
+            .map_err(fail("the capture"))?;
+        let _ = session.SetIsCursorCaptureEnabled(true);
+        // The yellow border off, where Windows allows it: Windows 11 asks
+        // nobody for it, and a package needs it declared; elsewhere it stays.
+        if let Ok(asking) =
+            GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+        {
+            let _ = asking.join();
+        }
+        let _ = session.SetIsBorderRequired(false);
+        let arrived = {
+            let shared = shared.clone();
+            let pacer = Mutex::new(Pacer::new(speed.fps));
+            let pool_size = Mutex::new(picked);
+            let device = CaptureDevice(device.clone());
+            TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
+                let Some(pool) = pool.as_ref() else {
+                    return Ok(());
+                };
+                let Ok(frame) = pool.TryGetNextFrame() else {
+                    return Ok(());
+                };
+                let micros = frame
+                    .SystemRelativeTime()
+                    .map_or(0, |time| u64::try_from(time.Duration / 10).unwrap_or(0));
+                // A window that changed size: the pool's pictures follow it.
+                if let Ok(content) = frame.ContentSize() {
+                    let mut pool_size = lock(&pool_size);
+                    if content != *pool_size && content.Width > 0 && content.Height > 0 {
+                        let _ = pool.Recreate(
+                            device.get(),
+                            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                            POOL_BUFFERS,
+                            content,
+                        );
+                        *pool_size = content;
+                    }
+                }
+                if !lock(&pacer).take(micros) {
+                    let _ = frame.Close();
+                    return Ok(());
+                }
+                shared.ask(|asked| {
+                    if let Some((older, _)) = asked.arrived.replace((frame, micros)) {
+                        let _ = older.Close();
+                    }
+                });
+                Ok(())
+            })
+        };
+        let arrived = pool.FrameArrived(&arrived).map_err(fail("the capture"))?;
+        let closed = item
+            .Closed(
+                &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new({
+                    let ending = ending.clone();
+                    move |_, _| {
+                        ending.say(Ended::Gone);
+                        Ok(())
+                    }
+                }),
+            )
+            .map_err(fail("the capture"))?;
+        session.StartCapture().map_err(fail("the capture"))?;
+        Ok(Self {
+            // SAFETY: Windows' own imaging factory, made in this process.
+            wic: unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
+                .ok(),
+            gpu,
+            size,
+            slots,
+            preview,
+            look,
+            encoder: Some(encoder),
+            pool,
+            session,
+            item: item.clone(),
+            tokens: (arrived, closed),
+        })
+    }
+
+    #[allow(clippy::too_many_lines)] // One loop, its steps in order.
+    fn run<P, L>(mut self, shared: &Shared, ending: &Ending, picture: &P, looked: &L)
+    where
+        P: Fn(Vec<u8>),
+        L: Fn(bool),
+    {
+        let still = Duration::from_millis(u64::from(STILL_EVERY_MS));
+        let key_every = Duration::from_secs(u64::from(KEYFRAME_EVERY_S));
+        let look_every = Duration::from_millis(1000 / u64::from(LOOK_FPS));
+        let picture_every = Duration::from_millis(1000 / u64::from(PREVIEW_FPS));
+        let mut clock = Clock::default();
+        let mut last: Option<Arc<Slot>> = None;
+        let mut last_sent = Instant::now();
+        let mut last_key: Option<Instant> = None;
+        let mut next_look = Instant::now();
+        let mut next_picture = Instant::now();
+        let mut was_wanted = false;
+        loop {
+            let (arrived, key, wanted, shown) = {
+                let mut asked = lock(&shared.asked);
+                loop {
+                    let now = Instant::now();
+                    let mut until = next_look.max(now);
+                    if last.is_some() {
+                        until = until.min(last_sent + still);
+                    }
+                    if asked.shown {
+                        until = until.min(next_picture.max(now));
+                    }
+                    if self.preview.waiting || self.look.waiting {
+                        until = until.min(now + READ_BACK_EVERY);
+                    }
+                    let ready =
+                        asked.stop || asked.arrived.is_some() || (asked.key && last.is_some());
+                    if ready || now >= until {
+                        break;
+                    }
+                    asked = shared
+                        .wake
+                        .wait_timeout(asked, until - now)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                }
+                if asked.stop {
+                    break;
+                }
+                let arrived = asked.arrived.take();
+                let key = if arrived.is_some() || last.is_some() {
+                    std::mem::take(&mut asked.key)
+                } else {
+                    false
+                };
+                (arrived, key, asked.wanted, asked.shown)
+            };
+            let now = Instant::now();
+            let mut job = None;
+            if let Some((frame, micros)) = arrived {
+                // With every slot waiting on the encoder, this picture goes.
+                if let Some(slot) = self.slots.iter().find(|slot| Arc::strong_count(slot) == 1) {
+                    match self.draw(&frame, slot) {
+                        Ok(()) => {
+                            last = Some(slot.clone());
+                            job = Some(Job {
+                                slot: slot.clone(),
+                                micros: clock.captured(micros),
+                                key,
+                            });
+                        }
+                        Err(why) => ending.say(Ended::Failed(why)),
+                    }
+                }
+                let _ = frame.Close();
+            }
+            if job.is_none() {
+                if let Some(slot) = &last {
+                    if key || now >= last_sent + still {
+                        job = Some(Job {
+                            slot: slot.clone(),
+                            micros: clock.now(),
+                            key,
+                        });
+                    }
+                }
+            }
+            if let Some(mut job) = job {
+                if wanted {
+                    if !was_wanted || last_key.is_none_or(|at| now - at >= key_every) {
+                        job.key = true;
+                    }
+                    if job.key {
+                        last_key = Some(now);
+                    }
+                    if let Some(encoder) = &self.encoder {
+                        if let Err(why) = encoder.submit(&self.gpu, job) {
+                            ending.say(Ended::Failed(why));
+                        }
+                    }
+                }
+                was_wanted = wanted;
+                last_sent = now;
+            }
+            // The look, once a second, and the preview, a few times a second
+            // while shown: both from the last picture sent.
+            if let Some(slot) = &last {
+                let look_due = now >= next_look && !self.look.waiting;
+                let picture_due = shown && now >= next_picture && !self.preview.waiting;
+                if look_due || picture_due {
+                    self.gpu.back_to_colour(slot, &self.preview);
+                }
+                if picture_due {
+                    self.gpu.copy_back(&mut self.preview);
+                    next_picture = now + picture_every;
+                }
+                if look_due {
+                    self.gpu.shrink(&self.preview, &self.look);
+                    self.gpu.copy_back(&mut self.look);
+                    next_look = now + look_every;
+                }
+            } else if now >= next_look {
+                next_look = now + look_every;
+            }
+            if let Some(bgra) = self.gpu.read_back(&mut self.preview) {
+                if let Some(wic) = &self.wic {
+                    if let Ok(jpeg) = jpeg(wic, &bgra, self.preview.size) {
+                        picture(jpeg);
+                    }
+                }
+            }
+            if let Some(bgra) = self.gpu.read_back(&mut self.look) {
+                let rgb: Vec<u8> = bgra
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|pixel| [pixel[2], pixel[1], pixel[0]])
+                    .collect();
+                looked(looks_black(&rgb));
+            }
+        }
+        self.close(shared);
+    }
+
+    /// A picture Windows gave into `slot`.
+    fn draw(&self, frame: &Direct3D11CaptureFrame, slot: &Slot) -> Result<(), String> {
+        let fail = |error: windows::core::Error| format!("the captured picture: {}", said(&error));
+        let surface = frame.Surface().map_err(fail)?;
+        let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(fail)?;
+        // SAFETY: the frame's own texture, held while it's drawn from.
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(fail)?;
+        let content = frame.ContentSize().map_err(fail)?;
+        self.gpu.to_nv12(
+            &texture,
+            (
+                u32::try_from(content.Width).unwrap_or(1),
+                u32::try_from(content.Height).unwrap_or(1),
+            ),
+            slot,
+        )
+    }
+
+    fn close(mut self, shared: &Shared) {
+        let _ = self.pool.RemoveFrameArrived(self.tokens.0);
+        let _ = self.item.RemoveClosed(self.tokens.1);
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+        if let Some((frame, _)) = lock(&shared.asked).arrived.take() {
+            let _ = frame.Close();
+        }
+        if let Some(encoder) = self.encoder.take() {
+            encoder.close();
+        }
+        let _ = self.size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Direct3D11::D3D11_SUBRESOURCE_DATA;
+
+    #[test]
+    fn the_taps_sit_where_a_box_needs_them() {
+        assert!((tap(1.0) - 0.0).abs() < f32::EPSILON);
+        assert!((tap(1.5) - 0.25).abs() < f32::EPSILON);
+        assert!((tap(2.0) - 0.5).abs() < f32::EPSILON);
+        assert!((tap(4.0) - 1.0).abs() < f32::EPSILON);
+        // Never past the middle of the pixels at the picture's edge.
+        assert!((tap(3.0) - 0.75).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_picture_of_another_shape_goes_in_the_middle_with_black_around() {
+        assert_eq!(
+            placed(1024, 768, (1280, 720)),
+            Place {
+                x: 160,
+                y: 0,
+                width: 960,
+                height: 720
+            }
+        );
+        assert_eq!(
+            placed(1920, 1080, (1920, 1080)),
+            Place {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080
+            }
+        );
+        // Smaller, it stays its own size.
+        assert_eq!(
+            placed(640, 360, (1920, 1080)),
+            Place {
+                x: 640,
+                y: 360,
+                width: 640,
+                height: 360
+            }
+        );
+    }
+
+    #[test]
+    fn a_share_is_sent_at_its_speeds_size_and_never_below_the_encoders_smallest() {
+        let high = crate::screen_shell::common::speed(60).expect("60");
+        let low = crate::screen_shell::common::speed(30).expect("30");
+        assert_eq!(sent(3840, 2160, high), (1920, 1080));
+        assert_eq!(sent(1024, 768, low), (960, 720));
+        assert_eq!(sent(200, 100, high), (320, 180));
+        assert_eq!(sent(1000, 100, high), (1000, 180));
+    }
+
+    #[test]
+    fn a_resent_picture_is_stamped_after_the_last_on_the_capture_clock() {
+        let mut clock = Clock::default();
+        assert_eq!(clock.captured(5_000_000), 5_000_000);
+        let again = clock.now();
+        assert!(again > 5_000_000);
+        // A capture time Windows repeats still goes forward.
+        assert!(clock.captured(5_000_000) > again);
+    }
+
+    /// A BGRA picture `size` big, each pixel `colour(x, y)`, on `gpu`'s card.
+    fn picture(
+        gpu: &Gpu,
+        size: (u32, u32),
+        colour: impl Fn(u32, u32) -> [u8; 4],
+    ) -> ID3D11Texture2D {
+        let mut pixels = Vec::new();
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                pixels.extend_from_slice(&colour(x, y));
+            }
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size.0,
+            Height: size.1,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: u32::try_from(D3D11_BIND_SHADER_RESOURCE.0).expect("flags"),
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: pixels.as_ptr().cast(),
+            SysMemPitch: size.0 * 4,
+            SysMemSlicePitch: 0,
+        };
+        let mut made = None;
+        // SAFETY: the pixels outlive the call.
+        unsafe {
+            gpu.device
+                .CreateTexture2D(&desc, Some(&data), Some(&mut made))
+        }
+        .expect("a picture");
+        made.expect("a picture")
+    }
+
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const RED: [u8; 4] = [0, 0, 255, 255];
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+    fn near(found: u8, wanted: u8) -> bool {
+        found.abs_diff(wanted) <= 2
+    }
+
+    fn com() -> Com {
+        Com::new().expect("COM")
+    }
+
+    #[test]
+    fn a_screen_becomes_nv12_in_bt709s_limited_range() {
+        let _com = com();
+        let gpu = Gpu::new().expect("a graphics card");
+        let size = (64, 32);
+        let source = picture(&gpu, size, |x, _| if x < 32 { WHITE } else { RED });
+        let slot = gpu.slot(size).expect("a slot");
+        gpu.to_nv12(&source, size, &slot).expect("drawn");
+        let bytes = gpu.nv12_bytes(&slot).expect("read back");
+        let (luma, chroma) = bytes.split_at(64 * 32);
+        // White: brightest, no colour.
+        assert!(near(luma[8], 235), "white's Y {}", luma[8]);
+        assert!(
+            near(chroma[8], 128) && near(chroma[9], 128),
+            "white's UV {:?}",
+            &chroma[8..10]
+        );
+        // Red: Y 63, U 102, V 240.
+        assert!(near(luma[48], 63), "red's Y {}", luma[48]);
+        assert!(
+            near(chroma[48], 102) && near(chroma[49], 240),
+            "red's UV {:?}",
+            &chroma[48..50]
+        );
+    }
+
+    #[test]
+    fn a_picture_of_another_shape_is_sent_with_black_around_it() {
+        let _com = com();
+        let gpu = Gpu::new().expect("a graphics card");
+        let source = picture(&gpu, (32, 32), |_, _| WHITE);
+        let slot = gpu.slot((64, 32)).expect("a slot");
+        gpu.to_nv12(&source, (32, 32), &slot).expect("drawn");
+        let bytes = gpu.nv12_bytes(&slot).expect("read back");
+        let row = &bytes[64 * 16..64 * 17];
+        assert!(
+            row[..16].iter().all(|&y| near(y, 16)),
+            "left {:?}",
+            &row[..16]
+        );
+        assert!(
+            row[16..48].iter().all(|&y| near(y, 235)),
+            "middle {:?}",
+            &row[16..48]
+        );
+        assert!(
+            row[48..].iter().all(|&y| near(y, 16)),
+            "right {:?}",
+            &row[48..]
+        );
+        let colour = &bytes[64 * 32..];
+        assert!(colour.iter().all(|&c| near(c, 128)), "colour around it");
+    }
+
+    #[test]
+    fn half_the_size_averages_each_two_by_two() {
+        let _com = com();
+        let gpu = Gpu::new().expect("a graphics card");
+        // A fine checker, black and white: half the size, every pixel grey.
+        let source = picture(&gpu, (128, 64), |x, y| {
+            if (x + y) % 2 == 0 {
+                WHITE
+            } else {
+                BLACK
+            }
+        });
+        let slot = gpu.slot((64, 32)).expect("a slot");
+        gpu.to_nv12(&source, (128, 64), &slot).expect("drawn");
+        let bytes = gpu.nv12_bytes(&slot).expect("read back");
+        // 16 + 219 / 2.
+        assert!(
+            bytes[..64 * 32].iter().all(|&y| near(y, 126)),
+            "{:?}",
+            &bytes[..64]
+        );
+    }
+
+    /// `small`'s pixels once the card has copied them back.
+    fn read(gpu: &Gpu, small: &mut Small) -> Vec<u8> {
+        gpu.copy_back(small);
+        for _ in 0..500 {
+            if let Some(pixels) = gpu.read_back(small) {
+                return pixels;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("never copied back");
+    }
+
+    #[test]
+    fn the_preview_and_the_look_come_from_what_is_sent() {
+        let _com = com();
+        let gpu = Gpu::new().expect("a graphics card");
+        let preview = gpu
+            .small((PREVIEW_WIDTH, PREVIEW_HEIGHT))
+            .expect("a preview");
+        let mut look = gpu.small((LOOK_WIDTH, LOOK_HEIGHT)).expect("a look");
+        let slot = gpu.slot((1280, 720)).expect("a slot");
+        let rgb = |bgra: &[u8]| -> Vec<u8> {
+            bgra.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[2], p[1], p[0]])
+                .collect()
+        };
+        for (colour, black) in [(WHITE, false), (BLACK, true)] {
+            let source = picture(&gpu, (1280, 720), |_, _| colour);
+            gpu.to_nv12(&source, (1280, 720), &slot).expect("drawn");
+            gpu.back_to_colour(&slot, &preview);
+            gpu.shrink(&preview, &look);
+            let seen = read(&gpu, &mut look);
+            assert_eq!(seen.len(), (LOOK_WIDTH * LOOK_HEIGHT * 4) as usize);
+            assert_eq!(
+                looks_black(&rgb(&seen)),
+                black,
+                "{colour:?}: {:?}",
+                &seen[..8]
+            );
+        }
+        // White comes back white.
+        let source = picture(&gpu, (1280, 720), |_, _| WHITE);
+        gpu.to_nv12(&source, (1280, 720), &slot).expect("drawn");
+        gpu.back_to_colour(&slot, &preview);
+        let mut preview = preview;
+        let seen = read(&gpu, &mut preview);
+        assert!(seen
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] > 250 && p[1] > 250 && p[2] > 250));
+    }
+
+    #[test]
+    fn a_preview_picture_is_a_jpeg() {
+        let _com = com();
+        // SAFETY: Windows' own imaging factory.
+        let wic: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
+                .expect("WIC");
+        let pixels = vec![128u8; (PREVIEW_WIDTH * PREVIEW_HEIGHT * 4) as usize];
+        let made = jpeg(&wic, &pixels, (PREVIEW_WIDTH, PREVIEW_HEIGHT)).expect("a JPEG");
+        assert!(made.starts_with(&[0xff, 0xd8]), "{:?}", &made[..4]);
+        assert!(made.ends_with(&[0xff, 0xd9]));
+    }
+
+    #[test]
+    fn microsofts_encoder_makes_h264_key_frames_where_asked_and_keeps_the_times() {
+        let _com = com();
+        media_foundation().expect("Media Foundation");
+        let gpu = Gpu::new().expect("a graphics card");
+        let slot = Arc::new(gpu.slot((320, 180)).expect("a slot"));
+        gpu.fill(&slot);
+        type Frames = Arc<Mutex<Vec<(u64, bool, Vec<u8>)>>>;
+        let made: Frames = Arc::default();
+        let encoder = Encoder::open(
+            &gpu,
+            (320, 180),
+            crate::screen_shell::common::speed(30).expect("30"),
+            Which::Software,
+            Box::new({
+                let made = made.clone();
+                move |micros, key, frame| lock(&made).push((micros, key, frame))
+            }),
+            Box::new(|why| panic!("failed: {why}")),
+        )
+        .expect("Microsoft's H.264 encoder");
+        for frame in 0..90u64 {
+            encoder
+                .submit(
+                    &gpu,
+                    Job {
+                        slot: slot.clone(),
+                        micros: 1_000_000 + frame * 33_333,
+                        key: frame == 60,
+                    },
+                )
+                .expect("encoded");
+        }
+        encoder.close();
+        let made = lock(&made);
+        assert!(made.len() >= 85, "only {} frames", made.len());
+        let (first_time, first_key, first) = &made[0];
+        assert_eq!(*first_time, 1_000_000);
+        assert!(*first_key);
+        let types = nal_types(first);
+        assert!(
+            types.contains(&7) && types.contains(&8) && types.contains(&5),
+            "{types:?}"
+        );
+        // Times come out as they went in, in order.
+        assert!(made.windows(2).all(|pair| pair[1].0 > pair[0].0));
+        // A key frame at the start, and where one was asked for: the
+        // encoder's own every 10 seconds is far off (300 frames at 30).
+        let keys: Vec<u64> = made
+            .iter()
+            .filter(|(_, key, _)| *key)
+            .map(|(time, _, _)| (time - 1_000_000) / 33_333)
+            .collect();
+        println!("key frames at {keys:?}");
+        assert!(keys.contains(&0) && keys.contains(&60), "{keys:?}");
+        assert!(
+            keys.len() <= 3,
+            "the encoder's own key frames came too often: {keys:?}"
+        );
+    }
+
+    #[test]
+    fn asking_whether_the_card_encodes_answers_and_returns() {
+        let started = Instant::now();
+        let answer = available();
+        println!(
+            "shares from the shell here: {answer}, asked in {:?}",
+            started.elapsed()
+        );
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    /// `IGraphicsCaptureItemInterop`, for a screen without the picker: the
+    /// tests' only, so the app itself can't capture anything not picked.
+    /// Its first method, which would capture a window, is declared only so
+    /// the second sits where it does, and is never called.
+    #[windows::core::interface("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
+    unsafe trait IGraphicsCaptureItemInterop: windows::core::IUnknown {
+        fn never_called(
+            &self,
+            window: HWND,
+            iid: *const GUID,
+            item: *mut *mut core::ffi::c_void,
+        ) -> HRESULT;
+        fn create_for_monitor(
+            &self,
+            monitor: *mut core::ffi::c_void,
+            iid: *const GUID,
+            item: *mut *mut core::ffi::c_void,
+        ) -> HRESULT;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MonitorFromPoint(point: POINT, flags: u32) -> *mut core::ffi::c_void;
+        fn SetCursorPos(x: i32, y: i32) -> i32;
+    }
+
+    /// The main screen, as the picker would give it.
+    fn main_screen() -> GraphicsCaptureItem {
+        // SAFETY: plain calls, MONITOR_DEFAULTTOPRIMARY (1).
+        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, 1) };
+        let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+            .expect("interop");
+        let mut item = std::ptr::null_mut();
+        // SAFETY: the out pointer is a local, made into an item below.
+        unsafe { interop.create_for_monitor(monitor, &GraphicsCaptureItem::IID, &mut item) }
+            .ok()
+            .expect("the main screen");
+        // SAFETY: a new item, ours to own.
+        unsafe { GraphicsCaptureItem::from_raw(item) }
+    }
+
+    #[test]
+    fn a_whole_screen_is_shared_at_its_speed_with_its_looks_and_preview() {
+        let _com = com();
+        let item = main_screen();
+        let size = item.Size().expect("a size");
+        println!("the main screen is {} by {}", size.Width, size.Height);
+        let frames: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let pictures: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let looks: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let ended: Arc<Mutex<Vec<String>>> = Arc::default();
+        let capture = Capture::start(
+            item,
+            crate::screen_shell::common::speed(30).expect("30"),
+            true,
+            Outlets {
+                frame: {
+                    let frames = frames.clone();
+                    move |frame| lock(&frames).push(frame)
+                },
+                picture: {
+                    let pictures = pictures.clone();
+                    move |picture| lock(&pictures).push(picture)
+                },
+                looked: {
+                    let looks = looks.clone();
+                    move |black| lock(&looks).push(black)
+                },
+                ended: {
+                    let ended = ended.clone();
+                    move |how| {
+                        lock(&ended).push(match how {
+                            Ended::Gone => "gone".into(),
+                            Ended::Failed(why) => why,
+                        })
+                    }
+                },
+            },
+            Which::Software,
+        )
+        .expect("a share");
+        // Nobody watching yet: nothing encoded.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(lock(&frames).is_empty());
+        capture.want(&[ScreenCodec::Avc1]);
+        // The pointer moving makes the screen change, as it's captured too.
+        let started = Instant::now();
+        let mut step = 0;
+        while started.elapsed() < Duration::from_secs(3) {
+            step += 1;
+            // SAFETY: a plain call.
+            unsafe { SetCursorPos(100 + (step * 7) % 600, 100 + (step * 3) % 400) };
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        capture.stop();
+        let after = lock(&frames).len();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(lock(&frames).len(), after, "frames after it stopped");
+        let frames = lock(&frames);
+        let heads: Vec<_> = frames
+            .iter()
+            .map(|frame| linger_core::screen::ScreenFrameHead::read(frame).expect("a header"))
+            .collect();
+        println!(
+            "{} frames in 3 s; {} looks; {} pictures",
+            frames.len(),
+            lock(&looks).len(),
+            lock(&pictures).len()
+        );
+        assert!(frames.len() >= 3, "only {} frames", frames.len());
+        assert!(
+            frames.len() <= 3 * 31 + 2,
+            "{} frames: faster than 30 a second",
+            frames.len()
+        );
+        assert!(heads[0].key && heads[0].codec == ScreenCodec::Avc1);
+        assert!(lock(&looks).len() >= 2);
+        assert!(lock(&pictures)
+            .iter()
+            .all(|picture| picture.starts_with(&[0xff, 0xd8])));
+        assert!(!lock(&pictures).is_empty());
+        assert!(lock(&ended).is_empty(), "ended: {:?}", lock(&ended));
+    }
+}
