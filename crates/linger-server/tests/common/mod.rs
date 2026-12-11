@@ -250,8 +250,10 @@ async fn spawn_with(dir: tempfile::TempDir, config: Config) -> TestServer {
 async fn serve(dir: tempfile::TempDir, state: AppState) -> TestServer {
     let app = linger_server::app(state.clone());
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = tcp.local_addr().unwrap();
+    // The production listener, so every test's connections are the server's.
+    let listener = linger_server::listener(tcp);
     tokio::spawn(async move {
         axum::serve(
             listener,
