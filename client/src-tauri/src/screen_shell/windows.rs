@@ -1852,6 +1852,37 @@ fn jpeg(factory: &IWICImagingFactory, bgra: &[u8], size: (u32, u32)) -> Result<V
     }
 }
 
+/// When the pump has work of its own, besides what it's asked.
+struct Timing {
+    next_look: Instant,
+    next_picture: Instant,
+    /// When the last picture is sent again: none before the first.
+    resend: Option<Instant>,
+    look_waiting: bool,
+    preview_waiting: bool,
+}
+
+impl Timing {
+    /// When to wake, with the preview `shown` and a picture `held` for its
+    /// step. Only work that can run then counts: a time already past for
+    /// work that can't (a preview before the first picture, or a copy
+    /// still on its way back) would wake the pump at once, again and again.
+    fn wake_at(&self, now: Instant, shown: bool, held: Option<Instant>) -> Instant {
+        let has_picture = self.resend.is_some();
+        [
+            (!self.look_waiting).then_some(self.next_look),
+            self.resend,
+            (shown && has_picture && !self.preview_waiting).then_some(self.next_picture),
+            (self.look_waiting || self.preview_waiting).then(|| now + READ_BACK_EVERY),
+            held,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map_or(now + Duration::from_secs(1), |at| at.max(now))
+    }
+}
+
 /// What the pump is asked to do.
 struct Asked {
     /// Which of Windows' pictures go out, at the share's speed.
@@ -2241,20 +2272,15 @@ impl Pump {
                 let mut asked = lock(&shared.asked);
                 loop {
                     let now = Instant::now();
-                    let mut until = next_look.max(now);
-                    if last.is_some() {
-                        until = until.min(last_sent + still);
-                    }
-                    if asked.shown {
-                        until = until.min(next_picture.max(now));
-                    }
-                    if self.preview.waiting || self.look.waiting {
-                        until = until.min(now + READ_BACK_EVERY);
-                    }
                     let held = asked.held.as_ref().map(|(_, _, due)| *due);
-                    if let Some(due) = held {
-                        until = until.min(due.max(now));
+                    let until = Timing {
+                        next_look,
+                        next_picture,
+                        resend: last.as_ref().map(|_| last_sent + still),
+                        look_waiting: self.look.waiting,
+                        preview_waiting: self.preview.waiting,
                     }
+                    .wake_at(now, asked.shown, held);
                     let ready = asked.stop
                         || asked.arrived.is_some()
                         || held.is_some_and(|due| due <= now)
@@ -2682,6 +2708,49 @@ mod tests {
         let made = jpeg(&wic, &pixels, (PREVIEW_WIDTH, PREVIEW_HEIGHT)).expect("a JPEG");
         assert!(made.starts_with(&[0xff, 0xd8]), "{:?}", &made[..4]);
         assert!(made.ends_with(&[0xff, 0xd9]));
+    }
+
+    #[test]
+    fn the_pump_sleeps_until_work_it_can_do() {
+        let now = Instant::now();
+        let past = now - Duration::from_millis(50);
+        let soon = now + Duration::from_millis(900);
+        // The preview shown before the first picture: its time has passed,
+        // but there's nothing to make it from, so it waits for the look.
+        let before_any = Timing {
+            next_look: soon,
+            next_picture: past,
+            resend: None,
+            look_waiting: false,
+            preview_waiting: false,
+        };
+        assert_eq!(before_any.wake_at(now, true, None), soon);
+        // A copy of the preview on its way back: asked again shortly, not
+        // at once, though the next preview's time has passed.
+        let copying = Timing {
+            resend: Some(now + Duration::from_millis(400)),
+            preview_waiting: true,
+            ..before_any
+        };
+        assert_eq!(copying.wake_at(now, true, None), now + READ_BACK_EVERY);
+        // The look on its way back, its time passed too.
+        let looking = Timing {
+            next_look: past,
+            look_waiting: true,
+            preview_waiting: false,
+            next_picture: soon,
+            ..copying
+        };
+        assert_eq!(looking.wake_at(now, true, None), now + READ_BACK_EVERY);
+        // Work that can run and is late: at once.
+        let late = Timing {
+            look_waiting: false,
+            ..looking
+        };
+        assert_eq!(late.wake_at(now, false, None), now);
+        // A picture held for its step.
+        let held = now + Duration::from_millis(10);
+        assert_eq!(before_any.wake_at(now, false, Some(held)), held);
     }
 
     #[test]

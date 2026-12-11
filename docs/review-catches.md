@@ -480,6 +480,20 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1039 (4 catches): the Windows share, tested only with pictures
+  coming.** Before the first picture (a minimized window sends none), the
+  share's loop woke at once, again and again, and kept a core busy, as it
+  did while a preview copy came back; a frame an encoder handed back with no
+  time froze the share; a window that had asked before another window's
+  share failed went through the app once more; and the Store package lacked
+  the permission that leaves Windows 11's yellow border off, which the docs
+  promised. Caught by Greptile (the loop) and the fresh review. *Missed
+  because* every test shared a screen whose pictures kept coming, from the
+  download's build. *Changed:* the loop counts only work it can do, and an
+  unstamped frame takes the oldest picture's time, each with a test that
+  fails on the old code; the app refuses at once after a failure; the
+  Store's manifest declares the permission.
+
 - **#1036 (5 catches): a share's details line got things wrong that its
   tests never reached.** It counted frames still inside the encoder as
   skipped by it; after the server moved a watch to another share in the
@@ -1257,6 +1271,16 @@ it, or another program, runs at the same time.
   (`ShareNonces`, `ShareSender.swift`), with a test.
 
 ## Files left behind
+
+- **#1039 (3 catches): the Windows share left the graphics card's encoder
+  running after a failure.** An encoder opened before a later step failed
+  was never shut down, nor its events thread; every encoder the card offers
+  was started up front and the unused ones never stopped; and the picture
+  held back for its turn wasn't closed on Stop. Caught by the fresh review,
+  in two rounds. *Missed because* the tests stopped only shares that had
+  started, and GitHub's Windows machine has no card encoder to leak.
+  *Changed:* the encoder shuts itself down whenever it's let go, with a test,
+  and each of the card's encoders is made only when it's tried.
 
 - **#1036: the measuring scripts left a browser profile in the temp folder
   on every run.** Its removal waited on a timer that didn't keep Node
