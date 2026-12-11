@@ -1591,10 +1591,12 @@ computer: nothing is kept or sent, and nothing asks what the picture is, or whet
 window or the whole screen was picked. Black for five seconds, the share's box says so
 until that share stops, since leaving the show brings the window back, and a desktop
 notice says it once: "Everyone watching sees a black screen. If you're showing slides,
-stop sharing and share your entire screen, not just the PowerPoint window." Both are
-whole sentences, saying what the people watching see, then what to do, then why: the
-person sharing often reads them out (#731). A black slide held that long on a whole
-screen says so too, once.
+stop sharing and share your entire screen, not just the PowerPoint window. If it's a game,
+switch the game to borderless or windowed." Both are whole sentences, saying what the
+people watching see, then what to do, then why: the person sharing often reads them out
+(#731). A black slide held that long on a whole screen says so too, once. A game in
+exclusive full screen can come out black on Windows, so both say what to do for that too
+(#1030).
 
 **Two choices**, picked when you start, named for how they look, with their size and
 speed under the name (#732): **High quality** (1080p, 60 fps), the best picture, for

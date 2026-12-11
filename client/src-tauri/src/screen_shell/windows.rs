@@ -2572,21 +2572,21 @@ mod tests {
             Box::new(|why| panic!("failed: {why}")),
         )
         .expect("Microsoft's H.264 encoder");
-        for frame in 0..90u64 {
+        for frame in 0..130u64 {
             encoder
                 .submit(
                     &gpu,
                     Job {
                         slot: slot.clone(),
                         micros: 1_000_000 + frame * 33_333,
-                        key: frame == 60,
+                        key: frame == 45,
                     },
                 )
                 .expect("encoded");
         }
         encoder.close();
         let made = lock(&made);
-        assert!(made.len() >= 85, "only {} frames", made.len());
+        assert!(made.len() >= 125, "only {} frames", made.len());
         let (first_time, first_key, first) = &made[0];
         assert_eq!(*first_time, 1_000_000);
         assert!(*first_key);
@@ -2597,19 +2597,17 @@ mod tests {
         );
         // Times come out as they went in, in order.
         assert!(made.windows(2).all(|pair| pair[1].0 > pair[0].0));
-        // A key frame at the start, and where one was asked for: the
-        // encoder's own every 10 seconds is far off (300 frames at 30).
+        // A key frame at the start and where one was asked for, and no
+        // others: the encoder's own every 10 seconds is 300 frames at 30,
+        // and without the setting it makes one every 60 (measured
+        // 2026-12-11), so frame 45 is the encoder doing as it's told.
         let keys: Vec<u64> = made
             .iter()
             .filter(|(_, key, _)| *key)
             .map(|(time, _, _)| (time - 1_000_000) / 33_333)
             .collect();
         println!("key frames at {keys:?}");
-        assert!(keys.contains(&0) && keys.contains(&60), "{keys:?}");
-        assert!(
-            keys.len() <= 3,
-            "the encoder's own key frames came too often: {keys:?}"
-        );
+        assert_eq!(keys, vec![0, 45]);
     }
 
     #[test]
@@ -2739,6 +2737,16 @@ mod tests {
             frames.len()
         );
         assert!(heads[0].key && heads[0].codec == ScreenCodec::Avc1);
+        // Stamped on the capture's clock, each after the last (PROTOCOL §8:
+        // bytes 4 to 12, big-endian microseconds).
+        let stamps: Vec<u64> = frames
+            .iter()
+            .map(|frame| u64::from_be_bytes(frame[4..12].try_into().expect("a stamp")))
+            .collect();
+        assert!(
+            stamps.windows(2).all(|pair| pair[1] > pair[0]),
+            "{stamps:?}"
+        );
         assert!(lock(&looks).len() >= 2);
         assert!(lock(&pictures)
             .iter()

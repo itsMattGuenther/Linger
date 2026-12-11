@@ -1009,6 +1009,11 @@ the people watching may tell you first. A black slide you hold for a while
 on your whole screen gets the note too; it says it once, and you can ignore
 it.
 
+**Sharing a game?** A game that takes over the whole screen (exclusive full
+screen) can come out black. Switch it to **borderless** or **windowed** in
+its display settings, and share it again. Linger says this too, if your
+share stays black.
+
 **Two monitors?** PowerPoint's Presenter View puts your notes on one monitor
 and the slides on the other. Share the monitor with the slides: under
 **Entire screen**, the picker shows a picture of each monitor. Picked the one

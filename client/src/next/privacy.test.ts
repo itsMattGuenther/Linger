@@ -124,20 +124,33 @@ describe("privacy, from the source", () => {
     expect([...new Set(uses(RUST, /\bGet(Current)?(Package|Application)\w*\(/).map((line) => line.replace(/:\d+:.*/, "")))]).toEqual(["src-tauri/src/packaging.rs"]);
     expect(uses(RUST, /\bGet(Package|ApplicationUserModelId|PackageFamilyName)\w*\(|PackageManager|AppDiagnosticInfo|FindPackages|OpenPackageInfo/)).toEqual([]);
     expect(uses(RUST, /ApplicationModel/).map((line) => line.replace(/:\d+:/, ":"))).toEqual(["src-tauri/src/autostart.rs: use windows::ApplicationModel::{StartupTask, StartupTaskState};"]);
-    // `windows` only for the computer's sound in a share (#736): Windows'
+    // `windows` for the computer's sound in a share (#736): Windows'
     // audio and the COM and threading it runs on, never its windows or
-    // anything that lists or reads another program. And the Store's Linger
+    // anything that lists or reads another program. The Store's Linger
     // starting at sign-in through its own package's startup task (#372),
-    // the one part of ApplicationModel it uses.
+    // the one part of ApplicationModel it uses. And a share captured and
+    // encoded on the graphics card (#1030): Windows Graphics Capture,
+    // Direct3D 11, Media Foundation and Windows' JPEG encoder, with what
+    // the capture may and may not ask in its own test below.
     expect(featuresOf(crates, "windows")).toEqual([
       "ApplicationModel",
+      "Graphics_Capture",
+      "Graphics_DirectX_Direct3D11",
+      "Security_Authorization_AppCapabilityAccess",
       "Win32_Foundation",
+      "Win32_Graphics_Direct3D11",
+      "Win32_Graphics_Direct3D_Fxc",
+      "Win32_Graphics_Dxgi_Common",
+      "Win32_Graphics_Imaging",
       "Win32_Media_Audio",
+      "Win32_Media_MediaFoundation",
       "Win32_Security",
       "Win32_System_Com",
       "Win32_System_Com_StructuredStorage",
+      "Win32_System_Ole",
       "Win32_System_Threading",
       "Win32_System_Variant",
+      "Win32_System_WinRT_Direct3D11",
     ]);
   });
 
@@ -173,6 +186,25 @@ describe("privacy, from the source", () => {
     expect(uses(portal, /\.(position|source_type|mapping_id|restore_token|restore_data)\(\)|stream\.id\(\)/)).toEqual([]);
     expect(uses(portal, /pipe_wire_node_id\(\)/)).toHaveLength(1);
     expect(uses(portal, /stream\.size\(\)/)).toHaveLength(1);
+    // On Windows (#1030) the shell captures what Windows' own picker gives
+    // it, in one file, and asks of it only its pictures and their size:
+    // never its name, and never an item made without the picker, from a
+    // window or for the program that drew it.
+    const capture = RUST.filter((file) => rel(file) === "src-tauri/src/screen_shell/windows.rs");
+    expect(uses(RUST, /GraphicsCapturePicker::new\(\)/).map((line) => line.split(":")[0])).toEqual(["src-tauri/src/screen_shell/windows.rs"]);
+    expect(uses(RUST, /PickSingleItemAsync\(\)/)).toHaveLength(1);
+    expect(uses(RUST, /DisplayName|CreateForWindow|TryCreateFromWindowId|TryCreateFromDisplayId|Programmatic|GetWindowThreadProcessId|WindowId/)).toEqual([]);
+    // A screen without the picker is the tests' alone: the one call to it
+    // sits in the file's tests, after everything the app runs.
+    const whole = code(capture[0] ?? "");
+    const tests = whole.indexOf("mod tests {");
+    expect(tests).toBeGreaterThan(0);
+    expect(whole.lastIndexOf("create_for_monitor(")).toBeGreaterThan(tests);
+    expect(whole.indexOf("create_for_monitor(")).toBeGreaterThan(tests);
+    expect(uses(RUST, /create_for_monitor\(/).map((line) => line.split(":")[0])).toEqual([
+      "src-tauri/src/screen_shell/windows.rs",
+      "src-tauri/src/screen_shell/windows.rs",
+    ]);
   });
 
   it("never sees the whole keyboard: only the one talk key, only in voice (PRIV-2, #500)", () => {

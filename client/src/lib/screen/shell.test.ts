@@ -19,9 +19,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, sharesThroughShell, shellPlays, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellPlays, shellShares } = await import("./shell");
 
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0";
 
 beforeEach(() => {
   shell.tauri = true;
@@ -144,6 +145,50 @@ describe("sharing through the shell", () => {
       shell.answer = () => Promise.reject(answer);
       expect(await captureInShell(30, true)).toBe(refused);
     }
+  });
+});
+
+describe("sharing through the Windows app's shell (#1030)", () => {
+  it("is asked of the Windows app's shell, which says yes where its graphics card encodes", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    expect(sharesThroughShell()).toBe(false);
+    expect(mayShareThroughShell()).toBe(true);
+    shell.answer = () => Promise.resolve(true);
+    expect(shellShares()).toBeNull();
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    expect(shell.calls.filter((call) => call.command === "screen_share_available")).toHaveLength(1);
+  });
+
+  it("isn't asked by Windows in a browser, which has no shell", () => {
+    shell.tauri = false;
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    expect(mayShareThroughShell()).toBe(false);
+    expect(shellShares()).toBe(false);
+    expect(shell.calls).toHaveLength(0);
+  });
+
+  it("after a share from the shell fails, shares from the page for the rest of the run, on Windows only", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    shell.answer = () => Promise.resolve(true);
+    shellShares();
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    shellFailed();
+    expect(shellShares()).toBe(false);
+    // The Linux app has no page to share from, so its shell keeps sharing.
+    forgetShell();
+    vi.stubGlobal("navigator", { userAgent: LINUX });
+    shellShares();
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    shellFailed();
+    expect(shellShares()).toBe(true);
+  });
+
+  it("offers H.264 alone where the shell makes nothing else", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    shell.answer = (command) => Promise.resolve(command === "screen_share_start" ? ["avc1"] : undefined);
+    const capture = await captureInShell(60, true);
+    if (typeof capture === "string") throw new Error(capture);
+    expect(capture.codecs).toEqual(["avc1"]);
   });
 });
 

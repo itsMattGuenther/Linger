@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // What the Linux app's shell says (`shell.ts`), stood in for.
-const shell = vi.hoisted(() => ({ through: false, shares: null as boolean | null, plays: true }));
+const shell = vi.hoisted(() => ({ through: false, may: false, shares: null as boolean | null, plays: true }));
 vi.mock("./shell", () => ({
   sharesThroughShell: () => shell.through,
+  mayShareThroughShell: () => shell.may,
   shellShares: () => shell.shares,
   shellPlays: () => Promise.resolve(shell.plays),
   onShellAnswer: () => () => undefined,
@@ -25,6 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   forgetProbes();
   shell.through = false;
+  shell.may = false;
   shell.shares = null;
   shell.plays = true;
 });
@@ -32,6 +34,14 @@ afterEach(() => {
 describe("where Share is offered (SPEC §4.20, #360)", () => {
   it("is the Windows app, for now", () => {
     engine("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0");
+    expect(sharesFromHere()).toBe(true);
+  });
+
+  it("is the Windows app through its shell where the page couldn't, once the shell says it can (#1030)", () => {
+    vi.stubGlobal("navigator", { userAgent: "Windows NT 10.0", mediaDevices: {} });
+    shell.may = true;
+    expect(sharesFromHere()).toBe(false);
+    shell.shares = true;
     expect(sharesFromHere()).toBe(true);
   });
 

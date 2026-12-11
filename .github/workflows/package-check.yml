@@ -214,6 +214,17 @@ jobs:
         # says so and skips the reading. On the build above's profile, so
         # little is built again.
         run: cargo test --manifest-path client/src-tauri/Cargo.toml --lib screen_sound -- --nocapture
+      - name: A screen is shared from the shell on Windows (#1030)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # Windows Graphics Capture of the runner's screen, shrunk into NV12
+        # by the shaders and encoded to H.264, with the preview and the look
+        # for black, as the app shares it. The runner has no graphics card,
+        # so Windows' own Basic Render Driver draws and Microsoft's encoder
+        # on the processor encodes: the card's own encoders, NVIDIA's, AMD's
+        # and Intel's, are only tried on real computers. One test at a time,
+        # as there's one screen.
+        run: cargo test --manifest-path client/src-tauri/Cargo.toml --lib screen_shell -- --nocapture --test-threads=1
       - name: Windows upgrades preserve desktop shortcuts
         if: runner.os == 'Windows'
         shell: pwsh
