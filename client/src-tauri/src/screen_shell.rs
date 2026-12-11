@@ -186,6 +186,11 @@ pub async fn screen_share_start(
     #[cfg(windows)]
     {
         let speed = common::speed(fps).ok_or("not a speed")?;
+        // A share from here failed in another window, which had asked
+        // before then: this one shares from its page instead.
+        if windows::gave_up() {
+            return Err("no-encoder".into());
+        }
         stop_running(&app).await;
         let hwnd = window.hwnd().map_err(|_| "no-screen")?.0 as isize;
         // Windows' picker opens on the window's own thread, the main one.

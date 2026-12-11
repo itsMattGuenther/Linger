@@ -1579,8 +1579,10 @@ processor otherwise; each format only while somebody watching wants it (#733). T
 app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
 into the encoder's format on the graphics card, and encoded by the card's own H.264
 encoder (NVIDIA's, AMD's or Intel's, through Media Foundation), so the picture stays on
-the card until it's encoded. It offers H.264 alone that way: every app that watches
-plays it. The pointer is in the picture, and Windows 11 leaves off its yellow border. Where
+the card until it's encoded. It offers H.264 alone that way. Every app that watches plays
+it but a Linux computer without GStreamer's libav plugin (the .deb and .rpm recommend it,
+and an old install updated from inside the app may not have it), whose screen says it
+can't play the share. The pointer is in the picture, and Windows 11 leaves off its yellow border. Where
 the card has no H.264 encoder that works, or a share made that way fails, the Windows app
 shares from the page as before (WebCodecs, H.264 or VP8), and says "Sharing didn't start.
 Press Share to try again." when the failure was at the start.

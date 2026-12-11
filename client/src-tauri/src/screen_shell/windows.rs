@@ -138,6 +138,12 @@ fn failed() {
     FAILED.store(true, Ordering::Relaxed);
 }
 
+/// Whether a share from here failed this run: a window that asked
+/// `available` before then still shares from the page next (`FAILED`).
+pub fn gave_up() -> bool {
+    FAILED.load(Ordering::Relaxed)
+}
+
 /// Where a share's H.264 comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
@@ -1250,15 +1256,28 @@ impl Encoder {
                     let (Some(made), Some(failed)) = (made.take(), failed.take()) else {
                         break;
                     };
-                    return Self::begin(
+                    let mft = transform.mft.clone();
+                    let begun = Self::begin(
                         transform,
                         asynchronous,
                         manager,
-                        activate,
+                        activate.clone(),
                         speed,
                         made,
                         failed,
                     );
+                    if begun.is_err() {
+                        // SAFETY: an encoder nothing else holds now.
+                        unsafe {
+                            if let Ok(shutdown) = mft.cast::<IMFShutdown>() {
+                                let _ = shutdown.Shutdown();
+                            }
+                            if let Some(activate) = activate {
+                                let _ = activate.ShutdownObject();
+                            }
+                        }
+                    }
+                    return begun;
                 }
                 Err(error) => {
                     why = error;
@@ -1477,8 +1496,15 @@ impl Encoder {
         Ok(())
     }
 
-    /// Stop the encoder, and wait (briefly) for its own thread to end.
+    /// Stop the encoder, and wait (briefly) for its own thread to end
+    /// (`Drop`, which also does this when it's dropped on a failure).
     fn close(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
         lock(&self.feed.state).done = true;
         // SAFETY: plain messages to the encoder, then shutting it down,
         // which ends a card's event queue, and so `events`.
@@ -1495,7 +1521,7 @@ impl Encoder {
                 let _ = activate.ShutdownObject();
             }
         }
-        if let Some(ended) = self.events_ended {
+        if let Some(ended) = self.events_ended.take() {
             let _ = ended.recv_timeout(STOP_WAIT);
         }
     }
@@ -1639,8 +1665,8 @@ impl Feed {
         sample: &IMFSample,
     ) -> Result<(u64, bool, Vec<u8>), String> {
         // SAFETY: the sample the encoder handed back, read while held.
-        let (time, bytes) = unsafe {
-            let time = sample.GetSampleTime().unwrap_or(0);
+        let (stamped, bytes) = unsafe {
+            let stamped = sample.GetSampleTime().ok();
             let buffer = sample
                 .ConvertToContiguousBuffer()
                 .map_err(|error| format!("a frame: {}", said(&error)))?;
@@ -1651,8 +1677,13 @@ impl Feed {
                 .map_err(|error| format!("a frame: {}", said(&error)))?;
             let bytes = std::slice::from_raw_parts(data, length as usize).to_vec();
             let _ = buffer.Unlock();
-            (time, bytes)
+            (stamped, bytes)
         };
+        // Frames come out in the order pictures went in: one the encoder
+        // didn't stamp is the oldest picture it still had.
+        let time = stamped
+            .or_else(|| state.reading.front().map(|(read, _)| *read))
+            .unwrap_or(0);
         // A picture the encoder is done with can be drawn over.
         while state.reading.front().is_some_and(|(read, _)| *read <= time) {
             state.reading.pop_front();
@@ -2367,7 +2398,14 @@ impl Pump {
         let _ = self.item.RemoveClosed(self.tokens.1);
         let _ = self.session.Close();
         let _ = self.pool.Close();
-        if let Some((frame, _)) = lock(&shared.asked).arrived.take() {
+        let (arrived, held) = {
+            let mut asked = lock(&shared.asked);
+            (asked.arrived.take(), asked.held.take())
+        };
+        if let Some((frame, _)) = arrived {
+            let _ = frame.Close();
+        }
+        if let Some((frame, _, _)) = held {
             let _ = frame.Close();
         }
         if let Some(encoder) = self.encoder.take() {
@@ -2642,6 +2680,50 @@ mod tests {
         let made = jpeg(&wic, &pixels, (PREVIEW_WIDTH, PREVIEW_HEIGHT)).expect("a JPEG");
         assert!(made.starts_with(&[0xff, 0xd8]), "{:?}", &made[..4]);
         assert!(made.ends_with(&[0xff, 0xd9]));
+    }
+
+    #[test]
+    fn a_frame_the_encoder_didnt_stamp_takes_the_oldest_pictures_time_and_frees_it() {
+        let _com = com();
+        media_foundation().expect("Media Foundation");
+        let gpu = Gpu::new().expect("a graphics card");
+        let slot = Arc::new(gpu.slot((320, 180)).expect("a slot"));
+        let encoder = Encoder::open(
+            &gpu,
+            (320, 180),
+            crate::screen_shell::common::speed(30).expect("30"),
+            Which::Software,
+            Box::new(|_, _, _| {}),
+            Box::new(|why| panic!("failed: {why}")),
+        )
+        .expect("Microsoft's H.264 encoder");
+        // A frame with no time on it, as an encoder might hand one back.
+        let frame = [0u8, 0, 0, 1, 0x41, 0x9a, 0x02];
+        // SAFETY: a new sample and buffer of our own, the buffer the
+        // frame's length.
+        let sample = unsafe {
+            let buffer = MFCreateMemoryBuffer(frame.len() as u32).expect("a buffer");
+            let mut data = std::ptr::null_mut();
+            buffer.Lock(&mut data, None, None).expect("locked");
+            std::ptr::copy_nonoverlapping(frame.as_ptr(), data, frame.len());
+            buffer.Unlock().expect("unlocked");
+            buffer
+                .SetCurrentLength(frame.len() as u32)
+                .expect("its length");
+            let sample = MFCreateSample().expect("a sample");
+            sample.AddBuffer(&buffer).expect("its buffer");
+            sample
+        };
+        let mut state = lock(&encoder.feed.state);
+        state.reading.push_back((5_000_000, slot.clone()));
+        state.reading.push_back((5_333_333, slot.clone()));
+        let (micros, key, bytes) = encoder.feed.frame(&mut state, &sample).expect("read");
+        assert_eq!((micros, key), (500_000, false));
+        assert_eq!(bytes, frame);
+        // The oldest picture is free to be drawn over; the next isn't.
+        assert_eq!(state.reading.len(), 1);
+        drop(state);
+        encoder.close();
     }
 
     #[test]
