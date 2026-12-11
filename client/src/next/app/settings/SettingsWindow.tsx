@@ -313,15 +313,28 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     void intend({ kind: "addserver" }).catch(() => undefined);
     closeWindow();
   };
-  const signedInTo = inOrder(
-    [...apis.keys()].map((baseUrl) => ({ baseUrl })),
+  // Saved servers the list window hasn't reached since Linger started
+  // (#1040): listed in Servers, by address, so one that has shut down can be
+  // signed out of. One that has just come back is the list's again.
+  const waiting = useSyncExternalStore(
+    useCallback((changed: () => void) => following.onWaiting(changed), [following]),
+    () => following.waiting,
+  );
+  const unreached = waiting.filter((baseUrl) => !apis.has(baseUrl));
+  // Every saved server, in your order, the ones not reached yet included.
+  const everyServer = inOrder(
+    [...apis.keys(), ...unreached].map((baseUrl) => ({ baseUrl })),
     serverPrefs.order,
-  ).flatMap(({ baseUrl }): ServerEntry[] => {
+  ).map(({ baseUrl }) => baseUrl);
+  const listed = everyServer.flatMap((baseUrl): ServerEntry[] => {
+    if (!apis.has(baseUrl)) return [{ id: baseUrl, name: hostOf(baseUrl), accent: null, me: null }];
     const me = servers[baseUrl]?.me;
     if (!me) return [];
     const info = infos[baseUrl];
     return [{ id: baseUrl, name: info?.name ?? hostOf(baseUrl), accent: info?.accent ?? null, me, quiet: serverPrefs.quiet.includes(baseUrl) }];
   });
+  // The ones whose you Settings can show: the server picker's.
+  const signedInTo = listed.filter((entry) => entry.me !== null);
 
   // This computer's preferences: read once, saved as they change.
   const [sound, setSound] = useState<SoundPrefs>(loadSoundPrefs);
@@ -842,25 +855,25 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
             }
           : undefined,
         signOut: () => {
-          for (const one of apis.keys()) void intend({ kind: "signout", server: one }).catch(() => undefined);
+          // The ones not reached yet first (#1040): the list window stops
+          // sharing once the last connected server goes, and a word after
+          // that would reach nobody.
+          for (const one of [...unreached, ...apis.keys()]) void intend({ kind: "signout", server: one }).catch(() => undefined);
           closeWindow();
         },
-        severalServers: apis.size > 1,
+        severalServers: everyServer.length > 1,
         addServer,
       }}
       servers={{
-        servers: signedInTo,
+        servers: listed,
         // Within every server you're on, not just the ones shown: one Settings
         // can't draw yet keeps its place.
         onMove: (id, delta) =>
           askServerPrefs({
             ...serverPrefs,
             order: moveShown(
-              inOrder(
-                [...apis.keys()].map((baseUrl) => ({ baseUrl })),
-                serverPrefs.order,
-              ).map(({ baseUrl }) => baseUrl),
-              signedInTo.map((entry) => entry.id),
+              everyServer,
+              listed.map((entry) => entry.id),
               id,
               delta,
             ),

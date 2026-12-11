@@ -411,6 +411,56 @@ describe("a viewer window sharing the owner's connection", () => {
     follower.stop();
   });
 
+  it("a saved server not reached yet reaches Settings, which can sign out of it; one it doesn't know of it can't (#1040)", async () => {
+    const { hub, owner, viewer, core } = await windows("settings");
+    const api = fakeOwnerApi(["token-1"]);
+    await owner.gateway.connect(api as never);
+    const GONE = "https://linger.gone.example";
+    const LATE = "https://late.example";
+    let waiting: string[] = [GONE];
+    const done: string[] = [];
+    const sharing = await owner.share.shareAsOwner(owner.bus, () => new Map([[HOME, api as never]]), {
+      accounts: {
+        reauthenticate: async () => undefined,
+        signOut: async (server) => void done.push(`signed out of ${server}`),
+      },
+      waiting: () => waiting,
+    });
+    evening().slice(0, 3).forEach(core);
+    const follower = await viewer.mirror.followOwner(viewer.bus);
+    // The owner's answer carries it.
+    expect(follower.waiting).toEqual([GONE]);
+    const heard: (readonly string[])[] = [];
+    follower.onWaiting((now) => heard.push(now));
+
+    // Another one, and every window hears the new list.
+    waiting = [GONE, LATE];
+    sharing.waitingChanged();
+    await vi.waitFor(() => expect(follower.waiting).toEqual([GONE, LATE]));
+    expect(heard).toEqual([[GONE, LATE]]);
+    // An older word from the same list window that arrives late changes nothing.
+    const said = await new Promise<{ owner: string; n: number }>((settle) => {
+      void hub.bus("spy").listen<{ owner: string; n: number }>(owner.share.WAITING, settle);
+      sharing.waitingChanged();
+    });
+    expect(heard).toHaveLength(2);
+    hub.broadcast(owner.share.WAITING, { v: 1, owner: said.owner, n: said.n - 1, servers: [GONE] });
+    expect(follower.waiting).toEqual([GONE, LATE]);
+    expect(heard).toHaveLength(2);
+    // A list window started afresh counts from the start again, and is heard.
+    hub.broadcast(owner.share.WAITING, { v: 1, owner: "a-new-list-window", n: 0, servers: [LATE] });
+    expect(follower.waiting).toEqual([LATE]);
+
+    // Signing out of one the owner is still trying goes through, and of a
+    // server it has never heard of doesn't.
+    await follower.intend({ kind: "signout", server: GONE });
+    await follower.intend({ kind: "signout", server: "https://elsewhere.example" });
+    await follower.intend({ kind: "signout", server: HOME });
+    await vi.waitFor(() => expect(done).toEqual([`signed out of ${GONE}`, `signed out of ${HOME}`]));
+    sharing.stop();
+    follower.stop();
+  });
+
   it("going away from Settings goes through the owner's presence, and so does coming back", async () => {
     const { owner, viewer, core } = await windows("settings");
     const presence = owner.presence;

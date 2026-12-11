@@ -82,6 +82,25 @@ export interface ServerPrefsMessage {
   v: number;
   prefs: ServerPrefs;
 }
+
+/** The saved servers the owner hasn't reached yet changed (#1040): Settings lists them, to sign out of. */
+export const WAITING = "next:waiting";
+
+/**
+ * The saved servers the owner hasn't reached since Linger started, by
+ * address (#1040). `n` counts one owner's changes, so a window that hears a
+ * message and a snapshot cross keeps whichever is newer; `owner` says whose
+ * count it is, so a list window started afresh is never taken for an old one.
+ */
+export interface WaitingList {
+  owner: string;
+  n: number;
+  servers: string[];
+}
+
+export interface WaitingMessage extends WaitingList {
+  v: number;
+}
 /** Settings asks the owner to turn a notification rule on or off (the owner keeps them). */
 export const NOTIFY = "next:notify";
 /** Settings asks the owner to change your password and sign back in with the new one. */
@@ -153,6 +172,8 @@ export interface ServerShare {
 
 export interface SnapshotAnswer {
   servers: ServerShare[];
+  /** The saved servers not reached yet (#1040). */
+  waiting: WaitingList;
 }
 
 export interface TokenQuestion {
@@ -322,6 +343,8 @@ export interface Sharing {
    * room you're in.
    */
   signInsChanged(): void;
+  /** The saved servers not reached yet changed (`ShareOptions.waiting`): every window hears the new list (#1040). */
+  waitingChanged(): void;
   /**
    * The push-to-talk key, heard by the list window itself (`OWNER`) or by
    * the desktop shell with any app in front (`ANYWHERE`, #500): counted with
@@ -364,6 +387,12 @@ export interface ShareOptions {
   accounts?: Accounts;
   /** Adding a server and your servers' order, which the list window shows. */
   list?: ListControls;
+  /**
+   * The saved servers not reached since Linger started (`lib/session.ts`),
+   * read on every question: Settings lists them, and may sign out of them
+   * (#1040).
+   */
+  waiting?: () => readonly string[];
 }
 
 /** An error from a request, as a sentence for the person. */
@@ -374,8 +403,13 @@ function inWords(error: unknown, fallback: string): string {
 export async function shareAsOwner(
   bus: Bus,
   sessions: () => ReadonlyMap<string, AuthedApi>,
-  { opener, store = null, accounts, list }: ShareOptions = {},
+  { opener, store = null, accounts, list, waiting }: ShareOptions = {},
 ): Promise<Sharing> {
+  // The servers not reached yet, numbered at each change (WAITING), under
+  // this owner's own name.
+  const waitingOwner = crypto.randomUUID();
+  let waitingChanges = 0;
+  const waitingNow = (): WaitingList => ({ owner: waitingOwner, n: waitingChanges, servers: [...(waiting?.() ?? [])] });
   // What Settings last chose for the microphone's clean-up (#904), told to
   // the shell as the owner starts: the shell begins with everything on, and
   // somebody who turned a part off must not be levelled until they open
@@ -521,7 +555,9 @@ export async function shareAsOwner(
         if (sessions().has(intent.server)) setAway(intent.server, typeof intent.message === "string" ? intent.message : null);
         return;
       case "signout":
-        if (sessions().has(intent.server)) void accounts?.signOut(intent.server).catch(() => undefined);
+        // A server not reached yet can be signed out of too (#1040): that's
+        // the only way to stop Linger trying one that has shut down.
+        if (sessions().has(intent.server) || waitingNow().servers.includes(intent.server)) void accounts?.signOut(intent.server).catch(() => undefined);
         return;
       case "addserver":
         list?.addServer();
@@ -640,6 +676,7 @@ export async function shareAsOwner(
             return { server, state, position, lent: await lendOnOpen(api) };
           }),
         ),
+        waiting: waitingNow(),
       };
     }),
     answer<NotifyQuestion, Outcome>(bus, NOTIFY, notify),
@@ -719,6 +756,11 @@ export async function shareAsOwner(
     localNotify: notify,
     localPassword: password,
     signInsChanged: place,
+    waitingChanged: () => {
+      waitingChanges += 1;
+      const message: WaitingMessage = { v: PROTOCOL, ...waitingNow() };
+      void bus.broadcast(WAITING, message);
+    },
     talk,
   };
 }

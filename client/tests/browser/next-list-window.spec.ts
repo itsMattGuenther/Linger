@@ -358,6 +358,75 @@ test("signing out of a server tells every window, and the rest stay signed in", 
   expect(asked.filter((line) => line.startsWith("emit next:signedout"))).toEqual([`emit next:signedout:${JSON.stringify({ v: 1, server: GUILD })}`]);
 });
 
+test("a server not reached yet is in a window's snapshot, and signing out of it there forgets it and stops trying (#1040)", async ({ page }) => {
+  await open(page, "?down");
+  await expect(section(page, "Casa da Ribeira")).toBeVisible();
+  const notes = page.locator("[data-screen='list-notes']");
+  await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
+  await page.evaluate(() => window.core?.ask("next:snapshot", {}));
+  const answered = async () => (await did(page)).find((line) => line.startsWith("to chat:next:snapshot:answer")) ?? "";
+  await expect.poll(answered).not.toBe("");
+  const payload = JSON.parse((await answered()).slice("to chat:next:snapshot:answer:".length)) as { answer: { waiting: { servers: string[] } } };
+  expect(payload.answer.waiting.servers).toEqual([GUILD]);
+
+  // Settings signs out of it: its saved sign-in goes, the line goes, and every window hears.
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  const asked = await did(page);
+  expect(asked).toContain(`forget ${GUILD}`);
+  const last = asked.filter((line) => line.startsWith("emit next:waiting:")).at(-1) ?? "";
+  expect((JSON.parse(last.slice("emit next:waiting:".length)) as { servers: string[] }).servers).toEqual([]);
+  // The others are as they were.
+  await expect(page.locator(".nx-srv-name")).toHaveText(["The Good Company", "Casa da Ribeira"]);
+});
+
+test("a server not reached yet, signed out of while a try is under way, stays signed out when the try fails (#1040 review)", async ({ page }) => {
+  await open(page, "?down&slow");
+  const notes = page.locator("[data-screen='list-notes']");
+  await expect(notes).toContainText("Connecting to ashen-lanterns.example…");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  // The try that was under way fails now: it doesn't put the server back,
+  // not even until the next try finds its sign-in gone.
+  await page.evaluate(() => window.core?.fail());
+  await expect.poll(async () => await did(page)).toContain(`unreachable ${GUILD}/auth/refresh`);
+  await page.waitForTimeout(300);
+  await expect(notes).toHaveCount(0);
+  const asked = await did(page);
+  const forgot = asked.indexOf(`forget ${GUILD}`);
+  expect(forgot).toBeGreaterThanOrEqual(0);
+  const told = asked.slice(forgot).filter((line) => line.startsWith("emit next:waiting:"));
+  expect(told.map((line) => (JSON.parse(line.slice("emit next:waiting:".length)) as { servers: string[] }).servers)).toEqual([[]]);
+});
+
+test("a server not reached yet that renewed the sign-in is told when it's signed out of; one that never answered isn't asked (#1040 review)", async ({ page }) => {
+  await open(page, "?mebusy");
+  const notes = page.locator("[data-screen='list-notes']");
+  await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  // With the token it renewed, not the one it started with.
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith(`logout ${GUILD} `))).toEqual([expect.stringMatching(/^logout \S+ refresh-[2-9]-/)]);
+
+  // Signed out of while it was still being asked who you are: that renewed sign-in is ended once the answer fails.
+  await open(page, "?mebusy&slow");
+  await expect(notes).toContainText("Connecting to ashen-lanterns.example…");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  await page.evaluate(() => window.core?.fail());
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith(`logout ${GUILD} `))).toEqual([expect.stringMatching(/^logout \S+ refresh-[2-9]-/)]);
+  await page.waitForTimeout(300);
+  await expect(notes).toHaveCount(0);
+
+  await open(page, "?down");
+  await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  await expect.poll(() => did(page)).toContain(`forget ${GUILD}`);
+  await page.waitForTimeout(300);
+  expect((await did(page)).filter((line) => line.includes(`${GUILD}/auth/logout`))).toEqual([]);
+});
+
 test("signing out of the last server tells every window, and the list goes back to signing in", async ({ page }) => {
   await open(page, "?one");
   await page.evaluate(() => window.core?.ask("next:intent", { kind: "signout", server: "https://good-company.example" }));
@@ -2038,6 +2107,27 @@ test.describe("a server that needs a newer app, on a phone (#793)", () => {
       await expect(tooOld(page)).toContainText("Update Linger from the App Store.");
       await expect(tooOld(page).getByRole("button")).toHaveCount(0);
     });
+  });
+});
+
+test.describe("a server not reached yet, on a phone (#1040)", () => {
+  test.use({ viewport: { width: 411, height: 914 } });
+
+  test("Settings over the list lists it in Servers, and signing out of it there forgets it and stops trying", async ({ page }) => {
+    await open(page, "?down&shell=phone");
+    const notes = page.locator("[data-screen='list-notes']");
+    await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: "Servers" }).click();
+    const list = page.getByRole("list", { name: "Your servers, in order" });
+    await expect(list.getByRole("heading")).toHaveText(["The Good Company", "Casa da Ribeira", "ashen-lanterns.example"]);
+    await expect(list.getByRole("listitem").nth(2)).toContainText("Can't reach it yet. Linger keeps trying.");
+    await list.getByRole("button", { name: "Sign out of ashen-lanterns.example" }).click();
+    await expect(list.getByRole("heading")).toHaveText(["The Good Company", "Casa da Ribeira"]);
+    expect(await did(page)).toContain(`forget ${GUILD}`);
+    await page.getByRole("button", { name: "Back to Settings" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(notes).toHaveCount(0);
   });
 });
 

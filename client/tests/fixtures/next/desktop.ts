@@ -26,6 +26,8 @@ export interface DesktopOptions {
   ownerState: GatewayState;
   /** More servers the owner is signed in to, by address, and what it shares of each. */
   others?: Record<string, GatewayState>;
+  /** Saved servers the owner hasn't reached yet, by address (#1040). */
+  waiting?: string[];
   /** Each server's name and color, for `GET /server`, and whether it carries voice (left out: an older server, which doesn't say). */
   infos?: Record<string, { name: string; accent: string | null; voice?: boolean; screens?: boolean }>;
   query: URLSearchParams;
@@ -92,7 +94,7 @@ export function served(message: Message): Message {
   };
 }
 
-export function fakeDesktop({ label, ownerState, others = {}, infos = {}, query, asks = {}, routes, commands = {} }: DesktopOptions): Desktop {
+export function fakeDesktop({ label, ownerState, others = {}, waiting = [], infos = {}, query, asks = {}, routes, commands = {} }: DesktopOptions): Desktop {
   const did: string[] = [];
   const note = (what: string) => {
     did.push(what);
@@ -180,6 +182,7 @@ export function fakeDesktop({ label, ownerState, others = {}, infos = {}, query,
             position: { epoch: state.sessionId, seq: server === SERVER ? seq : 1 },
             lent: { token: `token-${tokens}`, expiresAt: Date.now() + 3_600_000 },
           })),
+          waiting: { owner: "main", n: 0, servers: waiting },
         });
         return;
       case "next:token":

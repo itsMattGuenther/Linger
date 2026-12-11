@@ -36,6 +36,9 @@ import {
   type SnapshotQuestion,
   TOKEN,
   type TokenQuestion,
+  WAITING,
+  type WaitingList,
+  type WaitingMessage,
 } from "./share";
 
 export interface Following {
@@ -47,6 +50,13 @@ export interface Following {
   onSignedOut(heard: (server: string) => void): () => void;
   /** Hear when a server is signed in to, once this window has caught up with it. */
   onSignedIn(heard: (server: string) => void): () => void;
+  /**
+   * The saved servers the owner hasn't reached since Linger started, by
+   * address (#1040). The same list until it changes, so it can be compared.
+   */
+  readonly waiting: readonly string[];
+  /** Hear when that list changes. Answers how to stop. */
+  onWaiting(heard: (waiting: readonly string[]) => void): () => void;
   stop(): void;
 }
 
@@ -86,6 +96,17 @@ export async function followOwner(bus: Bus): Promise<Following> {
   // replay what the copy lacks. Until then its frames wait here.
   const catching = new Set<string>();
   const welcomed = new Set<(server: string) => void>();
+
+  // The servers not reached yet: the newest list heard, whether from the
+  // owner's answer or a message that crossed it (WAITING). A list window
+  // started afresh counts from the start again, under a name of its own.
+  let waiting: WaitingList = { owner: "", n: -1, servers: [] };
+  const waitingHeard = new Set<(waiting: readonly string[]) => void>();
+  const takeWaiting = (heard: WaitingList | undefined) => {
+    if (!heard || (heard.owner === waiting.owner && heard.n <= waiting.n)) return;
+    waiting = { owner: heard.owner, n: heard.n, servers: [...heard.servers] };
+    for (const hear of waitingHeard) hear(waiting.servers);
+  };
   let opened: Promise<void> = Promise.resolve();
   const take = (share: SnapshotAnswer["servers"][number]) => {
     const server = share.server;
@@ -118,6 +139,7 @@ export async function followOwner(bus: Bus): Promise<Following> {
     try {
       const question: SnapshotQuestion = { only: server };
       const answer = await ask<SnapshotAnswer>(bus, OWNER, SNAPSHOT, question);
+      takeWaiting(answer.waiting);
       const share = answer.servers.find((one) => one.server === server);
       // Signed out again meanwhile (letGo took it off the list), or the owner no longer has it.
       if (!catching.has(server) || !share) return;
@@ -163,6 +185,9 @@ export async function followOwner(bus: Bus): Promise<Following> {
     bus.listen<SignedInMessage>(SIGNED_IN, (message) => {
       if (message.v === PROTOCOL) void join(message.server);
     }),
+    bus.listen<WaitingMessage>(WAITING, (message) => {
+      if (message.v === PROTOCOL) takeWaiting(message);
+    }),
   ]);
 
   let settle: () => void = () => undefined;
@@ -182,6 +207,7 @@ export async function followOwner(bus: Bus): Promise<Following> {
   for (const share of answered.servers) {
     if (!signedOut.has(share.server)) take(share);
   }
+  takeWaiting(answered.waiting);
   settled = true;
   // Anything still buffered belongs to a server being caught up on its own.
   for (const server of [...buffers.keys()]) if (!catching.has(server)) buffers.delete(server);
@@ -198,6 +224,13 @@ export async function followOwner(bus: Bus): Promise<Following> {
     onSignedIn(heard) {
       welcomed.add(heard);
       return () => void welcomed.delete(heard);
+    },
+    get waiting() {
+      return waiting.servers;
+    },
+    onWaiting(heard) {
+      waitingHeard.add(heard);
+      return () => void waitingHeard.delete(heard);
     },
     stop() {
       for (const stop of stops) stop();

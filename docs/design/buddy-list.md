@@ -424,7 +424,10 @@ regrouped, plus the new choices this design needs:
   turned on), and signing out.
 - **Servers** (with several servers): for each server, who you are there,
   Quiet, Own window, its place in the order, and signing out of it. Also Add a
-  server.
+  server. A saved server Linger hasn't reached since it started is listed
+  too, and counts toward several: its address, "Can't reach it yet. Linger
+  keeps trying.", its place, and signing out of it, so one that has shut
+  down doesn't stay at the foot of the list forever (#1040).
 - **Hosting** (for the host, with the server's name under the label):
   - **Rooms:** make a room, and change the order, names and topics, or archive
     one.
