@@ -980,6 +980,13 @@ not the join sound as well. It's on until you turn it off: **Settings → Sound 
 Voice → Someone starts watching your screen**. Quiet hours leave it on, like
 the voice sounds.
 
+**On Windows**, Linger captures and encodes your share on your graphics card
+when the card has a video encoder that works (NVIDIA, AMD and Intel cards
+do), so the picture never passes through the processor on the way. The
+mouse pointer is in it, and Windows 11 leaves off the yellow border around
+what you share. If the card's encoder doesn't work, Linger shares the way
+it did before, by itself. If a share doesn't start, press Share again.
+
 **On Linux**, your desktop asks what to share through its screen-sharing
 portal: GNOME, KDE Plasma, Hyprland and sway each have one. If Linger says
 your computer didn't give it a screen, or couldn't read the one you picked,
