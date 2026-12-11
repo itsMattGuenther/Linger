@@ -306,6 +306,10 @@ async function smoothness(engines, page, host, sharer, watcher) {
     const p99 = one.watchGaps?.drawnGaps?.p99 ?? Number.POSITIVE_INFINITY;
     console.log(`  ${one.name}: ${shown >= 57 && p99 < 25 ? "meets" : "MISSES"} the bar for smooth (${shown.toFixed(1)} shown a second, 99 in 100 gaps at most ${p99.toFixed(1)} ms)`);
   }
+  // Measured on a blank page in #1029: no player can get under 25 ms there.
+  if (engines.some(([engine]) => engine === "webkit")) {
+    console.log("  Playwright's headless WebKit redraws every 16 ms (62.5 a second), so a 60 fps share there shows a picture twice about 2.5 times a second: its 99 in 100 gap is 32 ms whatever plays it. Its shown a second is what counts.");
+  }
   // "Hidden" only means something if the page was: say so when it wasn't.
   for (const hidden of results.filter((one) => one.name.startsWith("hidden"))) {
     if (!hidden.shareVisibility.split(", ").every((one) => one.startsWith("hidden"))) console.log(`  ${hidden.name}: the page wasn't hidden all along, so this measured a visible page.`);

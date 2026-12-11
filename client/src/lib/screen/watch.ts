@@ -4,7 +4,7 @@ import type { AuthedApi } from "../api";
 import { WatchMeter } from "./details";
 import { isSound, readFrame } from "./frames";
 import { CUSHION_S, playsSound, type SoundPlayer, soundPlayer } from "./listen";
-import { Playout } from "./playout";
+import { MOST_HELD, Playout } from "./playout";
 import { decoderConfig } from "./presets";
 import { playable } from "./probe";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter } from "./socket";
@@ -148,16 +148,19 @@ class Watching {
   #codec: ScreenCodec | null = null;
   #waitingForKey = true;
   /**
-   * Decoded pictures waiting for their time (#1029). One it lets go
-   * without drawing was replaced before the screen showed it; one made
-   * again from a picture already shown isn't counted.
+   * Decoded pictures waiting for their time (#1029), each a copy on a
+   * canvas of its own (`#copy`). One it lets go without drawing was
+   * replaced before the screen showed it; one made again from a picture
+   * already shown isn't counted.
    */
-  #playout = new Playout<VideoFrame>(CUSHION_S * 1_000, (picture, skipped) => {
-    picture.close();
+  #playout = new Playout<HTMLCanvasElement>(CUSHION_S * 1_000, (picture, skipped) => {
+    this.#spare(picture);
     if (skipped) this.meter.counts.replaced += 1;
   });
+  /** Canvases a picture was let go from, to copy the next ones onto. */
+  #spares: HTMLCanvasElement[] = [];
   /** The picture on the screen now, kept to draw again on a new canvas. */
-  #current: VideoFrame | null = null;
+  #current: HTMLCanvasElement | null = null;
   /** The current picture has been drawn at least once. */
   #currentDrawn = false;
   /** A new canvas wants the current picture drawn again. */
@@ -373,7 +376,9 @@ class Watching {
       publish(this.#state("unplayable"));
       return;
     }
-    if (codec !== this.#codec || !this.#decoder) this.#openDecoder(codec);
+    // A decoder of its own, even in the same format: pictures the last one
+    // still had coming were the last share's, on its clock.
+    this.#openDecoder(codec);
     this.#waitingForKey = true;
     if (shown?.target !== target || shown.status !== "showing") publish(this.#state("waiting", shown?.width ?? 0, shown?.height ?? 0));
     else if (shown.sound !== this.#sound().sound) {
@@ -417,9 +422,12 @@ class Watching {
     this.#codec = codec;
     this.meter.codec = codec;
     try {
-      const decoder = new VideoDecoder({
-        output: (picture) => this.#show(picture),
-        error: () => this.#broken(),
+      // What a decoder replaced since still says is let go: it's another share's, or a broken one's.
+      const decoder: VideoDecoder = new VideoDecoder({
+        output: (picture) => this.#show(picture, decoder),
+        error: () => {
+          if (this.#decoder === decoder) this.#broken();
+        },
       });
       decoder.configure(decoderConfig(codec));
       this.#decoder = decoder;
@@ -466,20 +474,44 @@ class Watching {
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(ask));
   }
 
-  /** A new picture: held until its time comes (`playout.ts`), then drawn on a frame of the screen. */
-  #show(picture: VideoFrame): void {
-    if (this.#done) {
+  /** A new picture from `from`: copied, held until its time comes (`playout.ts`), then drawn on a frame of the screen. */
+  #show(picture: VideoFrame, from: VideoDecoder): void {
+    if (this.#done || from !== this.#decoder) {
       picture.close();
       return;
     }
     this.meter.counts.decoded += 1;
     this.meter.width = picture.displayWidth;
     this.meter.height = picture.displayHeight;
-    if (shown && (shown.status !== "showing" || shown.width !== picture.displayWidth || shown.height !== picture.displayHeight)) {
-      publish({ ...shown, status: "showing", width: picture.displayWidth, height: picture.displayHeight });
-    }
-    this.#playout.add(picture, picture.timestamp / 1_000, performance.now());
+    // The first picture: the screen shows at its size. A later size is said when it's drawn (`#draw`).
+    if (shown && shown.status !== "showing") publish({ ...shown, status: "showing", width: picture.displayWidth, height: picture.displayHeight });
+    const stamp = picture.timestamp / 1_000;
+    const copy = this.#copy(picture);
+    picture.close();
+    if (!copy) return;
+    this.#playout.add(copy, stamp, performance.now());
     if (this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
+  }
+
+  /**
+   * A decoded picture, copied onto a canvas so the decoder has it back at
+   * once. A decoder on the graphics card (a phone's, Windows') has only a
+   * few pictures to hand out and stops until they come back, and the
+   * playout holds several for their time.
+   */
+  #copy(picture: VideoFrame): HTMLCanvasElement | null {
+    const canvas = this.#spares.pop() ?? document.createElement("canvas");
+    if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
+    if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) return null;
+    context.drawImage(picture, 0, 0);
+    return canvas;
+  }
+
+  /** A canvas whose picture is done with, to copy a later one onto: a few are kept, enough for what the playout holds. */
+  #spare(canvas: HTMLCanvasElement): void {
+    if (!this.#done && this.#spares.length < MOST_HELD + 2) this.#spares.push(canvas);
   }
 
   /**
@@ -492,15 +524,17 @@ class Watching {
     if (next) {
       // A newer one's time came before the screen drew this (no canvas): it's never seen.
       if (this.#current && !this.#currentDrawn) this.meter.counts.replaced += 1;
-      this.#current?.close();
+      if (this.#current) this.#spare(this.#current);
       this.#current = next;
       this.#currentDrawn = false;
+      // A new size is said as its first picture is drawn, not before.
+      if (shown?.status === "showing" && (shown.width !== next.width || shown.height !== next.height)) publish({ ...shown, width: next.width, height: next.height });
     }
     const picture = this.#current;
     const canvas = canvasNow;
     if (picture && canvas && (!this.#currentDrawn || this.#redrawAsked)) {
-      if (canvas.width !== picture.displayWidth) canvas.width = picture.displayWidth;
-      if (canvas.height !== picture.displayHeight) canvas.height = picture.displayHeight;
+      if (canvas.width !== picture.width) canvas.width = picture.width;
+      if (canvas.height !== picture.height) canvas.height = picture.height;
       canvas.getContext("2d")?.drawImage(picture, 0, 0);
       // Drawn again on a new canvas is the same picture, not another shown.
       if (!this.#currentDrawn) this.meter.drawn(at);
@@ -538,8 +572,8 @@ class Watching {
     this.#player = null;
     this.#closeDecoder();
     this.#playout.clear();
-    this.#current?.close();
     this.#current = null;
+    this.#spares = [];
     const socket = this.#socket;
     this.#socket = null;
     socket?.close(1000);

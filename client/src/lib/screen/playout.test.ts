@@ -216,6 +216,19 @@ describe("a watched screen's pictures, drawn at the pace they were captured (#10
     expect(gapsOf(settled)?.p99 ?? Number.POSITIVE_INFINITY).toBeLessThan(25);
   });
 
+  it("take the clock stepping back less than a second as starting again, not as pictures already shown", () => {
+    const before = bursty(captured(3, 3), { phase: 9 });
+    const last = before[before.length - 1];
+    // The sharer's frames start again 0.6 s back on its clock, as a pipeline built again can.
+    const after = bursty(captured(3, 3, 5), { phase: 9 }).map((frame) => ({ stamp: frame.stamp - 1_000 + (last?.stamp ?? 0) - 600, came: frame.came - 1_000 + (last?.came ?? 0) + 50 }));
+    const played = play([...before, ...after]);
+    expect(played.repeats).toBe(0);
+    const from = last?.came ?? 0;
+    expect(gapsOf(played.drawn.filter((at) => at > from))?.max ?? Number.POSITIVE_INFINITY).toBeLessThan(BEHIND_MS + 3 * REFRESH_MS);
+    const settled = played.drawn.filter((at) => at > from + 500);
+    expect(gapsOf(settled)?.p99 ?? Number.POSITIVE_INFINITY).toBeLessThan(25);
+  });
+
   it("follow two computers' clocks drifting apart, and keep smoothing", () => {
     // The sharer's clock two thousandths slow: each frame comes a little later than the last would say, 120 ms over a minute.
     const frames = bursty(captured(60, 3), { phase: 17 }).map((frame) => ({ stamp: frame.stamp, came: frame.came + (2 * (frame.stamp - 1_000)) / 1_000 }));

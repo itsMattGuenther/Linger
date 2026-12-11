@@ -172,6 +172,46 @@ test("a share plays on a watcher in this engine, and follows what it shows", asy
   expect(await page.evaluate(() => window.loop.watch_state())).toMatchObject({ status: "showing", width: 640, height: 360 });
 });
 
+test("a watcher gives each decoded picture back to the decoder at once, while the screen holds pictures for their time (#1029)", async ({ page }) => {
+  // A decoder on the graphics card (a phone's, Windows') has only a few
+  // pictures to hand out and stops until they come back: the watcher copies
+  // each and closes it, even with several waiting to be drawn.
+  await page.addInitScript(() => {
+    const counts = { out: 0, closed: 0, mostOpen: 0 };
+    Object.assign(window, { decoded: counts });
+    const Real = window.VideoDecoder;
+    class Counting extends Real {
+      constructor(init: VideoDecoderInit) {
+        super({
+          ...init,
+          output: (picture) => {
+            counts.out += 1;
+            const close = picture.close.bind(picture);
+            let closed = false;
+            picture.close = () => {
+              if (!closed) counts.closed += 1;
+              closed = true;
+              close();
+            };
+            init.output(picture);
+            counts.mostOpen = Math.max(counts.mostOpen, counts.out - counts.closed);
+          },
+        });
+      }
+    }
+    window.VideoDecoder = Counting;
+  });
+  await standIn(page);
+  await page.goto("/tests/fixtures/screen-loop.html");
+  await page.evaluate((server) => window.loop.feed(server, "s-sharer"), SERVER);
+  await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+  await page.evaluate(() => window.loop.paint("#ff0000"));
+  await expect.poll(() => colour(page).then((got) => near(got, [255, 0, 0, 255])), { timeout: 15_000 }).toBe(true);
+  const decoded = () => page.evaluate(() => (window as unknown as { decoded: { out: number; mostOpen: number } }).decoded);
+  await expect.poll(async () => (await decoded()).out, { timeout: 15_000 }).toBeGreaterThan(30);
+  expect((await decoded()).mostOpen).toBe(0);
+});
+
 test("a screen left open opens the same person's next share by itself, and a closed one stays closed", async ({ page }) => {
   const { asked } = await standIn(page);
   await page.goto("/tests/fixtures/screen-loop.html");

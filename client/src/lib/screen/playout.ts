@@ -23,10 +23,8 @@
 
 /** How long the quickest frame counts: one window and the one before it. */
 const WINDOW_MS = 5_000;
-/** A stamp this far before the newest is another clock, not a late frame. */
-const NEW_CLOCK_MS = 1_000;
-/** The most pictures held, for a page that isn't drawing: twice what 80 ms holds at 60 fps. */
-export const MOST_HELD = 12;
+/** The most pictures held, for a page that isn't drawing: a little over what 80 ms holds at 60 fps. */
+export const MOST_HELD = 8;
 /** One screen refresh at 60 Hz: a picture whose next is due this long ago or more is skipped. */
 const REFRESH_MS = 1_000 / 60;
 
@@ -55,8 +53,10 @@ export class Playout<P> {
 
   /** A frame came off the socket at `at` (this page's clock), captured at `stamp` (the sharer's), both in milliseconds. */
   came(stamp: number, at: number): void {
-    // A stamp well before the last is the sharer's clock starting again: the old quickest says nothing about it.
-    if (this.#newestCame !== null && stamp < this.#newestCame - NEW_CLOCK_MS) this.#forgetClock();
+    // A stamp before the last is the sharer's clock starting again (a
+    // share's frames come in the order they were captured): the old
+    // quickest says nothing about it.
+    if (this.#newestCame !== null && stamp < this.#newestCame) this.#forgetClock();
     this.#newestCame = Math.max(this.#newestCame ?? stamp, stamp);
     if (at - this.#windowFrom >= WINDOW_MS) {
       this.#quickestBefore = at - this.#windowFrom >= 2 * WINDOW_MS ? null : this.#quickest;
@@ -76,17 +76,15 @@ export class Playout<P> {
   /** A decoded picture, captured at `stamp`, at `now`: held until it's due. */
   add(picture: P, stamp: number, now: number): void {
     const newest = this.#newestHeld;
-    if (newest !== null && stamp <= newest) {
-      // A picture already held or drawn, made again as a key frame for
-      // somebody who started watching: it's decoded, as what follows
-      // builds on it, and not shown twice.
-      if (newest - stamp < NEW_CLOCK_MS) {
-        this.letGo(picture, false);
-        return;
-      }
-      // The sharer's clock started again: what's held was on the old one.
-      this.#letAllGo(true);
+    // The newest picture again, made as a key frame for somebody who
+    // started watching, with its stamp: it's decoded, as what follows
+    // builds on it, and not shown twice.
+    if (stamp === newest) {
+      this.letGo(picture, false);
+      return;
     }
+    // Before the newest: the sharer's clock started again, and what's held was on the old one.
+    if (newest !== null && stamp < newest) this.#letAllGo(true);
     this.#newestHeld = stamp;
     this.#held.push({ picture, stamp });
     this.#catchUp(now);
