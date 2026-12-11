@@ -501,8 +501,6 @@ class Watching {
     this.meter.counts.decoded += 1;
     this.meter.width = copy.width;
     this.meter.height = copy.height;
-    // The first picture: the screen shows at its size. A later size is said when it's drawn (`#draw`).
-    if (shown && shown.status !== "showing") publish({ ...shown, status: "showing", width: copy.width, height: copy.height });
     this.#playout.add(copy, stamp, performance.now());
     if (this.#drawing === 0) this.#drawing = requestAnimationFrame((at) => this.#draw(at));
   }
@@ -559,8 +557,6 @@ class Watching {
       if (this.#current) this.#spare(this.#current);
       this.#current = next;
       this.#currentDrawn = false;
-      // A new size is said as its first picture is drawn, not before.
-      if (shown?.status === "showing" && (shown.width !== next.width || shown.height !== next.height)) publish({ ...shown, width: next.width, height: next.height });
     }
     const picture = this.#current;
     const canvas = canvasNow;
@@ -572,6 +568,12 @@ class Watching {
       if (!this.#currentDrawn) this.meter.drawn(at);
       this.#currentDrawn = true;
       this.#redrawAsked = false;
+    }
+    // The screen shows, and at a new size, once the picture is drawn: said
+    // at decode, it showed what the canvas had for the picture's wait, the
+    // last share's picture.
+    if (next && shown && (shown.status !== "showing" || shown.width !== next.width || shown.height !== next.height)) {
+      publish({ ...shown, status: "showing", width: next.width, height: next.height });
     }
     // The last picture stays drawn; its canvas is a spare once the next is.
     if (this.#playout.size > 0) this.#drawing = requestAnimationFrame((when) => this.#draw(when));
