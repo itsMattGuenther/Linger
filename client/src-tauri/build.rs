@@ -99,6 +99,15 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // Media Foundation (`mfplat.dll`) is linked when first called, not when
+    // the app starts: Windows' N editions leave it out unless their Media
+    // Feature Pack is added, and the app must start there all the same,
+    // sharing a screen from the page (#1030, `src/screen_shell/windows.rs`).
+    let target = |key: &str| std::env::var(key).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ENV") == "msvc" {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:mfplat.dll");
+        println!("cargo:rustc-link-arg=delayimp.lib");
+    }
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

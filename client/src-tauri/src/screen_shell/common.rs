@@ -138,6 +138,10 @@ pub fn packed(codec: ScreenCodec, key: bool, micros: u64, data: &[u8]) -> Vec<u8
 /// still counts, so a 60 Hz screen's jitter doesn't halve a 60 fps share,
 /// and the steps keep their pace however early each picture comes.
 /// After a pause (nothing changed), the next picture is taken at once.
+///
+/// A picture let go isn't lost when it's the last: such a screen sends
+/// nothing more until something changes, so the newest picture is kept,
+/// and goes when its step comes due (`wait_for`, `took`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Pacer {
     step: u64,
@@ -153,22 +157,35 @@ impl Pacer {
         }
     }
 
-    /// Whether the picture captured at `micros` goes out.
+    /// Whether the picture captured at `micros` goes out, and if so, that
+    /// it went.
     pub fn take(&mut self, micros: u64) -> bool {
-        let Some(due) = self.due else {
-            self.due = Some(micros + self.step);
-            return true;
-        };
-        if micros + self.step / 4 < due {
+        if self.wait_for(micros) > 0 {
             return false;
         }
+        self.took(micros);
+        true
+    }
+
+    /// How long after `micros` the picture captured then may go, in
+    /// microseconds: 0 for now.
+    pub fn wait_for(&self, micros: u64) -> u64 {
+        self.due
+            .map_or(0, |due| (due - self.step / 4).saturating_sub(micros))
+    }
+
+    /// The picture captured at `micros` went, on time or held until its step.
+    pub fn took(&mut self, micros: u64) {
+        let Some(due) = self.due else {
+            self.due = Some(micros + self.step);
+            return;
+        };
         // Behind by a whole step or more (a pause): start the steps again from here.
         self.due = Some(if micros >= due + self.step {
             micros + self.step
         } else {
             due + self.step
         });
-        true
     }
 }
 
@@ -338,6 +355,21 @@ mod tests {
         assert!(pacer.take(2_016_700));
         assert!(!pacer.take(2_020_000));
         assert!(pacer.take(2_033_400));
+    }
+
+    #[test]
+    fn the_last_change_before_a_still_screen_goes_when_its_step_comes() {
+        let mut pacer = Pacer::new(30);
+        assert!(pacer.take(0));
+        // Two changes 5 ms apart, then nothing: both too soon for a 30 fps step.
+        assert!(!pacer.take(10_000));
+        assert!(!pacer.take(15_000));
+        // The newer is kept, and may go a quarter step before the step.
+        assert_eq!(pacer.wait_for(15_000), 33_333 - 8_333 - 15_000);
+        pacer.took(15_000);
+        // And the steps keep their pace from there.
+        assert!(!pacer.take(50_000));
+        assert!(pacer.take(60_000));
     }
 
     const SPS_PPS: [u8; 12] = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68];

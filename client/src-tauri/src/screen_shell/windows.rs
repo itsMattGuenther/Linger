@@ -196,11 +196,42 @@ fn media_foundation() -> Result<(), String> {
     static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
     STARTED
         .get_or_init(|| {
+            if !media_foundation_here() {
+                return Err("no Media Foundation on this computer".into());
+            }
             // SAFETY: no arguments but constants.
             unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }
                 .map_err(|error| format!("Media Foundation: {}", said(&error)))
         })
         .clone()
+}
+
+/// Whether Media Foundation (`mfplat.dll`) is on this computer, asked
+/// before it's first called. Windows' N editions leave it out unless their
+/// Media Feature Pack is added, so the app links it only when first called
+/// (`build.rs`): it starts without it, shares from the page, and calling it
+/// missing would end the app.
+fn media_foundation_here() -> bool {
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    extern "system" {
+        fn LoadLibraryExW(
+            name: *const u16,
+            file: *mut core::ffi::c_void,
+            flags: u32,
+        ) -> *mut core::ffi::c_void;
+    }
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+    let name: Vec<u16> = "mfplat.dll\0".encode_utf16().collect();
+    // SAFETY: a name ending in its nul, and Windows' own folder; the
+    // library is kept loaded, as Media Foundation stays started.
+    !unsafe {
+        LoadLibraryExW(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    }
+    .is_null()
 }
 
 /// Run `work` on a thread of its own with COM, and wait for it: the
@@ -259,7 +290,14 @@ fn trial(which: Which) -> Result<(), String> {
         }),
         Box::new(|_| {}),
     )?;
-    for frame in 0..10u64 {
+    // Fed until a frame comes out, at a share's pace: a card's encoder
+    // may want a few pictures before its first frame.
+    let until = Instant::now() + TRIAL_FOR;
+    let mut frame = 0u64;
+    let worked = loop {
+        if Instant::now() >= until {
+            break false;
+        }
         encoder.submit(
             &gpu,
             Job {
@@ -268,9 +306,11 @@ fn trial(which: Which) -> Result<(), String> {
                 key: frame == 0,
             },
         )?;
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let worked = frames.recv_timeout(TRIAL_FOR).is_ok();
+        frame += 1;
+        if frames.recv_timeout(Duration::from_millis(16)).is_ok() {
+            break true;
+        }
+    };
     encoder.close();
     if worked {
         Ok(())
@@ -300,6 +340,7 @@ pub fn pick(hwnd: isize, answer: mpsc::Sender<Result<GraphicsCaptureItem, Refuse
     let waiting = std::thread::Builder::new()
         .name("linger-screen-pick".into())
         .spawn(move || {
+            let _com = Com::new();
             let _ = answer.send(match picking.join() {
                 Ok(item) => Ok(item),
                 // Closed without a pick: no item, and no error.
@@ -1770,10 +1811,15 @@ fn jpeg(factory: &IWICImagingFactory, bgra: &[u8], size: (u32, u32)) -> Result<V
 }
 
 /// What the pump is asked to do.
-#[derive(Default)]
 struct Asked {
+    /// Which of Windows' pictures go out, at the share's speed.
+    pacer: Pacer,
     /// The newest picture Windows gave that the speed keeps, not drawn yet.
     arrived: Option<(Direct3D11CaptureFrame, u64)>,
+    /// The newest picture the speed let go, and when its step comes: a
+    /// screen that stops changing sends nothing more, so it goes then,
+    /// unless a newer picture went first (`Pacer`).
+    held: Option<(Direct3D11CaptureFrame, u64, Instant)>,
     key: bool,
     /// Somebody watching wants H.264.
     wanted: bool,
@@ -1866,8 +1912,13 @@ impl Capture {
     {
         let shared = Arc::new(Shared {
             asked: Mutex::new(Asked {
+                pacer: Pacer::new(speed.fps),
+                arrived: None,
+                held: None,
+                key: false,
+                wanted: false,
                 shown,
-                ..Asked::default()
+                stop: false,
             }),
             wake: Condvar::new(),
         });
@@ -2042,7 +2093,6 @@ impl Pump {
         let _ = session.SetIsBorderRequired(false);
         let arrived = {
             let shared = shared.clone();
-            let pacer = Mutex::new(Pacer::new(speed.fps));
             let pool_size = Mutex::new(picked);
             let device = CaptureDevice(device.clone());
             TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
@@ -2068,12 +2118,22 @@ impl Pump {
                         *pool_size = content;
                     }
                 }
-                if !lock(&pacer).take(micros) {
-                    let _ = frame.Close();
-                    return Ok(());
-                }
                 shared.ask(|asked| {
-                    if let Some((older, _)) = asked.arrived.replace((frame, micros)) {
+                    let wait = asked.pacer.wait_for(micros);
+                    let older = if wait == 0 {
+                        asked.pacer.took(micros);
+                        if let Some((held, _, _)) = asked.held.take() {
+                            let _ = held.Close();
+                        }
+                        asked.arrived.replace((frame, micros))
+                    } else {
+                        let due = Instant::now() + Duration::from_micros(wait);
+                        asked
+                            .held
+                            .replace((frame, micros, due))
+                            .map(|(older, micros, _)| (older, micros))
+                    };
+                    if let Some((older, _)) = older {
                         let _ = older.Close();
                     }
                 });
@@ -2142,8 +2202,14 @@ impl Pump {
                     if self.preview.waiting || self.look.waiting {
                         until = until.min(now + READ_BACK_EVERY);
                     }
-                    let ready =
-                        asked.stop || asked.arrived.is_some() || (asked.key && last.is_some());
+                    let held = asked.held.as_ref().map(|(_, _, due)| *due);
+                    if let Some(due) = held {
+                        until = until.min(due.max(now));
+                    }
+                    let ready = asked.stop
+                        || asked.arrived.is_some()
+                        || held.is_some_and(|due| due <= now)
+                        || (asked.key && last.is_some());
                     if ready || now >= until {
                         break;
                     }
@@ -2156,7 +2222,18 @@ impl Pump {
                 if asked.stop {
                     break;
                 }
-                let arrived = asked.arrived.take();
+                let mut arrived = asked.arrived.take();
+                // The picture held back, its step come and nothing newer gone.
+                let held_due = asked
+                    .held
+                    .as_ref()
+                    .is_some_and(|(_, _, due)| *due <= Instant::now());
+                if arrived.is_none() && held_due {
+                    if let Some((frame, micros, _)) = asked.held.take() {
+                        asked.pacer.took(micros);
+                        arrived = Some((frame, micros));
+                    }
+                }
                 let key = if arrived.is_some() || last.is_some() {
                     std::mem::take(&mut asked.key)
                 } else {
@@ -2608,6 +2685,43 @@ mod tests {
             .collect();
         println!("key frames at {keys:?}");
         assert_eq!(keys, vec![0, 45]);
+    }
+
+    #[test]
+    fn media_foundation_is_linked_when_first_called_so_the_app_starts_without_it() {
+        #[link(name = "kernel32", kind = "raw-dylib")]
+        extern "system" {
+            fn GetModuleHandleW(name: *const u16) -> *const u8;
+        }
+        // This test program's own image, as Windows loaded it.
+        // SAFETY: no name is this program; the reads below stay inside its
+        // headers and import tables, as the PE format lays them out.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) };
+        let read = |at: usize| unsafe { base.add(at).cast::<u32>().read_unaligned() } as usize;
+        let name = |at: usize| {
+            unsafe { std::ffi::CStr::from_ptr(base.add(at).cast()) }
+                .to_string_lossy()
+                .to_ascii_lowercase()
+        };
+        // A 64-bit image's data directories start 112 bytes into its
+        // optional header: imports are the second, delayed ones the 14th.
+        let directories = read(0x3C) + 4 + 20 + 112;
+        let mut imported = Vec::new();
+        let mut at = read(directories + 8);
+        while at != 0 && read(at + 12) != 0 {
+            imported.push(name(read(at + 12)));
+            at += 20;
+        }
+        let mut delayed = Vec::new();
+        let mut at = read(directories + 13 * 8);
+        while at != 0 && read(at + 4) != 0 {
+            delayed.push(name(read(at + 4)));
+            at += 32;
+        }
+        println!("imported: {imported:?}; when first called: {delayed:?}");
+        assert!(!imported.iter().any(|dll| dll == "mfplat.dll"));
+        assert!(delayed.iter().any(|dll| dll == "mfplat.dll"));
+        assert!(media_foundation_here());
     }
 
     #[test]
