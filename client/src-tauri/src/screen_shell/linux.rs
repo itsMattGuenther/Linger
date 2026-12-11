@@ -37,7 +37,12 @@ use ashpd::desktop::{CreateSessionOptions, PersistMode, Session};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use linger_core::screen::{ScreenCodec, ScreenFrameHead};
+use linger_core::screen::ScreenCodec;
+
+use super::common::{
+    fit, looks_black, packed, speed, Ended, Outlets, Speed, KEYFRAME_EVERY_S, LOOK_FPS,
+    LOOK_HEIGHT, LOOK_WIDTH, PREVIEW_FPS, PREVIEW_HEIGHT, PREVIEW_WIDTH, STILL_EVERY_MS,
+};
 
 /// Why there's no screen to share.
 #[derive(Debug, PartialEq, Eq)]
@@ -266,99 +271,6 @@ fn encodes(encoder: &str) -> bool {
     made
 }
 
-/// One speed's settings, as `presets.ts` has them for the page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Speed {
-    pub fps: u32,
-    pub bits_per_second: u32,
-    /// The largest picture sent, as for the page's shares.
-    pub max_width: u32,
-    pub max_height: u32,
-    /// libvpx's speed for real time: higher is less work for a little less
-    /// sharpness. A 60 fps share does twice the frames in the same time.
-    pub effort: i32,
-}
-
-/// The two speeds (SPEC §4.20), or None for any other.
-pub fn speed(fps: u8) -> Option<Speed> {
-    match fps {
-        30 => Some(Speed {
-            fps: 30,
-            bits_per_second: 2_500_000,
-            max_width: 1280,
-            max_height: 720,
-            effort: 8,
-        }),
-        60 => Some(Speed {
-            fps: 60,
-            bits_per_second: 6_000_000,
-            max_width: 1920,
-            max_height: 1080,
-            effort: 12,
-        }),
-        _ => None,
-    }
-}
-
-/// The preview: your own small copy of what's sent, beside Stop, a few
-/// times a second (`client/src/next/app/screen/SharingBox.tsx`).
-const PREVIEW_WIDTH: u32 = 480;
-const PREVIEW_HEIGHT: u32 = 270;
-const PREVIEW_FPS: u32 = 4;
-/// A share, looked at once a second for whether it has gone black, at a
-/// small size, as the page looks at its own (`client/src/lib/screen/black.ts`,
-/// which has why): a slide show runs in a window of its own, and a shared
-/// window comes out black.
-const LOOK_WIDTH: u32 = 160;
-const LOOK_HEIGHT: u32 = 90;
-const LOOK_FPS: u32 = 1;
-/// The brightest a black picture's pixel is, out of 255, in its brightest
-/// of red, green and blue: a capture's black can come through a little above 0.
-const BLACK_LEVEL: u8 = 24;
-
-/// Whether a picture, as RGB, three bytes a pixel, is black: no pixel's
-/// red, green or blue above `BLACK_LEVEL`, but one pixel in a thousand, for
-/// a pointer over it. The page's own rule (`looksBlack` in `black.ts`), so
-/// a dark blue slide is black on neither: brightness alone counts a deep
-/// blue as black, and a near-black grey as not.
-pub fn looks_black(rgb: &[u8]) -> bool {
-    let pixels = rgb.len() / 3;
-    if pixels == 0 {
-        return false;
-    }
-    let allowed = pixels / 1000;
-    rgb.as_chunks::<3>()
-        .0
-        .iter()
-        .filter(|pixel| pixel.iter().any(|&value| value > BLACK_LEVEL))
-        .count()
-        <= allowed
-}
-
-/// `width` by `height` made to fit `most_width` by `most_height`, its shape
-/// kept, never made bigger, in even numbers (I420 halves both). As
-/// `fitWithin` in `presets.ts`.
-pub fn fit(width: u32, height: u32, most_width: u32, most_height: u32) -> (u32, u32) {
-    if width == 0 || height == 0 {
-        return (most_width, most_height);
-    }
-    let scale = (f64::from(most_width) / f64::from(width))
-        .min(f64::from(most_height) / f64::from(height))
-        .min(1.0);
-    let even = |side: u32| -> u32 {
-        // In range by construction: side * scale is at most `most_*`.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let scaled = (f64::from(side) * scale).round() as u32;
-        (scaled & !1).max(2)
-    };
-    (even(width), even(height))
-}
-/// A key frame at least this often, in seconds (`KEYFRAME_EVERY_MS`).
-const KEYFRAME_EVERY_S: u32 = 10;
-/// A screen that isn't changing still sends a picture this often, so a
-/// watcher who arrives gets one and a key frame asked for comes soon.
-const STILL_EVERY_MS: u32 = 500;
-
 /// How many buffers PipeWire is asked to pass pictures in. With its default
 /// of two, a portal that fills one while this holds the other (the last
 /// picture, kept to send again while the screen is still) had none free and
@@ -467,31 +379,10 @@ fn pipeline_from(
     text
 }
 
-/// How a share ended by itself.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Ended {
-    /// The screen went: the desktop's own Stop, or the window shared closed.
-    Gone,
-    /// GStreamer couldn't read or encode it.
-    Failed(String),
-}
-
 /// A share that couldn't start: why, and the portal's session, to close.
 pub struct StartFailed {
     pub why: String,
     pub picked: Picked,
-}
-
-/// Where a share's output goes, each from GStreamer's own threads: every
-/// frame, already in the screen socket's shape (PROTOCOL §8: the 12-byte
-/// header, then the VP8 frame); the preview's pictures, as JPEG, while it's
-/// shown; once a second, whether it's black; and,
-/// once, how it ended if it ended by itself.
-pub struct Outlets<F, P, L, E> {
-    pub frame: F,
-    pub picture: P,
-    pub looked: L,
-    pub ended: E,
 }
 
 /// One format a share sends: where its frames come out, and whether
@@ -827,18 +718,10 @@ impl Drop for Capture {
     }
 }
 
-/// A frame in the screen socket's shape: the header, then the frame.
-pub fn packed(codec: ScreenCodec, key: bool, micros: u64, data: &[u8]) -> Vec<u8> {
-    let head = ScreenFrameHead { codec, key }.write(micros);
-    let mut out = Vec::with_capacity(head.len() + data.len());
-    out.extend_from_slice(&head);
-    out.extend_from_slice(data);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use linger_core::screen::ScreenFrameHead;
 
     /// What the page asks of a share once somebody watching plays VP8.
     fn want_vp8(formats: &[Format]) {
@@ -1036,38 +919,6 @@ mod tests {
     }
 
     #[test]
-    fn the_two_speeds_match_the_pages() {
-        // presets.ts: Low quality, 720p at 30 fps and 2.5 Mbit/s; High
-        // quality, 1080p at 60 fps and 6 (#732).
-        let low = speed(30).expect("30");
-        assert_eq!(
-            (low.bits_per_second, low.max_width, low.max_height),
-            (2_500_000, 1280, 720)
-        );
-        let high = speed(60).expect("60");
-        assert_eq!(
-            (high.bits_per_second, high.max_width, high.max_height),
-            (6_000_000, 1920, 1080)
-        );
-        assert_eq!(speed(24), None);
-        assert_eq!(speed(0), None);
-    }
-
-    #[test]
-    fn a_frame_is_packed_as_the_socket_reads_it() {
-        let frame = packed(ScreenCodec::Vp8, true, 1_234_567, &[9, 8, 7]);
-        let head = ScreenFrameHead::read(&frame).expect("a header");
-        assert_eq!(head.codec, ScreenCodec::Vp8);
-        assert!(head.key);
-        assert_eq!(&frame[frame.len() - 3..], &[9, 8, 7]);
-        assert!(
-            !ScreenFrameHead::read(&packed(ScreenCodec::Vp8, false, 0, &[1]))
-                .expect("a header")
-                .key
-        );
-    }
-
-    #[test]
     fn the_pipeline_reads_the_portals_stream_and_keeps_to_the_speed() {
         let text = pipeline_text(42, 77, speed(60).expect("60"), 4, (1920, 1080), true, None);
         assert!(text.starts_with("pipewiresrc fd=42 path=77 "));
@@ -1152,29 +1003,6 @@ mod tests {
             !pipeline_text(1, 2, speed(30).expect("30"), 2, (1920, 1080), false, None)
                 .contains("preview")
         );
-    }
-
-    #[test]
-    fn a_black_picture_is_black_and_a_dark_one_with_something_on_it_isnt() {
-        let pixels = (LOOK_WIDTH * LOOK_HEIGHT) as usize;
-        let picture = |rgb: [u8; 3], lit: usize| {
-            let mut bytes = Vec::with_capacity(pixels * 3);
-            for at in 0..pixels {
-                bytes.extend_from_slice(if at < lit { &[255, 255, 255] } else { &rgb });
-            }
-            bytes
-        };
-        assert!(looks_black(&picture([0, 0, 0], 0)));
-        assert!(looks_black(&picture([BLACK_LEVEL; 3], 0)));
-        assert!(!looks_black(&picture([BLACK_LEVEL + 1, 0, 0], 0)));
-        // A deep blue slide isn't black, as on the page.
-        assert!(!looks_black(&picture([0, 0, 88], 0)));
-        // A pointer over it: one pixel in a thousand, and no more.
-        assert!(looks_black(&picture([0, 0, 0], pixels / 1000)));
-        assert!(!looks_black(&picture([0, 0, 0], pixels / 1000 + 1)));
-        // A line of white text across a black slide.
-        assert!(!looks_black(&picture([0, 0, 0], 300)));
-        assert!(!looks_black(&[]));
     }
 
     #[test]

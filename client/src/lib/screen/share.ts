@@ -6,7 +6,7 @@ import { ShareMeter } from "./details";
 import { MAX_FRAME_BYTES, packFrame, readFrame, readSound } from "./frames";
 import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, SCREEN_SPEEDS, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
-import { captureInShell, sharesThroughShell, type ShellCapture } from "./shell";
+import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, type ScreenClosing } from "./socket";
 
@@ -30,8 +30,12 @@ import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, 
  * somebody watching wants it.
  */
 
-/** Why a share ended when it wasn't Stop. */
-export type ShareStopped = ScreenClosing | "no-picker" | "no-encoder" | "no-screen" | "no-frames";
+/**
+ * Why a share ended when it wasn't Stop. `shell-failed`: the Windows app's
+ * shell couldn't start it on the graphics card, and the next Share goes
+ * through the page.
+ */
+export type ShareStopped = ScreenClosing | "no-picker" | "no-encoder" | "no-screen" | "no-frames" | "shell-failed";
 
 export interface ScreenShareState {
   server: string;
@@ -191,7 +195,10 @@ export async function startSharing(options: ShareOptions): Promise<void> {
   lastStop = null;
   const ask = {};
   picking = ask;
-  if (sharesThroughShell()) {
+  // The Linux app always, and the Windows app once its shell has said it
+  // can (#1030): decided now, inside the press, as the page's own picker
+  // below can only be asked from it.
+  if (sharesThroughShell() || (mayShareThroughShell() && shellShares() === true)) {
     await startInShell(options, ask);
     return;
   }
@@ -251,10 +258,11 @@ function soundState(options: ShareOptions, sound: SoundCapture | null): Pick<Scr
 }
 
 /**
- * Share through the desktop shell (Linux): its picker is the desktop's own
- * too, opened by the shell, so nothing here waits on the press. It sends
- * the formats the shell makes: H.264 first where the graphics card makes
- * it, then VP8, as the page does (#733).
+ * Share through the desktop shell (Linux, and Windows where its card
+ * encodes, #1030): its picker is the system's own too, opened by the shell,
+ * so nothing here waits on the press. It sends the formats the shell makes:
+ * H.264 first where the graphics card makes it, then VP8, as the page does
+ * (#733); on Windows, H.264 from the card alone.
  */
 async function startInShell(options: ShareOptions, ask: object): Promise<void> {
   publish({ server: options.server, fps: options.fps, status: "picking", preview: null, pictures: false, wentBlack: false });
@@ -266,7 +274,14 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
   if (typeof capture === "string") {
     picking = null;
     publish(null);
-    if (capture !== "declined") stopped(options.server, capture);
+    // On Windows the page can share instead, from the next press (the
+    // picker it opens can only be asked from one), whatever failed: the
+    // shell's picker, the card's encoder or the capture.
+    if (capture === "declined") return;
+    if (mayShareThroughShell()) {
+      shellFailed();
+      stopped(options.server, "shell-failed");
+    } else stopped(options.server, capture);
     return;
   }
   const sound = options.sound === true ? await captureSound() : null;
@@ -412,8 +427,12 @@ class Sharing {
       source.capture.onPicture = (picture) => {
         if (!this.#done) for (const listener of pictureListeners) listener(picture);
       };
-      // The screen went (a shared window closed), or the shell couldn't read it.
-      source.capture.onEnded = (why) => this.finish(why === "gone" ? null : "no-frames");
+      // The screen went (a shared window closed), or the shell couldn't read
+      // it; on Windows, the next share goes through the page.
+      source.capture.onEnded = (why) => {
+        if (why === "failed") shellFailed();
+        this.finish(why === "gone" ? null : "no-frames");
+      };
       // The shell looks at the share itself, and says what it saw.
       source.capture.onLooked = (black) => this.looked(black);
       this.#stopReading = () => source.capture.stop();

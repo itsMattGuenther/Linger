@@ -23,7 +23,8 @@ Companion to `SPEC.md`. Wire protocol is in `PROTOCOL.md`. Agent working rules a
 │    sign-ins (OS keyring)                         │
 │    voice (WebRTC, microphone, speakers)          │
 │    chimes, tray, updates, the push-to-talk key   │
-│    on Linux, screen capture (PipeWire)           │
+│    screen capture: Linux (PipeWire), and Windows │
+│    on the graphics card where it encodes         │
 │                                                  │
 │  iPhone share window — Swift (§4.15, #820)       │
 │    picks a conversation, uploads and posts       │
@@ -152,8 +153,14 @@ Consequences:
    WebKitGTK can't turn a shared screen into pictures on many computers, so the
    shell asks the desktop's ScreenCast portal, encodes the PipeWire stream with
    GStreamer, and hands the page finished VP8 frames on a Tauri channel, which the
-   page sends like its own. `docs/decisions.md` has why it isn't a WebRTC track,
-   and why Linux captures in the shell. **A share's sound is Rust's at both ends**
+   page sends like its own. **On Windows the shell captures too, where it can**
+   (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the system's
+   picker, shaders that shrink the picture and turn it into NV12 on the graphics
+   card, and the card's own H.264 encoder through Media Foundation, so the picture
+   never leaves the card until it's encoded. The shell asks once a run whether its card's encoder makes frames; where
+   it doesn't, or a share from the shell fails, the page shares by itself as above.
+   `docs/decisions.md` has why it isn't a WebRTC track, and why Linux captures in
+   the shell. **A share's sound is Rust's at both ends**
    (#736, `screen_sound.rs`): on Windows the shell captures the computer's sound with
    WASAPI's process loopback, leaving Linger's own process tree out so the call never
    goes back in the share, and hands the page 20 ms Opus packets to send on the same

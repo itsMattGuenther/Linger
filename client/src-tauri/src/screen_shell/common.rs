@@ -1,0 +1,399 @@
+//! What sharing a screen from the shell is the same for on Linux and on
+//! Windows (#360, #1030): the two speeds, the sizes of what's sent, of the
+//! preview and of the look for black, how a frame is packed for the screen
+//! socket, and where a share's output goes.
+
+use linger_core::screen::{ScreenCodec, ScreenFrameHead};
+
+/// One speed's settings, as `presets.ts` has them for the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Speed {
+    pub fps: u32,
+    pub bits_per_second: u32,
+    /// The largest picture sent, as for the page's shares.
+    pub max_width: u32,
+    pub max_height: u32,
+    /// libvpx's speed for real time: higher is less work for a little less
+    /// sharpness. A 60 fps share does twice the frames in the same time.
+    pub effort: i32,
+}
+
+/// The two speeds (SPEC §4.20), or None for any other.
+pub fn speed(fps: u8) -> Option<Speed> {
+    match fps {
+        30 => Some(Speed {
+            fps: 30,
+            bits_per_second: 2_500_000,
+            max_width: 1280,
+            max_height: 720,
+            effort: 8,
+        }),
+        60 => Some(Speed {
+            fps: 60,
+            bits_per_second: 6_000_000,
+            max_width: 1920,
+            max_height: 1080,
+            effort: 12,
+        }),
+        _ => None,
+    }
+}
+
+/// The preview: your own small copy of what's sent, beside Stop, a few
+/// times a second (`client/src/next/app/screen/SharingBox.tsx`).
+pub const PREVIEW_WIDTH: u32 = 480;
+pub const PREVIEW_HEIGHT: u32 = 270;
+pub const PREVIEW_FPS: u32 = 4;
+/// A share, looked at once a second for whether it has gone black, at a
+/// small size, as the page looks at its own (`client/src/lib/screen/black.ts`,
+/// which has why): a slide show runs in a window of its own, and a shared
+/// window comes out black.
+pub const LOOK_WIDTH: u32 = 160;
+pub const LOOK_HEIGHT: u32 = 90;
+pub const LOOK_FPS: u32 = 1;
+/// The brightest a black picture's pixel is, out of 255, in its brightest
+/// of red, green and blue: a capture's black can come through a little above 0.
+pub const BLACK_LEVEL: u8 = 24;
+
+/// Whether a picture, as RGB, three bytes a pixel, is black: no pixel's
+/// red, green or blue above `BLACK_LEVEL`, but one pixel in a thousand, for
+/// a pointer over it. The page's own rule (`looksBlack` in `black.ts`), so
+/// a dark blue slide is black on neither: brightness alone counts a deep
+/// blue as black, and a near-black grey as not.
+pub fn looks_black(rgb: &[u8]) -> bool {
+    let pixels = rgb.len() / 3;
+    if pixels == 0 {
+        return false;
+    }
+    let allowed = pixels / 1000;
+    rgb.as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|pixel| pixel.iter().any(|&value| value > BLACK_LEVEL))
+        .count()
+        <= allowed
+}
+
+/// `width` by `height` made to fit `most_width` by `most_height`, its shape
+/// kept, never made bigger, in even numbers (I420 halves both). As
+/// `fitWithin` in `presets.ts`.
+pub fn fit(width: u32, height: u32, most_width: u32, most_height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (most_width, most_height);
+    }
+    let scale = (f64::from(most_width) / f64::from(width))
+        .min(f64::from(most_height) / f64::from(height))
+        .min(1.0);
+    let even = |side: u32| -> u32 {
+        // In range by construction: side * scale is at most `most_*`.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let scaled = (f64::from(side) * scale).round() as u32;
+        (scaled & !1).max(2)
+    };
+    (even(width), even(height))
+}
+/// A key frame at least this often, in seconds (`KEYFRAME_EVERY_MS`).
+pub const KEYFRAME_EVERY_S: u32 = 10;
+/// A screen that isn't changing still sends a picture this often, so a
+/// watcher who arrives gets one and a key frame asked for comes soon.
+pub const STILL_EVERY_MS: u32 = 500;
+
+/// How a share ended by itself.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The screen went: the desktop's own Stop, or the window shared closed.
+    Gone,
+    /// It couldn't be read or encoded: GStreamer's error on Linux, the
+    /// graphics card's or Media Foundation's on Windows.
+    Failed(String),
+}
+
+/// Where a share's output goes, each from the capture's own threads: every
+/// frame, already in the screen socket's shape (PROTOCOL §8: the 12-byte
+/// header, then the frame); the preview's pictures, as JPEG, while it's
+/// shown; once a second, whether it's black; and,
+/// once, how it ended if it ended by itself.
+pub struct Outlets<F, P, L, E> {
+    pub frame: F,
+    pub picture: P,
+    pub looked: L,
+    pub ended: E,
+}
+
+/// A frame in the screen socket's shape: the header, then the frame.
+pub fn packed(codec: ScreenCodec, key: bool, micros: u64, data: &[u8]) -> Vec<u8> {
+    let head = ScreenFrameHead { codec, key }.write(micros);
+    let mut out = Vec::with_capacity(head.len() + data.len());
+    out.extend_from_slice(&head);
+    out.extend_from_slice(data);
+    out
+}
+
+/// Holds a share to its speed, from a screen that gives a picture each time
+/// it changes, as fast as it draws (Windows Graphics Capture, #1030): the
+/// first picture at or after each step of `1/fps` is taken, the rest let go
+/// before anything is done with them. A screen drawing at 144 or 165 Hz
+/// gives `fps` pictures a second, never more and evenly spaced, to within
+/// one of its own refreshes. A picture a little early (a quarter of a step)
+/// still counts, so a 60 Hz screen's jitter doesn't halve a 60 fps share,
+/// and the steps keep their pace however early each picture comes.
+/// After a pause (nothing changed), the next picture is taken at once.
+///
+/// A picture let go isn't lost when it's the last: such a screen sends
+/// nothing more until something changes, so the newest picture is kept,
+/// and goes when its step comes due (`wait_for`, `took`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Pacer {
+    step: u64,
+    due: Option<u64>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Pacer {
+    pub fn new(fps: u32) -> Self {
+        Self {
+            step: 1_000_000 / u64::from(fps.max(1)),
+            due: None,
+        }
+    }
+
+    /// Whether the picture captured at `micros` goes out, and if so, that
+    /// it went: the tests' shorthand for `wait_for` then `took`.
+    #[cfg(test)]
+    pub fn take(&mut self, micros: u64) -> bool {
+        if self.wait_for(micros) > 0 {
+            return false;
+        }
+        self.took(micros);
+        true
+    }
+
+    /// How long after `micros` the picture captured then may go, in
+    /// microseconds: 0 for now.
+    pub fn wait_for(&self, micros: u64) -> u64 {
+        self.due
+            .map_or(0, |due| (due - self.step / 4).saturating_sub(micros))
+    }
+
+    /// The picture captured at `micros` went, on time or held until its step.
+    pub fn took(&mut self, micros: u64) {
+        let Some(due) = self.due else {
+            self.due = Some(micros + self.step);
+            return;
+        };
+        // Behind by a whole step or more (a pause): start the steps again from here.
+        self.due = Some(if micros >= due + self.step {
+            micros + self.step
+        } else {
+            due + self.step
+        });
+    }
+}
+
+/// The type of each NAL unit in an H.264 frame in Annex B: 5 a key frame's
+/// picture, 7 and 8 its parameter sets (SPS and PPS), 1 any other picture.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn nal_types(annex_b: &[u8]) -> Vec<u8> {
+    let mut types = Vec::new();
+    let mut at = 0;
+    while at + 3 < annex_b.len() {
+        if annex_b[at] == 0 && annex_b[at + 1] == 0 && annex_b[at + 2] == 1 {
+            types.push(annex_b[at + 3] & 0x1f);
+            at += 3;
+        } else {
+            at += 1;
+        }
+    }
+    types
+}
+
+/// A key frame as `ScreenCodec::Avc1` sends it, with its parameter sets in
+/// front (PROTOCOL §8), so a watcher can start from it: as it is when the
+/// encoder put them there, else `sets` (the encoder's SPS and PPS, in Annex
+/// B, from its output type) before it. Without them, somebody who started
+/// watching mid-share would see nothing until one that had them.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn with_parameter_sets(frame: &[u8], sets: &[u8]) -> Vec<u8> {
+    let types = nal_types(frame);
+    if types.contains(&7) && types.contains(&8) {
+        return frame.to_vec();
+    }
+    let mut out = Vec::with_capacity(sets.len() + frame.len());
+    out.extend_from_slice(sets);
+    out.extend_from_slice(frame);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_speeds_match_the_pages() {
+        // presets.ts: Low quality, 720p at 30 fps and 2.5 Mbit/s; High
+        // quality, 1080p at 60 fps and 6 (#732).
+        let low = speed(30).expect("30");
+        assert_eq!(
+            (low.bits_per_second, low.max_width, low.max_height),
+            (2_500_000, 1280, 720)
+        );
+        let high = speed(60).expect("60");
+        assert_eq!(
+            (high.bits_per_second, high.max_width, high.max_height),
+            (6_000_000, 1920, 1080)
+        );
+        assert_eq!(speed(24), None);
+        assert_eq!(speed(0), None);
+    }
+
+    #[test]
+    fn a_frame_is_packed_as_the_socket_reads_it() {
+        let frame = packed(ScreenCodec::Vp8, true, 1_234_567, &[9, 8, 7]);
+        let head = ScreenFrameHead::read(&frame).expect("a header");
+        assert_eq!(head.codec, ScreenCodec::Vp8);
+        assert!(head.key);
+        assert_eq!(&frame[frame.len() - 3..], &[9, 8, 7]);
+        assert!(
+            !ScreenFrameHead::read(&packed(ScreenCodec::Vp8, false, 0, &[1]))
+                .expect("a header")
+                .key
+        );
+    }
+
+    #[test]
+    fn a_black_picture_is_black_and_a_dark_one_with_something_on_it_isnt() {
+        let pixels = (LOOK_WIDTH * LOOK_HEIGHT) as usize;
+        let picture = |rgb: [u8; 3], lit: usize| {
+            let mut bytes = Vec::with_capacity(pixels * 3);
+            for at in 0..pixels {
+                bytes.extend_from_slice(if at < lit { &[255, 255, 255] } else { &rgb });
+            }
+            bytes
+        };
+        assert!(looks_black(&picture([0, 0, 0], 0)));
+        assert!(looks_black(&picture([BLACK_LEVEL; 3], 0)));
+        assert!(!looks_black(&picture([BLACK_LEVEL + 1, 0, 0], 0)));
+        // A deep blue slide isn't black, as on the page.
+        assert!(!looks_black(&picture([0, 0, 88], 0)));
+        // A pointer over it: one pixel in a thousand, and no more.
+        assert!(looks_black(&picture([0, 0, 0], pixels / 1000)));
+        assert!(!looks_black(&picture([0, 0, 0], pixels / 1000 + 1)));
+        // A line of white text across a black slide.
+        assert!(!looks_black(&picture([0, 0, 0], 300)));
+        assert!(!looks_black(&[]));
+    }
+
+    #[test]
+    fn a_picture_is_fitted_its_shape_kept_never_bigger_in_even_numbers() {
+        assert_eq!(fit(3840, 2160, 1920, 1080), (1920, 1080));
+        assert_eq!(fit(3440, 1440, 1920, 1080), (1920, 804));
+        assert_eq!(fit(801, 601, 1920, 1080), (800, 600));
+        assert_eq!(fit(1024, 768, 1280, 720), (960, 720));
+        assert_eq!(fit(0, 0, 1920, 1080), (1920, 1080));
+    }
+    /// The gaps between the pictures a pacer takes from pictures at these times.
+    fn paced(fps: u32, times: impl IntoIterator<Item = u64>) -> Vec<u64> {
+        let mut pacer = Pacer::new(fps);
+        let taken: Vec<u64> = times.into_iter().filter(|&at| pacer.take(at)).collect();
+        taken.windows(2).map(|pair| pair[1] - pair[0]).collect()
+    }
+
+    /// `hz` refreshes a second for `seconds`, each `jitter` early or late in turn.
+    fn screen(hz: u64, seconds: u64, jitter: u64) -> Vec<u64> {
+        (0..hz * seconds)
+            .map(|at| at * 1_000_000 / hz + 1_000)
+            .enumerate()
+            .map(|(index, at)| {
+                if index % 2 == 0 {
+                    at + jitter
+                } else {
+                    at - jitter
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_share_keeps_to_its_speed_from_a_faster_screen_evenly() {
+        for hz in [60, 75, 120, 144, 165, 240] {
+            let gaps = paced(60, screen(hz, 4, 0));
+            let per_second = (gaps.len() + 1) as f64 / 4.0;
+            assert!(
+                (57.0..=60.5).contains(&per_second),
+                "{hz} Hz gave {per_second} a second"
+            );
+            // Within one of the screen's refreshes of a step either way: a
+            // screen's pictures come only on its refreshes (from 75 Hz, one
+            // in five is let go, so the rest come a refresh apart).
+            let refresh = 1_000_000 / hz;
+            let (shortest, longest) = (16_667 - refresh - 1, 16_667 + refresh + 1);
+            assert!(
+                gaps.iter().all(|gap| (shortest..=longest).contains(gap)),
+                "{hz} Hz: {gaps:?}"
+            );
+        }
+        // Low quality takes every other picture of a 60 Hz screen.
+        let gaps = paced(30, screen(60, 2, 0));
+        assert!(
+            gaps.iter().all(|gap| (33_000..=34_000).contains(gap)),
+            "{gaps:?}"
+        );
+    }
+
+    #[test]
+    fn a_60_hz_screens_jitter_doesnt_halve_a_60_fps_share() {
+        let gaps = paced(60, screen(60, 4, 1_500));
+        assert!(gaps.len() >= 235, "only {} taken", gaps.len() + 1);
+    }
+
+    #[test]
+    fn after_a_pause_the_next_picture_goes_at_once() {
+        let mut pacer = Pacer::new(60);
+        assert!(pacer.take(0));
+        assert!(!pacer.take(5_000));
+        assert!(pacer.take(16_700));
+        // Nothing changed for two seconds.
+        assert!(pacer.take(2_016_700));
+        assert!(!pacer.take(2_020_000));
+        assert!(pacer.take(2_033_400));
+    }
+
+    #[test]
+    fn the_last_change_before_a_still_screen_goes_when_its_step_comes() {
+        let mut pacer = Pacer::new(30);
+        assert!(pacer.take(0));
+        // Two changes 5 ms apart, then nothing: both too soon for a 30 fps step.
+        assert!(!pacer.take(10_000));
+        assert!(!pacer.take(15_000));
+        // The newer is kept, and may go a quarter step before the step.
+        assert_eq!(pacer.wait_for(15_000), 33_333 - 8_333 - 15_000);
+        pacer.took(15_000);
+        // And the steps keep their pace from there.
+        assert!(!pacer.take(50_000));
+        assert!(pacer.take(60_000));
+    }
+
+    const SPS_PPS: [u8; 12] = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68];
+
+    #[test]
+    fn a_key_frame_goes_out_with_its_parameter_sets() {
+        let bare = [0, 0, 0, 1, 0x65, 9, 9];
+        let fixed = with_parameter_sets(&bare, &SPS_PPS);
+        assert_eq!(nal_types(&fixed), vec![7, 8, 5]);
+        assert!(fixed.ends_with(&bare));
+        // Already there (Media Foundation's encoder puts them on every key
+        // frame, after an access unit delimiter): left as it is.
+        let whole = [
+            0, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3,
+        ];
+        assert_eq!(with_parameter_sets(&whole, &SPS_PPS), whole.to_vec());
+        assert_eq!(nal_types(&whole), vec![9, 7, 8, 5]);
+        // One without the other isn't enough.
+        let half = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 3];
+        assert_eq!(
+            nal_types(&with_parameter_sets(&half, &SPS_PPS)),
+            vec![7, 8, 7, 5]
+        );
+        assert!(nal_types(&[]).is_empty());
+    }
+}

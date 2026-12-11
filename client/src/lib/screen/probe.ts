@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import { CODEC_STRING, decoderConfig, encoderConfig, SCREEN_SPEEDS, type ScreenFps } from "./presets";
-import { onShellAnswer, sharesThroughShell, shellPlays, shellShares } from "./shell";
+import { mayShareThroughShell, onShellAnswer, sharesThroughShell, shellPlays, shellShares } from "./shell";
 
 /**
  * What this app can make and play (PROTOCOL §8, "The server picks the
@@ -32,15 +32,20 @@ async function supported(test: () => Promise<{ supported?: boolean }>): Promise<
 }
 
 /**
- * Whether this app shares from here (SPEC §4.20): the Windows app, with its
- * engine's picker and WebCodecs; and the Linux app once its shell has said
+ * Whether this app shares from here (SPEC §4.20): the Windows app, through
+ * its shell where the graphics card encodes (#1030) and with its engine's
+ * picker and WebCodecs otherwise; and the Linux app once its shell has said
  * it can (the desktop's screen-sharing portal and GStreamer's PipeWire and
  * VP8 plugins, `shell.ts`, T-1907). A Mac isn't offered it yet: nobody has
  * tried its picker. Elsewhere Share isn't offered; watching is.
  */
 export function sharesFromHere(): boolean {
   if (typeof navigator === "undefined") return false;
-  if (/\bWindows\b/.test(navigator.userAgent)) return canPickScreen() && hasWebCodecs();
+  if (/\bWindows\b/.test(navigator.userAgent)) {
+    // Asked here, so the shell has said by the time Share is pressed.
+    const shell = mayShareThroughShell() && shellShares() === true;
+    return shell || (canPickScreen() && hasWebCodecs());
+  }
   return sharesThroughShell() && shellShares() === true;
 }
 

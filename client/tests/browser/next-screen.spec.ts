@@ -313,7 +313,7 @@ test("sharing from a popped-out window, your box sits under its voice line: a co
 
 // Your share went black for a while (lib/screen/black.ts): said under it
 // until it stops, in the danger color.
-const WENT_BLACK = "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick Entire screen. PowerPoint plays a slide show in a window of its own, so sharing only the PowerPoint window comes out black.";
+const WENT_BLACK = "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick your whole screen, not the PowerPoint window: PowerPoint plays a slide show in a window of its own, so sharing only its window comes out black. If it's a game, switch the game to borderless or windowed in its settings: a game that takes over the whole screen can come out black too.";
 
 /** Whether `said` is in the danger color, as the app's other problems are. */
 async function inDanger(said: Locator): Promise<boolean> {

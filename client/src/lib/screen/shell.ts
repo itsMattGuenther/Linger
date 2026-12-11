@@ -8,10 +8,13 @@ import type { ScreenFps } from "./presets";
  * encodes it with the system's GStreamer (`src-tauri/src/screen_shell.rs`),
  * in H.264 on the graphics card where it can and VP8 otherwise (#733):
  * WebKitGTK reads a shared screen only as GPU buffers, and on many computers
- * can't turn those into pictures. This gives `share.ts` the shell's frames,
- * already in the screen socket's shape (`frames.ts`), and passes on what the
- * share asks of the shell: the formats somebody watching wants, a key frame,
- * and stop.
+ * can't turn those into pictures. On Windows (#1030) the shell captures with
+ * Windows Graphics Capture and encodes on the graphics card, where the card
+ * has an H.264 encoder that works, so the picture stays on the card until
+ * it's encoded; elsewhere the page shares by itself. This gives `share.ts` the
+ * shell's frames, already in the screen socket's shape (`frames.ts`), and
+ * passes on what the share asks of the shell: the formats somebody watching
+ * wants, a key frame, and stop.
  */
 
 /** Why the shell gave no screen: the picker closed, none given, or none it can encode. */
@@ -43,13 +46,22 @@ export function sharesThroughShell(): boolean {
   return /\bLinux\b/.test(navigator.userAgent) && !/\bAndroid\b/.test(navigator.userAgent);
 }
 
+/**
+ * Whether this is the Windows app, which shares through its shell where the
+ * shell says it can (`shellShares`), and through the page otherwise.
+ */
+export function mayShareThroughShell(): boolean {
+  if (!isTauri() || typeof navigator === "undefined") return false;
+  return /\bWindows\b/.test(navigator.userAgent);
+}
+
 /** Whether the shell can share a screen here: null until it has said. Asked once. */
 let available: boolean | null = null;
 let asking = false;
 const listeners = new Set<() => void>();
 
 export function shellShares(): boolean | null {
-  if (!sharesThroughShell()) return false;
+  if (!sharesThroughShell() && !mayShareThroughShell()) return false;
   if (available === null && !asking) {
     asking = true;
     invoke<unknown>("screen_share_available").then(
@@ -63,6 +75,16 @@ export function shellShares(): boolean | null {
 function settle(said: boolean): void {
   available = said;
   for (const listener of listeners) listener();
+}
+
+/**
+ * A share from the Windows app's shell failed (its card's encoder, or the
+ * capture): the rest of this run shares from the page, which the shell says
+ * too from now on. The Linux app has no page to fall back on, so this is
+ * the Windows app's alone.
+ */
+export function shellFailed(): void {
+  if (mayShareThroughShell()) settle(false);
 }
 
 /** Told when the shell has said whether it shares. */

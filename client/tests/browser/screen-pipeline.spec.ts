@@ -511,8 +511,8 @@ test("a watched screen's details start over when the same person's share starts 
 // A slide show runs in a window of its own, so PowerPoint's window, shared,
 // comes out black (lib/screen/black.ts). Where the page shares for itself
 // (Windows), it looks at a small copy once a second.
-const WENT_BLACK = "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick Entire screen. PowerPoint plays a slide show in a window of its own, so sharing only the PowerPoint window comes out black.";
-const NOTICE = { title: "Everyone watching sees a black screen", body: "If you're showing slides, stop sharing and share your entire screen, not just the PowerPoint window." };
+const WENT_BLACK = "Everyone watching saw a black screen. If you're showing slides, stop sharing, then share again and pick your whole screen, not the PowerPoint window: PowerPoint plays a slide show in a window of its own, so sharing only its window comes out black. If it's a game, switch the game to borderless or windowed in its settings: a game that takes over the whole screen can come out black too.";
+const NOTICE = { title: "Everyone watching sees a black screen", body: "If you're showing slides, stop sharing and share your entire screen, not just the PowerPoint window. If it's a game, switch the game to borderless or windowed." };
 
 const wentBlack = (page: Page) => page.evaluate(() => (window.loop.share_state() as { wentBlack?: boolean } | null)?.wentBlack ?? null);
 
@@ -625,6 +625,71 @@ test("without the shell, a watcher plays a share's sound with the page's own dec
 // played here by the test page (`?shell`): the shell's frames go out on the
 // same screen socket, and a watcher plays them. Each engine says it's the
 // Linux app's: Playwright's WebKit otherwise says it's Safari on a Mac.
+// The Windows app (#1030): its shell shares where the graphics card's
+// encoder works, once it has said so, and the page shares otherwise and after
+// a share through the shell failed. Shares made by the shell (`?shell`) are
+// told from the page's by `screen_share_start`, which only the shell is asked.
+test.describe("through the Windows app's shell", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0" });
+  test.beforeEach(({ browserName }) => test.skip(browserName !== "chromium", "the Windows app's page is Chromium's (WebView2)"));
+
+  const starts = (page: Page) => page.evaluate(() => window.loop.shell_asked().filter((command) => command === "screen_share_start").length);
+
+  test("on Windows the page shares until the shell has said it can, then the shell does, with the card's H.264", async ({ page }) => {
+    const { offered } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    // Not asked yet: Share goes through the page, and asks the shell.
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).not.toBeNull();
+    expect(await starts(page)).toBe(0);
+    await page.evaluate(() => window.loop.stop());
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    expect(await starts(page)).toBe(1);
+    await expect.poll(() => offered.length).toBe(2);
+    expect(offered[1]).toEqual(["avc1"]);
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+  });
+
+  for (const refused of ["no-encoder", "no-screen"]) {
+    test(`on Windows a share the shell refuses (${refused}) says to press Share again, and the next is the page's`, async ({ page }) => {
+      await standIn(page);
+      await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+      await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+      // A closed picker isn't a failure: it says nothing, and the shell stays.
+      await page.evaluate(() => window.loop.shell("declined"));
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+      expect(await page.evaluate(() => window.loop.shell_shares())).toBe(true);
+      await page.evaluate((mode) => window.loop.shell(mode), refused);
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      expect(await page.evaluate(() => window.loop.share_stopped())).toBe("shell-failed");
+      expect(await page.evaluate(() => window.loop.share_state())).toBeNull();
+      expect(await starts(page)).toBe(2);
+      // The next press: the page's own picker, and the shell isn't asked.
+      await page.evaluate(() => window.loop.shell("ok"));
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      await expect.poll(() => page.evaluate(() => window.loop.share_state())).not.toBeNull();
+      expect(await starts(page)).toBe(2);
+    });
+  }
+
+  test("on Windows a share through the shell that fails partway stops, and the next is the page's", async ({ page }) => {
+    await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("fails"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    expect(await starts(page)).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.loop.share_stopped()), { timeout: 10_000 }).toBe("no-frames");
+    expect(await page.evaluate(() => window.loop.shell_shares())).toBe(false);
+    await page.evaluate(() => window.loop.shell("ok"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).not.toBeNull();
+    expect(await starts(page)).toBe(1);
+  });
+});
+
 test.describe("through the Linux app's shell", () => {
   test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15" });
 

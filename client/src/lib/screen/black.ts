@@ -69,5 +69,5 @@ export class BlackWatch {
 /** The desktop notice, said once a share: a slide show covers the app, so the box alone isn't seen. */
 export const BLACK_NOTICE = {
   title: "Everyone watching sees a black screen",
-  body: "If you're showing slides, stop sharing and share your entire screen, not just the PowerPoint window.",
+  body: "If you're showing slides, stop sharing and share your entire screen, not just the PowerPoint window. If it's a game, switch the game to borderless or windowed.",
 } as const;

@@ -1,6 +1,8 @@
-//! Sharing a screen from the Linux app, captured here in the shell rather
-//! than by the page (#360, SPEC §4.20, T-1907). `screen_shell/linux.rs` has
-//! why, and how.
+//! Sharing a screen from the desktop app, captured here in the shell rather
+//! than by the page: on Linux (#360, SPEC §4.20, T-1907) through the
+//! desktop's portal and GStreamer, `screen_shell/linux.rs`; on Windows
+//! (#1030) through Windows Graphics Capture and the graphics card's own
+//! H.264 encoder, `screen_shell/windows.rs`. Each has why, and how.
 //!
 //! The page still runs the share: its screen socket to the server, who's
 //! watching, what to say when it ends (`client/src/lib/screen/share.ts`).
@@ -10,8 +12,8 @@
 //! the preview shown or hidden, stop. One share at a time, in the window
 //! that started it; closing that window stops it (`forget`).
 //!
-//! On Windows and macOS the page shares by itself, and these say there's
-//! nothing here.
+//! On macOS, and on a Windows whose card has no encoder that works, the
+//! page shares by itself, and these say there's nothing here.
 
 #[cfg(target_os = "linux")]
 use std::ffi::OsStr;
@@ -22,15 +24,20 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
 
+#[cfg(any(target_os = "linux", windows))]
+mod common;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 /// What the shell tells the page about a share, besides its frames.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum ShareSays {
     /// It ended by itself: `gone` when the screen went (the desktop's own
-    /// Stop, or the window shared closed), `failed` when it couldn't be read.
+    /// Stop, or the window shared closed), `failed` when it couldn't be read
+    /// or encoded.
     Ended { why: &'static str },
     /// About once a second: whether the share is black
     /// (`client/src/lib/screen/black.ts`).
@@ -46,6 +53,8 @@ struct Running {
     window: String,
     #[cfg(target_os = "linux")]
     capture: linux::Capture,
+    #[cfg(windows)]
+    capture: windows::Capture,
 }
 
 fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
@@ -53,8 +62,10 @@ fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
 }
 
 /// Whether this app shares a screen from the shell: Linux, with the
-/// desktop's screen-sharing portal and GStreamer's PipeWire and VP8 plugins.
-/// Asking opens nothing.
+/// desktop's screen-sharing portal and GStreamer's PipeWire and VP8 plugins;
+/// Windows, with Windows Graphics Capture and a graphics card whose H.264
+/// encoder works (found by encoding a few frames, once a run). Asking opens
+/// nothing.
 #[tauri::command]
 pub async fn screen_share_available() -> bool {
     #[cfg(target_os = "linux")]
@@ -64,7 +75,13 @@ pub async fn screen_share_available() -> bool {
             .unwrap_or(false);
         encodes && linux::portal_shares().await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(windows::available)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     false
 }
 
@@ -108,13 +125,14 @@ fn draws_on_cpu(gdk_gl: Option<&OsStr>, disable_dmabuf: Option<&OsStr>) -> bool 
     gl_off || disable_dmabuf.is_some_and(|value| value != OsStr::new("0"))
 }
 
-/// Share a screen at `fps`: the desktop's picker opens, and once something
+/// Share a screen at `fps`: the system's picker opens, and once something
 /// is picked its frames come on `frames`, and the preview's JPEG pictures on
 /// `pictures` while it's `shown`. Answers with the formats it makes, best
-/// first, for the share's hello: H.264 too where the graphics card makes it
-/// (#733). Each is encoded only once `screen_share_want` asks for it.
-/// Refused with `declined` when the picker was closed, `no-screen` when the
-/// desktop gave none, and `no-encoder` when GStreamer couldn't read it.
+/// first, for the share's hello: on Linux H.264 too where the graphics card
+/// makes it (#733), on Windows H.264 alone, from the card. Each is encoded
+/// only once `screen_share_want` asks for it. Refused with `declined` when
+/// the picker was closed, `no-screen` when the system gave none, and
+/// `no-encoder` when it couldn't be read or encoded.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri hands each one over by name.
 pub async fn screen_share_start(
@@ -128,7 +146,7 @@ pub async fn screen_share_start(
 ) -> Result<Vec<ScreenCodec>, String> {
     #[cfg(target_os = "linux")]
     {
-        let speed = linux::speed(fps).ok_or("not a speed")?;
+        let speed = common::speed(fps).ok_or("not a speed")?;
         stop_running(&app).await;
         let picked = linux::pick().await.map_err(|refused| match refused {
             linux::Refused::Declined => "declined".to_string(),
@@ -137,35 +155,7 @@ pub async fn screen_share_start(
                 "no-screen".to_string()
             }
         })?;
-        let capture = linux::Capture::start(
-            picked,
-            speed,
-            shown,
-            linux::Outlets {
-                frame: move |frame| {
-                    let _ = frames.send(InvokeResponseBody::Raw(frame));
-                },
-                picture: move |picture| {
-                    let _ = pictures.send(InvokeResponseBody::Raw(picture));
-                },
-                looked: {
-                    let says = says.clone();
-                    move |black| {
-                        let _ = says.send(ShareSays::Looks { black });
-                    }
-                },
-                ended: move |ended| {
-                    let why = match ended {
-                        linux::Ended::Gone => "gone",
-                        linux::Ended::Failed(error) => {
-                            eprintln!("linger: the shared screen couldn't be read: {error}");
-                            "failed"
-                        }
-                    };
-                    let _ = says.send(ShareSays::Ended { why });
-                },
-            },
-        );
+        let capture = linux::Capture::start(picked, speed, shown, outlets(frames, pictures, says));
         let capture = match capture {
             Ok(capture) => capture,
             Err(failed) => {
@@ -193,10 +183,104 @@ pub async fn screen_share_start(
         }
         Ok(formats)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let speed = common::speed(fps).ok_or("not a speed")?;
+        // A share from here failed in another window, which had asked
+        // before then: this one shares from its page instead.
+        if windows::gave_up() {
+            return Err("no-encoder".into());
+        }
+        stop_running(&app).await;
+        let hwnd = window.hwnd().map_err(|_| "no-screen")?.0 as isize;
+        // Windows' picker opens on the window's own thread, the main one.
+        let (answer, picked) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || windows::pick(hwnd, answer))
+            .map_err(|_| "no-screen")?;
+        let picked = tokio::task::spawn_blocking(move || picked.recv())
+            .await
+            .map_err(|_| "no-screen")?;
+        let item = match picked {
+            Ok(Ok(item)) => item,
+            Ok(Err(windows::Refused::Declined)) => return Err("declined".into()),
+            Ok(Err(windows::Refused::NoScreen(why))) => {
+                eprintln!("linger: no screen to share: {why}");
+                return Err("no-screen".into());
+            }
+            Err(_) => return Err("no-screen".into()),
+        };
+        let outlets = outlets(frames, pictures, says);
+        let capture = tokio::task::spawn_blocking(move || {
+            windows::Capture::start(item, speed, shown, outlets, windows::Which::Card)
+        })
+        .await
+        .map_err(|_| "no-encoder")?;
+        let capture = match capture {
+            Ok(capture) => capture,
+            Err(why) => {
+                eprintln!("linger: the shared screen couldn't be encoded: {why}");
+                return Err("no-encoder".into());
+            }
+        };
+        // The window that asked closed while the picker was open.
+        if app.get_webview_window(window.label()).is_none() {
+            let _ = tokio::task::spawn_blocking(move || capture.stop()).await;
+            return Err("no-screen".into());
+        }
+        let formats = capture.formats();
+        let before = lock(&app.state::<ScreenShares>()).replace(Running {
+            window: window.label().to_string(),
+            capture,
+        });
+        if let Some(before) = before {
+            close(before).await;
+        }
+        Ok(formats)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (app, window, fps, shown, frames, pictures, says);
         Err("no-screen".into())
+    }
+}
+
+/// Where a share's output goes: its frames, its preview's pictures, its
+/// looks for black, and how it ended, each to the page.
+#[cfg(any(target_os = "linux", windows))]
+#[allow(clippy::type_complexity)] // The four outlets, each named for what it takes.
+fn outlets(
+    frames: Channel<InvokeResponseBody>,
+    pictures: Channel<InvokeResponseBody>,
+    says: Channel<ShareSays>,
+) -> common::Outlets<
+    impl Fn(Vec<u8>) + Send + Sync + 'static,
+    impl Fn(Vec<u8>) + Send + Sync + 'static,
+    impl Fn(bool) + Send + Sync + 'static,
+    impl Fn(common::Ended) + Send + Sync + 'static,
+> {
+    common::Outlets {
+        frame: move |frame| {
+            let _ = frames.send(InvokeResponseBody::Raw(frame));
+        },
+        picture: move |picture| {
+            let _ = pictures.send(InvokeResponseBody::Raw(picture));
+        },
+        looked: {
+            let says = says.clone();
+            move |black| {
+                let _ = says.send(ShareSays::Looks { black });
+            }
+        },
+        ended: move |ended| {
+            let why = match ended {
+                common::Ended::Gone => "gone",
+                common::Ended::Failed(error) => {
+                    eprintln!("linger: the shared screen couldn't be read: {error}");
+                    "failed"
+                }
+            };
+            let _ = says.send(ShareSays::Ended { why });
+        },
     }
 }
 
@@ -205,13 +289,13 @@ pub async fn screen_share_start(
 /// for the share `window` started.
 #[tauri::command]
 pub async fn screen_share_keyframe(app: AppHandle, window: Window, codec: Option<ScreenCodec>) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             running.capture.keyframe(codec);
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (app, window, codec);
 }
 
@@ -219,13 +303,13 @@ pub async fn screen_share_keyframe(app: AppHandle, window: Window, codec: Option
 /// as the server said them (PROTOCOL §8, `want`), and stop encoding the rest.
 #[tauri::command]
 pub async fn screen_share_want(app: AppHandle, window: Window, codecs: Vec<ScreenCodec>) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             running.capture.want(&codecs);
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (app, window, codecs);
 }
 
@@ -233,13 +317,13 @@ pub async fn screen_share_want(app: AppHandle, window: Window, codecs: Vec<Scree
 /// making its pictures.
 #[tauri::command]
 pub async fn screen_share_preview(app: AppHandle, window: Window, shown: bool) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             running.capture.show_preview(shown);
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (app, window, shown);
 }
 
@@ -277,13 +361,16 @@ async fn stop_running(app: &AppHandle) {
     }
 }
 
-/// Stop reading, and end the desktop's session so its "sharing" mark goes.
+/// Stop reading, and end the system's session so its "sharing" mark goes:
+/// the desktop's on Linux, Windows' yellow border where it drew one.
 async fn close(running: Running) {
     #[cfg(target_os = "linux")]
     if let Some(picked) = running.capture.stop() {
         picked.close().await;
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let _ = tokio::task::spawn_blocking(move || running.capture.stop()).await;
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = running;
 }
 

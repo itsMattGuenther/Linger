@@ -9,6 +9,9 @@
  * which captures and encodes the screen itself: Tauri's calls are answered
  * here, and the "shell" sends VP8 frames of the canvas on its channel, as
  * GStreamer would. `loop.shell` says how the next share through it goes.
+ * Under a Windows user agent it plays the Windows app's shell (#1030), which
+ * the page uses once it has said it can (`loop.shell_shares`), and not after
+ * a share through it failed.
  *
  * `loop.pane` runs a conversation's screens as the app does
  * (`usePaneScreen`), with the room's voice as `loop.voice` says it.
@@ -45,6 +48,7 @@ import { type GatewayState, serverState } from "../../src/lib/gateway";
 import { currentShare, currentShareStopped, shareMeter, stopSharing } from "../../src/lib/screen/share";
 import { shareGaps, watchGaps } from "../../src/lib/screen/details";
 import { startSharingHere } from "../../src/next/core/screenStop";
+import { shellShares } from "../../src/lib/screen/shell";
 import { currentWatch, drawOn, startWatching, stopWatching, useScreenWatch, watchMeter } from "../../src/lib/screen/watch";
 import type { ScreenFps } from "../../src/lib/screen/presets";
 import { packFrame, packSound } from "../../src/lib/screen/frames";
@@ -334,7 +338,7 @@ if (new URLSearchParams(location.search).has("shell")) {
     const says = channelOf(Reflect.get(given, "says"));
     const fps: unknown = Reflect.get(given, "fps");
     if (shellMode === "waits") await new Promise<void>((answer) => (answerPicker = answer));
-    if (shellMode === "declined" || shellMode === "no-encoder") throw shellMode;
+    if (shellMode === "declined" || shellMode === "no-encoder" || shellMode === "no-screen") throw shellMode;
     if (!frames || !pictures || !says || typeof fps !== "number") throw "no-screen";
     shellStop = shellShare(fps, frames, pictures, says);
     // `?formats=avc1,vp8`: a shell whose graphics card makes H.264 (#733).
@@ -446,6 +450,7 @@ declare global {
       gaps: (since: number) => unknown;
       shell: (mode: string) => void;
       shell_asked: () => string[];
+      shell_shares: () => boolean | null;
       notices: () => unknown[];
       pick: () => void;
       box: () => void;
@@ -508,6 +513,7 @@ window.loop = {
     shellMode = mode;
   },
   shell_asked: () => [...shellAsked],
+  shell_shares: () => shellShares(),
   notices: () => [...notices],
   pick: () => answerPicker?.(),
   box: showBox,

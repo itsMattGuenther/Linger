@@ -406,7 +406,9 @@ export function shareLine(reading: ShareReading): string {
   const sent = reading.codecs[0]?.sent ?? 0;
   const parts = [
     size(reading.width, reading.height),
-    formats || null,
+    // Made by the desktop app itself, not its window: on Windows that's the
+    // card's own path, so a test on somebody's card says which ran (#1030).
+    formats ? `${formats}${reading.source === "shell" ? " by the app" : ""}` : null,
     `${whole(reading.captured)} fps in, ${whole(sent)} sent of ${reading.fps}`,
     `${reading.mbit.toFixed(1)} Mbit/s`,
     // The desktop app's own encoder (on Linux) drops where the page can't
