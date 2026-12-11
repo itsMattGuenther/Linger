@@ -1073,6 +1073,9 @@ struct FeedState {
     reading: VecDeque<(i64, Arc<Slot>)>,
     /// The parameter sets, Annex B, from the encoder's output type.
     sets: Vec<u8>,
+    /// The last frame's time, in 100 ns: one the encoder didn't stamp,
+    /// with no picture waiting, goes a frame after it.
+    last: i64,
     info: MFT_OUTPUT_STREAM_INFO,
     done: bool,
 }
@@ -1226,28 +1229,24 @@ impl Encoder {
         made: Made,
         failed: Failed,
     ) -> Result<Self, String> {
-        let candidates: Vec<(Option<IMFActivate>, windows::core::Result<IMFTransform>)> =
-            match which {
-                Which::Card => card_encoders(&gpu.luid)?
-                    .into_iter()
-                    .map(|activate| {
-                        // SAFETY: Media Foundation's own activation object.
-                        let transform = unsafe { activate.ActivateObject::<IMFTransform>() };
-                        (Some(activate), transform)
-                    })
-                    .collect(),
-                Which::Software => vec![(
-                    None,
-                    // SAFETY: a plain COM object, made in this process.
-                    unsafe {
-                        CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)
-                    },
-                )],
-            };
+        // The card's encoders, each made only when it's tried, so the ones
+        // not used are never running.
+        let candidates: Vec<Option<IMFActivate>> = match which {
+            Which::Card => card_encoders(&gpu.luid)?.into_iter().map(Some).collect(),
+            Which::Software => vec![None],
+        };
         let mut why = "no H.264 encoder on this graphics card".to_string();
         let mut made = Some(made);
         let mut failed = Some(failed);
-        for (activate, transform) in candidates {
+        for activate in candidates {
+            let transform = match &activate {
+                // SAFETY: Media Foundation's own activation object.
+                Some(activate) => unsafe { activate.ActivateObject::<IMFTransform>() },
+                // SAFETY: a plain COM object, made in this process.
+                None => unsafe {
+                    CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)
+                },
+            };
             let tried = transform
                 .map_err(|error| said(&error))
                 .and_then(|mft| Self::configure(gpu, mft, size, speed, which == Which::Card));
@@ -1277,6 +1276,7 @@ impl Encoder {
                             }
                         }
                     }
+                    // Its outlets went with it, so the next isn't tried.
                     return begun;
                 }
                 Err(error) => {
@@ -1425,6 +1425,7 @@ impl Encoder {
                 needs: 0,
                 pending: None,
                 reading: VecDeque::new(),
+                last: 0,
                 sets: Vec::new(),
                 info,
                 done: false,
@@ -1683,7 +1684,8 @@ impl Feed {
         // didn't stamp is the oldest picture it still had.
         let time = stamped
             .or_else(|| state.reading.front().map(|(read, _)| *read))
-            .unwrap_or(0);
+            .unwrap_or(state.last + self.duration);
+        state.last = time;
         // A picture the encoder is done with can be drawn over.
         while state.reading.front().is_some_and(|(read, _)| *read <= time) {
             state.reading.pop_front();
@@ -2724,6 +2726,27 @@ mod tests {
         assert_eq!(state.reading.len(), 1);
         drop(state);
         encoder.close();
+    }
+
+    #[test]
+    fn an_encoder_let_go_without_close_is_shut_down() {
+        let _com = com();
+        media_foundation().expect("Media Foundation");
+        let gpu = Gpu::new().expect("a graphics card");
+        let encoder = Encoder::open(
+            &gpu,
+            (320, 180),
+            crate::screen_shell::common::speed(30).expect("30"),
+            Which::Software,
+            Box::new(|_, _, _| {}),
+            Box::new(|why| panic!("failed: {why}")),
+        )
+        .expect("Microsoft's H.264 encoder");
+        let feed = encoder.feed.clone();
+        // As a `?` after it opened would.
+        drop(encoder);
+        // The shutting down ran: nothing more is fed to it.
+        assert!(lock(&feed.state).done);
     }
 
     #[test]
