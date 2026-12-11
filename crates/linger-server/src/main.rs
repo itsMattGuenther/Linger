@@ -227,7 +227,7 @@ async fn serve() -> anyhow::Result<()> {
     let _backups = linger_server::backup::spawn(state.clone());
 
     let app = linger_server::app(state);
-    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let listener = linger_server::listener(tokio::net::TcpListener::bind(bind).await?);
     tracing::info!("listening on {bind}");
     axum::serve(
         listener,
