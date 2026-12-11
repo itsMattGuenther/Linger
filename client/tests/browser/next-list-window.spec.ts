@@ -380,6 +380,39 @@ test("a server not reached yet is in a window's snapshot, and signing out of it 
   await expect(page.locator(".nx-srv-name")).toHaveText(["The Good Company", "Casa da Ribeira"]);
 });
 
+test("a server not reached yet, signed out of while a try is under way, stays signed out when the try fails (#1040 review)", async ({ page }) => {
+  await open(page, "?down&slow");
+  const notes = page.locator("[data-screen='list-notes']");
+  await expect(notes).toContainText("Connecting to ashen-lanterns.example…");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  // The try that was under way fails now: it doesn't put the server back,
+  // not even until the next try finds its sign-in gone.
+  await page.evaluate(() => window.core?.fail());
+  await expect.poll(async () => await did(page)).toContain(`unreachable ${GUILD}/auth/refresh`);
+  await page.waitForTimeout(300);
+  await expect(notes).toHaveCount(0);
+  const asked = await did(page);
+  const told = asked.slice(asked.indexOf(`forget ${GUILD}`)).filter((line) => line.startsWith("emit next:waiting:"));
+  expect(told.map((line) => (JSON.parse(line.slice("emit next:waiting:".length)) as { servers: string[] }).servers)).toEqual([[]]);
+});
+
+test("a server not reached yet that renewed the sign-in is told when it's signed out of; one that never answered isn't asked (#1040 review)", async ({ page }) => {
+  await open(page, "?mebusy");
+  const notes = page.locator("[data-screen='list-notes']");
+  await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  // With the token it renewed, not the one it started with.
+  await expect.poll(async () => (await did(page)).filter((line) => line.startsWith(`logout ${GUILD} `))).toEqual([expect.stringMatching(/^logout \S+ refresh-[2-9]-/)]);
+
+  await open(page, "?down");
+  await expect(notes).toContainText("Can't reach ashen-lanterns.example. Still trying.");
+  await page.evaluate((server) => window.core?.ask("next:intent", { kind: "signout", server }), GUILD);
+  await expect(notes).toHaveCount(0);
+  expect((await did(page)).filter((line) => line.includes(`${GUILD}/auth/logout`))).toEqual([]);
+});
+
 test("signing out of the last server tells every window, and the list goes back to signing in", async ({ page }) => {
   await open(page, "?one");
   await page.evaluate(() => window.core?.ask("next:intent", { kind: "signout", server: "https://good-company.example" }));

@@ -403,8 +403,10 @@ export async function shareAsOwner(
   sessions: () => ReadonlyMap<string, AuthedApi>,
   { opener, store = null, accounts, list, waiting }: ShareOptions = {},
 ): Promise<Sharing> {
-  // How many times the servers not reached yet have changed (WAITING).
-  let waitingChanges = 0;
+  // The servers not reached yet, numbered at each change (WAITING). It
+  // starts from the clock, so a window that followed an earlier owner never
+  // takes this one's word for an older one.
+  let waitingChanges = Date.now();
   const waitingNow = (): WaitingList => ({ n: waitingChanges, servers: [...(waiting?.() ?? [])] });
   // What Settings last chose for the microphone's clean-up (#904), told to
   // the shell as the owner starts: the shell begins with everything on, and

@@ -26,7 +26,9 @@
  * Tokens rotate as a server's do: each refresh spends the one presented and
  * hands out the next, and one presented twice is refused and written down
  * as `reuse`. `?down` has Ashen Lanterns unreachable (`?down=<hostname>`,
- * another) until `window.core.up()`; `?stall` has its first refresh wait until
+ * another) until `window.core.up()`, and `?down&slow` has its first request
+ * hang until `window.core.fail()` before failing (#1040); `?mebusy` has it renew
+ * the sign-in and then refuse to say who you are; `?stall` has its first refresh wait until
  * `window.core.unstall()`. `window.core.refuseNext()` has the next refresh
  * of any server wait for `unstall()` too, and then be refused, as for an
  * account deleted meanwhile (#650).
@@ -597,6 +599,8 @@ declare global {
       shareRead: () => void;
       /** With `?down`, the server that was down answers from now on. */
       up: () => void;
+      /** With `?down&slow`, the down server's hanging request fails now. */
+      fail: () => void;
       /** With `?stall`, Ashen Lanterns' first refresh is answered now. */
       unstall: () => void;
       /** The next refresh waits for `unstall()`, then is refused (#650). */
@@ -674,6 +678,7 @@ window.core = {
   up: () => {
     down = null;
   },
+  fail: () => failNow(),
   unstall: () => unstall(),
   refuseNext: () => {
     refusing = true;
@@ -725,6 +730,13 @@ const stalled = new Promise<void>((settle) => {
   unstall = settle;
 });
 let stalling = query.has("stall");
+/** `?down&slow`: the down server's first request hangs until `window.core.fail()` (#1040). */
+let failNow: () => void = () => undefined;
+let slowDown: Promise<void> | null = query.has("slow")
+  ? new Promise<void>((settle) => {
+      failNow = settle;
+    })
+  : null;
 let refusing = false;
 /** What each server will take next, and what the keyring holds: they part only when a token is lost on the way. */
 const issued: Record<string, string> = Object.fromEntries(saved.map((server) => [server, `refresh-1-${server}`]));
@@ -921,6 +933,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (url.hostname === "nowhere.example") throw new TypeError("Failed to fetch");
   if (url.hostname === down) {
     note(`unreachable ${server}${url.pathname.slice("/api/v1".length)}`);
+    const hanging = slowDown;
+    slowDown = null;
+    if (hanging) await hanging;
     throw new TypeError("Failed to fetch");
   }
   // Linger's push relay (#830, `?push`): it seals the phone's push address.
@@ -1301,6 +1316,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
         : {}),
     });
   }
+  // `?mebusy`: Ashen Lanterns renews the sign-in, then can't say who you are (#1040).
+  if (path === "/me" && method === "GET" && query.has("mebusy") && server === GUILD) return refuse(503, "UNAVAILABLE", "The server is starting up.");
   if (path === "/me" && method === "GET") return json(state.me);
   if (path === "/me" && method === "PATCH") return json({ ...state.me, status: body.status ?? state.me?.status ?? null });
   return json({ error: { code: "NOT_FOUND", message: "Not in this fixture.", retry_after_ms: null } }, 404);

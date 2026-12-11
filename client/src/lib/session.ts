@@ -416,6 +416,9 @@ export function useSessions(): Sessions {
 
   /** A try failed without ending the sign-in: say why, and try again later. */
   function wait(baseUrl: string, why: string, api: AuthedApi | null): void {
+    // Signed out of while the try was under way (#1040): it stays off the
+    // list, and nothing tries it again.
+    if (forgotten.has(baseUrl)) return;
     const was = retries.current.get(baseUrl);
     if (was?.timer != null) window.clearTimeout(was.timer);
     const failed = (was?.tries ?? 0) + 1;
@@ -474,15 +477,20 @@ export function useSessions(): Sessions {
   const signOut = useCallback(
     async (baseUrl: string) => {
       const leaving = held.servers.find((server) => server.baseUrl === baseUrl);
+      // One not reached yet whose token came back without `me` holds a
+      // sign-in the server can end too (#1040). One that never answered
+      // can't be told: its sign-in is only forgotten here.
+      const answered = retries.current.get(baseUrl)?.api ?? null;
       forgotten.add(baseUrl);
       remove(baseUrl);
       stopWaiting(baseUrl);
       setNotice(null);
       await forgetSession(baseUrl);
-      if (leaving) {
+      const ending = leaving?.api ?? answered;
+      if (ending) {
         // Best effort: this revokes the token family server-side, but a failure
         // here must not keep someone signed in on their own screen.
-        await new PublicApi(baseUrl).logout(leaving.api.refreshToken).catch(() => undefined);
+        await new PublicApi(baseUrl).logout(ending.refreshToken).catch(() => undefined);
       }
     },
     [remove, stopWaiting, held],
