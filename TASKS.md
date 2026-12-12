@@ -56,11 +56,10 @@ The full text of each is in its archive.
 - **Evening warmth** (SPEC §5, LOOK-2 in `docs/design/parity.md`): colors that
   warm after local sunset wait for an evening version of the palette. Porch
   light (#964) is the warm look, chosen by hand.
-- **Screen sharing, later** (`docs/tasks/m16.md`): the computer's sound from
-  Linux (the portal gives none, and a PipeWire capture must leave Linger's
-  own output out, T-1916); asking the portal for only the share's frame rate,
-  and shrinking a 4K picture on the graphics card (T-1914); sharing from
-  macOS (T-1907); streaming a game (T-1909).
+- **Screen sharing, later** (`docs/tasks/m16.md`): sharing from macOS
+  (T-1907). The computer's sound from Linux, the portal's frame rate, a 4K
+  picture shrunk on the graphics card and streaming a game shipped in 0.5.6
+  (#1027).
 - **Measuring on Windows, a long session, four-person voice and how history
   grows** (T-910). Linux is measured in `docs/performance.md`.
 - **Link previews are fetched by the server**, so the server's address shows
