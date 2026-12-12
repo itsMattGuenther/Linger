@@ -59,3 +59,12 @@ test("each package brings PipeWire's GStreamer plugin, which sharing a screen on
   assert.ok(linux.deb.recommends.includes("gstreamer1.0-pipewire"), "deb recommends lacks gstreamer1.0-pipewire");
   assert.ok(linux.rpm.recommends.includes("pipewire-gstreamer"), "rpm recommends lacks pipewire-gstreamer");
 });
+
+test("each package brings PipeWire's own tools, which the computer's sound is recorded and linked with on Linux (#1034)", () => {
+  // Without them, Share doesn't offer the computer's sound. On Arch,
+  // gst-plugin-pipewire brings pipewire (pw-dump, pw-link), and
+  // pipewire-audio has pw-record.
+  assert.match(pkgbuild, /optdepends=\([^)]*pipewire-audio:/s, "PKGBUILD optdepends lacks pipewire-audio");
+  assert.ok(linux.deb.recommends.includes("pipewire-bin"), "deb recommends lacks pipewire-bin");
+  assert.ok(linux.rpm.recommends.includes("pipewire-utils"), "rpm recommends lacks pipewire-utils");
+});

@@ -2846,3 +2846,59 @@ streaming work. Each can be undone where it says.
   today's pipeline and, failing again, is judged by today's rule, which takes
   the encoders it used (`failed_parts`). A share keeps the encoders that
   worked before #1033 unless they fail without it.
+
+## Decided: the Linux app's share sound, through PipeWire (#1034)
+
+Decided without Matt, overnight 2026-12-12, under his brief for the game
+streaming work. Each can be undone where it says.
+
+- **PipeWire's own tools, not its library.** `pw-record`, told to link
+  itself to nothing, records; `pw-dump` shows the graph and `pw-link`
+  links each program's output to the recording, run as child processes
+  about once a second. A Rust binding would link libpipewire into the app,
+  which then wouldn't start on a computer without it, and an old install
+  updated from inside the app gets no new packages. GStreamer's PipeWire
+  source was tried first: told not to link itself, it doesn't finish
+  starting until something is linked to it (GStreamer's PipeWire 1.6.12),
+  so nothing could be. Without the tools, "Share the computer's sound"
+  isn't offered, and the picture goes alone as before. To change it,
+  `screen_sound/linux.rs`.
+- **PipeWire 1.4 or later, handling the computer's sound.** 1.4 (2025) is
+  the first whose `pw-record` writes raw samples (`--raw`); an older one
+  stops at once on it, so Ubuntu 24.04 and Debian 12 aren't offered the
+  computer's sound. Nor is a computer whose PipeWire has nothing to play
+  or record sound through (no node of class `Audio/`), as where PulseAudio
+  plays it: PipeWire keeps the cards' devices there, with none of their
+  outputs. The page asks once a run, so a computer with nothing at all to
+  play or record sound through when it asks (a headset not yet connected,
+  and no other) isn't offered it until Linger starts again. To change it,
+  `RAW_SINCE` and `plays_sound`, called from
+  `available` in `screen_sound/linux.rs`.
+- **Whose sound it is comes from process numbers alone**: the one a program
+  reports (`application.process.id`, on its node or its client) and the one
+  PipeWire saw connect (`pipewire.sec.pid`). For a Pulse program, which
+  Linger's own voice is (cpal's PulseAudio client), the second is PipeWire's
+  Pulse server's, so the first is what tells; checked on this computer for
+  PipeWire, ALSA and Pulse programs and for Linger's own speakers. An output
+  is linked only if one of those is a number and none is Linger's or one
+  it started (its web views, which are its children), so one that says
+  nothing is left out: no game sound is no worse than today, and the call
+  coming back would be. Which are Linger's is asked of the system one
+  number at a time, as "is this my child" (`waitid`, which tells nothing
+  about another process and reaps nothing), never by listing what runs:
+  the app reads nothing of `/proc` (hard rule 2, and the privacy test,
+  which now catches `/proc` however it's written). Of the graph, only
+  numbers, classes and channels are kept; names are skipped as it's read.
+- **An output that plays other outputs' sound on is left out**: a filter or
+  loopback's (it says so with `node.link-group`), one fed through links
+  from another output, and an effects program's once it records one. Its
+  sound may be Linger's voice; the programs' own outputs are taken before
+  it. A program of its own (not a loopback) that plays a microphone or a
+  line-in on isn't caught, and goes into the share.
+- **Only what Linger linked stays linked**: anything else linked to the
+  recording, by hand or by another program, is unlinked at the next look.
+- **Left, right and mono only**: a mono output goes to both sides, and a
+  surround output's centre and bass are left out.
+- **What plays as the share starts is linked before the share says it has
+  sound**, and what starts later within about a second.
+

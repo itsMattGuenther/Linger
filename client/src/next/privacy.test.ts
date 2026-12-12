@@ -112,7 +112,7 @@ describe("privacy, from the source", () => {
     expect(fields.length).toBeGreaterThan(100);
     expect(fields.filter((field) => FOREIGN.test(field.split(" ")[1] ?? ""))).toEqual([]);
     // And the shell never asks the system what else is open.
-    const ASKING = /GetForegroundWindow|GetWindowText|EnumWindows|_NET_ACTIVE_WINDOW|_NET_WM_NAME|WM_NAME|NSWorkspace|frontmostApplication|active_win|get_active_window|x11rb|xcb::|wmctrl|xdotool|hyprctl|swaymsg|sysinfo|\/proc\//;
+    const ASKING = /GetForegroundWindow|GetWindowText|EnumWindows|_NET_ACTIVE_WINDOW|_NET_WM_NAME|WM_NAME|NSWorkspace|frontmostApplication|active_win|get_active_window|x11rb|xcb::|wmctrl|xdotool|hyprctl|swaymsg|sysinfo|\/proc\b/;
     expect(uses(RUST, ASKING)).toEqual([]);
     const crates = readFileSync(join(SHELL, "Cargo.toml"), "utf8");
     expect(crates).not.toMatch(/^(active-win|active-win-pos-rs|x-win|x11rb|xcb|x11|x11-dl|sysinfo|objc2-app-kit)\s*=/m);

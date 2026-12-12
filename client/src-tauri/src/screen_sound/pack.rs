@@ -7,9 +7,9 @@
 //! plays rather than for a voice: two channels, the music-and-everything
 //! mode, about 128 kbit/s (PROTOCOL §8, "The computer's sound").
 //!
-//! Only Windows captures for now, so elsewhere the sending half is used by
-//! its tests alone.
-#![cfg_attr(not(windows), allow(dead_code))]
+//! Windows and Linux capture; elsewhere the sending half is used by its
+//! tests alone.
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
 use crate::voice::audio::{FRAME_SAMPLES, SAMPLE_RATE};
 

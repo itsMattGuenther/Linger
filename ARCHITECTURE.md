@@ -185,7 +185,14 @@ Consequences:
    (#736, `screen_sound.rs`): on Windows the shell captures the computer's sound with
    WASAPI's process loopback, leaving Linger's own process tree out so the call never
    goes back in the share, and sends its 20 ms Opus packets on the share's socket
-   itself where it sends the share, or hands them to the page to send otherwise; a watching computer's page hands each packet back to the shell, which plays
+   itself where it sends the share, or hands them to the page to send otherwise. On
+   Linux (#1034, `screen_sound/linux.rs`), with PipeWire 1.4 or later handling the
+   sound, a recording of its own (`pw-record`, linked to nothing) is linked to every
+   program's output whose process is known and isn't Linger or one it started (asked one process at a time, as "is this my child",
+   never by listing what runs), and that doesn't play another output's sound on (a filter,
+   an effects program), with PipeWire's own `pw-dump` and `pw-link` run each second,
+   so nothing of PipeWire's is linked into the app; the page sends those packets as
+   it sends Windows' when it runs the share; a watching computer's page hands each packet back to the shell, which plays
    it in the call's own speaker (`voice/device.rs`). A phone plays it in the page.
 3. Avoid CSS features newer than ~2023 without checking WebKitGTK support. `oklch()` is
    supported and is required by §4.5 of the spec; verify it in the target WebKitGTK

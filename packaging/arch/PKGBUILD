@@ -37,7 +37,8 @@ depends=(
 )
 optdepends=('gnome-keyring: remember sign-ins between launches'
             'libayatana-appindicator: keep Linger running in the tray'
-            'gst-plugin-va: share your screen with an AMD or Intel graphics card, not the CPU')
+            'gst-plugin-va: share your screen with an AMD or Intel graphics card, not the CPU'
+            "pipewire-audio: share the computer's sound with your screen")
 options=('!strip' '!debug')
 # The agent skills (#147) come from agents/ in this repository;
 # build-repo.sh copies them next to this file under these names.
