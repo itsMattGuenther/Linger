@@ -366,6 +366,21 @@ fn scaler_for(card: Card<'_>, cuda: bool, va: bool) -> Scaler {
     }
 }
 
+/// `card` as a share shrinking on `scaler`'s card feeds it: `fed_by`'s,
+/// and its AV1 encoder only where it takes the card's pictures (`takes`,
+/// `card_takes`), asked of none `fed_by` leaves out.
+fn card_fed<'a>(
+    card: Card<'a>,
+    scaler: Scaler,
+    takes: impl Fn(Scaler, ScreenCodec, &str) -> bool,
+) -> Card<'a> {
+    let fed = fed_by(card, scaler);
+    Card {
+        h264: fed.h264,
+        av1: fed.av1.filter(|av1| takes(scaler, ScreenCodec::Av1, av1)),
+    }
+}
+
 /// `card` as `scaler` can feed it: an encoder from another maker's card is
 /// left out.
 fn fed_by(card: Card<'_>, scaler: Scaler) -> Card<'_> {
@@ -1132,13 +1147,6 @@ impl Capture {
         // On the card, the portal's second connection, so that the start on
         // the processor has the first as it was, whatever this one's does.
         let spare = picked.spare.take();
-        // An AV1 encoder that won't take the card's pictures sits that out.
-        let fed = Card {
-            h264: card.h264,
-            av1: card
-                .av1
-                .filter(|av1| card_takes(scaler, ScreenCodec::Av1, av1)),
-        };
         let on_card = (scaler != Scaler::Processor)
             .then_some(spare)
             .flatten()
@@ -1150,7 +1158,7 @@ impl Capture {
                     threads,
                     size,
                     preview,
-                    fed,
+                    card_fed(card, scaler, card_takes),
                     scaler,
                 );
                 (remote, text)
@@ -2401,6 +2409,36 @@ mod tests {
             if_taken(Scaler::Processor, nvidia, |_, _, _| unreachable!()),
             Scaler::Processor
         );
+    }
+
+    #[test]
+    fn a_share_on_the_card_asks_only_its_own_makers_av1_whether_it_takes_the_cards_pictures() {
+        let asked = Mutex::new(Vec::new());
+        let takes = |answer: bool| {
+            let asked = &asked;
+            move |_: Scaler, codec: ScreenCodec, encoder: &str| {
+                lock(asked).push((codec, encoder.to_string()));
+                answer
+            }
+        };
+        let nvidia = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("nvav1enc"),
+        };
+        let fed = card_fed(nvidia, Scaler::Cuda, takes(true));
+        assert_eq!((fed.h264, fed.av1), (Some("nvh264enc"), Some("nvav1enc")));
+        let fed = card_fed(nvidia, Scaler::Cuda, takes(false));
+        assert_eq!((fed.h264, fed.av1), (Some("nvh264enc"), None));
+        assert_eq!(lock(&asked).len(), 2);
+        // Another maker's AV1 is left out unasked: no trial for nothing.
+        lock(&asked).clear();
+        let mixed = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("vaav1enc"),
+        };
+        let fed = card_fed(mixed, Scaler::Cuda, takes(true));
+        assert_eq!((fed.h264, fed.av1), (Some("nvh264enc"), None));
+        assert!(lock(&asked).is_empty());
     }
 
     #[test]
