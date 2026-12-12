@@ -177,7 +177,8 @@ to be right for every shape that window takes.
   on, and the wrong assumption (that an answer arriving after its ask timed
   out can change a running share's state) was only named at the fourth.
   *Changed:* one rule with no saved state: "no token" ends a share only
-  while no connection is open, and a held token turned away is a failed
+  when the shell reads it with no connection open (the answer to its ask,
+  or in the wait between tries), and a held token turned away is a failed
   try, each with a test; and a third round on the same kind of problem now
   stops for the assumption, as AGENTS.md says, before a fourth fix.
 

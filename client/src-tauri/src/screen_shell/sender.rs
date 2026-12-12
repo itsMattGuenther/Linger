@@ -17,10 +17,11 @@
 //! and is asked for a fresh token before each try after a drop. A page held
 //! back behind a game that doesn't answer in time has the newest token it
 //! handed over tried instead, and that one turned away is a failed try, not
-//! a sign-in ended. Its "no token" ends the share when it's the answer to an
-//! ask, or comes in the wait between tries: said late while a try is
-//! dialing or running, it changes nothing, and the next ask hears it again
-//! if it's still so. The frontend owns tokens, as for the
+//! a sign-in ended. Its "no token" ends the share when the shell reads it
+//! with no connection open: as the answer to its ask, or in the wait between
+//! tries. Read while a try's connection is open, it changes nothing, and the
+//! next ask hears it again if it's still so. One that comes while a try
+//! dials is read after it: by the try if it connects, in the wait if not. The frontend owns tokens, as for the
 //! gateway (`gateway.rs`).
 //!
 //! **The same rules as the page's socket** (`client/src/lib/screen/share.ts`),
@@ -655,10 +656,10 @@ impl Runner {
                     (self.line.tell)(Told::Counts(self.line.counts()));
                 }
                 cmd = self.commands.recv() => match cmd {
-                    // A late answer while a try runs, or came while it
-                    // dialed: a token is kept for a later try; none
-                    // changes nothing now, and the next ask hears it again
-                    // if it's still so.
+                    // A late answer read while this try's connection is
+                    // open: a token is kept for a later try; none changes
+                    // nothing now, and the next ask hears it again if it's
+                    // still so.
                     Some(Cmd::Token(Some(token))) => self.held = token,
                     Some(Cmd::Token(None)) => {}
                     Some(Cmd::Stop) | None => {

@@ -600,9 +600,8 @@ pub async fn screen_share_send(
 
 /// A fresh access token for the screen socket the shell sends the share
 /// `window` started on, as `ShareSays::Token` asked; none when the page
-/// couldn't get one, which ends the share as signed out unless it comes
-/// late, while a try on the last token dials or runs
-/// (`screen_shell/sender.rs`).
+/// couldn't get one, which ends the share as signed out unless the shell
+/// reads it late, with a try's connection open (`screen_shell/sender.rs`).
 #[tauri::command]
 pub async fn screen_share_token(app: AppHandle, window: Window, token: Option<String>) {
     #[cfg(windows)]
