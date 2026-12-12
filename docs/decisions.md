@@ -2869,10 +2869,15 @@ streaming work. Each can be undone where it says.
   Linger's own voice is (cpal's PulseAudio client), the second is PipeWire's
   Pulse server's, so the first is what tells; checked on this computer for
   PipeWire, ALSA and Pulse programs and for Linger's own speakers. An output
-  is linked only if one of those is a number and none is Linger's or one of
-  the processes under it (its web view among them), so one that says
+  is linked only if one of those is a number and none is Linger's or one
+  it started (its web views, which are its children), so one that says
   nothing is left out: no game sound is no worse than today, and the call
-  coming back would be. Nothing else about an output is read (hard rule 2).
+  coming back would be. Which are Linger's is asked of the system one
+  number at a time, as "is this my child" (`waitid`, which tells nothing
+  about another process and reaps nothing), never by listing what runs:
+  the app reads nothing of `/proc` (hard rule 2, and the privacy test,
+  which now catches `/proc` however it's written). Of the graph, only
+  numbers, classes and channels are kept; names are skipped as it's read.
 - **An output that plays other outputs' sound on is left out**: a filter or
   loopback's (it says so with `node.link-group`), one fed through links
   from another output, and an effects program's once it records one. Its

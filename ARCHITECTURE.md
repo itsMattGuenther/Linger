@@ -188,7 +188,8 @@ Consequences:
    itself where it sends the share, or hands them to the page to send otherwise. On
    Linux (#1034, `screen_sound/linux.rs`) a recording of its own (`pw-record`, linked
    to nothing) is linked to every program's output whose process is known and isn't
-   Linger's or under it, and that doesn't play another output's sound on (a filter,
+   Linger or one it started (asked one process at a time, as "is this my child",
+   never by listing what runs), and that doesn't play another output's sound on (a filter,
    an effects program), with PipeWire's own `pw-dump` and `pw-link` run each second,
    so nothing of PipeWire's is linked into the app; the page sends those packets as
    it sends Windows' when it runs the share; a watching computer's page hands each packet back to the shell, which plays

@@ -20,12 +20,15 @@
 //! (`application.process.id`, on the node or its client) and the one
 //! PipeWire saw connect (`pipewire.sec.pid`, the client's). An output is
 //! linked only when one of those is a number and none is Linger's or one of
-//! its child processes' (WebKit's among them): one that says nothing is
-//! left out. An output that plays other outputs' sound on (an effects
-//! program, a filter, a loopback) is left out too, so Linger's voice can't
-//! come back through one; the programs' own outputs are taken where they
-//! start. Nothing else about an output is read: its program's name and what
-//! it plays are never looked at, logged or sent (AGENTS.md, hard rule 2).
+//! the processes it started (WebKit's among them): one that says nothing is
+//! left out. Which are Linger's is asked of the system one number at a time,
+//! as "is this one I started", which says nothing about any other process:
+//! the app never lists what runs (AGENTS.md, hard rule 2). An output that
+//! plays other outputs' sound on (an effects program, a filter, a loopback)
+//! is left out too, so Linger's voice can't come back through one; the
+//! programs' own outputs are taken where they start. Of the graph, only
+//! numbers, classes and channels are read: the names and titles in it are
+//! skipped as it's read, never kept, logged or sent.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
@@ -36,6 +39,7 @@ use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::pack::{Packetizer, CHANNELS};
@@ -135,6 +139,9 @@ fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// `pw-record`, running, and its process number.
+type Recorder = (Arc<Mutex<Child>>, u32);
+
 /// The sound being captured. Dropping it stops the recording, and its links
 /// go with it.
 pub struct Capture {
@@ -176,8 +183,8 @@ impl Capture {
                 .spawn(move || record(tools, &name, &started, packetizer, packet, &stop, &ended))
                 .map_err(|error| error.to_string())?
         };
-        let recorder = match recorder.recv_timeout(TOOL_WITHIN) {
-            Ok(Ok(recorder)) => recorder,
+        let (recorder, recording) = match recorder.recv_timeout(TOOL_WITHIN) {
+            Ok(Ok(started)) => started,
             Ok(Err(why)) => {
                 let _ = reader.join();
                 return Err(why);
@@ -194,7 +201,7 @@ impl Capture {
         // plays now is linked, before the share says it has sound.
         let began = Instant::now();
         loop {
-            match look(tools, &name) {
+            match look(tools, recording) {
                 Ok(true) => break,
                 Ok(false) if began.elapsed() < START_WITHIN => {
                     std::thread::sleep(Duration::from_millis(100));
@@ -205,7 +212,7 @@ impl Capture {
         }
         let linker = std::thread::Builder::new()
             .name("linger-screen-sound-links".into())
-            .spawn(move || keep_linking(tools, &name, &stop, &ended))
+            .spawn(move || keep_linking(tools, recording, &stop, &ended))
             .map_err(|error| error.to_string())?;
         capture.threads.push(linker);
         Ok(capture)
@@ -236,7 +243,7 @@ fn node_name() -> String {
 fn record(
     tools: Tools,
     name: &str,
-    started: &mpsc::Sender<Result<Arc<Mutex<Child>>, String>>,
+    started: &mpsc::Sender<Result<Recorder, String>>,
     mut packetizer: Packetizer,
     mut packet: impl FnMut(Vec<u8>),
     stop: &AtomicBool,
@@ -272,8 +279,11 @@ fn record(
         let _ = started.send(Err("no recording".into()));
         return;
     };
+    let id = child.id();
     // Too late, the start has given up: it goes.
-    if let Err(mpsc::SendError(Ok(recorder))) = started.send(Ok(Arc::new(Mutex::new(child)))) {
+    if let Err(mpsc::SendError(Ok((recorder, _)))) =
+        started.send(Ok((Arc::new(Mutex::new(child)), id)))
+    {
         let mut recorder = lock(&recorder);
         let _ = recorder.kill();
         let _ = recorder.wait();
@@ -348,8 +358,8 @@ impl Clock {
 
 /// Look at the graph every `LOOK_EVERY` and link what's new, until `stop`;
 /// the sound ends when the tools fail `TRIES` times in a row, or the
-/// recording leaves the graph.
-fn keep_linking(tools: Tools, name: &str, stop: &AtomicBool, ended: &Ended) {
+/// recording, `pw-record`'s process `recording`, leaves the graph.
+fn keep_linking(tools: Tools, recording: u32, stop: &AtomicBool, ended: &Ended) {
     let mut failed = 0;
     loop {
         let waited = Instant::now();
@@ -359,7 +369,7 @@ fn keep_linking(tools: Tools, name: &str, stop: &AtomicBool, ended: &Ended) {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let why = match look(tools, name) {
+        let why = match look(tools, recording) {
             Ok(true) => {
                 failed = 0;
                 continue;
@@ -375,14 +385,14 @@ fn keep_linking(tools: Tools, name: &str, stop: &AtomicBool, ended: &Ended) {
     }
 }
 
-/// Look at the graph once: link every output to the recording that should
-/// be and isn't, and unlink what shouldn't be. False while the recording
-/// isn't in the graph.
-fn look(tools: Tools, name: &str) -> Result<bool, String> {
+/// Look at the graph once: link every output to the recording (`pw-record`'s
+/// process `recording`) that should be and isn't, and unlink what shouldn't
+/// be. False while the recording isn't in the graph.
+fn look(tools: Tools, recording: u32) -> Result<bool, String> {
     let dump = run(tools.dump, &[])?;
-    let graph: Vec<Value> =
+    let graph: Vec<Object> =
         serde_json::from_slice(&dump).map_err(|_| "the graph couldn't be read".to_string())?;
-    let Some(plan) = plan(&graph, &linger_processes(), name) else {
+    let Some(plan) = plan(&graph, &is_ours, recording) else {
         return Ok(false);
     };
     // An output can go between the look and the link: the next look sees
@@ -433,52 +443,93 @@ fn run(tool: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// This process and every process under it: what Linger plays from.
-fn linger_processes() -> HashSet<u32> {
-    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-    if let Ok(entries) = std::fs::read_dir("/proc") {
-        for entry in entries.flatten() {
-            let Some(pid) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.parse().ok())
-            else {
-                continue;
-            };
-            if let Some(parent) = std::fs::read_to_string(entry.path().join("stat"))
-                .ok()
-                .and_then(|stat| parent_of(&stat))
-            {
-                children.entry(parent).or_default().push(pid);
-            }
-        }
+/// Whether process `pid` is Linger or one it started (WebKit's web
+/// processes): this one, or a child of its, asked of the system as "is this
+/// my child", which says nothing about any other process. A child that has
+/// ended is left to whoever waits for it.
+fn is_ours(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
     }
-    let mut ours = HashSet::from([std::process::id()]);
-    let mut waiting = vec![std::process::id()];
-    while let Some(pid) = waiting.pop() {
-        for &child in children.get(&pid).map_or(&[][..], Vec::as_slice) {
-            if ours.insert(child) {
-                waiting.push(child);
-            }
-        }
+    // SAFETY: an all-zero siginfo_t is a valid one, which waitid only fills
+    // in; WNOHANG returns at once, and WNOWAIT reaps nothing.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(
+            libc::P_PID,
+            pid,
+            &raw mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) == 0
     }
-    ours
 }
 
-/// A process's parent, from its `/proc/<pid>/stat`: the fourth field, after
-/// the name in brackets, which can hold spaces and brackets of its own.
-fn parent_of(stat: &str) -> Option<u32> {
-    let after = &stat[stat.rfind(')')? + 1..];
-    after.split_whitespace().nth(1)?.parse().ok()
+/// One object of the graph `pw-dump` writes, with only what a look needs:
+/// numbers, classes and channels. Everything else in it, every name and
+/// title, is skipped as it's read and never kept.
+#[derive(Deserialize)]
+struct Object {
+    id: u32,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    info: Option<Info>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Info {
+    props: Props,
+    direction: Option<Value>,
+    #[serde(rename = "output-port-id")]
+    output_port: Option<Value>,
+    #[serde(rename = "input-port-id")]
+    input_port: Option<Value>,
+    #[serde(rename = "output-node-id")]
+    output_node: Option<Value>,
+    #[serde(rename = "input-node-id")]
+    input_node: Option<Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Props {
+    #[serde(rename = "media.class")]
+    class: Option<Value>,
+    #[serde(rename = "client.id")]
+    client: Option<Value>,
+    #[serde(rename = "node.id")]
+    node: Option<Value>,
+    #[serde(rename = "node.link-group")]
+    link_group: Option<Value>,
+    #[serde(rename = "audio.channel")]
+    channel: Option<Value>,
+    #[serde(rename = "port.monitor")]
+    monitor: Option<Value>,
+    #[serde(rename = "application.process.id")]
+    app_pid: Option<Value>,
+    #[serde(rename = "pipewire.sec.pid")]
+    sec_pid: Option<Value>,
+}
+
+impl Object {
+    fn is(&self, kind: &str) -> bool {
+        self.kind.strip_prefix("PipeWire:Interface:") == Some(kind)
+    }
 }
 
 /// A number in the graph, written as a number or as a string of one.
-fn number(value: &Value) -> Option<u32> {
-    match value {
+fn number(value: &Option<Value>) -> Option<u32> {
+    match value.as_ref()? {
         Value::Number(number) => number.as_u64().and_then(|n| u32::try_from(n).ok()),
         Value::String(text) => text.trim().parse().ok(),
         _ => None,
     }
+}
+
+/// Words in the graph.
+fn text(value: &Option<Value>) -> Option<&str> {
+    value.as_ref()?.as_str()
 }
 
 /// What a look does, as (output port, recording's input port) pairs.
@@ -497,56 +548,68 @@ struct Link {
 }
 
 /// What a look should do, given the graph `pw-dump` wrote: link every
-/// program output's left, right and mono channels to the recording named
-/// `name`, but outputs from `ours`, those whose process can't be told and
-/// those that play other outputs' sound on; and unlink anything else linked
-/// to it. `None` while the recording isn't in the graph.
-fn plan(graph: &[Value], ours: &HashSet<u32>, name: &str) -> Option<Plan> {
-    let of_type = |kind: &'static str| {
-        let kind = format!("PipeWire:Interface:{kind}");
+/// program output's left, right and mono channels to the recording (the
+/// recording made by process `recorder`), but outputs whose process is
+/// `ours`, those whose process can't be told and those that play other
+/// outputs' sound on; and unlink anything else linked to it. `None` while
+/// the recording isn't in the graph.
+fn plan(graph: &[Object], ours: &dyn Fn(u32) -> bool, recorder: u32) -> Option<Plan> {
+    let with_props = |kind: &'static str| {
         graph
             .iter()
-            .filter(move |object| object["type"] == kind.as_str())
+            .filter(move |object| object.is(kind))
+            .filter_map(|object| Some((object.id, &object.info.as_ref()?.props)))
     };
-    let props = |object: &Value| object["info"]["props"].clone();
-    let nodes: HashMap<u32, Value> = of_type("Node")
-        .filter_map(|node| Some((number(&node["id"])?, props(node))))
-        .collect();
-    let clients: HashMap<u32, Value> = of_type("Client")
-        .filter_map(|client| Some((number(&client["id"])?, props(client))))
-        .collect();
+    let nodes: HashMap<u32, &Props> = with_props("Node").collect();
+    let clients: HashMap<u32, &Props> = with_props("Client").collect();
+    let pids = |props: &Props| -> Vec<u32> {
+        let client = number(&props.client).and_then(|client| clients.get(&client));
+        [
+            number(&props.app_pid),
+            client.and_then(|client| number(&client.app_pid)),
+            client.and_then(|client| number(&client.sec_pid)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    };
     let recording = nodes
         .iter()
-        .find(|(_, props)| props["node.name"] == name)
+        .find(|(_, props)| {
+            text(&props.class).is_some_and(|class| class.starts_with(RECORDING))
+                && pids(props).contains(&recorder)
+        })
         .map(|(id, _)| *id)?;
-    let mut inputs: HashMap<String, u32> = HashMap::new();
-    let mut outputs: Vec<(u32, u32, String)> = Vec::new();
-    for port in of_type("Port") {
-        let port_props = &port["info"]["props"];
-        let (Some(id), Some(node)) = (number(&port["id"]), number(&port_props["node.id"])) else {
+    let mut inputs: HashMap<&str, u32> = HashMap::new();
+    let mut outputs: Vec<(u32, u32, &str)> = Vec::new();
+    for port in graph.iter().filter(|object| object.is("Port")) {
+        let Some(info) = &port.info else {
             continue;
         };
-        let channel = port_props["audio.channel"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let monitor = port_props["port.monitor"] == true || port_props["port.monitor"] == "true";
-        match port["info"]["direction"].as_str() {
+        let Some(node) = number(&info.props.node) else {
+            continue;
+        };
+        let channel = text(&info.props.channel).unwrap_or_default();
+        let monitor = matches!(info.props.monitor, Some(Value::Bool(true)))
+            || text(&info.props.monitor) == Some("true");
+        match text(&info.direction) {
             Some("input") if node == recording => {
-                inputs.insert(channel, id);
+                inputs.insert(channel, port.id);
             }
-            Some("output") if !monitor => outputs.push((node, id, channel)),
+            Some("output") if !monitor => outputs.push((node, port.id, channel)),
             _ => {}
         }
     }
-    let links: Vec<Link> = of_type("Link")
+    let links: Vec<Link> = graph
+        .iter()
+        .filter(|object| object.is("Link"))
         .filter_map(|link| {
-            let info = &link["info"];
+            let info = link.info.as_ref()?;
             Some(Link {
-                output_port: number(&info["output-port-id"])?,
-                input_port: number(&info["input-port-id"])?,
-                output_node: number(&info["output-node-id"])?,
-                input_node: number(&info["input-node-id"])?,
+                output_port: number(&info.output_port)?,
+                input_port: number(&info.input_port)?,
+                output_node: number(&info.output_node)?,
+                input_node: number(&info.input_node)?,
             })
         })
         .collect();
@@ -554,21 +617,13 @@ fn plan(graph: &[Value], ours: &HashSet<u32>, name: &str) -> Option<Plan> {
     let programs: HashSet<u32> = nodes
         .iter()
         .filter(|(id, props)| {
-            props["media.class"] == OUTPUT
-                && props["node.link-group"].is_null()
+            text(&props.class) == Some(OUTPUT)
+                && props.link_group.is_none()
                 && !passed_on.contains(id)
         })
         .filter(|(_, props)| {
-            let client = number(&props["client.id"]).and_then(|client| clients.get(&client));
-            let pids: Vec<u32> = [
-                number(&props["application.process.id"]),
-                client.and_then(|client| number(&client["application.process.id"])),
-                client.and_then(|client| number(&client["pipewire.sec.pid"])),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            !pids.is_empty() && !pids.iter().any(|pid| ours.contains(pid))
+            let pids = pids(props);
+            !pids.is_empty() && !pids.iter().any(|pid| ours(*pid))
         })
         .map(|(id, _)| *id)
         .collect();
@@ -578,7 +633,7 @@ fn plan(graph: &[Value], ours: &HashSet<u32>, name: &str) -> Option<Plan> {
         .flat_map(|(_, port, channel)| {
             targets(channel)
                 .iter()
-                .filter_map(|target| inputs.get(*target).map(|input| (*port, *input)))
+                .filter_map(|target| inputs.get(target).map(|input| (*port, *input)))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -602,11 +657,11 @@ fn plan(graph: &[Value], ours: &HashSet<u32>, name: &str) -> Option<Plan> {
 /// sound inside itself); and a program's outputs once it records one, as an
 /// effects program does. An output among them plays somebody's sound on,
 /// Linger's perhaps.
-fn passed_on(nodes: &HashMap<u32, Value>, links: &[Link], recording: u32) -> HashSet<u32> {
+fn passed_on(nodes: &HashMap<u32, &Props>, links: &[Link], recording: u32) -> HashSet<u32> {
     let class = |id: &u32| {
         nodes
             .get(id)
-            .and_then(|props| props["media.class"].as_str())
+            .and_then(|props| text(&props.class))
             .unwrap_or_default()
     };
     let mut reached: HashSet<u32> = HashSet::new();
@@ -628,20 +683,19 @@ fn passed_on(nodes: &HashMap<u32, Value>, links: &[Link], recording: u32) -> Has
         let Some(props) = nodes.get(&id) else {
             continue;
         };
-        let group = props["node.link-group"].as_str();
+        let group = text(&props.link_group);
         let client = class(&id)
             .starts_with(RECORDING)
-            .then(|| number(&props["client.id"]))
+            .then(|| number(&props.client))
             .flatten();
         waiting.extend(
             nodes
                 .iter()
                 .filter(|(other, other_props)| {
                     class(other).starts_with(OUTPUT)
-                        && (group.is_some_and(|group| other_props["node.link-group"] == group)
-                            || client.is_some_and(|client| {
-                                number(&other_props["client.id"]) == Some(client)
-                            }))
+                        && (group.is_some_and(|group| text(&other_props.link_group) == Some(group))
+                            || client
+                                .is_some_and(|client| number(&other_props.client) == Some(client)))
                 })
                 .map(|(other, _)| *other),
         );
@@ -655,6 +709,18 @@ mod tests {
     use serde_json::json;
 
     const NAME: &str = "linger-screen-sound-1";
+
+    /// The recording's process: one Linger started.
+    const RECORDER: u32 = 150;
+
+    /// A number in a test's graph.
+    fn num(value: &Value) -> Option<u32> {
+        number(&Some(value.clone()))
+    }
+
+    fn objects(graph: Vec<Value>) -> Vec<Object> {
+        serde_json::from_value(Value::Array(graph)).expect("a graph")
+    }
 
     fn node(id: u32, class: &str, client: u32, extra: Value) -> Value {
         let mut props =
@@ -693,11 +759,12 @@ mod tests {
                           "input-port-id": input_port, "input-node-id": input_node } })
     }
 
-    /// The recording (node 10, inputs 11 and 12) and Linger, process 100
-    /// with its web view 101 under it; then `more`.
+    /// The recording (node 10, inputs 11 and 12, process 150) and the
+    /// speakers; then `more`. Linger is process 100, and started its web
+    /// view, 101, and the recording.
     fn graph(more: Vec<Value>) -> Vec<Value> {
         let mut graph = vec![
-            client(1, Some(100), Some(100)),
+            client(1, Some(RECORDER), Some(RECORDER)),
             node(10, RECORDING, 1, json!({ "node.name": NAME })),
             port(11, 10, "input", "FL"),
             port(12, 10, "input", "FR"),
@@ -714,12 +781,16 @@ mod tests {
         graph
     }
 
-    fn ours() -> HashSet<u32> {
-        HashSet::from([100, 101])
+    fn ours(pid: u32) -> bool {
+        [100, 101, RECORDER].contains(&pid)
     }
 
-    fn links(graph: &[Value]) -> Vec<(u32, u32)> {
-        plan(graph, &ours(), NAME).expect("the recording").link
+    fn plan_of(graph: Vec<Value>) -> Option<Plan> {
+        plan(&objects(graph), &ours, RECORDER)
+    }
+
+    fn links(graph: Vec<Value>) -> Vec<(u32, u32)> {
+        plan_of(graph).expect("the recording").link
     }
 
     #[test]
@@ -745,7 +816,7 @@ mod tests {
             port(64, 60, "output", "LFE"),
         ]);
         assert_eq!(
-            links(&graph),
+            links(graph),
             vec![(31, 11), (32, 12), (41, 11), (41, 12), (61, 11), (62, 12)]
         );
     }
@@ -770,7 +841,7 @@ mod tests {
             node(60, OUTPUT, 6, json!({})),
             port(61, 60, "output", "FL"),
         ]);
-        assert_eq!(links(&graph), vec![]);
+        assert_eq!(links(graph), vec![]);
     }
 
     #[test]
@@ -788,19 +859,22 @@ mod tests {
             link(32, 30, 22, 20),
             link(31, 30, 11, 10),
         ]);
-        let plan = plan(&graph, &ours(), NAME).expect("the recording");
+        let plan = plan_of(graph).expect("the recording");
         assert_eq!(plan.link, vec![(32, 12)]);
         assert_eq!(plan.unlink, vec![]);
     }
 
     #[test]
-    fn nothing_is_linked_until_the_recording_is_in_the_graph() {
+    fn nothing_is_linked_until_the_recording_is_in_the_graph_and_a_name_doesnt_make_one() {
         let graph = vec![
             client(3, Some(300), Some(300)),
             node(30, OUTPUT, 3, json!({})),
             port(31, 30, "output", "FL"),
+            // Another program's recording, under the recording's name.
+            node(40, RECORDING, 3, json!({ "node.name": NAME })),
+            port(41, 40, "input", "FL"),
         ];
-        assert_eq!(plan(&graph, &ours(), NAME), None);
+        assert_eq!(plan_of(graph), None);
     }
 
     #[test]
@@ -860,7 +934,7 @@ mod tests {
             port(71, 70, "output", "FL"),
             link(71, 70, 41, 40),
         ]);
-        assert_eq!(links(&graph), vec![(71, 11)]);
+        assert_eq!(links(graph), vec![(71, 11)]);
     }
 
     #[test]
@@ -881,7 +955,7 @@ mod tests {
             link(41, 40, 11, 10),
         ]);
         assert_eq!(
-            plan(&graph, &ours(), NAME),
+            plan_of(graph),
             Some(Plan {
                 link: vec![(42, 12)],
                 unlink: vec![(26, 12), (31, 11)],
@@ -890,20 +964,21 @@ mod tests {
     }
 
     #[test]
-    fn a_processs_parent_is_read_past_a_name_with_brackets_and_spaces() {
-        assert_eq!(
-            parent_of("1234 (Web Content (x)) S 99 1234 1234 0"),
-            Some(99)
-        );
-        assert_eq!(parent_of("5 (sh) R 1 5 5"), Some(1));
-        assert_eq!(parent_of("garbage"), None);
-        // This process is its own, and its parent isn't.
-        let ours = linger_processes();
-        assert!(ours.contains(&std::process::id()));
-        let parent = std::fs::read_to_string("/proc/self/stat")
-            .ok()
-            .and_then(|stat| parent_of(&stat));
-        assert!(parent.is_some_and(|parent| !ours.contains(&parent)));
+    fn a_process_linger_started_is_its_own_and_its_parent_isnt() {
+        let mut child = Command::new("sleep").arg("30").spawn().expect("sleep");
+        assert!(is_ours(std::process::id()));
+        assert!(is_ours(child.id()));
+        // SAFETY: getppid can't fail.
+        let parent = unsafe { libc::getppid() };
+        assert!(!is_ours(u32::try_from(parent).expect("a process")));
+        assert!(!is_ours(1));
+        // Ended, and not waited for yet: still its own, and asking reaps
+        // nothing, so it's still there to wait for.
+        child.kill().expect("killed");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(is_ours(child.id()));
+        child.wait().expect("still there to wait for");
+        assert!(!is_ours(child.id()));
     }
 
     #[test]
@@ -980,7 +1055,9 @@ mod tests {
         /// Play `file` to it, from `play`'s process, once it's sure to be there.
         fn play(&self, play: &mut Command, file: &std::path::Path) -> Child {
             assert!(self.there(), "the silent sink went");
+            // Never moved to the speakers when the sink goes first.
             play.args(["pw-play", "--volume", "0.3", "--target", &self.name])
+                .args(["-P", "{ node.dont-reconnect = true }"])
                 .arg(file)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -1022,31 +1099,34 @@ mod tests {
     }
 
     /// The output ports of process `pid`'s outputs, and the recording's
-    /// input ports, by channel; and the links between them.
-    fn between(pid: u32) -> (Vec<(u32, String)>, HashMap<String, u32>, usize) {
+    /// (process `recorder`'s) input ports, by channel; and the links between
+    /// them.
+    fn between(pid: u32, recorder: u32) -> (Vec<(u32, String)>, HashMap<String, u32>, usize) {
         let graph = dumped();
-        let id = |object: &Value| number(&object["id"]);
-        let recording = graph
-            .iter()
-            .find(|object| object["info"]["props"]["node.name"] == node_name().as_str())
-            .and_then(id);
-        let clients: HashSet<u32> = graph
-            .iter()
-            .filter(|object| {
-                object["type"] == "PipeWire:Interface:Client"
-                    && number(&object["info"]["props"]["application.process.id"]) == Some(pid)
-            })
-            .filter_map(id)
-            .collect();
-        let theirs: HashSet<u32> = graph
-            .iter()
-            .filter(|object| {
-                object["type"] == "PipeWire:Interface:Node"
-                    && number(&object["info"]["props"]["client.id"])
-                        .is_some_and(|client| clients.contains(&client))
-            })
-            .filter_map(id)
-            .collect();
+        let id = |object: &Value| num(&object["id"]);
+        let clients_of = |pid: u32| -> HashSet<u32> {
+            graph
+                .iter()
+                .filter(|object| {
+                    object["type"] == "PipeWire:Interface:Client"
+                        && num(&object["info"]["props"]["application.process.id"]) == Some(pid)
+                })
+                .filter_map(id)
+                .collect()
+        };
+        let nodes_of = |clients: &HashSet<u32>| -> HashSet<u32> {
+            graph
+                .iter()
+                .filter(|object| {
+                    object["type"] == "PipeWire:Interface:Node"
+                        && num(&object["info"]["props"]["client.id"])
+                            .is_some_and(|client| clients.contains(&client))
+                })
+                .filter_map(id)
+                .collect()
+        };
+        let theirs = nodes_of(&clients_of(pid));
+        let recording = nodes_of(&clients_of(recorder));
         let mut outputs = Vec::new();
         let mut inputs = HashMap::new();
         for port in graph
@@ -1054,7 +1134,7 @@ mod tests {
             .filter(|object| object["type"] == "PipeWire:Interface:Port")
         {
             let props = &port["info"]["props"];
-            let (Some(port_id), Some(node)) = (id(port), number(&props["node.id"])) else {
+            let (Some(port_id), Some(node)) = (id(port), num(&props["node.id"])) else {
                 continue;
             };
             let channel = props["audio.channel"]
@@ -1065,7 +1145,7 @@ mod tests {
                 Some("output") if theirs.contains(&node) && props["port.monitor"] != true => {
                     outputs.push((port_id, channel));
                 }
-                Some("input") if Some(node) == recording => {
+                Some("input") if recording.contains(&node) => {
                     inputs.insert(channel, port_id);
                 }
                 _ => {}
@@ -1075,8 +1155,8 @@ mod tests {
             .iter()
             .filter(|object| object["type"] == "PipeWire:Interface:Link")
             .filter(|link| {
-                Some(number(&link["info"]["input-node-id"])).flatten() == recording
-                    && number(&link["info"]["output-node-id"])
+                num(&link["info"]["input-node-id"]).is_some_and(|node| recording.contains(&node))
+                    && num(&link["info"]["output-node-id"])
                         .is_some_and(|node| theirs.contains(&node))
             })
             .count();
@@ -1136,13 +1216,16 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2_500));
         let before = packets.load(Ordering::Relaxed);
         // Linked by hand, Linger's own is unlinked at the next look.
-        let (outputs, inputs, _) = between(child.id());
+        let recorder = lock(&capture.recorder).id();
+        let (outputs, inputs, _) = between(child.id(), recorder);
         let forced = outputs
             .iter()
             .filter_map(|(port, channel)| inputs.get(channel).map(|input| (*port, *input)))
             .filter(|(port, input)| run(LINK, &[&port.to_string(), &input.to_string()]).is_ok())
             .count();
-        let unlinked = wait_for(Duration::from_secs(3), || between(child.id()).2 == 0);
+        let unlinked = wait_for(Duration::from_secs(3), || {
+            between(child.id(), recorder).2 == 0
+        });
         let after_unlinking = packets.load(Ordering::Relaxed);
         // Another program's, started after the capture: linked within a look.
         let mut game = sink.play(Command::new("setsid").arg("-f"), &tone);
