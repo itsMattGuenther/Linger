@@ -1579,7 +1579,11 @@ processor otherwise; each format only while somebody watching wants it (#733). T
 app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
 into the encoder's format on the graphics card, and encoded by the card's own H.264
 encoder (NVIDIA's, AMD's or Intel's, through Media Foundation), so the picture stays on
-the card until it's encoded. It offers H.264 alone that way. Every app that watches plays
+the card until it's encoded. It offers H.264 alone that way. The app sends that share to
+the server itself, with the computer's sound, so a game in front, which makes Windows
+hold back Linger's window, doesn't hold back the share; the window keeps Share, Stop, the
+share's box and its preview. Where the app can't reach the server that way, the window
+sends the share it makes, as it did before. Every app that watches plays
 it but a Linux computer without GStreamer's libav plugin (the .deb and .rpm recommend it,
 and an old install updated from inside the app may not have it), whose screen says it
 can't play the share. The pointer is in the picture, and Windows 11 leaves off its yellow border. Where
@@ -1699,7 +1703,7 @@ alone. The person sharing still talks through their microphone as usual.
 **A details line, for reading a share that looks choppy** (Matt, 2026-12-10, #1028). Your
 share's box and a watched screen each have a meter button that shows a line of numbers:
 the picture's size and format (and "by the app" where the desktop app made the frames
-itself, not its window, #1030), frames a second sent or shown, bits a second, and frames
+itself, not its window, or "made and sent by the app" where it sent them too, #1030), frames a second sent or shown, bits a second, and frames
 dropped and where (the sharing computer falling behind, its line to the server, or the
 watcher's end). It's off until it's turned on, then kept on that computer for both. The
 numbers are counted on that computer and stay there: nothing is sent or kept (no

@@ -2598,8 +2598,11 @@ Somebody in a room's voice can share their screen, and anybody else in that room
 can watch it (SPEC §4.20). The pictures don't travel on the gateway or on voice's UDP
 port: each share and each watcher has a **screen socket**, a WebSocket of its own at
 `/api/v1/screen` on the server's address. The sharing app turns the screen into video
-itself (WebCodecs) and sends it there; the server passes each frame on, unopened, to the
-people watching; their apps play it. A share can carry the computer's sound too, on the
+itself (WebCodecs, or the desktop app's own encoder) and sends it there; the server passes
+each frame on, unopened, to the people watching; their apps play it. Which part of an app
+opens the socket is the app's business: the Windows app's Rust shell opens a share's
+itself where its graphics card encodes (#1030), with the same hello, frames, sound and
+rules, and the server can't tell it from a page's. A share can carry the computer's sound too, on the
 same socket (#736, below). Nothing is stored. `docs/decisions.md` has why it isn't a
 WebRTC track.
 

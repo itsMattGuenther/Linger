@@ -48,6 +48,8 @@
     "allow-screen-share-want",
     "allow-screen-share-preview",
     "allow-screen-share-stop",
+    "allow-screen-share-send",
+    "allow-screen-share-token",
     "allow-screen-sound-available",
     "allow-screen-sound-start",
     "allow-screen-sound-stop",

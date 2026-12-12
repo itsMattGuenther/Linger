@@ -90,6 +90,8 @@ const COMMANDS: &[&str] = &[
     "screen_share_want",
     "screen_share_preview",
     "screen_share_stop",
+    "screen_share_send",
+    "screen_share_token",
     "screen_sound_available",
     "screen_sound_start",
     "screen_sound_stop",

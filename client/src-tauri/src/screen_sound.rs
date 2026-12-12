@@ -1,11 +1,13 @@
 //! The computer's sound in a screen share (#736, SPEC §4.20, PROTOCOL §8
 //! "The computer's sound"), both ends of it in the shell.
 //!
-//! **Sharing.** The page runs the share and its screen socket
-//! (`client/src/lib/screen/share.ts`); this captures the computer's sound,
-//! less everything Linger plays, and hands the page each 20 ms Opus packet
-//! on a channel of raw bytes, already in the socket's shape, for it to
-//! stamp on the share's own clock and send. Only Windows captures for now
+//! **Sharing.** This captures the computer's sound, less everything Linger
+//! plays, as 20 ms Opus packets already in the socket's shape. Where the
+//! page runs the share's screen socket (`client/src/lib/screen/share.ts`) it
+//! hands the page each one on a channel of raw bytes, for it to stamp on the
+//! share's own clock and send; where the Windows shell sends the share
+//! itself (#1030, `screen_shell/sender.rs`), `for_share` hands each one to
+//! the shell's line, which stamps and sends it. Only Windows captures for now
 //! (`screen_sound/windows.rs`): leaving Linger's own voice out of a PipeWire
 //! capture on Linux needs Linger's streams found in the audio graph and left
 //! out of it, which is later work (TASKS.md). One capture at a time, for the

@@ -24,7 +24,8 @@ Companion to `SPEC.md`. Wire protocol is in `PROTOCOL.md`. Agent working rules a
 │    voice (WebRTC, microphone, speakers)          │
 │    chimes, tray, updates, the push-to-talk key   │
 │    screen capture: Linux (PipeWire), and Windows │
-│    on the graphics card where it encodes         │
+│    on the graphics card where it encodes, which  │
+│    sends that share itself                       │
 │                                                  │
 │  iPhone share window — Swift (§4.15, #820)       │
 │    picks a conversation, uploads and posts       │
@@ -159,12 +160,20 @@ Consequences:
    card, and the card's own H.264 encoder through Media Foundation, so the picture
    never leaves the card until it's encoded. The shell asks once a run whether its card's encoder makes frames; where
    it doesn't, or a share from the shell fails, the page shares by itself as above.
+   Once the page hands it the server and a token, the Windows shell sends that share
+   on a screen socket of its own (`screen_shell/sender.rs`), with the computer's sound,
+   so a game in front, which makes Windows hold the web view back, doesn't hold the
+   share back. It follows the page's rules (the hello, waiting for what the server
+   wants, skipping to a key frame when its line is behind, coming back after a drop
+   with a fresh token from the page) and tells the page what the socket heard, so Stop,
+   the box and the details line stay the page's. Where it can't reach the server, the
+   page sends the frames as before.
    `docs/decisions.md` has why it isn't a WebRTC track, and why Linux captures in
    the shell. **A share's sound is Rust's at both ends**
    (#736, `screen_sound.rs`): on Windows the shell captures the computer's sound with
    WASAPI's process loopback, leaving Linger's own process tree out so the call never
-   goes back in the share, and hands the page 20 ms Opus packets to send on the same
-   socket; a watching computer's page hands each packet back to the shell, which plays
+   goes back in the share, and sends its 20 ms Opus packets on the share's socket
+   itself where it sends the share, or hands them to the page to send otherwise; a watching computer's page hands each packet back to the shell, which plays
    it in the call's own speaker (`voice/device.rs`). A phone plays it in the page.
 3. Avoid CSS features newer than ~2023 without checking WebKitGTK support. `oklch()` is
    supported and is required by §4.5 of the spec; verify it in the target WebKitGTK

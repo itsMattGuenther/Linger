@@ -982,7 +982,9 @@ the voice sounds.
 
 **On Windows**, Linger captures and encodes your share on your graphics card
 when the card has a video encoder that works (NVIDIA, AMD and Intel cards
-do), so the picture never passes through the processor on the way. The
+do), so the picture never passes through the processor on the way, and
+sends it to the server itself, so a game you're playing in front of Linger
+doesn't slow your share down. The
 mouse pointer is in it, and Windows 11 leaves off the yellow border around
 what you share. If the card's encoder doesn't work, Linger shares the way
 it did before, by itself. If a share doesn't start, press Share again.

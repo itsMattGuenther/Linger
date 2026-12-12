@@ -1255,6 +1255,98 @@ mod tests {
             .is_err());
     }
 
+    /// The sender against a real server, run by `scripts/screen-shell-check.mjs`,
+    /// which starts the server, puts this session in voice, watches it, cuts
+    /// the line and takes the share over, and reads what reached the
+    /// watcher. Stand-in frames at 60 a second, a key frame every 2 s and
+    /// whenever asked, and a sound packet every 20 ms: the server reads
+    /// neither. It says what the socket told it on its output, one line each.
+    #[tokio::test]
+    #[ignore = "needs a real server: scripts/screen-shell-check.mjs runs it"]
+    async fn sends_to_a_real_server() {
+        let read = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} not set"));
+        let dial = Dial {
+            base_url: read("LINGER_SEND_BASE"),
+            session_id: read("LINGER_SEND_SESSION"),
+            fps: 60,
+            encode: vec![AVC1],
+            sound: true,
+        };
+        let token = read("LINGER_SEND_TOKEN");
+        let seconds: u64 = read("LINGER_SEND_SECONDS").parse().expect("seconds");
+        let key = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tells, mut told) = mpsc::unbounded_channel();
+        let (sender, run) = open(
+            dial,
+            token.clone(),
+            {
+                let key = key.clone();
+                move |ask| {
+                    println!("ASK {ask:?}");
+                    if matches!(ask, Ask::Keyframe(_)) {
+                        key.store(true, Ordering::Relaxed);
+                    }
+                }
+            },
+            move |told| {
+                let _ = tells.send(told);
+            },
+            Timing::default(),
+        )
+        .await
+        .expect("connected");
+        tokio::spawn(run);
+        let line = sender.line();
+        let started = std::time::Instant::now();
+        let mut frame_at = Instant::now();
+        let mut sound_at = Instant::now();
+        let mut frames: u64 = 0;
+        let mut last_key = std::time::Instant::now();
+        loop {
+            tokio::select! {
+                () = sleep_until(frame_at) => {
+                    frame_at += Duration::from_micros(16_667);
+                    frames += 1;
+                    let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(0);
+                    let is_key = key.swap(false, Ordering::Relaxed) || last_key.elapsed() > Duration::from_secs(2);
+                    if is_key {
+                        last_key = std::time::Instant::now();
+                    }
+                    // About 6 Mbit/s: a key frame ten times the rest.
+                    let size = if is_key { 100_000 } else { 10_000 + usize::try_from(frames % 7).unwrap_or(0) * 100 };
+                    line.frame(super::super::common::packed(AVC1, is_key, micros, &vec![0x41; size]));
+                }
+                () = sleep_until(sound_at) => {
+                    sound_at += Duration::from_millis(20);
+                    let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(0);
+                    line.sound(sound(micros));
+                }
+                said = told.recv() => match said {
+                    Some(Told::Closed { code, after_drop }) => {
+                        println!("CLOSED {code} {after_drop}");
+                        return;
+                    }
+                    Some(Told::Token) => {
+                        println!("TOKEN");
+                        sender.token(Some(token.clone()));
+                    }
+                    Some(Told::Want { codecs, sound }) => println!("WANT {codecs:?} {sound}"),
+                    Some(Told::Counts(counts)) => {
+                        let avc1 = counts.codecs.get(&AVC1).cloned().unwrap_or_default();
+                        println!("COUNTS {} {} {} {}", counts.captured, avc1.sent, avc1.line_behind, avc1.too_big);
+                    }
+                    None => return,
+                },
+                () = sleep(Duration::from_secs(seconds).saturating_sub(started.elapsed())) => {
+                    println!("DONE");
+                    sender.stop();
+                    sleep(Duration::from_millis(500)).await;
+                    return;
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn stop_closes_the_socket_as_a_stop() {
         let (listener, port) = listen().await;

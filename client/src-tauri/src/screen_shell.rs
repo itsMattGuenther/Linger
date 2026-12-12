@@ -530,6 +530,8 @@ pub async fn screen_share_send(
                 }
                 Err(_) => None,
             }
+        } else {
+            None
         };
         let dial = sender::Dial {
             base_url,
@@ -561,12 +563,16 @@ pub async fn screen_share_send(
         let sends = Sends {
             sound: heard.is_some(),
         };
-        // Only for the share it was asked for: one stopped or replaced
-        // while this connected isn't sent, and its socket closes unopened.
+        // Only for the share it was asked for, and only once: one stopped or
+        // replaced while this connected isn't sent, nor one another call
+        // started sending meanwhile, and this socket closes unopened.
         let refused = {
             let shares = app.state::<ScreenShares>();
             let mut held = lock(&shares);
-            match held.as_mut().filter(|running| running.id == id) {
+            match held
+                .as_mut()
+                .filter(|running| running.id == id && running.sending.is_none())
+            {
                 Some(running) => {
                     running.route.send_to(Some(sending.line()));
                     running.sending = Some(Sending {
