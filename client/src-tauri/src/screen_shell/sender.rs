@@ -20,9 +20,10 @@
 //! a sign-in ended. Its "no token" ends the share when the shell reads it
 //! with no connection open: as the answer to its ask, or in the wait between
 //! tries. Read while a try's connection is open, it changes nothing, and the
-//! next ask hears it again if it's still so. One that comes while a try
-//! dials is read after it: by the try if it connects, in the wait if not. The frontend owns tokens, as for the
-//! gateway (`gateway.rs`).
+//! next ask hears it again if it's still so. One that lands just as a try
+//! ends, or during the last, may end the share either way: as signed out,
+//! or as dropped. The frontend owns tokens, as for the gateway
+//! (`gateway.rs`).
 //!
 //! **The same rules as the page's socket** (`client/src/lib/screen/share.ts`),
 //! so a share behaves the same whichever end sends it: one hello, then
