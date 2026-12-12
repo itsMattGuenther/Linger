@@ -460,7 +460,9 @@ fn keep_linking(
             let _ = recording.kill();
             let _ = recording.wait();
             drop(recording);
-            if let Some(told) = told {
+            // Not if the capture began to be dropped meanwhile: stopped on
+            // purpose, it didn't end by itself.
+            if let Some(told) = told.filter(|_| !stop.load(Ordering::Relaxed)) {
                 told(why);
             }
             return;
