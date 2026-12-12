@@ -3119,8 +3119,10 @@ mod tests {
         assert_eq!(read(&key, Some(true)), (true, key.clone()));
         // Marked not: as it is.
         assert_eq!(read(&between, Some(false)), (false, between.clone()));
-        // A key frame marked, without the header: it gets the last one back.
-        assert_eq!(read(&between, Some(true)), (true, key.clone()));
+        // A key frame marked, without the header: it gets the last one
+        // back, before its own picture.
+        let healed = [obu(2, &[]), header.clone(), obu(6, &[8; 12])].concat();
+        assert_eq!(read(&between, Some(true)), (true, healed));
         // Unmarked: a key frame if it has the header, else not.
         assert_eq!(read(&key, None), (true, key.clone()));
         assert_eq!(read(&between, None), (false, between.clone()));
