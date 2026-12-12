@@ -1575,11 +1575,19 @@ the computer can't play it, without trying (#729). The Linux app plays shared sc
 GStreamer's software decoders, since WebKit can't drive the hardware ones (#730). It makes
 them with the graphics card's H.264 encoder where GStreamer has one that works (NVIDIA's,
 or VA-API's for AMD and Intel), offered first as the Windows app offers it, and VP8 on the
-processor otherwise; each format only while somebody watching wants it (#733). The Windows
+processor otherwise; each format only while somebody watching wants it (#733). Where the
+card makes AV1 too (NVIDIA's RTX 40 and later, AMD's RX 7000 and later, Intel's Arc), it
+offers AV1 first, at two thirds of H.264's rate for about the same picture (#1032); the
+server sends it only when everybody watching plays AV1 on their graphics card, and
+otherwise what it sends today, H.264 most often. The Linux app's watchers never ask for AV1, since they play on the
+processor, nor do the iPhone's and a Mac's, whose engine can't be held to the card. A card
+that won't make AV1 at a share's size shares that size in H.264, and one whose AV1 fails
+partway ends that share and makes the next in H.264. The Windows
 app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
 into the encoder's format on the graphics card, and encoded by the card's own H.264
 encoder (NVIDIA's, AMD's or Intel's, through Media Foundation), so the picture stays on
-the card until it's encoded. It offers H.264 alone that way. The app sends that share to
+the card until it's encoded. It offers H.264 that way, and AV1 first where the card makes
+it as the Linux app's does (#1032). The app sends that share to
 the server itself, with the computer's sound, so a game in front, which makes Windows
 hold back Linger's window, doesn't hold back the share; the window keeps Share, Stop, the
 share's box and its preview. Where the app can't reach the server that way, the window

@@ -28,7 +28,7 @@
 
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ashpd::desktop::screencast::{
     CursorMode, Screencast, SelectSourcesOptions, SourceType, StartCastOptions,
@@ -40,7 +40,7 @@ use gstreamer_app as gst_app;
 use linger_core::screen::{ScreenCodec, ScreenQuality};
 
 use super::common::{
-    fit, looks_black, packed, speed, Ended, Outlets, Speed, KEYFRAME_EVERY_S, LOOK_FPS,
+    fit, looks_black, packed, speed, Av1Headers, Ended, Outlets, Speed, KEYFRAME_EVERY_S, LOOK_FPS,
     LOOK_HEIGHT, LOOK_WIDTH, PREVIEW_FPS, PREVIEW_HEIGHT, PREVIEW_WIDTH, STILL_EVERY_MS,
 };
 
@@ -65,6 +65,11 @@ pub struct Picked {
 }
 
 impl Picked {
+    /// The size a share of it is sent at, at `speed`.
+    pub fn sent_size(&self, speed: Speed) -> (u32, u32) {
+        sent_size(self.size, speed)
+    }
+
     /// End the portal's session, which takes the desktop's "sharing" mark
     /// away.
     pub async fn close(self) {
@@ -198,6 +203,17 @@ const SMALLEST_H264: (u32, u32) = (320, 180);
 /// shares in VP8, rather than fail the same way again.
 static H264_FAILED: AtomicBool = AtomicBool::new(false);
 
+/// The graphics card's AV1 encoders a share may use (#1032), best first:
+/// NVIDIA's (RTX 40 and up), then VA-API's (Radeon RX 7000 and up, Intel
+/// Arc). Each puts the sequence header on every key frame (NVIDIA's
+/// measured 2026-12-11 on an RTX 4090); one that doesn't has the last one
+/// put back (`common::Av1Headers`).
+const HARDWARE_AV1: [&str; 2] = ["nvav1enc", "vaav1enc"];
+
+/// Set once a share's AV1 branch failed: the rest of this run shares
+/// without it.
+static AV1_FAILED: AtomicBool = AtomicBool::new(false);
+
 /// One H.264 encoder's settings for `speed`: constant bits a second, no
 /// B-frames, its slowest-to-quickest knob at quickest, a key frame at least
 /// every `KEYFRAME_EVERY_S`.
@@ -237,6 +253,106 @@ pub fn h264_encoder() -> Option<&'static str> {
     found.filter(|_| !H264_FAILED.load(Ordering::Relaxed))
 }
 
+/// One AV1 encoder's settings for `speed`, as H.264's: constant bits a
+/// second, at AV1's rate, nothing held back to be sent out of order, its
+/// quickest. VA-API's groups frames to look ahead unless told not to,
+/// which would hold each one back up to half a second.
+fn av1_settings(encoder: &str, speed: Speed) -> String {
+    let kbits = speed.av1_bits() / 1000;
+    let keys = speed.fps * KEYFRAME_EVERY_S;
+    if encoder == "nvav1enc" {
+        format!("nvav1enc name=av1enc preset=low-latency-hq rc-mode=cbr bitrate={kbits} gop-size={keys} bframes=0 zerolatency=true")
+    } else {
+        format!("vaav1enc name=av1enc rate-control=cbr bitrate={kbits} key-int-max={keys} gf-group-size=1 hierarchical-level=1 target-usage=7")
+    }
+}
+
+/// The AV1 branch after the split (#1032): NV12, then each frame a temporal
+/// unit of OBUs with their sizes, as `ScreenCodec::Av1` is. Its sink holds
+/// nothing up, as H.264's doesn't.
+fn av1_branch(encoder: &str, speed: Speed) -> String {
+    format!(
+        " split. ! queue name=av1 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
+         ! videoconvert name=av1-convert ! video/x-raw,format=NV12 \
+         ! {settings} ! av1parse name=av1-parse ! video/x-av1,stream-format=obu-stream,alignment=tu \
+         ! appsink name=frames-av1 sync=false async=false max-buffers=8 emit-signals=false",
+        settings = av1_settings(encoder, speed)
+    )
+}
+
+/// The first of `HARDWARE_AV1` that really encodes here, found once a run
+/// as H.264's is. None where there's none, as on every card before NVIDIA's
+/// RTX 40, AMD's RX 7000 and Intel's Arc.
+pub fn av1_encoder() -> Option<&'static str> {
+    static FOUND: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    let found = *FOUND.get_or_init(|| {
+        HARDWARE_AV1.into_iter().find(|encoder| {
+            makes(
+                &av1_branch(encoder, trial_speed((640, 360))),
+                "frames-av1",
+                "av1parse",
+                encoder,
+                (640, 360),
+            )
+        })
+    });
+    found.filter(|_| !AV1_FAILED.load(Ordering::Relaxed))
+}
+
+/// `av1_encoder`, where it also made a few frames at `size` in a trial, as
+/// `biggest` tries H.264 at the big options': the first trial is at 640×360,
+/// and a card can refuse a share's size. Found once a run for each size, as
+/// a share starts at it; where it fails, that share is H.264's alone.
+pub fn av1_encoder_at(size: (u32, u32)) -> Option<&'static str> {
+    static TRIED: Mutex<Option<std::collections::HashMap<(u32, u32), bool>>> = Mutex::new(None);
+    // Too small for the card's encoders, a share has none (`pipeline_text`).
+    if size.0 < SMALLEST_H264.0 || size.1 < SMALLEST_H264.1 {
+        return None;
+    }
+    let encoder = av1_encoder()?;
+    let mut tried = TRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let makes_it = *tried
+        .get_or_insert_with(Default::default)
+        .entry(size)
+        .or_insert_with(|| {
+            let made = makes(
+                &av1_branch(encoder, trial_speed(size)),
+                "frames-av1",
+                "av1parse",
+                encoder,
+                size,
+            );
+            if !made {
+                eprintln!(
+                    "linger: AV1 isn't made at {}x{}: shares that size go in H.264",
+                    size.0, size.1
+                );
+            }
+            made
+        });
+    makes_it.then_some(encoder)
+}
+
+/// Whether the element named `name` is one of a share's AV1 branch
+/// (`av1_branch`): its error is AV1's, and takes only AV1 with it.
+fn in_av1_branch(name: &str) -> bool {
+    name.starts_with("av1") || name == "frames-av1"
+}
+
+/// Which of the card's encoders a share's error turns off for the rest of
+/// the run, AV1's and H.264's: either may be what failed, unless the error
+/// comes from AV1's branch (`in_av1_branch`), which takes only AV1 with it.
+fn failed_encoders(from_av1: bool, made_av1: bool, made_h264: bool) -> (bool, bool) {
+    (made_av1, made_h264 && !from_av1)
+}
+
+/// The settings a trial encodes at `size` with.
+fn trial_speed(size: (u32, u32)) -> Speed {
+    speed(ScreenQuality::Original, true).fitted(size.0, size.1)
+}
+
 /// The biggest of Share's options this computer's card makes (#1031): a
 /// few frames encoded at 4K, then at 1440p, with the encoder a share would
 /// use. High where it makes neither, or makes no H.264. Found once a run.
@@ -256,17 +372,17 @@ pub fn biggest() -> ScreenQuality {
     })
 }
 
-/// The pipeline `encodes_at` tries: a few frames at `size`, at the rate and
-/// settings a share at Original sends that size with, 60 frames a second, so
-/// a card that makes 4K at 30 but not at 60 isn't offered Original.
-fn trial_text(encoder: &str, size: (u32, u32)) -> String {
-    let speed = speed(ScreenQuality::Original, true).fitted(size.0, size.1);
+/// The pipeline a trial runs: a few plain pictures `size` big, at the rate
+/// a share at Original sends that size with (60 frames a second), into
+/// `branch`. It checks that the encoder takes that setup, not how fast it
+/// keeps up: a card that takes it but encodes slower sends fewer frames a
+/// second, and nothing fails.
+fn trial_text(branch: &str, size: (u32, u32)) -> String {
     format!(
-        "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={},height={},framerate={}/1 ! tee name=split{}",
+        "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={},height={},framerate={}/1 ! tee name=split{branch}",
         size.0,
         size.1,
-        speed.fps,
-        h264_branch(encoder, speed)
+        trial_speed(size).fps,
     )
 }
 
@@ -278,11 +394,22 @@ fn encodes(encoder: &str) -> bool {
 
 /// `encodes`, at `size`.
 fn encodes_at(encoder: &str, size: (u32, u32)) -> bool {
-    if gst::init().is_err() || gst::ElementFactory::find(encoder).is_none() || !have(&["h264parse"])
-    {
+    makes(
+        &h264_branch(encoder, trial_speed(size)),
+        "frames-avc1",
+        "h264parse",
+        encoder,
+        size,
+    )
+}
+
+/// Whether `branch`, with `encoder` and its `parser`, makes a frame at
+/// `sink` from a few plain pictures `size` big, within a few seconds.
+fn makes(branch: &str, sink: &str, parser: &str, encoder: &str, size: (u32, u32)) -> bool {
+    if gst::init().is_err() || gst::ElementFactory::find(encoder).is_none() || !have(&[parser]) {
         return false;
     }
-    let text = trial_text(encoder, size);
+    let text = trial_text(branch, size);
     let Ok(pipeline) = gst::parse_launch(&text).map(|element| element.downcast::<gst::Pipeline>())
     else {
         return false;
@@ -291,7 +418,7 @@ fn encodes_at(encoder: &str, size: (u32, u32)) -> bool {
         return false;
     };
     let made = pipeline
-        .by_name("frames-avc1")
+        .by_name(sink)
         .and_then(|element| element.downcast::<gst_app::AppSink>().ok())
         .is_some_and(|sink| {
             pipeline.set_state(gst::State::Playing).is_ok()
@@ -342,30 +469,45 @@ pub fn source_caps(size: (u32, u32)) -> String {
 /// with room for more than twice the frames (measured 2026-10-25). The
 /// scaling and converting are spread over up to four threads; on one, they
 /// alone held a 1440p screen to about 70 frames a second.
-pub fn pipeline_text(
+pub fn pipeline_text<'a>(
     remote: i32,
     node: u32,
     speed: Speed,
     threads: usize,
     size: (u32, u32),
     preview: bool,
-    h264: Option<&str>,
+    card: impl Into<Card<'a>>,
 ) -> String {
     let source = format!(
         "pipewiresrc fd={remote} path={node} do-timestamp=true keepalive-time={STILL_EVERY_MS} always-copy=true min-buffers={BUFFERS}"
     );
-    pipeline_from(&source, speed, threads, size, preview, h264)
+    pipeline_from(&source, speed, threads, size, preview, card)
+}
+
+/// The graphics card's encoders a share uses, where it has them: H.264's
+/// alone, as the H.264 a test names, or with AV1's (#1032).
+#[derive(Clone, Copy, Default)]
+pub struct Card<'a> {
+    pub h264: Option<&'a str>,
+    pub av1: Option<&'a str>,
+}
+
+impl<'a> From<Option<&'a str>> for Card<'a> {
+    fn from(h264: Option<&'a str>) -> Self {
+        Self { h264, av1: None }
+    }
 }
 
 /// The pipeline after its source: `pipeline_text`'s, or a test's.
-fn pipeline_from(
+fn pipeline_from<'a>(
     source: &str,
     speed: Speed,
     threads: usize,
     size: (u32, u32),
     preview: bool,
-    h264: Option<&str>,
+    card: impl Into<Card<'a>>,
 ) -> String {
+    let Card { h264, av1 } = card.into();
     let (width, height) = size;
     let helpers = threads.min(4);
     let mut text = format!(
@@ -384,10 +526,14 @@ fn pipeline_from(
         bits = speed.bits_per_second,
         keys = speed.fps * KEYFRAME_EVERY_S,
     );
-    // Made on the card where it can be (#733), and only for a picture big
-    // enough for its encoder.
-    if let Some(encoder) = h264.filter(|_| width >= SMALLEST_H264.0 && height >= SMALLEST_H264.1) {
+    // Made on the card where it can be (#733, #1032), and only for a picture
+    // big enough for its encoders.
+    let big_enough = width >= SMALLEST_H264.0 && height >= SMALLEST_H264.1;
+    if let Some(encoder) = h264.filter(|_| big_enough) {
         text.push_str(&h264_branch(encoder, speed));
+    }
+    if let Some(encoder) = av1.filter(|_| big_enough) {
+        text.push_str(&av1_branch(encoder, speed));
     }
     if preview {
         let (small_width, small_height) = fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT);
@@ -464,7 +610,10 @@ impl Capture {
         // Its rate for the size it's sent at, not the option's (#1031).
         let speed = speed.fitted(size.0, size.1);
         let preview = gst::init().is_ok() && have(&PREVIEW_ELEMENTS);
-        let h264 = h264_encoder();
+        let card = Card {
+            h264: h264_encoder(),
+            av1: av1_encoder_at(size),
+        };
         let text = pipeline_text(
             picked.remote.as_raw_fd(),
             picked.node,
@@ -472,7 +621,7 @@ impl Capture {
             threads,
             size,
             preview,
-            h264,
+            card,
         );
         match Self::run(&text, size, outlets) {
             Ok(Ran {
@@ -531,9 +680,12 @@ impl Capture {
             ended,
         } = outlets;
         let frame = Arc::new(frame);
-        // H.264 first where the card makes it: the order the hello says them in.
+        // The card's AV1, then its H.264, where it makes them: the order the
+        // hello says them in, and the server sends the first every watcher
+        // plays.
         let mut formats = Vec::new();
         for (codec, sink_name, branch) in [
+            (ScreenCodec::Av1, "frames-av1", "av1"),
             (ScreenCodec::Avc1, "frames-avc1", "avc1"),
             (ScreenCodec::Vp8, "frames", "vp8"),
         ] {
@@ -541,6 +693,8 @@ impl Capture {
                 continue;
             };
             let frame = frame.clone();
+            // AV1's sequence header, put back on a key frame without it.
+            let headers = Mutex::new(Av1Headers::default());
             frames.set_callbacks(
                 gst_app::AppSinkCallbacks::builder()
                     .new_sample(move |sink| {
@@ -553,7 +707,15 @@ impl Capture {
                         let Ok(map) = buffer.map_readable() else {
                             return Ok(gst::FlowSuccess::Ok);
                         };
-                        frame(packed(codec, key, micros, map.as_slice()));
+                        if codec == ScreenCodec::Av1 {
+                            let unit = headers
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .with_header(map.as_slice(), key);
+                            frame(packed(codec, key, micros, &unit));
+                        } else {
+                            frame(packed(codec, key, micros, map.as_slice()));
+                        }
                         Ok(gst::FlowSuccess::Ok)
                     })
                     .build(),
@@ -588,6 +750,9 @@ impl Capture {
         let made_h264 = formats
             .iter()
             .any(|format| format.codec == ScreenCodec::Avc1);
+        let made_av1 = formats
+            .iter()
+            .any(|format| format.codec == ScreenCodec::Av1);
         if let Some(pictures) = sink("pictures") {
             pictures.set_callbacks(
                 gst_app::AppSinkCallbacks::builder()
@@ -655,8 +820,16 @@ impl Capture {
                         }
                         gst::MessageView::Error(error) => {
                             // The card's encoder may be what failed: the
-                            // rest of this run shares in VP8 (#733).
-                            if made_h264 {
+                            // rest of this run shares without it (#733).
+                            // AV1's branch's takes only AV1 with it (#1032).
+                            let from_av1 = error
+                                .src()
+                                .is_some_and(|source| in_av1_branch(&source.name()));
+                            let (av1, h264) = failed_encoders(from_av1, made_av1, made_h264);
+                            if av1 {
+                                AV1_FAILED.store(true, Ordering::Relaxed);
+                            }
+                            if h264 {
                                 H264_FAILED.store(true, Ordering::Relaxed);
                             }
                             ended(Ended::Failed(error.error().to_string()));
@@ -767,8 +940,42 @@ mod tests {
     }
 
     #[test]
+    fn an_error_anywhere_in_the_av1_branch_is_av1s() {
+        let branch = av1_branch("nvav1enc", trial_speed((640, 360)));
+        for name in ["av1", "av1-convert", "av1enc", "av1-parse", "frames-av1"] {
+            assert!(branch.contains(&format!("name={name} ")), "{name}");
+            assert!(in_av1_branch(name), "{name}");
+        }
+        for name in ["pipewiresrc0", "h264enc", "frames-avc1", "split", "convert"] {
+            assert!(!in_av1_branch(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn av1_is_offered_only_at_a_size_the_card_made_in_a_trial() {
+        let _ = gst::init();
+        if av1_encoder().is_none() {
+            eprintln!("skipped: no AV1 encoder on this card");
+            return;
+        }
+        assert!(av1_encoder_at((1280, 720)).is_some());
+        // Past what any card's AV1 encoder takes (NVIDIA's and VA-API's
+        // stop at 8192 wide): that share goes in H.264.
+        assert!(av1_encoder_at((8448, 4752)).is_none());
+        assert!(
+            av1_encoder().is_some(),
+            "a size refused takes AV1 from no other size"
+        );
+        // Smaller than the card's encoders take: no trial, and no AV1.
+        assert!(av1_encoder_at((300, 150)).is_none());
+    }
+
+    #[test]
     fn the_cards_trial_is_at_the_rate_a_big_share_is_sent_at() {
-        let text = trial_text("nvh264enc", (3840, 2160));
+        let text = trial_text(
+            &h264_branch("nvh264enc", trial_speed((3840, 2160))),
+            (3840, 2160),
+        );
         assert!(
             text.contains("width=3840,height=2160,framerate=60/1 "),
             "{text}"
@@ -968,6 +1175,191 @@ mod tests {
             "{encoder}: {heads:?}"
         );
         assert!(capture.stop().is_none());
+    }
+
+    #[test]
+    fn the_cards_av1_comes_first_and_when_wanted_each_key_frame_with_its_header() {
+        use std::time::Duration;
+        let (Some(h264), Some(av1)) = (h264_encoder(), av1_encoder()) else {
+            eprintln!("skipped: no graphics card's AV1 and H.264 encoders here");
+            return;
+        };
+        if !have(&["videotestsrc"]) {
+            eprintln!("skipped: no test picture");
+            return;
+        }
+        let source = "videotestsrc is-live=true pattern=ball ! video/x-raw,width=640,height=360,framerate=60/1";
+        let card = Card {
+            h264: Some(h264),
+            av1: Some(av1),
+        };
+        let text = pipeline_from(
+            source,
+            speed(ScreenQuality::High, true),
+            2,
+            (640, 360),
+            false,
+            card,
+        );
+        let seen: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let heard = seen.clone();
+        let Ran {
+            pipeline,
+            formats,
+            switch,
+            ..
+        } = Capture::run(
+            &text,
+            (640, 360),
+            Outlets {
+                frame: move |frame: Vec<u8>| {
+                    heard
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(frame);
+                },
+                picture: |_| {},
+                looked: |_| {},
+                ended: |_| {},
+            },
+        )
+        .expect("the pipeline runs");
+        let capture = Capture {
+            pipeline,
+            formats,
+            preview: switch,
+            picked: None,
+        };
+        assert_eq!(
+            capture.formats(),
+            [ScreenCodec::Av1, ScreenCodec::Avc1, ScreenCodec::Vp8]
+        );
+        capture.want(&[ScreenCodec::Av1]);
+        std::thread::sleep(Duration::from_millis(1_000));
+        // A key frame asked for, as the server asks when somebody starts
+        // watching: it carries its header too.
+        capture.keyframe(Some(ScreenCodec::Av1));
+        std::thread::sleep(Duration::from_millis(1_000));
+        let frames = std::mem::take(
+            &mut *seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        assert!(frames.len() > 8, "{av1}: only {} frames", frames.len());
+        let heads: Vec<ScreenFrameHead> = frames
+            .iter()
+            .filter_map(|frame| ScreenFrameHead::read(frame))
+            .collect();
+        assert!(
+            heads.iter().all(|head| head.codec == ScreenCodec::Av1),
+            "{av1}: {heads:?}"
+        );
+        assert_eq!(frames[0][1], 3, "AV1 is format 3 in a frame's header");
+        assert!(heads[0].key, "{av1}: the first frame wasn't a key frame");
+        let keys: Vec<&Vec<u8>> = frames
+            .iter()
+            .zip(&heads)
+            .filter(|(_, head)| head.key)
+            .map(|(frame, _)| frame)
+            .collect();
+        assert!(keys.len() >= 2, "{av1}: {} key frames", keys.len());
+        for key in keys {
+            let obus = super::super::common::obus(&key[12..]).expect("readable OBUs");
+            assert!(
+                obus.iter().any(|(kind, ..)| *kind == 1),
+                "{av1}: a key frame without its sequence header"
+            );
+        }
+        // Somebody who plays only H.264: H.264 from here, a key frame first.
+        capture.want(&[ScreenCodec::Avc1]);
+        std::thread::sleep(Duration::from_millis(300));
+        seen.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        std::thread::sleep(Duration::from_millis(1_500));
+        let heads: Vec<ScreenFrameHead> = std::mem::take(
+            &mut *seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+        .iter()
+        .filter_map(|frame| ScreenFrameHead::read(frame))
+        .collect();
+        assert!(
+            !heads.is_empty() && heads.iter().all(|head| head.codec == ScreenCodec::Avc1),
+            "{h264}: {heads:?}"
+        );
+        assert!(capture.stop().is_none());
+    }
+
+    #[test]
+    fn an_av1_encoder_this_computer_hasnt_is_turned_down_quickly() {
+        // This computer's NVIDIA card has no VA-API driver, so no vaav1enc:
+        // a card without one offers H.264 and VP8 as before (#1032).
+        if gst::init().is_err() || gst::ElementFactory::find("vaav1enc").is_some() {
+            return;
+        }
+        let began = std::time::Instant::now();
+        assert!(!makes(
+            &av1_branch("vaav1enc", trial_speed((640, 360))),
+            "frames-av1",
+            "av1parse",
+            "vaav1enc",
+            (640, 360),
+        ));
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
+        // An encoder that's here but takes none of AV1's settings makes
+        // nothing either, within the trial's few seconds.
+        let began = std::time::Instant::now();
+        assert!(!makes(
+            " split. ! queue ! videoconvert ! identity name=av1enc bitrate=1 ! appsink name=frames-av1",
+            "frames-av1",
+            "identity",
+            "identity",
+            (640, 360),
+        ));
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn an_av1_failure_takes_only_av1_and_any_other_takes_both() {
+        // AV1's own encoder failed: H.264 stays on the card.
+        assert_eq!(failed_encoders(true, true, true), (true, false));
+        // Something else failed: either encoder may have been the cause.
+        assert_eq!(failed_encoders(false, true, true), (true, true));
+        // A share that made neither turns neither off.
+        assert_eq!(failed_encoders(false, false, false), (false, false));
+        assert_eq!(failed_encoders(false, false, true), (false, true));
+    }
+
+    #[test]
+    fn av1_is_made_on_the_card_at_its_own_rate_with_nothing_held_back() {
+        let high = speed(ScreenQuality::High, true);
+        let card = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("nvav1enc"),
+        };
+        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, card);
+        assert!(text.contains(
+            "! nvav1enc name=av1enc preset=low-latency-hq rc-mode=cbr bitrate=5333 gop-size=600 bframes=0 zerolatency=true "
+        ));
+        assert!(text.contains(
+            "! av1parse name=av1-parse ! video/x-av1,stream-format=obu-stream,alignment=tu "
+        ));
+        assert!(text.contains("appsink name=frames-av1 "));
+        let card = Card {
+            h264: Some("vah264enc"),
+            av1: Some("vaav1enc"),
+        };
+        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, card);
+        assert!(text.contains(
+            "! vaav1enc name=av1enc rate-control=cbr bitrate=5333 key-int-max=600 gf-group-size=1 hierarchical-level=1 target-usage=7 "
+        ));
+        // Not for a picture too small for the card, nor without AV1.
+        assert!(!pipeline_text(1, 2, high, 4, (300, 200), false, card).contains("av1"));
+        assert!(
+            !pipeline_text(1, 2, high, 4, (1920, 1080), false, Some("nvh264enc")).contains("av1")
+        );
     }
 
     #[test]

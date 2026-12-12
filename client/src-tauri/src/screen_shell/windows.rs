@@ -68,19 +68,20 @@ use windows::Win32::Graphics::Imaging::{
     IWICImagingFactory, WICBitmapEncoderNoCache,
 };
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Base, eAVEncH264VProfile_ConstrainedBase,
-    CLSID_MSH264EncoderMFT, CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer,
-    IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType,
-    IMFSample, IMFShutdown, IMFTransform, METransformHaveOutput, METransformNeedInput,
-    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFNominalRange_16_235,
-    MFSampleExtension_CleanPoint, MFStartup, MFTEnum2, MFVideoFormat_H264, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
-    MFVideoTransferMatrix_BT709, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MFSTARTUP_LITE,
-    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG_HARDWARE,
-    MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    eAVEncAV1VProfile_Main_420_8, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Base,
+    eAVEncH264VProfile_ConstrainedBase, CLSID_MSH264EncoderMFT, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
+    ICodecAPI, IMF2DBuffer, IMFActivate, IMFAttributes, IMFDXGIDeviceManager,
+    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFShutdown, IMFTransform,
+    METransformHaveOutput, METransformNeedInput, MFCreateAttributes, MFCreateDXGIDeviceManager,
+    MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFMediaType_Video, MFNominalRange_16_235, MFSampleExtension_CleanPoint, MFStartup, MFTEnum2,
+    MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+    MFVideoPrimaries_BT709, MFVideoTransFunc_709, MFVideoTransferMatrix_BT709,
+    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER,
+    MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_INFO,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_E_TRANSFORM_NEED_MORE_INPUT,
@@ -101,9 +102,9 @@ use windows::Win32::System::WinRT::Direct3D11::{
 };
 
 use super::common::{
-    fit, looks_black, nal_types, packed, with_parameter_sets, Ended, Outlets, Pacer, Speed,
-    KEYFRAME_EVERY_S, LOOK_FPS, LOOK_HEIGHT, LOOK_WIDTH, PREVIEW_FPS, PREVIEW_HEIGHT,
-    PREVIEW_WIDTH, STILL_EVERY_MS,
+    av1_starts, fit, has_av1_header, looks_black, nal_types, packed, with_parameter_sets,
+    Av1Headers, Av1Trial, Ended, Outlets, Pacer, Speed, KEYFRAME_EVERY_S, LOOK_FPS, LOOK_HEIGHT,
+    LOOK_WIDTH, PREVIEW_FPS, PREVIEW_HEIGHT, PREVIEW_WIDTH, STILL_EVERY_MS,
 };
 
 /// The shaders, compiled once a run by Windows' own compiler
@@ -133,6 +134,11 @@ const READ_BACK_EVERY: Duration = Duration::from_millis(4);
 /// (`available`), in every window, rather than fail the same way again.
 static FAILED: AtomicBool = AtomicBool::new(false);
 
+/// Set once a share's AV1 encoder failed partway (#1032): that share ends
+/// as failed, and later shares this run are the card's H.264 alone, as
+/// before AV1, rather than the page's (`FAILED`).
+static AV1_FAILED: AtomicBool = AtomicBool::new(false);
+
 /// A share from here failed (`FAILED`).
 fn failed() {
     FAILED.store(true, Ordering::Relaxed);
@@ -144,7 +150,7 @@ pub fn gave_up() -> bool {
     FAILED.load(Ordering::Relaxed)
 }
 
-/// Where a share's H.264 comes from.
+/// Where a share's encoders come from: its H.264, and its AV1 on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     /// The graphics card's own encoder: what the app uses.
@@ -271,7 +277,14 @@ pub fn available() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
     let found = *FOUND.get_or_init(
         || match on_a_com_thread(|| trial(Which::Card, (640, 360))) {
-            Ok(()) => true,
+            Ok(()) => {
+                // AV1's found now too, beside this, so a share needn't
+                // wait for it and Share doesn't wait on its trial.
+                let _ = std::thread::Builder::new()
+                    .name("linger-screen-av1".into())
+                    .spawn(av1_found);
+                true
+            }
             Err(why) => {
                 eprintln!("linger: screens share from the page: {why}");
                 false
@@ -279,6 +292,29 @@ pub fn available() -> bool {
         },
     );
     found && !FAILED.load(Ordering::Relaxed)
+}
+
+/// Whether a share from here offers AV1 too (#1032): the shell shares, and
+/// its card's AV1 encoder makes key frames a watcher can start from and
+/// hasn't failed this run (`AV1_FAILED`).
+pub fn av1_available() -> bool {
+    available() && av1_found() && !AV1_FAILED.load(Ordering::Relaxed)
+}
+
+/// Whether the card's AV1 encoder passes its trial, found once a run. Most
+/// cards have none: NVIDIA's from the RTX 40s, AMD's from the RX 7000s and
+/// Intel's Arc do.
+fn av1_found() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        match on_a_com_thread(|| trial_of(Which::Card, ScreenCodec::Av1, (640, 360))) {
+            Ok(()) => true,
+            Err(why) => {
+                eprintln!("linger: screens share without AV1: {why}");
+                false
+            }
+        }
+    })
 }
 
 /// The biggest of Share's options this computer's card makes (#1031): a
@@ -303,8 +339,21 @@ pub fn biggest() -> ScreenQuality {
 }
 
 /// Encode a few frames of a plain picture `size` big with `which`, as a
-/// share would.
+/// share would, in H.264.
 fn trial(which: Which, size: (u32, u32)) -> Result<(), String> {
+    trial_of(which, ScreenCodec::Avc1, size)
+}
+
+/// Encode a few frames of a plain picture `size` big with `which` in
+/// `codec`. AV1 passes only if its first frame is a key frame a watcher can
+/// start from (`av1_starts`): what Media Foundation's AV1 encoders hand out
+/// isn't written down anywhere, so a card whose AV1 isn't that shares in
+/// H.264 alone, as before (#1032).
+fn trial_of(which: Which, codec: ScreenCodec, size: (u32, u32)) -> Result<(), String> {
+    // One at a time: AV1's runs on its own thread (`available`), and two on
+    // one card at once could run past `TRIAL_FOR`, whose answer is kept.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE_AT_A_TIME);
     if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
         return Err("no Windows Graphics Capture".into());
     }
@@ -319,37 +368,59 @@ fn trial(which: Which, size: (u32, u32)) -> Result<(), String> {
         size,
         speed,
         which,
-        Box::new(move |_, _, _| {
-            let _ = made.send(());
+        codec,
+        Box::new(move |_, key, bytes: Vec<u8>| {
+            let starts = codec == ScreenCodec::Av1 && key && av1_starts(&bytes);
+            let _ = made.send((key, starts));
         }),
         Box::new(|_| {}),
     )?;
     // Fed until a frame comes out, at a share's pace: a card's encoder
-    // may want a few pictures before its first frame.
+    // may want a few pictures before its first frame. AV1's until it has
+    // made a key frame when asked, too (`Av1Trial`).
+    let av1 = codec == ScreenCodec::Av1;
+    let mut judge = Av1Trial::default();
     let until = Instant::now() + TRIAL_FOR;
     let mut frame = 0u64;
     let worked = loop {
         if Instant::now() >= until {
-            break false;
+            break None;
         }
         encoder.submit(
             &gpu,
             Job {
                 slot: slot.clone(),
                 micros: frame * 16_667,
-                key: frame == 0,
+                key: frame == 0 || (av1 && judge.ask()),
             },
         )?;
         frame += 1;
-        if frames.recv_timeout(Duration::from_millis(16)).is_ok() {
-            break true;
+        let Ok(first) = frames.recv_timeout(Duration::from_millis(16)) else {
+            continue;
+        };
+        let said = std::iter::once(first)
+            .chain(frames.try_iter())
+            .find_map(|(key, starts)| {
+                if av1 {
+                    judge.made(key, starts)
+                } else {
+                    Some(Ok(()))
+                }
+            });
+        if let Some(said) = said {
+            break Some(said);
         }
     };
     encoder.close();
-    if worked {
-        Ok(())
-    } else {
-        Err("the graphics card's H.264 encoder made no frames".into())
+    let name = if av1 { "AV1" } else { "H.264" };
+    match worked {
+        Some(Ok(())) => Ok(()),
+        Some(Err(why)) => Err(format!("the graphics card's {name} encoder: {why}")),
+        None if av1 => Err(format!(
+            "the graphics card's {name} encoder: {}",
+            judge.short()
+        )),
+        None => Err(format!("the graphics card's {name} encoder made no frames")),
     }
 }
 
@@ -1096,6 +1167,11 @@ struct FeedState {
     reading: VecDeque<(i64, Arc<Slot>)>,
     /// The parameter sets, Annex B, from the encoder's output type.
     sets: Vec<u8>,
+    /// AV1's sequence header, from the encoder's output type or its frames,
+    /// put back on a key frame without it (#1032).
+    av1: Av1Headers,
+    /// Whether `av1` has been told the output type's header.
+    learnt: bool,
     /// The last frame's time, in 100 ns: one the encoder didn't stamp,
     /// with no picture waiting, goes a frame after it.
     last: i64,
@@ -1106,6 +1182,8 @@ struct FeedState {
 struct Feed {
     transform: Transform,
     asynchronous: bool,
+    /// What it makes: H.264, or AV1 (#1032).
+    codec: ScreenCodec,
     /// A frame's length, in Media Foundation's 100 ns.
     duration: i64,
     state: Mutex<FeedState>,
@@ -1114,7 +1192,7 @@ struct Feed {
     said_failed: AtomicBool,
 }
 
-/// The H.264 encoder of one share.
+/// One of a share's encoders: its H.264, or its AV1 (#1032).
 struct Encoder {
     feed: Arc<Feed>,
     activate: Option<IMFActivate>,
@@ -1192,8 +1270,9 @@ fn settings(codec: &ICodecAPI, speed: Speed) {
     set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
 }
 
-/// The H.264 encoders on the card `luid` names, best first.
-fn card_encoders(luid: &[u8; 8]) -> Result<Vec<IMFActivate>, String> {
+/// The encoders on the card `luid` names that make `subtype` (H.264 or
+/// AV1), best first.
+fn card_encoders(luid: &[u8; 8], subtype: &GUID) -> Result<Vec<IMFActivate>, String> {
     let mut attributes: Option<IMFAttributes> = None;
     // SAFETY: the out pointer is a local.
     unsafe { MFCreateAttributes(&mut attributes, 1) }
@@ -1208,7 +1287,7 @@ fn card_encoders(luid: &[u8; 8]) -> Result<Vec<IMFActivate>, String> {
     };
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
+        guidSubtype: *subtype,
     };
     let mut found: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0u32;
@@ -1242,23 +1321,47 @@ fn card_encoders(luid: &[u8; 8]) -> Result<Vec<IMFActivate>, String> {
 }
 
 impl Encoder {
-    /// The first encoder of `which` that takes a share's settings at
-    /// `size`: on the card, NVIDIA's, AMD's or Intel's, on the card `gpu` is.
+    /// The first encoder of `which` that makes `codec` with a share's
+    /// settings at `size`: on the card, NVIDIA's, AMD's or Intel's, on the
+    /// card `gpu` is. AV1 only on a card (#1032), at its own rate.
     fn open(
         gpu: &Gpu,
         size: (u32, u32),
         speed: Speed,
         which: Which,
+        codec: ScreenCodec,
         made: Made,
         failed: Failed,
     ) -> Result<Self, String> {
+        let av1 = codec == ScreenCodec::Av1;
+        let speed = if av1 {
+            Speed {
+                bits_per_second: speed.av1_bits(),
+                ..speed
+            }
+        } else {
+            speed
+        };
+        let subtype = if av1 {
+            MFVideoFormat_AV1
+        } else {
+            MFVideoFormat_H264
+        };
         // The card's encoders, each made only when it's tried, so the ones
         // not used are never running.
         let candidates: Vec<Option<IMFActivate>> = match which {
-            Which::Card => card_encoders(&gpu.luid)?.into_iter().map(Some).collect(),
+            Which::Card => card_encoders(&gpu.luid, &subtype)?
+                .into_iter()
+                .map(Some)
+                .collect(),
+            Which::Software if av1 => Vec::new(),
             Which::Software => vec![None],
         };
-        let mut why = "no H.264 encoder on this graphics card".to_string();
+        let mut why = if av1 {
+            "no AV1 encoder on this graphics card".to_string()
+        } else {
+            "no H.264 encoder on this graphics card".to_string()
+        };
         let mut made = Some(made);
         let mut failed = Some(failed);
         for activate in candidates {
@@ -1270,9 +1373,9 @@ impl Encoder {
                     CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)
                 },
             };
-            let tried = transform
-                .map_err(|error| said(&error))
-                .and_then(|mft| Self::configure(gpu, mft, size, speed, which == Which::Card));
+            let tried = transform.map_err(|error| said(&error)).and_then(|mft| {
+                Self::configure(gpu, mft, size, speed, which == Which::Card, codec)
+            });
             match tried {
                 Ok((transform, asynchronous, manager)) => {
                     let (Some(made), Some(failed)) = (made.take(), failed.take()) else {
@@ -1284,7 +1387,7 @@ impl Encoder {
                         asynchronous,
                         manager,
                         activate.clone(),
-                        speed,
+                        (speed, codec),
                         made,
                         failed,
                     );
@@ -1320,7 +1423,9 @@ impl Encoder {
         size: (u32, u32),
         speed: Speed,
         on_card: bool,
+        codec: ScreenCodec,
     ) -> Result<(Transform, bool, Option<IMFDXGIDeviceManager>), String> {
+        let av1 = codec == ScreenCodec::Av1;
         let fail = |what: &'static str| {
             move |error: windows::core::Error| format!("{what}: {}", said(&error))
         };
@@ -1354,21 +1459,41 @@ impl Encoder {
                     .map_err(fail("giving the encoder the card"))?;
                 manager = Some(made);
             }
-            let codec = mft.cast::<ICodecAPI>().ok();
-            if let Some(codec) = &codec {
-                settings(codec, speed);
+            let api = mft.cast::<ICodecAPI>().ok();
+            if let Some(api) = &api {
+                settings(api, speed);
             }
-            let output =
-                video_type(&MFVideoFormat_H264, size, speed.fps).map_err(fail("output type"))?;
+            let subtype = if av1 {
+                MFVideoFormat_AV1
+            } else {
+                MFVideoFormat_H264
+            };
+            let output = video_type(&subtype, size, speed.fps).map_err(fail("output type"))?;
             output
                 .SetUINT32(&MF_MT_AVG_BITRATE, speed.bits_per_second)
                 .map_err(fail("output type"))?;
             let _ = with_colour(&output);
+            // H.264's simplest profiles, which every watcher plays; AV1's
+            // Main, 8-bit 4:2:0, as `presets.ts` names it, or the encoder's
+            // own where it takes no profile.
+            let profiles: &[Option<i32>] = if av1 {
+                &[Some(eAVEncAV1VProfile_Main_420_8.0), None]
+            } else {
+                &[
+                    Some(eAVEncH264VProfile_ConstrainedBase.0),
+                    Some(eAVEncH264VProfile_Base.0),
+                ]
+            };
             let mut set = Err("no profile".to_string());
-            for profile in [eAVEncH264VProfile_ConstrainedBase, eAVEncH264VProfile_Base] {
-                output
-                    .SetUINT32(&MF_MT_MPEG2_PROFILE, u32::try_from(profile.0).unwrap_or(66))
-                    .map_err(fail("output type"))?;
+            for profile in profiles {
+                match profile {
+                    Some(profile) => output
+                        .SetUINT32(&MF_MT_MPEG2_PROFILE, u32::try_from(*profile).unwrap_or(66))
+                        .map_err(fail("output type"))?,
+                    None => {
+                        let _ = output.DeleteItem(&MF_MT_MPEG2_PROFILE);
+                    }
+                }
                 set = mft
                     .SetOutputType(0, &output, 0)
                     .map_err(fail("output type"));
@@ -1407,14 +1532,14 @@ impl Encoder {
                     break;
                 }
             }
-            if let Some(codec) = &codec {
-                settings(codec, speed);
+            if let Some(api) = &api {
+                settings(api, speed);
             }
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
                 .map_err(fail("starting the encoder"))?;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
                 .map_err(fail("starting the encoder"))?;
-            Ok((Transform { mft, codec }, asynchronous, manager))
+            Ok((Transform { mft, codec: api }, asynchronous, manager))
         }
     }
 
@@ -1423,7 +1548,7 @@ impl Encoder {
         asynchronous: bool,
         manager: Option<IMFDXGIDeviceManager>,
         activate: Option<IMFActivate>,
-        speed: Speed,
+        (speed, codec): (Speed, ScreenCodec),
         made: Made,
         failed: Failed,
     ) -> Result<Self, String> {
@@ -1443,6 +1568,7 @@ impl Encoder {
         let feed = Arc::new(Feed {
             transform,
             asynchronous,
+            codec,
             duration: 10_000_000 / i64::from(speed.fps.max(1)),
             state: Mutex::new(FeedState {
                 needs: 0,
@@ -1450,6 +1576,8 @@ impl Encoder {
                 reading: VecDeque::new(),
                 last: 0,
                 sets: Vec::new(),
+                av1: Av1Headers::default(),
+                learnt: false,
                 info,
                 done: false,
             }),
@@ -1673,6 +1801,7 @@ impl Feed {
                             })?;
                     }
                     state.sets.clear();
+                    state.learnt = false;
                 }
                 Err(error) => return Err(format!("encoding: {}", said(&error))),
                 Ok(()) => {
@@ -1713,9 +1842,20 @@ impl Feed {
         while state.reading.front().is_some_and(|(read, _)| *read <= time) {
             state.reading.pop_front();
         }
-        let key = nal_types(&bytes).contains(&5)
-            // SAFETY: a question of the sample.
-            || unsafe { sample.GetUINT32(&MFSampleExtension_CleanPoint) }.unwrap_or(0) != 0;
+        // SAFETY: a question of the sample.
+        let clean = unsafe { sample.GetUINT32(&MFSampleExtension_CleanPoint) }.ok();
+        if self.codec == ScreenCodec::Av1 {
+            // A key frame is marked, or carries the sequence header where the
+            // encoder marks none; one without that header gets it back.
+            let key = clean.map_or_else(|| has_av1_header(&bytes), |clean| clean != 0);
+            if !state.learnt {
+                state.learnt = true;
+                state.av1.learn(&self.sequence_header());
+            }
+            let bytes = state.av1.with_header(&bytes, key);
+            return Ok((u64::try_from(time / 10).unwrap_or(0), key, bytes));
+        }
+        let key = nal_types(&bytes).contains(&5) || clean.unwrap_or(0) != 0;
         let bytes = if key {
             if state.sets.is_empty() {
                 state.sets = self.parameter_sets();
@@ -1727,9 +1867,9 @@ impl Feed {
         Ok((u64::try_from(time / 10).unwrap_or(0), key, bytes))
     }
 
-    /// The encoder's SPS and PPS, from its output type, when it gives them
-    /// in Annex B; else none, and key frames go as the encoder made them.
-    fn parameter_sets(&self) -> Vec<u8> {
+    /// What the encoder's output type says comes before its frames: H.264's
+    /// SPS and PPS, or AV1's sequence header. Empty if it says none.
+    fn sequence_header(&self) -> Vec<u8> {
         // SAFETY: questions of the encoder's output type, into a buffer of
         // the size it gives.
         unsafe {
@@ -1739,18 +1879,25 @@ impl Feed {
             let Ok(size) = output.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) else {
                 return Vec::new();
             };
-            let mut sets = vec![0u8; size as usize];
+            let mut header = vec![0u8; size as usize];
             if output
-                .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut sets, None)
+                .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut header, None)
                 .is_err()
             {
                 return Vec::new();
             }
-            if sets.starts_with(&[0, 0, 1]) || sets.starts_with(&[0, 0, 0, 1]) {
-                sets
-            } else {
-                Vec::new()
-            }
+            header
+        }
+    }
+
+    /// The encoder's SPS and PPS, from its output type, when it gives them
+    /// in Annex B; else none, and key frames go as the encoder made them.
+    fn parameter_sets(&self) -> Vec<u8> {
+        let sets = self.sequence_header();
+        if sets.starts_with(&[0, 0, 1]) || sets.starts_with(&[0, 0, 0, 1]) {
+            sets
+        } else {
+            Vec::new()
         }
     }
 
@@ -1916,9 +2063,12 @@ struct Asked {
     /// screen that stops changing sends nothing more, so it goes then,
     /// unless a newer picture went first (`Pacer`).
     held: Option<(Direct3D11CaptureFrame, u64, Instant)>,
+    /// A key frame is asked for: of every format wanted, so of both only
+    /// when somebody wants each, which takes a watcher who plays AV1 and
+    /// not H.264 with one who plays H.264 and not AV1.
     key: bool,
-    /// Somebody watching wants H.264.
-    wanted: bool,
+    /// The formats somebody watching wants, of those the share makes.
+    wanted: Vec<ScreenCodec>,
     shown: bool,
     stop: bool,
 }
@@ -1932,6 +2082,17 @@ impl Shared {
     fn ask(&self, change: impl FnOnce(&mut Asked)) {
         change(&mut lock(&self.asked));
         self.wake.notify_all();
+    }
+}
+
+/// What a share's `encoder` failing gives up for the rest of the run: AV1's,
+/// AV1 alone (`AV1_FAILED`), so the next share is the card's H.264; any
+/// other, sharing from here (`FAILED`), so the next is the page's.
+fn gives_up(encoder: ScreenCodec) -> &'static AtomicBool {
+    if encoder == ScreenCodec::Av1 {
+        &AV1_FAILED
+    } else {
+        &FAILED
     }
 }
 
@@ -1949,6 +2110,16 @@ impl Ending {
                 failed();
             }
             say(ended);
+        }
+    }
+
+    /// What `encoder` failing says: the share ends as failed, and gives up
+    /// what `gives_up` says for the rest of the run.
+    fn encoder_failed(&self, encoder: ScreenCodec, why: String) {
+        let said = lock(&self.0).take();
+        if let Some(say) = said {
+            gives_up(encoder).store(true, Ordering::Relaxed);
+            say(Ended::Failed(why));
         }
     }
 
@@ -1988,21 +2159,26 @@ impl Clock {
 pub struct Asker(Arc<Shared>);
 
 impl Asker {
-    /// Encode H.264 while somebody watching wants it; started again, it
-    /// begins with a key frame.
+    /// Encode H.264, and AV1 where the card makes it (#1032), while
+    /// somebody watching wants each; one started again begins with a key
+    /// frame.
     pub fn want(&self, codecs: &[ScreenCodec]) {
-        let wanted = codecs.contains(&ScreenCodec::Avc1);
+        let wanted: Vec<ScreenCodec> = codecs
+            .iter()
+            .copied()
+            .filter(|codec| matches!(codec, ScreenCodec::Avc1 | ScreenCodec::Av1))
+            .collect();
         self.0.ask(|asked| {
-            if wanted && !asked.wanted {
+            if wanted.iter().any(|codec| !asked.wanted.contains(codec)) {
                 asked.key = true;
             }
             asked.wanted = wanted;
         });
     }
 
-    /// Make the next frame a key frame, of H.264 or of every format.
+    /// Make the next frame a key frame, of the format named or of every one.
     pub fn keyframe(&self, codec: Option<ScreenCodec>) {
-        if codec.is_none_or(|codec| codec == ScreenCodec::Avc1) {
+        if codec.is_none_or(|codec| matches!(codec, ScreenCodec::Avc1 | ScreenCodec::Av1)) {
             self.0.ask(|asked| asked.key = true);
         }
     }
@@ -2013,6 +2189,7 @@ pub struct Capture {
     shared: Arc<Shared>,
     ending: Arc<Ending>,
     pump: Option<std::thread::JoinHandle<()>>,
+    formats: Vec<ScreenCodec>,
 }
 
 impl Capture {
@@ -2038,7 +2215,7 @@ impl Capture {
                 arrived: None,
                 held: None,
                 key: false,
-                wanted: false,
+                wanted: Vec::new(),
                 shown,
                 stop: false,
             }),
@@ -2058,7 +2235,7 @@ impl Capture {
                     let com = Com::new();
                     let pump = com.and_then(|_com| {
                         let pump = Pump::open(&item, speed, which, &shared, &ending, frame)?;
-                        let _ = started.send(Ok(()));
+                        let _ = started.send(Ok(pump.formats()));
                         pump.run(&shared, &ending, &picture, &looked);
                         Ok(())
                     });
@@ -2072,10 +2249,11 @@ impl Capture {
                 format!("no thread: {error}")
             })?;
         let begun = match answer.recv() {
-            Ok(Ok(())) => Ok(Self {
+            Ok(Ok(formats)) => Ok(Self {
                 shared,
                 ending,
                 pump: Some(pump),
+                formats,
             }),
             Ok(Err(why)) => {
                 let _ = pump.join();
@@ -2089,12 +2267,13 @@ impl Capture {
         begun
     }
 
-    /// The formats it makes: H.264 alone, the one the card makes.
+    /// The formats it makes, best first: the card's AV1 where it makes it
+    /// (#1032), and its H.264.
     pub fn formats(&self) -> Vec<ScreenCodec> {
-        vec![ScreenCodec::Avc1]
+        self.formats.clone()
     }
 
-    /// Encode H.264 while somebody watching wants it; started again, it
+    /// Encode each format while somebody watching wants it; started again, it
     /// begins with a key frame.
     pub fn want(&self, codecs: &[ScreenCodec]) {
         self.asker().want(codecs);
@@ -2145,7 +2324,8 @@ struct Pump {
     slots: Vec<Arc<Slot>>,
     preview: Small,
     look: Small,
-    encoder: Option<Encoder>,
+    /// Its encoders, in the order the hello names their formats.
+    encoders: Vec<Coded>,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     item: GraphicsCaptureItem,
@@ -2153,7 +2333,33 @@ struct Pump {
     wic: Option<IWICImagingFactory>,
 }
 
+/// One of a share's encoders, and its own key frames' timing.
+struct Coded {
+    codec: ScreenCodec,
+    encoder: Encoder,
+    /// Somebody wanted it at the last picture: one wanted again starts with
+    /// a key frame.
+    was_wanted: bool,
+    last_key: Option<Instant>,
+}
+
+impl Coded {
+    fn new(codec: ScreenCodec, encoder: Encoder) -> Self {
+        Self {
+            codec,
+            encoder,
+            was_wanted: false,
+            last_key: None,
+        }
+    }
+}
+
 impl Pump {
+    /// The formats the share makes, best first.
+    fn formats(&self) -> Vec<ScreenCodec> {
+        self.encoders.iter().map(|coded| coded.codec).collect()
+    }
+
     fn open<F>(
         item: &GraphicsCaptureItem,
         speed: Speed,
@@ -2183,19 +2389,31 @@ impl Pump {
             .collect::<Result<Vec<_>, _>>()?;
         let preview = gpu.small((PREVIEW_WIDTH, PREVIEW_HEIGHT))?;
         let look = gpu.small((LOOK_WIDTH, LOOK_HEIGHT))?;
-        let encoder = Encoder::open(
-            &gpu,
-            size,
-            speed,
-            which,
-            Box::new(move |micros, key, bytes| {
-                frame(packed(ScreenCodec::Avc1, key, micros, &bytes))
-            }),
-            Box::new({
-                let ending = ending.clone();
-                move |why| ending.say(Ended::Failed(why))
-            }),
-        )?;
+        let frame = Arc::new(frame);
+        let open = |codec: ScreenCodec| {
+            let frame = frame.clone();
+            let ending = ending.clone();
+            Encoder::open(
+                &gpu,
+                size,
+                speed,
+                which,
+                codec,
+                Box::new(move |micros, key, bytes| frame(packed(codec, key, micros, &bytes))),
+                Box::new(move |why| ending.encoder_failed(codec, why)),
+            )
+        };
+        let h264 = open(ScreenCodec::Avc1)?;
+        // AV1 first where the card makes it (#1032), at the share's size;
+        // where it won't open, the share is H.264's alone, as before.
+        let mut encoders = Vec::new();
+        if which == Which::Card && av1_available() {
+            match open(ScreenCodec::Av1) {
+                Ok(av1) => encoders.push(Coded::new(ScreenCodec::Av1, av1)),
+                Err(why) => eprintln!("linger: this share goes without AV1: {why}"),
+            }
+        }
+        encoders.push(Coded::new(ScreenCodec::Avc1, h264));
         let dxgi = gpu.device.cast::<IDXGIDevice>().map_err(fail("the card"))?;
         // SAFETY: the share's own device.
         let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
@@ -2291,7 +2509,7 @@ impl Pump {
             slots,
             preview,
             look,
-            encoder: Some(encoder),
+            encoders,
             pool,
             session,
             item: item.clone(),
@@ -2312,10 +2530,8 @@ impl Pump {
         let mut clock = Clock::default();
         let mut last: Option<Arc<Slot>> = None;
         let mut last_sent = Instant::now();
-        let mut last_key: Option<Instant> = None;
         let mut next_look = Instant::now();
         let mut next_picture = Instant::now();
-        let mut was_wanted = false;
         loop {
             let (arrived, key, wanted, shown) = {
                 let mut asked = lock(&shared.asked);
@@ -2363,7 +2579,7 @@ impl Pump {
                 } else {
                     false
                 };
-                (arrived, key, asked.wanted, asked.shown)
+                (arrived, key, asked.wanted.clone(), asked.shown)
             };
             let now = Instant::now();
             let mut job = None;
@@ -2395,21 +2611,27 @@ impl Pump {
                     }
                 }
             }
-            if let Some(mut job) = job {
-                if wanted {
-                    if !was_wanted || last_key.is_none_or(|at| now - at >= key_every) {
-                        job.key = true;
-                    }
-                    if job.key {
-                        last_key = Some(now);
-                    }
-                    if let Some(encoder) = &self.encoder {
-                        if let Err(why) = encoder.submit(&self.gpu, job) {
-                            ending.say(Ended::Failed(why));
+            if let Some(job) = job {
+                for coded in &mut self.encoders {
+                    let wants = wanted.contains(&coded.codec);
+                    if wants {
+                        let key = job.key
+                            || !coded.was_wanted
+                            || coded.last_key.is_none_or(|at| now - at >= key_every);
+                        if key {
+                            coded.last_key = Some(now);
+                        }
+                        let job = Job {
+                            slot: job.slot.clone(),
+                            micros: job.micros,
+                            key,
+                        };
+                        if let Err(why) = coded.encoder.submit(&self.gpu, job) {
+                            ending.encoder_failed(coded.codec, why);
                         }
                     }
+                    coded.was_wanted = wants;
                 }
-                was_wanted = wanted;
                 last_sent = now;
             }
             // The look, once a second, and the preview, a few times a second
@@ -2485,8 +2707,8 @@ impl Pump {
         if let Some((frame, _, _)) = held {
             let _ = frame.Close();
         }
-        if let Some(encoder) = self.encoder.take() {
-            encoder.close();
+        for coded in self.encoders.drain(..) {
+            coded.encoder.close();
         }
         let _ = self.size;
     }
@@ -2813,6 +3035,7 @@ mod tests {
             (320, 180),
             crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
+            ScreenCodec::Avc1,
             Box::new(|_, _, _| {}),
             Box::new(|why| panic!("failed: {why}")),
         )
@@ -2846,6 +3069,150 @@ mod tests {
         encoder.close();
     }
 
+    /// A sample holding `bytes`, marked a key frame or not, or left unmarked.
+    fn sample_of(bytes: &[u8], clean: Option<bool>) -> IMFSample {
+        // SAFETY: a new sample and buffer of our own, the buffer the bytes'
+        // length.
+        unsafe {
+            let buffer = MFCreateMemoryBuffer(bytes.len() as u32).expect("a buffer");
+            let mut data = std::ptr::null_mut();
+            buffer.Lock(&mut data, None, None).expect("locked");
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+            buffer.Unlock().expect("unlocked");
+            buffer
+                .SetCurrentLength(bytes.len() as u32)
+                .expect("its length");
+            let sample = MFCreateSample().expect("a sample");
+            sample.AddBuffer(&buffer).expect("its buffer");
+            if let Some(clean) = clean {
+                sample
+                    .SetUINT32(&MFSampleExtension_CleanPoint, u32::from(clean))
+                    .expect("marked");
+            }
+            sample
+        }
+    }
+
+    #[test]
+    fn an_av1_encoder_failing_ends_the_share_and_gives_up_av1_alone() {
+        /// Puts AV1 back for the rest of this run's tests, failed or not.
+        struct PutBack;
+        impl Drop for PutBack {
+            fn drop(&mut self) {
+                AV1_FAILED.store(false, Ordering::Relaxed);
+            }
+        }
+        let _put_back = PutBack;
+        assert!(std::ptr::eq(gives_up(ScreenCodec::Av1), &AV1_FAILED));
+        assert!(std::ptr::eq(gives_up(ScreenCodec::Avc1), &FAILED));
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let heard = Arc::clone(&said);
+        let ending = Ending(Mutex::new(Some(Box::new(move |ended| {
+            if let Ended::Failed(why) = ended {
+                lock(&heard).push(why);
+            }
+        }))));
+        ending.encoder_failed(ScreenCodec::Av1, "AV1 broke".into());
+        // Said once: the H.264 encoder stopping with it says nothing more.
+        ending.encoder_failed(ScreenCodec::Avc1, "and H.264".into());
+        assert_eq!(*lock(&said), ["AV1 broke".to_string()]);
+        assert!(AV1_FAILED.load(Ordering::Relaxed));
+        assert!(!av1_available());
+    }
+
+    #[test]
+    fn an_av1_encoders_key_frames_are_told_and_keep_their_sequence_header() {
+        // No card here has AV1, so the reading of its frames is tried on a
+        // feed of AV1 around Microsoft's H.264 encoder, whose output type
+        // gives no AV1 header (#1032).
+        let _com = com();
+        media_foundation().expect("Media Foundation");
+        let gpu = Gpu::new().expect("a graphics card");
+        let encoder = Encoder::open(
+            &gpu,
+            (320, 180),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
+            Which::Software,
+            ScreenCodec::Avc1,
+            Box::new(|_, _, _| {}),
+            Box::new(|why| panic!("failed: {why}")),
+        )
+        .expect("Microsoft's H.264 encoder");
+        let feed = Feed {
+            transform: Transform {
+                mft: encoder.feed.transform.mft.clone(),
+                codec: None,
+            },
+            asynchronous: false,
+            codec: ScreenCodec::Av1,
+            duration: 333_333,
+            state: Mutex::new(FeedState {
+                needs: 0,
+                pending: None,
+                reading: VecDeque::new(),
+                last: 0,
+                sets: Vec::new(),
+                av1: Av1Headers::default(),
+                learnt: false,
+                info: MFT_OUTPUT_STREAM_INFO::default(),
+                done: false,
+            }),
+            made: Box::new(|_, _, _| {}),
+            failed: Box::new(|_| {}),
+            said_failed: AtomicBool::new(false),
+        };
+        let obu = |kind: u8, body: &[u8]| {
+            let mut bytes = vec![(kind << 3) | 0x02, u8::try_from(body.len()).expect("small")];
+            bytes.extend_from_slice(body);
+            bytes
+        };
+        let header = obu(1, &[0, 0, 0, 0x42, 0xa6, 0x7f]);
+        let key = [obu(2, &[]), header.clone(), obu(6, &[7; 12])].concat();
+        let between = [obu(2, &[]), obu(6, &[8; 12])].concat();
+        let read = |bytes: &[u8], clean: Option<bool>| {
+            let mut state = lock(&feed.state);
+            let (_, key, bytes) = feed
+                .frame(&mut state, &sample_of(bytes, clean))
+                .expect("read");
+            (key, bytes)
+        };
+        // Marked a key frame, with its header: as it is.
+        assert_eq!(read(&key, Some(true)), (true, key.clone()));
+        // Marked not: as it is.
+        assert_eq!(read(&between, Some(false)), (false, between.clone()));
+        // A key frame marked, without the header: it gets the last one
+        // back, before its own picture.
+        let healed = [obu(2, &[]), header.clone(), obu(6, &[8; 12])].concat();
+        assert_eq!(read(&between, Some(true)), (true, healed));
+        // Unmarked: a key frame if it has the header, else not.
+        assert_eq!(read(&key, None), (true, key.clone()));
+        assert_eq!(read(&between, None), (false, between.clone()));
+        drop(feed);
+        encoder.close();
+    }
+
+    #[test]
+    fn no_av1_without_a_card_that_makes_it() {
+        let _com = com();
+        media_foundation().expect("Media Foundation");
+        let gpu = Gpu::new().expect("a graphics card");
+        // Microsoft makes no AV1 encoder: AV1 is a card's alone.
+        let opened = Encoder::open(
+            &gpu,
+            (320, 180),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
+            Which::Software,
+            ScreenCodec::Av1,
+            Box::new(|_, _, _| {}),
+            Box::new(|why| panic!("failed: {why}")),
+        );
+        assert!(opened.is_err_and(|why| why.contains("AV1")));
+        // A computer whose shell doesn't share, as GitHub's, offers no AV1.
+        if !available() {
+            assert!(!av1_available());
+        }
+    }
+
     #[test]
     fn an_encoder_let_go_without_close_is_shut_down() {
         let _com = com();
@@ -2856,6 +3223,7 @@ mod tests {
             (320, 180),
             crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
+            ScreenCodec::Avc1,
             Box::new(|_, _, _| {}),
             Box::new(|why| panic!("failed: {why}")),
         )
@@ -2881,6 +3249,7 @@ mod tests {
             (320, 180),
             crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
+            ScreenCodec::Avc1,
             Box::new({
                 let made = made.clone();
                 move |micros, key, frame| lock(&made).push((micros, key, frame))

@@ -3,11 +3,11 @@ import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
 import { BlackWatch, LOOK_EVERY_MS, LOOK_HEIGHT, LOOK_WIDTH, looksBlack } from "./black";
 import { ShareMeter } from "./details";
-import { packFrame, readFrame, readSound } from "./frames";
+import { isScreenCodec, packFrame, readFrame, readSound } from "./frames";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
-import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, type ScreenFps, type ScreenSpeed } from "./presets";
+import { encoderConfig, EVERY_CODEC, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, shellCardMakes, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
-import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellShares, type ShellCapture } from "./shell";
+import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellFailedPartway, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, type ScreenClosing } from "./socket";
 
@@ -308,7 +308,7 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
     return;
   }
   picking = null;
-  const hardware = new Set(capture.codecs.filter((codec) => codec === "avc1"));
+  const hardware = shellCardMakes(capture.codecs);
   const source: Source = { kind: "shell", capture, sends: shellSends ? "asking" : "never" };
   const sharing = new Sharing(options.server, options.api, options.sessionId, speed, source, capture.codecs, hardware, sound, shellSends && options.sound === true);
   running = sharing;
@@ -399,7 +399,7 @@ class Sharing {
   #firstFrameTimer = 0;
   #stopReading: (() => void) | null = null;
   /** The shell's frames go out from a key frame on, after one is skipped. */
-  #shellWaitsForKey = new Set<ScreenCodec>(["vp8", "avc1"]);
+  #shellWaitsForKey = new Set<ScreenCodec>(EVERY_CODEC);
   /** Looked at for whether it has gone black (`black.ts`). */
   #black = new BlackWatch();
   #lookTimer = 0;
@@ -449,9 +449,10 @@ class Sharing {
         if (!this.#done) for (const listener of pictureListeners) listener(picture);
       };
       // The screen went (a shared window closed), or the shell couldn't read
-      // it; on Windows, the next share goes through the page.
+      // it; on Windows, the next share goes through the page, unless the
+      // shell gave up AV1 alone and says it still shares (#1032).
       source.capture.onEnded = (why) => {
-        if (why === "failed") shellFailed();
+        if (why === "failed") shellFailedPartway();
         this.finish(why === "gone" ? null : "no-frames");
       };
       // The shell looks at the share itself, and says what it saw. It looks
@@ -599,7 +600,7 @@ class Sharing {
     if (said.op === "want" && Array.isArray(said.codecs)) {
       this.#attempts = 0;
       const asked: unknown[] = said.codecs;
-      const wanted = asked.filter((codec): codec is ScreenCodec => codec === "vp8" || codec === "avc1");
+      const wanted = asked.filter(isScreenCodec);
       for (const [codec, held] of this.#encoders) {
         if (!wanted.includes(codec)) {
           closeEncoder(held);
@@ -617,7 +618,7 @@ class Sharing {
         this.source.capture.want(wanted);
         for (const codec of wanted) this.source.capture.keyframe(codec);
       } else if (this.#latest) for (const codec of wanted) this.encode(codec, this.#latest, true);
-    } else if (said.op === "keyframe" && (said.codec === "vp8" || said.codec === "avc1")) {
+    } else if (said.op === "keyframe" && isScreenCodec(said.codec)) {
       if (this.source.kind === "shell") {
         this.source.capture.keyframe(said.codec);
         return;

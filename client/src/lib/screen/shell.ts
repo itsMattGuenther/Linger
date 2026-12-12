@@ -2,6 +2,7 @@ import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { ScreenSpeed } from "./presets";
+import { isScreenCodec } from "./frames";
 
 /**
  * A screen shared through the desktop shell (#360, SPEC §4.20, T-1907). On
@@ -103,6 +104,8 @@ export function mayShareThroughShell(): boolean {
 /** Whether the shell can share a screen here: null until it has said. Asked once. */
 let available: boolean | null = null;
 let asking = false;
+/** Each time the shell is asked again after a failure: only the last answer counts. */
+let reasks = 0;
 const listeners = new Set<() => void>();
 
 export function shellShares(): boolean | null {
@@ -130,6 +133,27 @@ function settle(said: boolean): void {
  */
 export function shellFailed(): void {
   if (mayShareThroughShell()) settle(false);
+}
+
+/**
+ * A share from the Windows app's shell failed partway: the shell, asked
+ * again, says whether the rest of this run is its. Its card's H.264 or its
+ * capture failing says no, and the rest shares from the page; its AV1
+ * encoder failing gives up AV1 alone, so the next share is the shell's
+ * H.264 (#1032). A share started before it answers is refused by a shell
+ * that gave up (`no-encoder`), and the page's is next.
+ */
+export function shellFailedPartway(): void {
+  if (!mayShareThroughShell()) return;
+  const ask = ++reasks;
+  invoke<unknown>("screen_share_available").then(
+    (said) => {
+      if (ask === reasks && said !== true) settle(false);
+    },
+    () => {
+      if (ask === reasks) settle(false);
+    },
+  );
 }
 
 /** Told when the shell has said whether it shares. */
@@ -180,10 +204,6 @@ function ended(said: unknown): "gone" | "failed" | null {
   return said.why === "gone" ? "gone" : "failed";
 }
 
-function isCodec(codec: unknown): codec is ScreenCodec {
-  return codec === "avc1" || codec === "vp8";
-}
-
 function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
@@ -202,7 +222,7 @@ export function readSocketSaid(said: unknown): SocketSaid | null {
     case "want": {
       const codecs: unknown = "codecs" in said ? said.codecs : null;
       if (!Array.isArray(codecs)) return null;
-      return { op: "want", codecs: codecs.filter(isCodec), sound: "sound" in said && said.sound === true };
+      return { op: "want", codecs: codecs.filter(isScreenCodec), sound: "sound" in said && said.sound === true };
     }
     case "closed": {
       const code: unknown = "code" in said ? said.code : null;
@@ -214,7 +234,7 @@ export function readSocketSaid(said: unknown): SocketSaid | null {
       const counts: ShellCounts = { captured: count("captured" in said ? said.captured : 0), codecs: {} };
       if (typeof codecs === "object" && codecs !== null) {
         for (const [codec, each] of Object.entries(codecs)) {
-          if (!isCodec(codec) || typeof each !== "object" || each === null) continue;
+          if (!isScreenCodec(codec) || typeof each !== "object" || each === null) continue;
           const read = (key: string): number => count(Reflect.get(each, key));
           counts.codecs[codec] = { sent: read("sent"), bytes: read("bytes"), lineBehind: read("line_behind"), tooBig: read("too_big") };
         }
@@ -303,7 +323,7 @@ export async function captureInShell(speed: ScreenSpeed, shown: boolean): Promis
     const made = await invoke<unknown>("screen_share_start", { quality: speed.quality, newer: speed.newer, shown, frames, pictures, says });
     // What this share makes, as the shell said it, in its order; VP8 alone
     // if it said nothing a share can send.
-    const codecs = Array.isArray(made) ? made.filter((codec): codec is ScreenCodec => codec === "avc1" || codec === "vp8") : [];
+    const codecs = Array.isArray(made) ? made.filter(isScreenCodec) : [];
     if (codecs.length > 0) capture.codecs = codecs;
     return capture;
   } catch (error) {

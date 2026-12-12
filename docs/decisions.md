@@ -2752,3 +2752,52 @@ morning. Each says how to undo it.
   room of 8 and 12 MiB (`ScreenQuality::ceiling`). The costs in the host
   guide are estimates from the rates, marked so, until they're measured on a
   real server.
+
+## Decided: AV1 where the sharer's card makes it, and who is sent it (#1032)
+
+Decided without Matt, overnight 2026-12-11, under his brief for the game
+streaming work. Each can be undone where it says.
+
+- **No new field in `GET /server`.** Every server since 0.5.3 (#711,
+  checked against 0.5.5) reads a hello's format lists
+  leniently: a name it doesn't know is left out, not refused
+  (`known_codecs` in `crates/linger-core/src/screen.rs`). So an app names
+  `av1` to any server, and an older one sends H.264 as before. #1032 had
+  planned to ask only servers that say they know it; that's not needed.
+- **The server's choice stays as it was**: the first of the sharer's
+  formats that every watcher plays, for everybody. One watcher without AV1
+  means what that rule gives today, H.264 most often. Sending each watcher its own best would
+  have the sharer make and upload both, two thirds more of the sharer's
+  upload, which is often a home connection's, for a picture about the same.
+  To change it, `choose` in `crates/linger-server/src/gateway/screens.rs`.
+- **Two thirds of H.264's rate** (`Speed::av1_bits`,
+  `client/src-tauri/src/screen_shell/common.rs`), as #1032 says: about the
+  same picture for a third fewer bits.
+- **A watcher asks for AV1 only where its engine plays it on the graphics
+  card** (`hardwareAcceleration: "prefer-hardware"`, `decoderConfig` in
+  `client/src/lib/screen/presets.ts`): on the processor a big share's AV1
+  costs far more than its H.264. The WebCodecs spec makes that a hint, so
+  only Chromium's engine is asked (the Windows app, Android), whose answer
+  is no without a decoder on the card; the iPhone's and a Mac's WebKit get
+  H.264 (`holdsToHardware` in `client/src/lib/screen/probe.ts`, which is
+  where to add an engine once it's shown to hold to it). The Linux app never asks (#730: its
+  WebKit plays shared screens with GStreamer's software decoders), which
+  also settles #1032's box about Linux watchers at each option: they get
+  H.264, as measured for #730. To change it, `playable` in
+  `client/src/lib/screen/probe.ts`.
+- **Only the desktop apps' shells make AV1**, never the page: the page's
+  path stays as it was, the fallback.
+- **The Windows app offers AV1 only where its card's first key frame is
+  one a watcher can start from** (`trial_of` in
+  `client/src-tauri/src/screen_shell/windows.rs`): Microsoft documents no
+  shape for what its AV1 encoders hand out, and nobody here has an AV1 card
+  on Windows to see. The trial checks it once a run; a card that fails it,
+  or whose AV1 won't open at a share's size, shares H.264 alone, as before.
+- **An AV1 encoder that fails after a share has started ends that share**,
+  as an H.264 one failing does today, and gives up AV1 alone for the run:
+  the next share is the card's H.264, never the page's (`gives_up` in
+  `client/src-tauri/src/screen_shell/windows.rs`, `in_av1_branch` in
+  `linux.rs`). Carrying on in H.264 mid-share would be rarer than the
+  plumbing is worth. The Linux app also tries AV1 at a share's size once a
+  run before it offers it there (`av1_encoder_at`), as `biggest` tries
+  H.264 at the big options.

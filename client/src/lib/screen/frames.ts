@@ -16,12 +16,18 @@ import type { ScreenCodec } from "../../generated/ScreenCodec";
 export const FRAME_VERSION = 1;
 export const FRAME_HEADER_BYTES = 12;
 
-const CODEC_BYTE: Readonly<Record<ScreenCodec, number>> = { vp8: 1, avc1: 2 };
+const CODEC_BYTE: Readonly<Record<ScreenCodec, number>> = { vp8: 1, avc1: 2, av1: 3 };
 
 function codecOf(byte: number): ScreenCodec | null {
   if (byte === 1) return "vp8";
   if (byte === 2) return "avc1";
+  if (byte === 3) return "av1";
   return null;
+}
+
+/** Whether `codec`, from the server or the shell, names a format this app knows. */
+export function isScreenCodec(codec: unknown): codec is ScreenCodec {
+  return codec === "vp8" || codec === "avc1" || codec === "av1";
 }
 
 /** One frame read off the socket. */

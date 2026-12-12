@@ -284,13 +284,14 @@ fn draws_on_cpu(gdk_gl: Option<&OsStr>, disable_dmabuf: Option<&OsStr>) -> bool 
 /// is picked its frames come on `frames`, and the preview's JPEG pictures on
 /// `pictures` while it's `shown`. Answers with the formats it makes, best
 /// first, for the share's hello: on Linux H.264 too where the graphics card
-/// makes it (#733), on Windows H.264 alone, from the card. Each is encoded
+/// makes it (#733), on Windows H.264 alone, from the card, and on either AV1
+/// first where the card makes that (#1032). Each is encoded
 /// only once `screen_share_want` asks for it. Refused with `declined` when
 /// the picker was closed, `no-screen` when the system gave none, and
 /// `no-encoder` when it couldn't be read or encoded. `quality` is Share's
 /// option (#1031), and `newer` whether the server said which it allows,
 /// which a server from before didn't: High is sent at its older rate there.
-/// Best and Original are made in H.264 alone, from the card.
+/// Best and Original are made in the card's AV1 and H.264 alone.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri hands each one over by name.
 pub async fn screen_share_start(
@@ -321,6 +322,10 @@ pub async fn screen_share_start(
                 "no-screen".to_string()
             }
         })?;
+        // AV1 tried at the size it's sent at, once a run and off the async
+        // threads (#1032), so the start finds the answer waiting.
+        let size = picked.sent_size(speed);
+        let _ = tokio::task::spawn_blocking(move || linux::av1_encoder_at(size)).await;
         let capture = linux::Capture::start(
             picked,
             speed,
@@ -345,10 +350,10 @@ pub async fn screen_share_start(
         }
         let mut formats = capture.formats();
         // Best's and Original's pictures are too big for VP8 on the
-        // processor: only the card's H.264, where it makes them (which is
-        // where they're offered, `screen_share_big`).
+        // processor: only the card's AV1 and H.264, where it makes them
+        // (which is where they're offered, `screen_share_big`).
         if speed.big() && formats.contains(&ScreenCodec::Avc1) {
-            formats.retain(|codec| *codec == ScreenCodec::Avc1);
+            formats.retain(|codec| matches!(codec, ScreenCodec::Av1 | ScreenCodec::Avc1));
         }
         // Another start finished while the picker was open: that one goes.
         let before = lock(&app.state::<ScreenShares>()).replace(Running {

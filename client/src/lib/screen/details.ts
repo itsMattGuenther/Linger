@@ -411,7 +411,7 @@ export class WatchReader {
   }
 }
 
-const CODEC_NAME: Readonly<Record<ScreenCodec, string>> = { avc1: "H.264", vp8: "VP8" };
+const CODEC_NAME: Readonly<Record<ScreenCodec, string>> = { av1: "AV1", avc1: "H.264", vp8: "VP8" };
 
 function whole(value: number): string {
   return String(Math.round(value));

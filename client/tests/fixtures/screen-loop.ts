@@ -217,10 +217,14 @@ function api(baseUrl: string, token: string): AuthedApi {
 /**
  * How the stand-in shell answers the next share: frames of the canvas
  * ("ok"); the picker closed ("declined"); nothing it can encode
- * ("no-encoder"); frames, then the screen lost a second in ("fails"); or
- * the picker left open until `loop.pick()` answers it ("waits").
+ * ("no-encoder"); frames, then the screen lost a second in ("fails"), after
+ * which it no longer shares, as a real one whose H.264 failed; the same,
+ * but as one whose AV1 alone failed, which still shares ("av1-fails",
+ * #1032); or the picker left open until `loop.pick()` answers it ("waits").
  */
 let shellMode = "ok";
+/** The stand-in shell no longer shares, as a real one after a failure says. */
+let shellGaveUp = false;
 /** What the page asked the stand-in shell, in order. */
 const shellAsked: string[] = [];
 let answerPicker: (() => void) | null = null;
@@ -353,7 +357,14 @@ function shellShare(fps: number, frames: { id: number; sent: number }, pictures:
     key = true;
   };
   shellKeyframe = keyframe;
-  if (shellMode === "fails") window.setTimeout(() => tell(says, { op: "ended", why: "failed" }), 1_000);
+  if (shellMode === "fails" || shellMode === "av1-fails") {
+    // Only the Windows app's shell gives up: the Linux app's shares in VP8 after.
+    const gaveUp = shellMode === "fails" && /\bWindows\b/.test(navigator.userAgent);
+    window.setTimeout(() => {
+      if (gaveUp) shellGaveUp = true;
+      tell(says, { op: "ended", why: "failed" });
+    }, 1_000);
+  }
   // Looked at once a second, as GStreamer's look does.
   const looks = window.setInterval(() => tell(says, { op: "looks", black: colour === "#000000" }), 1_000);
   const previews = window.setInterval(() => {
@@ -390,7 +401,7 @@ if (new URLSearchParams(location.search).has("shell")) {
     shellAsked.push(command);
     if (command === "show_notification") notices.push(args);
     if (command === "plugin:event|emit_to" && typeof args === "object" && args !== null) shellAsked.push(`emit_to ${String(Reflect.get(args, "event"))}`);
-    if (command === "screen_share_available") return true;
+    if (command === "screen_share_available") return !shellGaveUp;
     // `?big`: the card makes Best and Original (#1031).
     if (command === "screen_share_big") return new URLSearchParams(location.search).has("big") ? "original" : "high";
     // `?cpu`: the shell had WebKit draw without the GPU, where building a decoder aborts the page (#729).

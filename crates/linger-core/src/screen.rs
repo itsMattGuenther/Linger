@@ -29,6 +29,13 @@ pub enum ScreenCodec {
     /// H.264 in Annex B, its parameter sets on every key frame: what a
     /// graphics card makes cheaply, and what phones play in hardware.
     Avc1,
+    /// AV1, each frame a temporal unit of OBUs with their sizes, the
+    /// sequence header on every key frame (#1032): made only by a graphics
+    /// card that encodes it, at about two thirds of H.264's bits for the
+    /// same picture. A server from before reads the name as one it doesn't
+    /// know and leaves it out of a hello's list (`known_codecs`), so an app
+    /// names it to any server.
+    Av1,
 }
 
 impl ScreenCodec {
@@ -38,6 +45,7 @@ impl ScreenCodec {
         match self {
             Self::Vp8 => 1,
             Self::Avc1 => 2,
+            Self::Av1 => 3,
         }
     }
 
@@ -47,6 +55,7 @@ impl ScreenCodec {
         match byte {
             1 => Some(Self::Vp8),
             2 => Some(Self::Avc1),
+            3 => Some(Self::Av1),
             _ => None,
         }
     }
@@ -55,6 +64,7 @@ impl ScreenCodec {
         match name {
             "vp8" => Some(Self::Vp8),
             "avc1" => Some(Self::Avc1),
+            "av1" => Some(Self::Av1),
             _ => None,
         }
     }
@@ -382,7 +392,7 @@ mod tests {
     fn a_hello_reads_formats_leniently_and_in_order() {
         let hello: ScreenHello = serde_json::from_value(serde_json::json!({
             "op": "share", "token": "t", "session_id": "s", "fps": 60,
-            "encode": ["av1", "avc1", "vp8", "avc1"]
+            "encode": ["next-format", "av1", "avc1", "vp8", "avc1"]
         }))
         .expect("a share hello");
         let ScreenHello::Share { fps, encode, .. } = hello else {
@@ -390,11 +400,27 @@ mod tests {
         };
         assert_eq!(fps, 60);
         // A format this server doesn't know is left out, and a repeat once.
-        assert_eq!(encode, vec![ScreenCodec::Avc1, ScreenCodec::Vp8]);
+        assert_eq!(
+            encode,
+            vec![ScreenCodec::Av1, ScreenCodec::Avc1, ScreenCodec::Vp8]
+        );
         let ask: ScreenWatchAsks =
             serde_json::from_value(serde_json::json!({"op": "watch", "target": "x"}))
                 .expect("a watch with no formats");
         assert!(matches!(ask, ScreenWatchAsks::Watch { decode: None, .. }));
+    }
+
+    #[test]
+    fn av1_is_named_and_numbered_as_the_protocol_says() {
+        assert_eq!(
+            serde_json::to_value(ScreenCodec::Av1).expect("json"),
+            serde_json::json!("av1")
+        );
+        for codec in [ScreenCodec::Vp8, ScreenCodec::Avc1, ScreenCodec::Av1] {
+            assert_eq!(ScreenCodec::from_byte(codec.byte()), Some(codec));
+        }
+        assert_eq!(ScreenCodec::Av1.byte(), 3);
+        assert_eq!(ScreenCodec::from_byte(4), None);
     }
 
     #[test]

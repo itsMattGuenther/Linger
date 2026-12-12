@@ -102,8 +102,22 @@ export const KEYFRAME_EVERY_MS = 10_000;
  * at level 4.2, which reaches 1080p at 60 frames a second and which every
  * hardware encoder and phone decoder takes. A decoder set up for it plays
  * the bigger pictures too (measured in Chromium and WebKit, 2026-12-11).
+ * AV1's is the Main profile at level 5.1, which covers 4K at 60 frames a
+ * second, 8-bit (#1032); only a sharing app's graphics card makes it, never
+ * the page.
  */
-export const CODEC_STRING: Readonly<Record<ScreenCodec, string>> = { vp8: "vp8", avc1: "avc1.42E02A" };
+export const CODEC_STRING: Readonly<Record<ScreenCodec, string>> = { vp8: "vp8", avc1: "avc1.42E02A", av1: "av01.0.13M.08" };
+
+/** Every format a share can be made in. */
+export const EVERY_CODEC: readonly ScreenCodec[] = ["av1", "avc1", "vp8"];
+
+/**
+ * Which of a sharing app's shell's formats its graphics card makes: its
+ * H.264 and its AV1 (#1032) always do; its VP8 is the processor's.
+ */
+export function shellCardMakes(codecs: readonly ScreenCodec[]): Set<ScreenCodec> {
+  return new Set(codecs.filter((codec) => codec === "avc1" || codec === "av1"));
+}
 
 /**
  * The H.264 level an encoder is asked for at `width` by `height` and `fps`:
@@ -147,7 +161,13 @@ export function encoderConfig(codec: ScreenCodec, speed: ScreenSpeed, width: num
   return config;
 }
 
-/** The decoder's settings for one format. */
+/**
+ * The decoder's settings for one format. AV1's asks for the graphics card
+ * (#1032), so an engine that would play it only on the processor says it
+ * can't, and the watcher is sent H.264.
+ */
 export function decoderConfig(codec: ScreenCodec): VideoDecoderConfig {
-  return { codec: CODEC_STRING[codec], optimizeForLatency: true };
+  const config: VideoDecoderConfig = { codec: CODEC_STRING[codec], optimizeForLatency: true };
+  if (codec === "av1") config.hardwareAcceleration = "prefer-hardware";
+  return config;
 }

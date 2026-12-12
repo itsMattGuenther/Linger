@@ -16,6 +16,10 @@ describe("a screen frame (PROTOCOL §8)", () => {
     expect(read?.micros).toBe(1_234_567);
     expect([...(read?.data ?? [])]).toEqual([9, 8, 7]);
     expect(readFrame(packFrame("vp8", false, 0, picture))?.codec).toBe("vp8");
+    // AV1 is format 3 (#1032), as the server numbers it.
+    const av1 = packFrame("av1", true, 0, picture);
+    expect(new Uint8Array(av1)[1]).toBe(3);
+    expect(readFrame(av1)?.codec).toBe("av1");
   });
 
   it("reads nothing from a header alone, another version, or a format it doesn't know", () => {

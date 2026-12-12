@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellBiggest, shellFailed, shellPlays, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellBiggest, shellFailed, shellFailedPartway, shellPlays, shellShares } = await import("./shell");
 const { screenSpeed } = await import("./presets");
 const HIGH = screenSpeed("high", false);
 const LOW = screenSpeed("low", false);
@@ -118,6 +118,19 @@ describe("sharing through the shell", () => {
     ]);
   });
 
+  it("offers AV1 first where the shell's card makes it, and asks for it by name (#1032)", async () => {
+    shell.answer = (command) => Promise.resolve(command === "screen_share_start" ? ["av1", "avc1", "vp8"] : undefined);
+    const capture = await captureInShell(HIGH, false);
+    if (typeof capture === "string") throw new Error(capture);
+    expect(capture.codecs).toEqual(["av1", "avc1", "vp8"]);
+    capture.want(["av1"]);
+    capture.keyframe("av1");
+    expect(shell.calls.slice(1)).toEqual([
+      { command: "screen_share_want", args: { codecs: ["av1"] } },
+      { command: "screen_share_keyframe", args: { codec: "av1" } },
+    ]);
+  });
+
   it("is a VP8 share where the shell says nothing it makes", async () => {
     shell.answer = () => Promise.resolve(null);
     const capture = await captureInShell(LOW, false);
@@ -191,11 +204,30 @@ describe("sharing through the Windows app's shell (#1030)", () => {
     expect(shellShares()).toBe(false);
     // The Linux app has no page to share from, so its shell keeps sharing.
     forgetShell();
+    shell.answer = () => Promise.resolve(true);
     vi.stubGlobal("navigator", { userAgent: LINUX });
     shellShares();
     await vi.waitFor(() => expect(shellShares()).toBe(true));
     shellFailed();
     expect(shellShares()).toBe(true);
+  });
+
+  it("after a share fails partway, asks the shell again: its AV1 alone failing keeps the shell, anything else the page (#1032)", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    shell.answer = () => Promise.resolve(true);
+    shellShares();
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    const asked = () => shell.calls.filter((call) => call.command === "screen_share_available").length;
+    shellFailedPartway();
+    // Asked again, the shell still shares: its answer stands, never false between.
+    expect(asked()).toBe(2);
+    await Promise.resolve();
+    expect(shellShares()).toBe(true);
+    // Its card's H.264 failing: the shell says no, and the page's it is.
+    shell.answer = () => Promise.resolve(false);
+    shellFailedPartway();
+    expect(asked()).toBe(3);
+    await vi.waitFor(() => expect(shellShares()).toBe(false));
   });
 
   it("offers H.264 alone where the shell makes nothing else", async () => {

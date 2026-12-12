@@ -2644,7 +2644,7 @@ screen".
 within `linger-core::limits::SCREEN_HELLO_MS` (10 s), says who it is and what for:
 
 ```ts
-type ScreenCodec = "vp8" | "avc1"     // VP8, or H.264 in Annex B
+type ScreenCodec = "vp8" | "avc1" | "av1"   // VP8, H.264 in Annex B, or AV1 (#1032)
 type ScreenHello =
   | { op: "share"; token: string; session_id: string; fps: 30 | 60; encode: ScreenCodec[]; sound?: boolean }
   | { op: "watch"; token: string; session_id: string; target: string; decode: ScreenCodec[]; sound?: boolean }
@@ -2656,7 +2656,9 @@ session is that person's and has a voice seat. Then:
 
 - **`share`**: at most `MAX_SCREENS_PER_ROOM` (3) sessions share in one room at a time;
   `fps` is 30 or 60; `encode` names the formats the app can make, best first, and needs at
-  least one the server knows. A session that already shares is sharing again: its old
+  least one the server knows. A name the server doesn't know is left out of either list,
+  as servers have done since 0.5.3 (#711), so an app may name a newer format to any of
+  them (`av1`, #1032). A session that already shares is sharing again: its old
   socket closes (4006) and the new one takes over, at the new `fps`. `sound: true` says
   the share carries the computer's sound (below); left out, it carries none.
 - **`watch`**: `target` is a session sharing in the same room's voice, not this one.
@@ -2684,7 +2686,7 @@ encoded frame as WebCodecs made it (`EncodedVideoChunk`).
 | Bytes | |
 |---|---|
 | 0 | Version, `1` (a sound packet's is `2`, below) |
-| 1 | Format: `1` VP8, `2` H.264 (Annex B, parameter sets on every key frame) |
+| 1 | Format: `1` VP8, `2` H.264 (Annex B, parameter sets on every key frame), `3` AV1 (one temporal unit of OBUs with their sizes, the sequence header on every key frame, #1032) |
 | 2 | Flags: bit 0 set on a key frame, the others `0` |
 | 3 | `0` |
 | 4–11 | When the frame was captured, in microseconds on the sharer's clock, big-endian |
@@ -3022,6 +3024,19 @@ above), and an old server drops any sound packet as a frame of an unknown versio
 | old | new, kept to `low` | Low as before; High's hello at 60 fps is turned away (4005), and the old app says the server didn't take the share |
 
 A watcher's app, old or new, plays the bigger pictures, since its decoder takes them.
+
+**AV1 (#1032)** works both ways like this. Only the desktop apps' shells make it, where
+the graphics card encodes it, and only an app whose engine plays it on the graphics card
+asks for it: one on Chromium's engine (the Windows app, Android), whose answer holds to
+that. The Linux app never does, since it plays shared screens on the processor (#730),
+nor do the iPhone's and a Mac's WebKit, which needn't.
+
+| Sharing app | Server | Watching apps | What happens |
+|---|---|---|---|
+| new, card makes AV1 | new | all play AV1 | AV1, at two thirds of H.264's rate |
+| new, card makes AV1 | new | any doesn't | As before: the next of the sharer's formats every watcher plays, H.264 most often, for everybody |
+| new, card makes AV1 | old | any | The old server leaves `av1` out of both lists: H.264, as before |
+| old, or no AV1 on the card | either | any | As before |
 
 **A share starting (#746)** works both ways too. The sound for a share starting, Watch
 in the voice bar and Watch staying lit are an app's own, drawn from `voice.state`, so

@@ -77,6 +77,12 @@ impl Speed {
         }
     }
 
+    /// What AV1 aims for (#1032): two thirds of H.264's rate, about the
+    /// same picture from a card's AV1 encoder.
+    pub fn av1_bits(self) -> u32 {
+        self.bits_per_second / 3 * 2
+    }
+
     /// Whether this option's frames are the bigger ones Best and Original
     /// send, which only a server that says it allows them takes.
     pub fn big(self) -> bool {
@@ -294,6 +300,211 @@ pub fn with_parameter_sets(frame: &[u8], sets: &[u8]) -> Vec<u8> {
     out
 }
 
+/// AV1's sequence header OBU, kept from the encoder's frames so a key frame
+/// without one gets it back (#1032): a watcher starting from any key frame
+/// needs it, and `ScreenCodec::Av1` says every key frame has it. NVIDIA's
+/// encoder puts it on each already; nothing says every card's does.
+#[derive(Default)]
+pub struct Av1Headers {
+    header: Option<Vec<u8>>,
+}
+
+/// AV1's OBU types this reads: the sequence header, the temporal delimiter
+/// that starts a unit, and a frame's header, alone or with the frame.
+const OBU_SEQUENCE_HEADER: u8 = 1;
+const OBU_TEMPORAL_DELIMITER: u8 = 2;
+#[cfg_attr(not(windows), allow(dead_code))]
+const OBU_FRAME_HEADER: u8 = 3;
+#[cfg_attr(not(windows), allow(dead_code))]
+const OBU_FRAME: u8 = 6;
+
+impl Av1Headers {
+    /// Learn the sequence header from what an encoder says of its output
+    /// before its first frame (Media Foundation's sequence header blob): an
+    /// `av1C` record, whose OBUs follow its first four bytes, or the OBUs
+    /// alone. An OBU's first bit is always 0, so the record's first byte,
+    /// 0x81, tells them apart. Windows' alone: GStreamer's encoders put it
+    /// on their frames.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn learn(&mut self, config: &[u8]) {
+        let config = match config {
+            [0x81, _, _, _, rest @ ..] => rest,
+            _ => config,
+        };
+        if let Some(found) = obus(config) {
+            if let Some(&(_, start, end)) =
+                found.iter().find(|(kind, ..)| *kind == OBU_SEQUENCE_HEADER)
+            {
+                self.header = Some(with_size(&config[start..end]));
+            }
+        }
+    }
+
+    /// `unit`, one temporal unit of OBUs with their sizes, with the last
+    /// sequence header put in after its temporal delimiter when it's a key
+    /// frame without one. One that has one is kept for later. A unit this
+    /// can't read goes as it is.
+    pub fn with_header(&mut self, unit: &[u8], key: bool) -> Vec<u8> {
+        let Some(obus) = obus(unit) else {
+            return unit.to_vec();
+        };
+        if let Some(&(_, start, end)) = obus.iter().find(|(kind, ..)| *kind == OBU_SEQUENCE_HEADER)
+        {
+            self.header = Some(with_size(&unit[start..end]));
+            return unit.to_vec();
+        }
+        match (&self.header, key) {
+            (Some(header), true) => {
+                let at = match obus.first() {
+                    Some(&(OBU_TEMPORAL_DELIMITER, _, end)) => end,
+                    _ => 0,
+                };
+                let mut whole = Vec::with_capacity(unit.len() + header.len());
+                whole.extend_from_slice(&unit[..at]);
+                whole.extend_from_slice(header);
+                whole.extend_from_slice(&unit[at..]);
+                whole
+            }
+            _ => unit.to_vec(),
+        }
+    }
+}
+
+/// Whether `unit` is an AV1 key frame a watcher can start from: OBUs with
+/// their sizes, its sequence header, and a frame. The Windows shell offers
+/// AV1 only where its card's first key frame is one (#1032).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn av1_starts(unit: &[u8]) -> bool {
+    obus(unit).is_some_and(|found| {
+        found.iter().any(|(kind, ..)| *kind == OBU_SEQUENCE_HEADER)
+            && found
+                .iter()
+                .any(|(kind, ..)| matches!(*kind, OBU_FRAME | OBU_FRAME_HEADER))
+    })
+}
+
+/// What a card's AV1 trial has seen (#1032). Its first frame must be a key
+/// frame a watcher can start from, and so must one it's asked for after: a
+/// watcher who joins later gets a key frame only by asking, so an encoder
+/// that ignored the ask would leave them waiting.
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Av1Trial {
+    first: bool,
+    asked: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Av1Trial {
+    /// Whether to ask for a key frame with the next picture: once, after
+    /// the first frame came.
+    pub fn ask(&mut self) -> bool {
+        let ask = self.first && !self.asked;
+        self.asked |= ask;
+        ask
+    }
+
+    /// Told each frame the encoder made: whether it's a key frame, and one
+    /// a watcher can start from. The trial's answer once it has one.
+    pub fn made(&mut self, key: bool, starts: bool) -> Option<Result<(), &'static str>> {
+        if !self.first {
+            self.first = true;
+            return (!(key && starts))
+                .then_some(Err("its first frame isn't one a watcher can start from"));
+        }
+        match (key, starts, self.asked) {
+            (false, ..) => None,
+            (true, false, _) => Some(Err("a key frame isn't one a watcher can start from")),
+            (true, true, true) => Some(Ok(())),
+            (true, true, false) => None,
+        }
+    }
+
+    /// Why a trial that ran out of time failed.
+    pub fn short(&self) -> &'static str {
+        if self.first {
+            "no key frame when asked for one"
+        } else {
+            "no frames"
+        }
+    }
+}
+
+/// Whether `unit` carries a sequence header, which encoders put on key
+/// frames: what tells one, where an encoder doesn't mark its key frames.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn has_av1_header(unit: &[u8]) -> bool {
+    obus(unit).is_some_and(|found| found.iter().any(|(kind, ..)| *kind == OBU_SEQUENCE_HEADER))
+}
+
+/// `obu` with its size in it, as an OBU put before another must have: as it
+/// is when it has one already.
+fn with_size(obu: &[u8]) -> Vec<u8> {
+    let Some(&head) = obu.first() else {
+        return Vec::new();
+    };
+    if head & 0x02 != 0 {
+        return obu.to_vec();
+    }
+    let header = (1 + usize::from(head & 0x04 != 0)).min(obu.len());
+    let payload = &obu[header..];
+    let mut sized = Vec::with_capacity(obu.len() + 8);
+    sized.push(head | 0x02);
+    sized.extend_from_slice(&obu[1..header]);
+    let mut size = payload.len();
+    loop {
+        let byte = u8::try_from(size & 0x7f).unwrap_or(0);
+        size >>= 7;
+        if size == 0 {
+            sized.push(byte);
+            break;
+        }
+        sized.push(byte | 0x80);
+    }
+    sized.extend_from_slice(payload);
+    sized
+}
+
+/// The OBUs in `unit`: each one's type and where it starts and ends. None
+/// if one runs past the end, or one without its size isn't the last.
+pub fn obus(unit: &[u8]) -> Option<Vec<(u8, usize, usize)>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < unit.len() {
+        let head = unit[at];
+        let kind = (head >> 3) & 0x0f;
+        let extended = head & 0x04 != 0;
+        let sized = head & 0x02 != 0;
+        let mut next = at + 1 + usize::from(extended);
+        let end = if sized {
+            let (size, read) = leb128(unit.get(next..)?)?;
+            next += read;
+            next.checked_add(size)?
+        } else {
+            unit.len()
+        };
+        if end > unit.len() || next > end {
+            return None;
+        }
+        found.push((kind, at, end));
+        at = end;
+    }
+    Some(found)
+}
+
+/// An unsigned LEB128 number at the start of `bytes`, and how many bytes it
+/// took: at most eight, as AV1's are.
+fn leb128(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut value: u64 = 0;
+    for (index, byte) in bytes.iter().take(8).enumerate() {
+        value |= u64::from(byte & 0x7f) << (7 * index);
+        if byte & 0x80 == 0 {
+            return Some((usize::try_from(value).ok()?, index + 1));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +565,157 @@ mod tests {
                 .bits_per_second,
             2_500_000
         );
+    }
+
+    /// An OBU of `kind` with its size and `body`.
+    fn obu(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![(kind << 3) | 0x02, u8::try_from(body.len()).expect("small")];
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    #[test]
+    fn an_av1_key_frame_without_its_sequence_header_gets_the_last_one_back() {
+        let delimiter = obu(2, &[]);
+        let header = obu(1, &[1, 2, 3]);
+        let picture = obu(6, &[9; 20]);
+        let mut headers = Av1Headers::default();
+        // A key frame with its header goes as it is, and the header is kept.
+        let first = [delimiter.clone(), header.clone(), picture.clone()].concat();
+        assert_eq!(headers.with_header(&first, true), first);
+        // A frame between key frames needs none.
+        let between = [delimiter.clone(), picture.clone()].concat();
+        assert_eq!(headers.with_header(&between, false), between);
+        // A key frame without one gets it, after its temporal delimiter.
+        assert_eq!(headers.with_header(&between, true), first);
+        // Without a temporal delimiter, in front.
+        assert_eq!(
+            headers.with_header(&picture, true),
+            [header.clone(), picture.clone()].concat()
+        );
+    }
+
+    #[test]
+    fn an_av1_unit_that_cant_be_read_goes_as_it_is() {
+        let mut headers = Av1Headers::default();
+        headers.with_header(&[obu(1, &[7]), obu(6, &[1])].concat(), true);
+        // An OBU that says it's longer than what's there.
+        let cut = [0x32, 0x40, 1, 2];
+        assert_eq!(headers.with_header(&cut, true), cut);
+        // A size that never ends.
+        let endless = [0x32, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+        assert_eq!(headers.with_header(&endless, true), endless);
+        // Nothing kept yet: a key frame without a header goes as it is.
+        let mut fresh = Av1Headers::default();
+        let alone = obu(6, &[3]);
+        assert_eq!(fresh.with_header(&alone, true), alone);
+        // An OBU without its size is read to the end.
+        let unsized_last = [obu(2, &[]), vec![0x30, 5, 5]].concat();
+        let mut kept = Av1Headers::default();
+        kept.with_header(&obu(1, &[8]), true);
+        assert_eq!(
+            kept.with_header(&unsized_last, true),
+            [obu(2, &[]), obu(1, &[8]), vec![0x30, 5, 5]].concat()
+        );
+    }
+
+    /// The sequence header an RTX 4090's AV1 encoder put on a 1280x720
+    /// share's key frames (nvav1enc, 2026-12-11).
+    const REAL_HEADER: [u8; 16] = [
+        0x0a, 0x0e, 0x00, 0x00, 0x00, 0x42, 0xa6, 0x7f, 0xd9, 0xe0, 0x10, 0xce, 0x80, 0x80, 0x80,
+        0x82,
+    ];
+
+    #[test]
+    fn an_encoders_own_av1_header_is_learnt_from_its_record_or_its_obus() {
+        let delimiter = obu(2, &[]);
+        let picture = obu(6, &[9; 20]);
+        let key_without = [delimiter.clone(), picture.clone()].concat();
+        let key_with = [delimiter.clone(), REAL_HEADER.to_vec(), picture.clone()].concat();
+        // An av1C record: four bytes, then the sequence header.
+        let mut headers = Av1Headers::default();
+        headers.learn(&[[0x81, 0x08, 0x0c, 0x00].as_slice(), &REAL_HEADER].concat());
+        assert_eq!(headers.with_header(&key_without, true), key_with);
+        // The OBUs alone.
+        let mut headers = Av1Headers::default();
+        headers.learn(&REAL_HEADER);
+        assert_eq!(headers.with_header(&key_without, true), key_with);
+        // A header given without its size gets one, so a frame can follow it.
+        let mut headers = Av1Headers::default();
+        headers.learn(&[[0x08].as_slice(), &REAL_HEADER[2..]].concat());
+        assert_eq!(headers.with_header(&key_without, true), key_with);
+        // Nothing it can read: nothing learnt.
+        let mut headers = Av1Headers::default();
+        headers.learn(&[0x81, 0x08]);
+        headers.learn(&[]);
+        assert_eq!(headers.with_header(&key_without, true), key_without);
+    }
+
+    #[test]
+    fn only_an_av1_key_frame_with_its_header_and_a_frame_is_one_to_start_from() {
+        let delimiter = obu(2, &[]);
+        let picture = obu(6, &[9; 20]);
+        let key = [delimiter.clone(), REAL_HEADER.to_vec(), picture.clone()].concat();
+        assert!(av1_starts(&key));
+        assert!(has_av1_header(&key));
+        // A frame's header and its tiles apart count as a frame too.
+        assert!(av1_starts(
+            &[REAL_HEADER.to_vec(), obu(3, &[1]), obu(4, &[2; 8])].concat()
+        ));
+        // Without the header, without a frame, or not OBUs at all: no.
+        let between = [delimiter.clone(), picture.clone()].concat();
+        assert!(!av1_starts(&between));
+        assert!(!has_av1_header(&between));
+        assert!(!av1_starts(&[delimiter, REAL_HEADER.to_vec()].concat()));
+        // H.264 in Annex B, as an encoder giving the wrong format would.
+        let annex_b = [0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 0, 1, 0x65, 0x88];
+        assert!(!av1_starts(&annex_b));
+        assert!(!has_av1_header(&annex_b));
+    }
+
+    #[test]
+    fn an_av1_trial_passes_only_with_a_key_frame_first_and_another_when_asked() {
+        // A good encoder: a key frame, frames between, a key frame when asked.
+        let mut trial = Av1Trial::default();
+        assert!(!trial.ask());
+        assert_eq!(trial.made(true, true), None);
+        assert!(trial.ask());
+        assert!(!trial.ask());
+        assert_eq!(trial.made(false, false), None);
+        assert_eq!(trial.made(true, true), Some(Ok(())));
+        // A first frame that isn't a key frame, or isn't one to start from.
+        assert!(Av1Trial::default()
+            .made(false, false)
+            .is_some_and(|said| said.is_err()));
+        assert!(Av1Trial::default()
+            .made(true, false)
+            .is_some_and(|said| said.is_err()));
+        // A key frame asked for that a watcher can't start from.
+        let mut trial = Av1Trial::default();
+        trial.made(true, true);
+        trial.ask();
+        assert!(trial.made(true, false).is_some_and(|said| said.is_err()));
+        // One that ignores the ask never passes; out of time, it says why.
+        let mut trial = Av1Trial::default();
+        assert_eq!(trial.short(), "no frames");
+        trial.made(true, true);
+        trial.ask();
+        for _ in 0..100 {
+            assert_eq!(trial.made(false, false), None);
+        }
+        assert_eq!(trial.short(), "no key frame when asked for one");
+    }
+
+    #[test]
+    fn av1_aims_for_two_thirds_of_h264s_rate() {
+        assert_eq!(speed(ScreenQuality::High, true).av1_bits(), 5_333_332);
+        assert_eq!(
+            speed(ScreenQuality::Original, true)
+                .fitted(3840, 2160)
+                .av1_bits(),
+            13_333_332
+        );
+        assert_eq!(speed(ScreenQuality::Low, true).av1_bits(), 1_666_666);
     }
 
     #[test]
