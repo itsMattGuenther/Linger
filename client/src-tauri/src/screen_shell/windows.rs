@@ -2974,6 +2974,27 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
     }
 
+    #[test]
+    fn the_biggest_option_is_what_the_card_makes_and_high_without_one() {
+        // GitHub's Windows machine has no graphics card: there the answer is
+        // High, and a share asked for Original size goes at High (#1031).
+        let started = Instant::now();
+        let biggest = biggest();
+        println!(
+            "the biggest here: {biggest:?} (the card shares: {}), asked in {:?}",
+            available(),
+            started.elapsed()
+        );
+        assert!(started.elapsed() < Duration::from_secs(60));
+        if !available() {
+            assert_eq!(biggest, ScreenQuality::High);
+            assert_eq!(
+                super::super::kept_to(ScreenQuality::Original, biggest),
+                ScreenQuality::High
+            );
+        }
+    }
+
     /// `IGraphicsCaptureItemInterop`, for a screen without the picker: the
     /// tests' only, so the app itself can't capture anything not picked.
     /// Its first method, which would capture a window, is declared only so

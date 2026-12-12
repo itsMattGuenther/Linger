@@ -1154,7 +1154,7 @@ mod tests {
         // Today's burst, 2 MiB, takes two frames of 900 KB at once, not three.
         let frame_of = |size| frame(VP8, true, size);
         let big = 900_000;
-        assert!(SCREEN_BURST_BYTES < 3 * 900_012 && SCREEN_BURST_BYTES > 2 * 900_012);
+        const { assert!(SCREEN_BURST_BYTES < 3 * 900_012 && SCREEN_BURST_BYTES > 2 * 900_012) };
         assert!(screens.frame_at("t", after.socket, &frame_of(big), at));
         assert!(screens.frame_at("t", after.socket, &frame_of(big), at));
         assert!(!screens.frame_at("t", after.socket, &frame_of(big), at));
@@ -1167,6 +1167,40 @@ mod tests {
             SCREEN_MAX_BITS_PER_SECOND
         );
         assert_eq!(ScreenQuality::Low.ceiling(), ScreenQuality::High.ceiling());
+    }
+
+    #[test]
+    fn high_at_8_mbits_goes_through_a_server_kept_to_high_without_a_drop() {
+        // High aims for 8 Mbit/s on a server that says `screen_quality`
+        // (#1031), which may be kept to High's ceiling: ten seconds at 60
+        // frames a second, a 250 KB key frame every two, and the rest of
+        // each second's megabyte in even frames, pass whole.
+        let screens = Screens::default();
+        screens.keep_to(ScreenQuality::High);
+        let here = room();
+        let sharer = Sharer::start(&screens, "s", here, &[AVC]);
+        let mut watcher = Watcher::start(&screens, "w", here, "s", &[AVC]);
+        let start = Instant::now();
+        let second = 8_000_000 / 8;
+        let key = 250_000;
+        let mut passed = 0;
+        for index in 0..600u32 {
+            let at = start + Duration::from_micros(u64::from(index) * 1_000_000 / 60);
+            let keyed = index % 120 == 0;
+            let size = if keyed {
+                key
+            } else if (index / 60) % 2 == 0 {
+                (second - key) / 59
+            } else {
+                second / 60
+            };
+            assert!(
+                screens.frame_at("s", sharer.socket, &frame(AVC, keyed, size), at),
+                "frame {index} was dropped"
+            );
+            passed += watcher.got();
+        }
+        assert_eq!(passed, 600);
     }
 
     #[test]
