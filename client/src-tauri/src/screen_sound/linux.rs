@@ -92,10 +92,8 @@ fn targets(channel: &str) -> &'static [&'static str] {
 const RAW_SINCE: (u32, u32, u32) = (1, 4, 0);
 
 /// Whether this app can share the computer's sound here: PipeWire's tools,
-/// new enough, with PipeWire running and handling the sound. A computer whose
-/// sound PulseAudio plays has PipeWire for the screen alone, with no sound
-/// in it. Asking reads the graph once and opens no recording; the page asks
-/// once a run, so the answer rests on what stays put.
+/// new enough, with PipeWire running and handling the sound (`plays_sound`).
+/// Asking reads the graph once and opens no recording.
 pub fn available() -> bool {
     [RECORD, DUMP, LINK].iter().all(|tool| on_path(tool))
         && pipewire_running()
@@ -112,7 +110,8 @@ fn pipewire_running() -> bool {
 
 /// Where PipeWire's tools look for its socket, from the environment `env`
 /// gives: `PIPEWIRE_REMOTE`'s name (`pipewire-0` without one) in
-/// `PIPEWIRE_RUNTIME_DIR`, or else `XDG_RUNTIME_DIR`, as libpipewire looks.
+/// `PIPEWIRE_RUNTIME_DIR`, or else `XDG_RUNTIME_DIR`; one set empty counts
+/// as unset.
 fn socket_at(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
     let set = |name| env(name).filter(|value| !value.is_empty());
     let socket = set("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());

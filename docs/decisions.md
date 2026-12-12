@@ -2872,7 +2872,7 @@ streaming work. Each can be undone where it says.
   outputs. The page asks once a run, so a computer with nothing at all to
   play or record sound through when it asks (a headset not yet connected,
   and no other) isn't offered it until Linger starts again. To change it,
-  `RAW_SINCE` and
+  `RAW_SINCE` and `plays_sound`, called from
   `available` in `screen_sound/linux.rs`.
 - **Whose sound it is comes from process numbers alone**: the one a program
   reports (`application.process.id`, on its node or its client) and the one
