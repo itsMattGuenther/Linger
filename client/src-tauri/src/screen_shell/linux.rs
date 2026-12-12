@@ -1420,7 +1420,10 @@ impl Capture {
                                 .is_some_and(|gate| !matches!(*lock(gate), Gate::Running));
                             if !starting {
                                 let failed = failed_parts(
-                                    if error.src().is_some_and(|source| in_av1_branch(&source.name())) {
+                                    if error
+                                        .src()
+                                        .is_some_and(|source| in_av1_branch(&source.name()))
+                                    {
                                         Part::Av1
                                     } else if named("card-") {
                                         Part::Scaling
