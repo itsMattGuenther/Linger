@@ -155,7 +155,15 @@ Consequences:
    shell asks the desktop's ScreenCast portal, encodes the PipeWire stream with
    GStreamer, and hands the page finished frames on a Tauri channel, which the
    page sends like its own: VP8, and the card's H.264 and AV1 where it makes them
-   (#733, #1032), each only while somebody watching wants it. A watching page asks
+   (#733, #1032), each only while somebody watching wants it. With NVIDIA's encoder or
+   VA-API's, the shell shrinks the picture on the card too (#1033): the portal's
+   DMA-BUF buffers through CUDA's or VA-API's scaling, on a second connection the
+   portal hands out, asking only for the share's frame rate, where the card's encoders
+   took the card's pictures in a trial once a run. A start that way that
+   brings no picture but black ones within 3 seconds is taken down unheard and the
+   share starts on the processor from the first connection, as before; the rest of
+   the run shrinks there, as it does after a share on the card fails partway. The
+   start runs off the async runtime, since it can wait those 3 seconds. A watching page asks
    for AV1 only where its engine plays it on the graphics card. **On Windows the shell captures too, where it can**
    (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the system's
    picker, shaders that shrink the picture and turn it into NV12 on the graphics

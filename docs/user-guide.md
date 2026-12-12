@@ -1010,7 +1010,9 @@ half the work of making it on the processor. NVIDIA's cards need nothing
 more. AMD's and Intel's need GStreamer's VA-API plugin (`gst-plugin-va` on
 Arch, `gstreamer1.0-plugins-bad` on Debian and Ubuntu). Without one, Linger
 makes the picture on the processor, as before. Nothing is encoded while
-nobody is watching.
+nobody is watching. With either, Linger also shrinks the picture on the card
+where it can. If your card can't, Linger notices as the share starts and
+shrinks it on the processor, as before.
 
 The box in the voice bar shows a copy of what everybody sees. The eye beside
 Stop hides it, and it stays hidden next time on that computer: with it

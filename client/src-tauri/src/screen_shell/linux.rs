@@ -59,17 +59,16 @@ pub struct Picked {
     portal: Screencast,
     session: Session<Screencast>,
     remote: OwnedFd,
+    /// A second connection to the portal's PipeWire, its own, for a start
+    /// that shrinks the picture on the card (#1033): one that fails closes
+    /// it and leaves `remote` untouched for the start on the processor.
+    spare: Option<OwnedFd>,
     node: u32,
     /// How big the portal says the stream is, when it says.
     size: Option<(u32, u32)>,
 }
 
 impl Picked {
-    /// The size a share of it is sent at, at `speed`.
-    pub fn sent_size(&self, speed: Speed) -> (u32, u32) {
-        sent_size(self.size, speed)
-    }
-
     /// End the portal's session, which takes the desktop's "sharing" mark
     /// away.
     pub async fn close(self) {
@@ -79,8 +78,9 @@ impl Picked {
 }
 
 /// Ask the desktop for a screen: its picker opens, and this waits for the
-/// person.
-pub async fn pick() -> Result<Picked, Refused> {
+/// person. With `spare`, a second connection to its stream is asked for
+/// too, for a start that shrinks the picture on the card (#1033).
+pub async fn pick(spare: bool) -> Result<Picked, Refused> {
     let refused = |error: ashpd::Error| match error {
         ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => Refused::Declined,
         other => Refused::NoScreen(other.to_string()),
@@ -135,10 +135,26 @@ pub async fn pick() -> Result<Picked, Refused> {
             return Err(refused(error));
         }
     };
+    // The portal opens a new connection each time it's asked
+    // (`handle_open_pipewire_remote` in xdg-desktop-portal 1.22), the first
+    // left as it was. Without one, the share shrinks on the processor, as
+    // before.
+    let spare = if spare {
+        tokio::time::timeout(
+            SPARE_WITHIN,
+            portal.open_pipe_wire_remote(&session, Default::default()),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+    } else {
+        None
+    };
     Ok(Picked {
         portal,
         session,
         remote,
+        spare,
         node,
         size,
     })
@@ -203,6 +219,182 @@ const SMALLEST_H264: (u32, u32) = (320, 180);
 /// shares in VP8, rather than fail the same way again.
 static H264_FAILED: AtomicBool = AtomicBool::new(false);
 
+/// Where a share's picture is shrunk and turned into the encoders' format
+/// (#1033).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scaler {
+    /// On the processor, from a copy of each picture in ordinary memory:
+    /// what every share did before, and what one falls back to.
+    Processor,
+    /// On an NVIDIA card: the portal's pictures, left on the card
+    /// (DMA-BUF), through OpenGL into CUDA, for NVIDIA's encoders.
+    Cuda,
+    /// On an AMD or Intel card: the portal's pictures into VA-API, for its
+    /// encoders.
+    Va,
+}
+
+/// The elements each card's scaling needs (`gst-plugins-bad`'s nvcodec and
+/// OpenGL from `gst-plugins-base`, or `gst-plugin-va`).
+const CUDA_ELEMENTS: [&str; 5] = [
+    "glupload",
+    "cudaupload",
+    "cudaconvertscale",
+    "cudaconvert",
+    "cudadownload",
+];
+const VA_ELEMENTS: [&str; 1] = ["vapostproc"];
+
+/// Set once a share couldn't shrink its picture on the card, or its card's
+/// scaling failed after: the rest of this run's shares do it on the
+/// processor, as before.
+static CARD_SCALING_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// How long the portal has to hand over the second connection.
+const SPARE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a share would try shrinking its picture on the card: asked
+/// before the picker, so a computer that won't asks the portal for nothing
+/// more than before. Its first call tries the card's encoder, so not on the
+/// async runtime.
+pub fn may_scale_on_card() -> bool {
+    scaler(Card {
+        h264: h264_encoder(),
+        av1: None,
+    }) != Scaler::Processor
+}
+
+/// How long a share shrinking on the card has for its first picture, seen
+/// back from the card and not black, before it starts again on the
+/// processor. The portal sends one as the stream starts; black ones before
+/// it (a game's loading screen) are waited past.
+const FIRST_PICTURE_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Where a share with `card`'s encoders shrinks its picture: on the card
+/// whose encoders it uses, where this computer's GStreamer can, and none
+/// of this run's shares failed to; else on the processor. A card's AV1
+/// from another maker than its H.264 isn't used with it.
+pub fn scaler(card: Card<'_>) -> Scaler {
+    let ready = !CARD_SCALING_FAILED.load(Ordering::Relaxed) && gst::init().is_ok();
+    let chosen = scaler_for(
+        card,
+        ready && have(&CUDA_ELEMENTS),
+        ready && have(&VA_ELEMENTS),
+    );
+    if_taken(chosen, card, card_takes)
+}
+
+/// `chosen`, where the card's H.264 encoder takes the card's pictures
+/// (`takes`, `card_takes`); else the processor, as before.
+fn if_taken(
+    chosen: Scaler,
+    card: Card<'_>,
+    takes: impl Fn(Scaler, ScreenCodec, &str) -> bool,
+) -> Scaler {
+    match card.h264 {
+        Some(encoder)
+            if chosen != Scaler::Processor && takes(chosen, ScreenCodec::Avc1, encoder) =>
+        {
+            chosen
+        }
+        _ => Scaler::Processor,
+    }
+}
+
+/// Whether `encoder`, for `codec`, takes pictures out of `scaler`'s card
+/// memory as a share shrinking on the card feeds it (#1033): a few plain
+/// pictures shrunk on the card, as a share's are, and a frame out. The
+/// start's own check sees a share's first picture come back off the card,
+/// but its encoders are fed nothing until somebody watches; without this,
+/// one that can't take the card's pictures would end the share then. Found
+/// once a run for each encoder.
+fn card_takes(scaler: Scaler, codec: ScreenCodec, encoder: &str) -> bool {
+    static FOUND: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    if scaler == Scaler::Processor {
+        return true;
+    }
+    let mut found = lock(&FOUND);
+    *found
+        .get_or_insert_with(Default::default)
+        .entry(format!("{scaler:?} {encoder}"))
+        .or_insert_with(|| {
+            let size = (640, 360);
+            let speed = trial_speed(size);
+            let (branch, sink, parser) = if codec == ScreenCodec::Av1 {
+                (av1_branch_on(encoder, speed, scaler), "frames-av1", "av1parse")
+            } else {
+                (h264_branch_on(encoder, speed, scaler), "frames-avc1", "h264parse")
+            };
+            let (memory, shrink) = card_shrink(scaler);
+            let text = format!(
+                "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={w},height={h},framerate={fps}/1 \
+                 ! {shrink} ! video/x-raw({memory}),format=NV12,width={w},height={h} ! tee name=split{branch}",
+                w = size.0,
+                h = size.1,
+                fps = speed.fps,
+            );
+            let takes = made(&text, sink, parser, encoder);
+            if !takes {
+                eprintln!("linger: {encoder} doesn't take the card's pictures: shares go without it on the card");
+            }
+            takes
+        })
+}
+
+/// What a card's pictures are kept in, and what shrinks them there and
+/// makes them NV12 (#1033).
+fn card_shrink(scaler: Scaler) -> (&'static str, &'static str) {
+    match scaler {
+        Scaler::Va => (
+            "memory:VAMemory",
+            "vapostproc name=card-scale add-borders=true",
+        ),
+        Scaler::Cuda | Scaler::Processor => (
+            "memory:CUDAMemory",
+            "glupload name=card-gl ! cudaupload name=card-cuda \
+             ! cudaconvertscale name=card-scale add-borders=true",
+        ),
+    }
+}
+
+/// `scaler`'s choice, from whether CUDA's and VA-API's scaling can be used.
+fn scaler_for(card: Card<'_>, cuda: bool, va: bool) -> Scaler {
+    match card.h264 {
+        Some("nvh264enc") if cuda => Scaler::Cuda,
+        Some("vah264enc") if va => Scaler::Va,
+        _ => Scaler::Processor,
+    }
+}
+
+/// `card` as a share shrinking on `scaler`'s card feeds it: `fed_by`'s,
+/// and its AV1 encoder only where it takes the card's pictures (`takes`,
+/// `card_takes`), asked of none `fed_by` leaves out.
+fn card_fed<'a>(
+    card: Card<'a>,
+    scaler: Scaler,
+    takes: impl Fn(Scaler, ScreenCodec, &str) -> bool,
+) -> Card<'a> {
+    let fed = fed_by(card, scaler);
+    Card {
+        h264: fed.h264,
+        av1: fed.av1.filter(|av1| takes(scaler, ScreenCodec::Av1, av1)),
+    }
+}
+
+/// `card` as `scaler` can feed it: an encoder from another maker's card is
+/// left out.
+fn fed_by(card: Card<'_>, scaler: Scaler) -> Card<'_> {
+    let ours = |encoder: &&str| match scaler {
+        Scaler::Processor => true,
+        Scaler::Cuda => encoder.starts_with("nv"),
+        Scaler::Va => encoder.starts_with("va"),
+    };
+    Card {
+        h264: card.h264.filter(ours),
+        av1: card.av1.filter(ours),
+    }
+}
+
 /// The graphics card's AV1 encoders a share may use (#1032), best first:
 /// NVIDIA's (RTX 40 and up), then VA-API's (Radeon RX 7000 and up, Intel
 /// Arc). Each puts the sequence header on every key frame (NVIDIA's
@@ -233,14 +425,29 @@ fn h264_settings(encoder: &str, speed: Speed) -> String {
 /// pipeline up for a first frame (`async=false`): a format nobody wants yet
 /// gets none, and the share stayed paused (2026-10-27).
 fn h264_branch(encoder: &str, speed: Speed) -> String {
+    h264_branch_on(encoder, speed, Scaler::Processor)
+}
+
+/// H.264's branch, its pictures from `scaler`: the card's are NV12 on the
+/// card already, which its encoder takes as they are (#1033).
+fn h264_branch_on(encoder: &str, speed: Speed, scaler: Scaler) -> String {
     format!(
         " split. ! queue name=avc1 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
-         ! videoconvert ! video/x-raw,format=NV12 \
-         ! {settings} ! video/x-h264,profile=constrained-baseline \
+         {convert}! {settings} ! video/x-h264,profile=constrained-baseline \
          ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au \
          ! appsink name=frames-avc1 sync=false async=false max-buffers=8 emit-signals=false",
+        convert = to_nv12(scaler),
         settings = h264_settings(encoder, speed)
     )
+}
+
+/// What turns a branch's pictures into NV12 for a card's encoder: the
+/// processor's I420 converted, or nothing where the card made them NV12.
+fn to_nv12(scaler: Scaler) -> &'static str {
+    match scaler {
+        Scaler::Processor => "! videoconvert ! video/x-raw,format=NV12 ",
+        Scaler::Cuda | Scaler::Va => "",
+    }
 }
 
 /// The first of `HARDWARE_H264` that really encodes here, found once a run
@@ -271,11 +478,21 @@ fn av1_settings(encoder: &str, speed: Speed) -> String {
 /// unit of OBUs with their sizes, as `ScreenCodec::Av1` is. Its sink holds
 /// nothing up, as H.264's doesn't.
 fn av1_branch(encoder: &str, speed: Speed) -> String {
+    av1_branch_on(encoder, speed, Scaler::Processor)
+}
+
+/// AV1's branch, its pictures from `scaler`, as H.264's.
+fn av1_branch_on(encoder: &str, speed: Speed, scaler: Scaler) -> String {
     format!(
         " split. ! queue name=av1 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
-         ! videoconvert name=av1-convert ! video/x-raw,format=NV12 \
-         ! {settings} ! av1parse name=av1-parse ! video/x-av1,stream-format=obu-stream,alignment=tu \
+         {convert}! {settings} ! av1parse name=av1-parse ! video/x-av1,stream-format=obu-stream,alignment=tu \
          ! appsink name=frames-av1 sync=false async=false max-buffers=8 emit-signals=false",
+        // Named, so an error from it is AV1's (`in_av1_branch`).
+        convert = if scaler == Scaler::Processor {
+            "! videoconvert name=av1-convert ! video/x-raw,format=NV12 "
+        } else {
+            to_nv12(scaler)
+        },
         settings = av1_settings(encoder, speed)
     )
 }
@@ -341,11 +558,53 @@ fn in_av1_branch(name: &str) -> bool {
     name.starts_with("av1") || name == "frames-av1"
 }
 
-/// Which of the card's encoders a share's error turns off for the rest of
-/// the run, AV1's and H.264's: either may be what failed, unless the error
-/// comes from AV1's branch (`in_av1_branch`), which takes only AV1 with it.
-fn failed_encoders(from_av1: bool, made_av1: bool, made_h264: bool) -> (bool, bool) {
-    (made_av1, made_h264 && !from_av1)
+/// What a share's error came from, where it names it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Part {
+    /// The card's AV1 encoder.
+    Av1,
+    /// The card's scaling (#1033).
+    Scaling,
+    /// Anything else, the card's H.264 encoder among them.
+    Unknown,
+}
+
+/// What a share's error turns off for the rest of the run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Failed {
+    av1: bool,
+    h264: bool,
+    scaling: bool,
+}
+
+/// What a share's error turns off for the rest of the run, from what it
+/// came from and what the share used: what it names alone. One that names
+/// neither takes the card's scaling away first, where the share used it, so
+/// the next share is today's pipeline, judged by today's rule: then the
+/// encoders it used.
+fn failed_parts(from: Part, made_av1: bool, made_h264: bool, on_card: bool) -> Failed {
+    match from {
+        Part::Av1 => Failed {
+            av1: made_av1,
+            h264: false,
+            scaling: false,
+        },
+        Part::Scaling | Part::Unknown if on_card => Failed {
+            av1: false,
+            h264: false,
+            scaling: true,
+        },
+        Part::Scaling => Failed {
+            av1: false,
+            h264: false,
+            scaling: false,
+        },
+        Part::Unknown => Failed {
+            av1: made_av1,
+            h264: made_h264,
+            scaling: false,
+        },
+    }
 }
 
 /// The settings a trial encodes at `size` with.
@@ -406,11 +665,16 @@ fn encodes_at(encoder: &str, size: (u32, u32)) -> bool {
 /// Whether `branch`, with `encoder` and its `parser`, makes a frame at
 /// `sink` from a few plain pictures `size` big, within a few seconds.
 fn makes(branch: &str, sink: &str, parser: &str, encoder: &str, size: (u32, u32)) -> bool {
+    made(&trial_text(branch, size), sink, parser, encoder)
+}
+
+/// Whether the trial pipeline `text` brings a frame of `encoder`'s to the
+/// appsink `sink`, through `parser`, within a few seconds.
+fn made(text: &str, sink: &str, parser: &str, encoder: &str) -> bool {
     if gst::init().is_err() || gst::ElementFactory::find(encoder).is_none() || !have(&[parser]) {
         return false;
     }
-    let text = trial_text(branch, size);
-    let Ok(pipeline) = gst::parse_launch(&text).map(|element| element.downcast::<gst::Pipeline>())
+    let Ok(pipeline) = gst::parse_launch(text).map(|element| element.downcast::<gst::Pipeline>())
     else {
         return false;
     };
@@ -454,6 +718,22 @@ pub fn source_caps(size: (u32, u32)) -> String {
     format!("video/x-raw,width={},height={};video/x-raw", size.0, size.1)
 }
 
+/// What PipeWire is asked for when the card shrinks the picture (#1033):
+/// pictures left on the graphics card, at the size it's sent at or as they
+/// are, as `source_caps`, and no more of them a second than the share
+/// sends, where the portal takes that (`max-framerate`, which Hyprland's
+/// does), and as many as it sends where it doesn't.
+pub fn card_source_caps(size: (u32, u32), fps: u32) -> String {
+    let dmabuf = "video/x-raw(memory:DMABuf),format=DMA_DRM";
+    let (width, height) = size;
+    format!(
+        "{dmabuf},width={width},height={height},max-framerate={fps}/1;\
+         {dmabuf},max-framerate={fps}/1;\
+         {dmabuf},width={width},height={height};\
+         {dmabuf}"
+    )
+}
+
 /// The pipeline, as GStreamer's launch syntax: `remote` and `node` are the
 /// portal's, `size` the size it's sent at, and the preview is there when
 /// `preview`. The look for whether it's black is always there. The preview is switched where its branch starts (`Capture`'s
@@ -469,6 +749,14 @@ pub fn source_caps(size: (u32, u32)) -> String {
 /// with room for more than twice the frames (measured 2026-10-25). The
 /// scaling and converting are spread over up to four threads; on one, they
 /// alone held a 1440p screen to about 70 frames a second.
+///
+/// Shrunk on the card (#1033), the portal's pictures stay there: PipeWire
+/// hands them over as they are, rather than copied into ordinary memory, the
+/// card shrinks each and turns it into NV12, and its encoders take that as
+/// it is. Only VP8, the preview and the look come off the card, each after
+/// its own branch has taken the picture, and the preview and the look once
+/// the card has made them small.
+#[allow(clippy::too_many_arguments)] // The portal's stream, and the share's settings.
 pub fn pipeline_text<'a>(
     remote: i32,
     node: u32,
@@ -477,11 +765,17 @@ pub fn pipeline_text<'a>(
     size: (u32, u32),
     preview: bool,
     card: impl Into<Card<'a>>,
+    scaler: Scaler,
 ) -> String {
+    let copy = if scaler == Scaler::Processor {
+        " always-copy=true"
+    } else {
+        ""
+    };
     let source = format!(
-        "pipewiresrc fd={remote} path={node} do-timestamp=true keepalive-time={STILL_EVERY_MS} always-copy=true min-buffers={BUFFERS}"
+        "pipewiresrc fd={remote} path={node} do-timestamp=true keepalive-time={STILL_EVERY_MS}{copy} min-buffers={BUFFERS}"
     );
-    pipeline_from(&source, speed, threads, size, preview, card)
+    pipeline_on(&source, speed, threads, size, preview, card, scaler)
 }
 
 /// The graphics card's encoders a share uses, where it has them: H.264's
@@ -498,7 +792,8 @@ impl<'a> From<Option<&'a str>> for Card<'a> {
     }
 }
 
-/// The pipeline after its source: `pipeline_text`'s, or a test's.
+/// The pipeline after its source, shrunk on the processor: a test's.
+#[cfg_attr(not(test), allow(dead_code))]
 fn pipeline_from<'a>(
     source: &str,
     speed: Speed,
@@ -507,6 +802,37 @@ fn pipeline_from<'a>(
     preview: bool,
     card: impl Into<Card<'a>>,
 ) -> String {
+    pipeline_on(
+        source,
+        speed,
+        threads,
+        size,
+        preview,
+        card,
+        Scaler::Processor,
+    )
+}
+
+/// The pipeline after its source, shrunk where `scaler` says.
+fn pipeline_on<'a>(
+    source: &str,
+    speed: Speed,
+    threads: usize,
+    size: (u32, u32),
+    preview: bool,
+    card: impl Into<Card<'a>>,
+    scaler: Scaler,
+) -> String {
+    if scaler != Scaler::Processor {
+        return on_card(
+            source,
+            speed,
+            size,
+            preview,
+            fed_by(card.into(), scaler),
+            scaler,
+        );
+    }
     let Card { h264, av1 } = card.into();
     let (width, height) = size;
     let helpers = threads.min(4);
@@ -557,6 +883,85 @@ fn pipeline_from<'a>(
     text
 }
 
+/// The pipeline after its source with the card shrinking the picture
+/// (#1033): the same branches, by the same names, as `pipeline_from`'s.
+fn on_card(
+    source: &str,
+    speed: Speed,
+    size: (u32, u32),
+    preview: bool,
+    card: Card<'_>,
+    scaler: Scaler,
+) -> String {
+    let (width, height) = size;
+    let (memory, shrink) = card_shrink(scaler);
+    let mut text = format!(
+        "{source} \
+         ! capsfilter name=source \
+         ! videorate drop-only=true ! video/x-raw(ANY),framerate={fps}/1 \
+         ! {shrink} ! video/x-raw({memory}),format=NV12,width={width},height={height},pixel-aspect-ratio=1/1 \
+         ! tee name=split \
+         split. ! queue name=vp8 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
+         {i420} ! vp8enc name=encoder deadline=1 cpu-used={effort} end-usage=cbr target-bitrate={bits} \
+           keyframe-max-dist={keys} lag-in-frames=0 static-threshold=100 threads={threads} \
+         ! appsink name=frames sync=false async=false max-buffers=8 emit-signals=false",
+        fps = speed.fps,
+        i420 = off_card(scaler, None, "I420"),
+        effort = speed.effort,
+        bits = speed.bits_per_second,
+        keys = speed.fps * KEYFRAME_EVERY_S,
+        threads = std::thread::available_parallelism().map_or(2, |count| count.get().min(8)),
+    );
+    let big_enough = width >= SMALLEST_H264.0 && height >= SMALLEST_H264.1;
+    if let Some(encoder) = card.h264.filter(|_| big_enough) {
+        text.push_str(&h264_branch_on(encoder, speed, scaler));
+    }
+    if let Some(encoder) = card.av1.filter(|_| big_enough) {
+        text.push_str(&av1_branch_on(encoder, speed, scaler));
+    }
+    if preview {
+        let small = fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        text.push_str(&format!(
+            " split. ! queue name=preview max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream \
+             ! videorate drop-only=true ! video/x-raw({memory}),framerate={PREVIEW_FPS}/1 \
+             {small} ! jpegenc quality=70 \
+             ! appsink name=pictures sync=false async=false max-buffers=1 drop=true emit-signals=false",
+            small = off_card(scaler, Some(small), "I420"),
+        ));
+    }
+    text.push_str(&format!(
+        " split. ! queue name=look max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream \
+         ! videorate drop-only=true ! video/x-raw({memory}),framerate={LOOK_FPS}/1 \
+         {small} ! appsink name=looks sync=false async=false max-buffers=1 drop=true emit-signals=false",
+        small = off_card(scaler, Some((LOOK_WIDTH, LOOK_HEIGHT)), "RGB"),
+    ));
+    text
+}
+
+/// Off the card, as `format` in ordinary memory, made `size` big on the
+/// card first where it's given.
+fn off_card(scaler: Scaler, size: Option<(u32, u32)>, format: &str) -> String {
+    let sized = size.map_or(String::new(), |(width, height)| {
+        format!(",width={width},height={height}")
+    });
+    match scaler {
+        Scaler::Va => format!(
+            "! vapostproc ! video/x-raw{sized} ! videoconvert ! video/x-raw,format={format}"
+        ),
+        Scaler::Cuda | Scaler::Processor => {
+            let convert = if size.is_some() {
+                "cudaconvertscale"
+            } else {
+                "cudaconvert"
+            };
+            format!(
+                "! {convert} ! video/x-raw(memory:CUDAMemory),format={format}{sized} \
+                 ! cudadownload ! video/x-raw,format={format}"
+            )
+        }
+    }
+}
+
 /// A share that couldn't start: why, and the portal's session, to close.
 pub struct StartFailed {
     pub why: String,
@@ -589,12 +994,136 @@ pub struct Capture {
     /// no frames while it isn't.
     preview: Option<Arc<AtomicBool>>,
     picked: Option<Picked>,
+    /// The portal's second connection, which this share reads where the
+    /// card shrinks its picture (#1033), kept open while it does.
+    #[allow(dead_code)] // Held for the pipeline, never read.
+    on_card: Option<OwnedFd>,
+}
+
+/// How a share shrinking on the card is getting on (#1033). Until its first
+/// picture, seen back from the card and not black (`opened`), its ending is
+/// the card's start failing, which starts the share again on the processor
+/// and tells nobody; after, it's the share's.
+enum Gate {
+    Starting(std::sync::mpsc::Sender<Result<(), String>>),
+    Running,
+    Abandoned,
+}
+
+/// A share's outlets, kept so that a start on the card that fails can hand
+/// them on to the start on the processor.
+struct Kept<F, P, L, E> {
+    frame: Arc<F>,
+    picture: Arc<P>,
+    looked: Arc<L>,
+    ended: Arc<E>,
+}
+
+impl<F, P, L, E> Kept<F, P, L, E>
+where
+    F: Fn(Vec<u8>) + Send + Sync + 'static,
+    P: Fn(Vec<u8>) + Send + Sync + 'static,
+    L: Fn(bool) + Send + Sync + 'static,
+    E: Fn(Ended) + Send + Sync + 'static,
+{
+    fn new(outlets: Outlets<F, P, L, E>) -> Self {
+        Self {
+            frame: Arc::new(outlets.frame),
+            picture: Arc::new(outlets.picture),
+            looked: Arc::new(outlets.looked),
+            ended: Arc::new(outlets.ended),
+        }
+    }
+
+    /// Outlets for one start, its ending told through `gate` where it has
+    /// one: to the start while it waits for a first picture, to nobody once
+    /// it's given up, and to the share's own once it runs.
+    #[allow(clippy::type_complexity)] // `Outlets`, of the four it holds.
+    fn outlets(
+        &self,
+        gate: Option<Arc<Mutex<Gate>>>,
+    ) -> Outlets<
+        impl Fn(Vec<u8>) + Send + Sync + 'static,
+        impl Fn(Vec<u8>) + Send + Sync + 'static,
+        impl Fn(bool) + Send + Sync + 'static,
+        impl Fn(Ended) + Send + Sync + 'static,
+    > {
+        let (frame, picture, looked, ended) = (
+            self.frame.clone(),
+            self.picture.clone(),
+            self.looked.clone(),
+            self.ended.clone(),
+        );
+        Outlets {
+            frame: move |bytes| frame(bytes),
+            picture: move |bytes| picture(bytes),
+            looked: move |black| looked(black),
+            ended: move |why: Ended| {
+                if let Some(gate) = &gate {
+                    let mut state = lock(gate);
+                    match std::mem::replace(&mut *state, Gate::Abandoned) {
+                        Gate::Starting(told) => {
+                            let _ = told.send(Err(match why {
+                                Ended::Gone => "the stream ended".to_string(),
+                                Ended::Failed(why) => why,
+                            }));
+                            return;
+                        }
+                        Gate::Abandoned => return,
+                        Gate::Running => *state = Gate::Running,
+                    }
+                }
+                ended(why);
+            },
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Told a look at the share, through the card's scaling and back, the
+/// start waiting on `gate` knows it runs, once one isn't black. A black one
+/// is waited past: a picture the card couldn't read can come out black
+/// without an error (#1033), but so does a game's loading screen, and only
+/// none but black ones within `FIRST_PICTURE_WITHIN` starts it again on
+/// the processor. Whether the share's own outlets hear of it.
+fn opened(gate: &Mutex<Gate>, black: bool) -> bool {
+    let mut state = lock(gate);
+    match &*state {
+        Gate::Starting(_) if black => false,
+        Gate::Starting(told) => {
+            let _ = told.send(Ok(()));
+            *state = Gate::Running;
+            true
+        }
+        Gate::Running => true,
+        Gate::Abandoned => false,
+    }
+}
+
+/// Take `pipeline` down, the thread watching its bus told first.
+fn take_down(pipeline: &gst::Pipeline) {
+    // Told to stop watching the bus first: stopped, the pipeline empties
+    // its bus and takes no more messages, and the thread waited for one
+    // for as long as the app ran, one more each share.
+    if let Some(bus) = pipeline.bus() {
+        let _ = bus.post(gst::message::Application::new(gst::Structure::new_empty(
+            "linger-stop",
+        )));
+    }
+    let _ = pipeline.set_state(gst::State::Null);
 }
 
 impl Capture {
-    /// Start reading `picked` at `speed`, the preview shown or not.
+    /// Start reading `picked` at `speed`, the preview shown or not: on the
+    /// card where it can shrink the picture (#1033), else, or where that
+    /// doesn't bring a first picture, on the processor, as before.
     pub fn start<F, P, L, E>(
-        picked: Picked,
+        mut picked: Picked,
         speed: Speed,
         shown: bool,
         outlets: Outlets<F, P, L, E>,
@@ -614,7 +1143,27 @@ impl Capture {
             h264: h264_encoder(),
             av1: av1_encoder_at(size),
         };
-        let text = pipeline_text(
+        let scaler = scaler(card);
+        // On the card, the portal's second connection, so that the start on
+        // the processor has the first as it was, whatever this one's does.
+        let spare = picked.spare.take();
+        let on_card = (scaler != Scaler::Processor)
+            .then_some(spare)
+            .flatten()
+            .map(|remote| {
+                let text = pipeline_text(
+                    remote.as_raw_fd(),
+                    picked.node,
+                    speed,
+                    threads,
+                    size,
+                    preview,
+                    card_fed(card, scaler, card_takes),
+                    scaler,
+                );
+                (remote, text)
+            });
+        let processor = pipeline_text(
             picked.remote.as_raw_fd(),
             picked.node,
             speed,
@@ -622,32 +1171,147 @@ impl Capture {
             size,
             preview,
             card,
+            Scaler::Processor,
         );
-        match Self::run(&text, size, outlets) {
-            Ok(Ran {
-                pipeline,
-                formats,
-                switch,
-                watching,
-            }) => {
-                // It runs on its own, and ends when the share does (`stop`).
-                drop(watching);
-                let capture = Self {
-                    pipeline,
-                    formats,
-                    preview: switch,
-                    picked: Some(picked),
-                };
-                capture.show_preview(shown);
-                Ok(capture)
-            }
+        let caps = card_source_caps(size, speed.fps);
+        match Self::start_either(
+            on_card
+                .as_ref()
+                .map(|(_, text)| (text.as_str(), caps.as_str())),
+            (&processor, &source_caps(size)),
+            scaler,
+            &Kept::new(outlets),
+        ) {
+            Ok((ran, true)) => Ok(Self::running(
+                ran,
+                picked,
+                on_card.map(|(remote, _)| remote),
+                shown,
+            )),
+            Ok((ran, false)) => Ok(Self::running(ran, picked, None, shown)),
             Err(why) => Err(StartFailed { why, picked }),
         }
     }
 
+    /// Start on the card, where `card` gives its pipeline and caps, and on
+    /// the processor if that's not given or brings no first picture: the
+    /// pipeline that runs, and whether it's the card's. A start on the card
+    /// that fails turns the card's scaling off for the rest of the run.
+    fn start_either<F, P, L, E>(
+        card: Option<(&str, &str)>,
+        processor: (&str, &str),
+        scaler: Scaler,
+        kept: &Kept<F, P, L, E>,
+    ) -> Result<(Ran, bool), String>
+    where
+        F: Fn(Vec<u8>) + Send + Sync + 'static,
+        P: Fn(Vec<u8>) + Send + Sync + 'static,
+        L: Fn(bool) + Send + Sync + 'static,
+        E: Fn(Ended) + Send + Sync + 'static,
+    {
+        if let Some((text, caps)) = card {
+            match Self::start_gated(text, caps, scaler, kept) {
+                Ok(ran) => return Ok((ran, true)),
+                Err(why) => {
+                    CARD_SCALING_FAILED.store(true, Ordering::Relaxed);
+                    eprintln!("linger: shares shrink on the processor from now: {why}");
+                }
+            }
+        }
+        let (text, caps) = processor;
+        Self::run_with(text, caps, Scaler::Processor, None, kept.outlets(None))
+            .map(|ran| (ran, false))
+    }
+
+    fn running(ran: Ran, picked: Picked, on_card: Option<OwnedFd>, shown: bool) -> Self {
+        let Ran {
+            pipeline,
+            formats,
+            switch,
+            watching,
+        } = ran;
+        // It runs on its own, and ends when the share does (`stop`).
+        drop(watching);
+        let capture = Self {
+            pipeline,
+            formats,
+            preview: switch,
+            picked: Some(picked),
+            on_card,
+        };
+        capture.show_preview(shown);
+        capture
+    }
+
+    /// Run `text`, shrinking on the card, and wait for its first picture:
+    /// what failed, if it fails or none comes within
+    /// `FIRST_PICTURE_WITHIN`, with the pipeline taken down and nothing
+    /// said to anybody.
+    fn start_gated<F, P, L, E>(
+        text: &str,
+        caps: &str,
+        scaler: Scaler,
+        kept: &Kept<F, P, L, E>,
+    ) -> Result<Ran, String>
+    where
+        F: Fn(Vec<u8>) + Send + Sync + 'static,
+        P: Fn(Vec<u8>) + Send + Sync + 'static,
+        L: Fn(bool) + Send + Sync + 'static,
+        E: Fn(Ended) + Send + Sync + 'static,
+    {
+        let (told, answer) = std::sync::mpsc::channel();
+        let gate = Arc::new(Mutex::new(Gate::Starting(told)));
+        let ran = Self::run_with(
+            text,
+            caps,
+            scaler,
+            Some(gate.clone()),
+            kept.outlets(Some(gate.clone())),
+        )?;
+        let said = answer.recv_timeout(FIRST_PICTURE_WITHIN);
+        let mut state = lock(&gate);
+        if matches!(*state, Gate::Running) {
+            return Ok(ran);
+        }
+        *state = Gate::Abandoned;
+        drop(state);
+        take_down(&ran.pipeline);
+        Err(match said {
+            Ok(Err(why)) => why,
+            _ => format!(
+                "no picture but black ones within {} s",
+                FIRST_PICTURE_WITHIN.as_secs()
+            ),
+        })
+    }
+
+    /// Run `text`, shrunk on the processor, PipeWire asked for
+    /// `source_caps`: the tests' way in.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn run<F, P, L, E>(
         text: &str,
         size: (u32, u32),
+        outlets: Outlets<F, P, L, E>,
+    ) -> Result<Ran, String>
+    where
+        F: Fn(Vec<u8>) + Send + Sync + 'static,
+        P: Fn(Vec<u8>) + Send + Sync + 'static,
+        L: Fn(bool) + Send + Sync + 'static,
+        E: Fn(Ended) + Send + Sync + 'static,
+    {
+        Self::run_with(text, &source_caps(size), Scaler::Processor, None, outlets)
+    }
+
+    /// Run `text`, its source asked for `caps`, its picture shrunk where
+    /// `scaler` says. With a `gate`, its first look is told to it
+    /// (`opened`), and an error before then marks nothing failed: the start
+    /// on the card is what failed.
+    #[allow(clippy::too_many_lines)] // One pipeline's outlets, in order.
+    fn run_with<F, P, L, E>(
+        text: &str,
+        caps: &str,
+        scaler: Scaler,
+        gate: Option<Arc<Mutex<Gate>>>,
         outlets: Outlets<F, P, L, E>,
     ) -> Result<Ran, String>
     where
@@ -661,7 +1325,7 @@ impl Capture {
             .map_err(|error| error.to_string())?
             .downcast::<gst::Pipeline>()
             .map_err(|_| "not a pipeline".to_string())?;
-        let caps = source_caps(size)
+        let caps = caps
             .parse::<gst::Caps>()
             .map_err(|error| error.to_string())?;
         pipeline
@@ -770,6 +1434,7 @@ impl Capture {
             );
         }
         if let Some(looks) = sink("looks") {
+            let gate = gate.clone();
             looks.set_callbacks(
                 gst_app::AppSinkCallbacks::builder()
                     .new_sample(move |sink| {
@@ -778,7 +1443,11 @@ impl Capture {
                             .buffer()
                             .and_then(|buffer| buffer.map_readable().ok())
                         {
-                            looked(looks_black(map.as_slice()));
+                            let black = looks_black(map.as_slice());
+                            if gate.as_ref().is_some_and(|gate| !opened(gate, black)) {
+                                return Ok(gst::FlowSuccess::Ok);
+                            }
+                            looked(black);
                         }
                         Ok(gst::FlowSuccess::Ok)
                     })
@@ -821,16 +1490,43 @@ impl Capture {
                         gst::MessageView::Error(error) => {
                             // The card's encoder may be what failed: the
                             // rest of this run shares without it (#733).
-                            // AV1's branch's takes only AV1 with it (#1032).
-                            let from_av1 = error
-                                .src()
-                                .is_some_and(|source| in_av1_branch(&source.name()));
-                            let (av1, h264) = failed_encoders(from_av1, made_av1, made_h264);
-                            if av1 {
-                                AV1_FAILED.store(true, Ordering::Relaxed);
-                            }
-                            if h264 {
-                                H264_FAILED.store(true, Ordering::Relaxed);
+                            // AV1's branch's takes only AV1 with it (#1032),
+                            // and the card's scaling, named, only itself
+                            // (#1033). A start on the card that fails is
+                            // the scaling's alone (`start_gated`).
+                            let named = |prefix: &str| {
+                                error
+                                    .src()
+                                    .is_some_and(|source| source.name().starts_with(prefix))
+                            };
+                            let starting = gate
+                                .as_ref()
+                                .is_some_and(|gate| !matches!(*lock(gate), Gate::Running));
+                            if !starting {
+                                let failed = failed_parts(
+                                    if error
+                                        .src()
+                                        .is_some_and(|source| in_av1_branch(&source.name()))
+                                    {
+                                        Part::Av1
+                                    } else if named("card-") {
+                                        Part::Scaling
+                                    } else {
+                                        Part::Unknown
+                                    },
+                                    made_av1,
+                                    made_h264,
+                                    scaler != Scaler::Processor,
+                                );
+                                if failed.av1 {
+                                    AV1_FAILED.store(true, Ordering::Relaxed);
+                                }
+                                if failed.h264 {
+                                    H264_FAILED.store(true, Ordering::Relaxed);
+                                }
+                                if failed.scaling {
+                                    CARD_SCALING_FAILED.store(true, Ordering::Relaxed);
+                                }
                             }
                             ended(Ended::Failed(error.error().to_string()));
                             break;
@@ -906,16 +1602,20 @@ impl Capture {
     /// Stop reading and let the portal's session go. Returns the session to
     /// close, which is a call to the desktop.
     pub fn stop(mut self) -> Option<Picked> {
-        // Told to stop watching the bus first: stopped, the pipeline empties
-        // its bus and takes no more messages, and the thread waited for one
-        // for as long as the app ran, one more each share.
-        if let Some(bus) = self.pipeline.bus() {
-            let _ = bus.post(gst::message::Application::new(gst::Structure::new_empty(
-                "linger-stop",
-            )));
-        }
-        let _ = self.pipeline.set_state(gst::State::Null);
+        take_down(&self.pipeline);
         self.picked.take()
+    }
+
+    /// Where this share shrinks its picture.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn scaler(&self) -> Scaler {
+        if self.pipeline.by_name("card-gl").is_some() {
+            Scaler::Cuda
+        } else if self.pipeline.by_name("card-scale").is_some() {
+            Scaler::Va
+        } else {
+            Scaler::Processor
+        }
     }
 }
 
@@ -987,7 +1687,16 @@ mod tests {
     #[test]
     fn h264_is_made_on_the_card_as_every_watcher_plays_it_and_only_for_a_big_enough_picture() {
         let high = speed(ScreenQuality::High, false);
-        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, Some("nvh264enc"));
+        let text = pipeline_text(
+            1,
+            2,
+            high,
+            4,
+            (1920, 1080),
+            false,
+            Some("nvh264enc"),
+            Scaler::Processor,
+        );
         // NVIDIA's encoder at High's 6 Mbit/s, a key frame every ten seconds,
         // Constrained Baseline in Annex B with its parameter sets each key frame.
         for part in [
@@ -1006,17 +1715,45 @@ mod tests {
         );
         // VA-API's, for AMD's and Intel's cards, at Low's 2.5 Mbit/s.
         let low = speed(ScreenQuality::Low, false);
-        let text = pipeline_text(1, 2, low, 4, (1280, 720), false, Some("vah264enc"));
+        let text = pipeline_text(
+            1,
+            2,
+            low,
+            4,
+            (1280, 720),
+            false,
+            Some("vah264enc"),
+            Scaler::Processor,
+        );
         assert!(text.contains("! vah264enc name=avc1enc rate-control=cbr bitrate=2500 key-int-max=300 b-frames=0 target-usage=7 "));
         // A tiny window's picture is under the cards' smallest: VP8 alone.
-        assert!(
-            !pipeline_text(1, 2, low, 4, (300, 200), false, Some("nvh264enc")).contains("avc1")
-        );
-        assert!(
-            !pipeline_text(1, 2, low, 4, (640, 170), false, Some("nvh264enc")).contains("avc1")
-        );
+        assert!(!pipeline_text(
+            1,
+            2,
+            low,
+            4,
+            (300, 200),
+            false,
+            Some("nvh264enc"),
+            Scaler::Processor
+        )
+        .contains("avc1"));
+        assert!(!pipeline_text(
+            1,
+            2,
+            low,
+            4,
+            (640, 170),
+            false,
+            Some("nvh264enc"),
+            Scaler::Processor
+        )
+        .contains("avc1"));
         // No encoder for it here: VP8 alone.
-        assert!(!pipeline_text(1, 2, high, 4, (1920, 1080), false, None).contains("avc1"));
+        assert!(
+            !pipeline_text(1, 2, high, 4, (1920, 1080), false, None, Scaler::Processor)
+                .contains("avc1")
+        );
     }
 
     /// Nothing's encoded until somebody watching wants it, and it stops when
@@ -1064,6 +1801,7 @@ mod tests {
             formats,
             preview: switch,
             picked: None,
+            on_card: None,
         };
         assert_eq!(capture.formats(), [ScreenCodec::Vp8]);
         let over = |wait: Duration| {
@@ -1141,6 +1879,7 @@ mod tests {
             formats,
             preview: switch,
             picked: None,
+            on_card: None,
         };
         assert_eq!(capture.formats(), [ScreenCodec::Avc1, ScreenCodec::Vp8]);
         capture.want(&[ScreenCodec::Avc1]);
@@ -1229,6 +1968,7 @@ mod tests {
             formats,
             preview: switch,
             picked: None,
+            on_card: None,
         };
         assert_eq!(
             capture.formats(),
@@ -1321,15 +2061,524 @@ mod tests {
         assert!(began.elapsed() < std::time::Duration::from_secs(10));
     }
 
+    /// A share started the way `Capture::start` starts one, from `card`'s
+    /// pipeline and caps, if any, then the processor's, with what it sends
+    /// counted, by format, and every ending kept.
+    struct Started {
+        capture: Capture,
+        frames: Arc<Mutex<Vec<ScreenCodec>>>,
+        pictures: Arc<std::sync::atomic::AtomicUsize>,
+        looks: Arc<std::sync::atomic::AtomicUsize>,
+        endings: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn start_either(
+        card: Option<(&str, &str)>,
+        processor: (&str, &str),
+        scaler: Scaler,
+    ) -> Started {
+        use std::sync::atomic::AtomicUsize;
+        let frames: Arc<Mutex<Vec<ScreenCodec>>> = Arc::default();
+        let pictures = Arc::new(AtomicUsize::new(0));
+        let looks = Arc::new(AtomicUsize::new(0));
+        let endings: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = Kept::new(Outlets {
+            frame: {
+                let frames = frames.clone();
+                move |frame: Vec<u8>| {
+                    if let Some(head) = ScreenFrameHead::read(&frame) {
+                        lock(&frames).push(head.codec);
+                    }
+                }
+            },
+            picture: {
+                let pictures = pictures.clone();
+                move |_| {
+                    pictures.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            looked: {
+                let looks = looks.clone();
+                move |_| {
+                    looks.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            ended: {
+                let endings = endings.clone();
+                move |why: Ended| {
+                    lock(&endings).push(match why {
+                        Ended::Gone => "gone".into(),
+                        Ended::Failed(why) => why,
+                    });
+                }
+            },
+        });
+        let (ran, _) =
+            Capture::start_either(card, processor, scaler, &kept).expect("a share starts");
+        let Ran {
+            pipeline,
+            formats,
+            switch,
+            watching,
+        } = ran;
+        drop(watching);
+        let capture = Capture {
+            pipeline,
+            formats,
+            preview: switch,
+            picked: None,
+            on_card: None,
+        };
+        capture.show_preview(true);
+        Started {
+            capture,
+            frames,
+            pictures,
+            looks,
+            endings,
+        }
+    }
+
+    /// Held by each test that has GStreamer use OpenGL: a process has one
+    /// share at a time, and OpenGL's state from one test's pipeline isn't
+    /// another's business.
+    static ONE_GL_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Whether this computer can try the card's scaling: NVIDIA's encoder
+    /// and CUDA, and a test picture.
+    fn cuda_here() -> bool {
+        if h264_encoder() != Some("nvh264enc")
+            || !have(&CUDA_ELEMENTS)
+            || !have(&["videotestsrc", "gltestsrc"])
+        {
+            eprintln!("skipped: no NVIDIA encoder and CUDA here");
+            return false;
+        }
+        true
+    }
+
     #[test]
-    fn an_av1_failure_takes_only_av1_and_any_other_takes_both() {
-        // AV1's own encoder failed: H.264 stays on the card.
-        assert_eq!(failed_encoders(true, true, true), (true, false));
-        // Something else failed: either encoder may have been the cause.
-        assert_eq!(failed_encoders(false, true, true), (true, true));
-        // A share that made neither turns neither off.
-        assert_eq!(failed_encoders(false, false, false), (false, false));
-        assert_eq!(failed_encoders(false, false, true), (false, true));
+    fn the_card_shrinks_a_4k_picture_and_every_branch_gets_its_own() {
+        use std::time::Duration;
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() {
+            return;
+        }
+        let card = Card {
+            h264: h264_encoder(),
+            av1: av1_encoder(),
+        };
+        // Drawn on the card, as the portal's pictures are there: the card's
+        // scaling takes those as they are.
+        let source = "gltestsrc is-live=true pattern=smpte ! video/x-raw(memory:GLMemory),width=3840,height=2160,framerate=60/1";
+        let speed = speed(ScreenQuality::High, true);
+        let text = on_card(source, speed, (1920, 1080), true, card, Scaler::Cuda);
+        let started = start_either(
+            Some((&text, "video/x-raw(memory:GLMemory)")),
+            ("fakesrc", "video/x-raw"),
+            Scaler::Cuda,
+        );
+        assert_eq!(started.capture.scaler(), Scaler::Cuda);
+        let mut made = started.capture.formats();
+        made.sort_by_key(|codec| codec.byte());
+        assert!(made.contains(&ScreenCodec::Avc1) && made.contains(&ScreenCodec::Vp8));
+        // Each format, wanted in turn, comes from the card's own picture:
+        // the card's encoders at the share's rate, VP8, made on the
+        // processor, slower.
+        for codec in made {
+            started.capture.want(&[codec]);
+            // What the format before was still making goes first.
+            std::thread::sleep(Duration::from_millis(300));
+            lock(&started.frames).clear();
+            std::thread::sleep(Duration::from_millis(1_000));
+            let came = lock(&started.frames).clone();
+            let enough = if codec == ScreenCodec::Vp8 { 5 } else { 30 };
+            assert!(
+                came.len() >= enough && came.iter().all(|&came| came == codec),
+                "{codec:?}: {} frames",
+                came.len()
+            );
+        }
+        started.capture.want(&[]);
+        assert!(started.pictures.load(Ordering::Relaxed) > 0, "no preview");
+        assert!(started.looks.load(Ordering::Relaxed) > 0, "no look");
+        assert!(lock(&started.endings).is_empty());
+        assert!(started.capture.stop().is_none());
+    }
+
+    #[test]
+    #[ignore = "needs a running PipeWire, and puts a test video source in it for a few seconds"]
+    fn a_pipewire_stream_the_card_cant_take_is_read_again_on_the_processor() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() || !have(&["pipewiresrc", "pipewiresink"]) {
+            return;
+        }
+        let Some(socket) = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(|dir| std::path::PathBuf::from(dir).join("pipewire-0"))
+            .filter(|socket| socket.exists())
+        else {
+            eprintln!("skipped: no PipeWire running");
+            return;
+        };
+        // A stream in ordinary memory, as a portal whose pictures the card
+        // can't read gives, offered the way the portal's are.
+        let name = format!("linger-test-{}", std::process::id());
+        let provider = gst::parse_launch(&format!(
+            "videotestsrc is-live=true pattern=smpte ! video/x-raw,format=BGRx,width=1280,height=720,framerate=30/1 ! pipewiresink mode=provide stream-properties=\"p,media.class=Video/Source,node.name={name}\""
+        ))
+        .expect("the provider");
+        provider.set_state(gst::State::Playing).expect("it plays");
+        std::thread::sleep(Duration::from_millis(1_000));
+        // Two connections, as the portal hands out.
+        let first: OwnedFd = UnixStream::connect(&socket).expect("PipeWire").into();
+        let second: OwnedFd = UnixStream::connect(&socket).expect("PipeWire").into();
+        let card = Card {
+            h264: h264_encoder(),
+            av1: None,
+        };
+        let speed = speed(ScreenQuality::Low, true);
+        let text = |remote: &OwnedFd, scaler| {
+            pipeline_text(
+                remote.as_raw_fd(),
+                0,
+                speed,
+                2,
+                (1280, 720),
+                false,
+                card,
+                scaler,
+            )
+            .replace(" path=0 ", &format!(" target-object={name} "))
+        };
+        let on_card = text(&second, Scaler::Cuda);
+        let processor = text(&first, Scaler::Processor);
+        let began = std::time::Instant::now();
+        let started = start_either(
+            Some((&on_card, &card_source_caps((1280, 720), 30))),
+            (&processor, &source_caps((1280, 720))),
+            Scaler::Cuda,
+        );
+        eprintln!("started on the processor after {:?}", began.elapsed());
+        assert_eq!(started.capture.scaler(), Scaler::Processor);
+        drop(second);
+        started.capture.want(&[ScreenCodec::Avc1]);
+        std::thread::sleep(Duration::from_millis(1_500));
+        let frames = lock(&started.frames).len();
+        assert!(frames > 20, "{frames} frames");
+        assert!(lock(&started.endings).is_empty());
+        assert!(started.capture.stop().is_none());
+        drop(first);
+        let _ = provider.set_state(gst::State::Null);
+    }
+
+    #[test]
+    fn a_source_the_card_cant_take_starts_again_on_the_processor_and_says_nothing() {
+        use std::time::Duration;
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() {
+            return;
+        }
+        let card = Card {
+            h264: h264_encoder(),
+            av1: None,
+        };
+        let source = "videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=720,framerate=30/1";
+        let speed = speed(ScreenQuality::Low, true);
+        // The card's start asks for pictures left on the card, which the
+        // test picture never is, as a portal that can't would.
+        let text = on_card(source, speed, (1280, 720), false, card, Scaler::Cuda);
+        let processor = pipeline_from(source, speed, 2, (1280, 720), false, card);
+        let began = std::time::Instant::now();
+        let started = start_either(
+            Some((&text, &card_source_caps((1280, 720), 30))),
+            (&processor, &source_caps((1280, 720))),
+            Scaler::Cuda,
+        );
+        assert!(
+            began.elapsed() < FIRST_PICTURE_WITHIN,
+            "it waited out the window"
+        );
+        assert_eq!(started.capture.scaler(), Scaler::Processor);
+        started.capture.want(&[ScreenCodec::Avc1]);
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert!(lock(&started.frames).len() > 10);
+        // The card's failure wasn't the share's: nobody was told it ended.
+        assert!(lock(&started.endings).is_empty());
+        assert!(started.capture.stop().is_none());
+    }
+
+    #[test]
+    fn a_card_start_with_no_first_picture_in_time_starts_again_on_the_processor() {
+        use std::time::Duration;
+        if gst::init().is_err() || !have(&["videotestsrc", "valve"]) {
+            return;
+        }
+        // A source that sends nothing, as a portal might: the card's start
+        // waits its window out, then the processor's goes.
+        let silent = "videotestsrc is-live=true ! video/x-raw,width=640,height=360,framerate=30/1 ! valve drop=true";
+        let source = "videotestsrc is-live=true pattern=ball ! video/x-raw,width=640,height=360,framerate=30/1";
+        let speed = speed(ScreenQuality::Low, true);
+        let text = pipeline_from(silent, speed, 2, (640, 360), false, None);
+        let processor = pipeline_from(source, speed, 2, (640, 360), false, None);
+        let began = std::time::Instant::now();
+        let started = start_either(
+            Some((&text, "video/x-raw")),
+            (&processor, &source_caps((640, 360))),
+            Scaler::Cuda,
+        );
+        assert!(began.elapsed() >= FIRST_PICTURE_WITHIN);
+        started.capture.want(&[ScreenCodec::Vp8]);
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert!(lock(&started.frames).len() > 10);
+        assert!(lock(&started.endings).is_empty());
+        assert!(started.capture.stop().is_none());
+    }
+
+    #[test]
+    fn a_card_starts_on_its_first_picture_that_isnt_black() {
+        let (told, answer) = std::sync::mpsc::channel();
+        let gate = Mutex::new(Gate::Starting(told));
+        // A black one (a loading screen, or the card misreading) is waited past.
+        assert!(!opened(&gate, true));
+        assert!(!opened(&gate, true));
+        assert!(answer.try_recv().is_err());
+        assert!(matches!(*lock(&gate), Gate::Starting(_)));
+        // The first that isn't black: it runs, and the share hears of it.
+        assert!(opened(&gate, false));
+        assert!(matches!(answer.try_recv(), Ok(Ok(()))));
+        assert!(matches!(*lock(&gate), Gate::Running));
+        assert!(opened(&gate, true));
+    }
+
+    #[test]
+    fn a_card_start_whose_pictures_stay_black_starts_again_on_the_processor() {
+        use std::time::Duration;
+        if gst::init().is_err() || !have(&["videotestsrc"]) {
+            return;
+        }
+        // A picture the card couldn't read can come out black with no error.
+        let black = "videotestsrc is-live=true pattern=black ! video/x-raw,width=640,height=360,framerate=30/1";
+        let source = "videotestsrc is-live=true pattern=smpte ! video/x-raw,width=640,height=360,framerate=30/1";
+        let speed = speed(ScreenQuality::Low, true);
+        let text = pipeline_from(black, speed, 2, (640, 360), false, None);
+        let processor = pipeline_from(source, speed, 2, (640, 360), false, None);
+        let began = std::time::Instant::now();
+        let started = start_either(
+            Some((&text, "video/x-raw")),
+            (&processor, &source_caps((640, 360))),
+            Scaler::Cuda,
+        );
+        assert!(
+            began.elapsed() >= FIRST_PICTURE_WITHIN,
+            "it waited past the black ones for the window"
+        );
+        started.capture.want(&[ScreenCodec::Vp8]);
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert!(lock(&started.frames).len() > 10);
+        // The black looks were the card's start's, not the share's.
+        assert!(started.looks.load(Ordering::Relaxed) >= 1);
+        assert!(lock(&started.endings).is_empty());
+        assert!(started.capture.stop().is_none());
+    }
+
+    #[test]
+    fn a_card_whose_encoder_wont_take_its_pictures_shrinks_on_the_processor() {
+        let nvidia = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("nvav1enc"),
+        };
+        assert_eq!(if_taken(Scaler::Cuda, nvidia, |_, _, _| true), Scaler::Cuda);
+        assert_eq!(
+            if_taken(Scaler::Cuda, nvidia, |_, _, _| false),
+            Scaler::Processor
+        );
+        // Asked of the H.264 encoder, for the card chosen, and of nothing
+        // when the processor was.
+        let asked = Mutex::new(Vec::new());
+        if_taken(Scaler::Cuda, nvidia, |scaler, codec, encoder| {
+            lock(&asked).push((scaler, codec, encoder.to_string()));
+            true
+        });
+        assert_eq!(
+            *lock(&asked),
+            [(Scaler::Cuda, ScreenCodec::Avc1, "nvh264enc".to_string())]
+        );
+        assert_eq!(
+            if_taken(Scaler::Processor, nvidia, |_, _, _| unreachable!()),
+            Scaler::Processor
+        );
+    }
+
+    #[test]
+    fn a_share_on_the_card_asks_only_its_own_makers_av1_whether_it_takes_the_cards_pictures() {
+        let asked = Mutex::new(Vec::new());
+        let takes = |answer: bool| {
+            let asked = &asked;
+            move |_: Scaler, codec: ScreenCodec, encoder: &str| {
+                lock(asked).push((codec, encoder.to_string()));
+                answer
+            }
+        };
+        let nvidia = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("nvav1enc"),
+        };
+        let fed = card_fed(nvidia, Scaler::Cuda, takes(true));
+        assert_eq!((fed.h264, fed.av1), (Some("nvh264enc"), Some("nvav1enc")));
+        let fed = card_fed(nvidia, Scaler::Cuda, takes(false));
+        assert_eq!((fed.h264, fed.av1), (Some("nvh264enc"), None));
+        assert_eq!(lock(&asked).len(), 2);
+        // Another maker's AV1 is left out unasked: no trial for nothing.
+        lock(&asked).clear();
+        let mixed = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("vaav1enc"),
+        };
+        let fed = card_fed(mixed, Scaler::Cuda, takes(true));
+        assert_eq!((fed.h264, fed.av1), (Some("nvh264enc"), None));
+        assert!(lock(&asked).is_empty());
+    }
+
+    #[test]
+    fn the_cards_encoders_take_its_pictures_and_anothers_dont() {
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() {
+            return;
+        }
+        assert!(card_takes(Scaler::Cuda, ScreenCodec::Avc1, "nvh264enc"));
+        if gst::ElementFactory::find("nvav1enc").is_some() {
+            assert!(card_takes(Scaler::Cuda, ScreenCodec::Av1, "nvav1enc"));
+        }
+        // VA-API's encoder can't take CUDA's memory (or isn't here).
+        assert!(!card_takes(Scaler::Cuda, ScreenCodec::Avc1, "vah264enc"));
+    }
+
+    #[test]
+    fn the_card_shrinks_only_for_its_own_encoders() {
+        let nvidia = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("nvav1enc"),
+        };
+        let va = Card {
+            h264: Some("vah264enc"),
+            av1: None,
+        };
+        assert_eq!(scaler_for(nvidia, true, true), Scaler::Cuda);
+        assert_eq!(scaler_for(va, true, true), Scaler::Va);
+        // Without the card's elements, or without its encoder: as before.
+        assert_eq!(scaler_for(nvidia, false, true), Scaler::Processor);
+        assert_eq!(scaler_for(va, true, false), Scaler::Processor);
+        assert_eq!(scaler_for(Card::default(), true, true), Scaler::Processor);
+        // Another maker's AV1 isn't fed from this card's memory.
+        let mixed = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("vaav1enc"),
+        };
+        assert_eq!(fed_by(mixed, Scaler::Cuda).av1, None);
+        assert_eq!(fed_by(mixed, Scaler::Processor).av1, Some("vaav1enc"));
+    }
+
+    #[test]
+    fn the_card_leaves_the_portals_pictures_on_it_and_asks_for_the_shares_rate() {
+        gst::init().expect("GStreamer");
+        let speed = speed(ScreenQuality::High, true);
+        let card = Card {
+            h264: Some("nvh264enc"),
+            av1: None,
+        };
+        let on = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Cuda);
+        assert!(!on.contains("always-copy"));
+        assert!(
+            !on.contains("videoscale")
+                && !on.contains(" ! videoconvert ! video/x-raw,format=I420 ! tee")
+        );
+        assert!(on.contains("cudaconvertscale name=card-scale"));
+        // H.264 takes the card's NV12 as it is.
+        let avc1 = &on[on.find("queue name=avc1").expect("H.264")..];
+        assert!(avc1
+            .split(" split. ")
+            .next()
+            .is_some_and(|branch| !branch.contains("videoconvert")));
+        let processor = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Processor);
+        assert!(processor.contains("always-copy=true"));
+        let caps = card_source_caps((1920, 1080), 60);
+        assert!(caps.starts_with(
+            "video/x-raw(memory:DMABuf),format=DMA_DRM,width=1920,height=1080,max-framerate=60/1;"
+        ));
+        assert!(caps.ends_with(";video/x-raw(memory:DMABuf),format=DMA_DRM"));
+        assert!(caps.parse::<gst::Caps>().is_ok());
+    }
+
+    #[test]
+    fn va_apis_card_shrinks_into_its_own_memory_and_its_encoders_take_that() {
+        let speed = speed(ScreenQuality::High, true);
+        let card = Card {
+            h264: Some("vah264enc"),
+            av1: Some("vaav1enc"),
+        };
+        let on = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Va);
+        assert!(!on.contains("always-copy"));
+        assert!(!on.contains("cuda") && !on.contains("glupload"));
+        assert!(on.contains(
+            "! vapostproc name=card-scale add-borders=true \
+             ! video/x-raw(memory:VAMemory),format=NV12,width=1920,height=1080,pixel-aspect-ratio=1/1 ! tee name=split"
+        ));
+        // Each encoder takes the card's NV12 as it is.
+        for name in ["queue name=avc1", "queue name=av1"] {
+            let branch = &on[on.find(name).expect(name)..];
+            let branch = branch.split(" split. ").next().unwrap_or(branch);
+            assert!(!branch.contains("videoconvert"), "{branch}");
+            assert!(branch.contains("vah264enc") || branch.contains("vaav1enc"));
+        }
+        // VP8, the preview and the look come off the card, made small there.
+        assert!(on.contains(
+            "! vapostproc ! video/x-raw ! videoconvert ! video/x-raw,format=I420 ! vp8enc"
+        ));
+        assert!(on.contains(&format!(
+            "! vapostproc ! video/x-raw,width={LOOK_WIDTH},height={LOOK_HEIGHT} ! videoconvert ! video/x-raw,format=RGB"
+        )));
+    }
+
+    #[test]
+    fn a_failure_takes_what_it_names_and_otherwise_the_cards_scaling_first() {
+        let failed = |av1, h264, scaling| Failed { av1, h264, scaling };
+        // AV1's own encoder failed: H.264 and the scaling stay on the card.
+        assert_eq!(
+            failed_parts(Part::Av1, true, true, true),
+            failed(true, false, false)
+        );
+        // The card's scaling failed: its encoders stay (#1033).
+        assert_eq!(
+            failed_parts(Part::Scaling, true, true, true),
+            failed(false, false, true)
+        );
+        // Something else failed on the card: its scaling goes first, so the
+        // next share is today's pipeline, encoders and all.
+        assert_eq!(
+            failed_parts(Part::Unknown, true, true, true),
+            failed(false, false, true)
+        );
+        // And failing there too, by today's rule: the encoders it used.
+        assert_eq!(
+            failed_parts(Part::Unknown, true, true, false),
+            failed(true, true, false)
+        );
+        assert_eq!(
+            failed_parts(Part::Unknown, false, true, false),
+            failed(false, true, false)
+        );
+        // The scaling named on a share that didn't use it: nothing.
+        assert_eq!(
+            failed_parts(Part::Scaling, true, true, false),
+            failed(false, false, false)
+        );
+        // A share that used nothing on the card turns nothing off.
+        assert_eq!(
+            failed_parts(Part::Unknown, false, false, false),
+            failed(false, false, false)
+        );
     }
 
     #[test]
@@ -1339,7 +2588,7 @@ mod tests {
             h264: Some("nvh264enc"),
             av1: Some("nvav1enc"),
         };
-        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, card);
+        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, card, Scaler::Processor);
         assert!(text.contains(
             "! nvav1enc name=av1enc preset=low-latency-hq rc-mode=cbr bitrate=5333 gop-size=600 bframes=0 zerolatency=true "
         ));
@@ -1351,15 +2600,26 @@ mod tests {
             h264: Some("vah264enc"),
             av1: Some("vaav1enc"),
         };
-        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, card);
+        let text = pipeline_text(1, 2, high, 4, (1920, 1080), false, card, Scaler::Processor);
         assert!(text.contains(
             "! vaav1enc name=av1enc rate-control=cbr bitrate=5333 key-int-max=600 gf-group-size=1 hierarchical-level=1 target-usage=7 "
         ));
         // Not for a picture too small for the card, nor without AV1.
-        assert!(!pipeline_text(1, 2, high, 4, (300, 200), false, card).contains("av1"));
         assert!(
-            !pipeline_text(1, 2, high, 4, (1920, 1080), false, Some("nvh264enc")).contains("av1")
+            !pipeline_text(1, 2, high, 4, (300, 200), false, card, Scaler::Processor)
+                .contains("av1")
         );
+        assert!(!pipeline_text(
+            1,
+            2,
+            high,
+            4,
+            (1920, 1080),
+            false,
+            Some("nvh264enc"),
+            Scaler::Processor
+        )
+        .contains("av1"));
     }
 
     #[test]
@@ -1372,6 +2632,7 @@ mod tests {
             (1920, 1080),
             true,
             None,
+            Scaler::Processor,
         );
         assert!(text.starts_with("pipewiresrc fd=42 path=77 "));
         // Named as a rate, which holds a stream with no rate of its own to it.
@@ -1414,6 +2675,7 @@ mod tests {
             (1280, 720),
             false,
             None,
+            Scaler::Processor,
         );
         assert!(text.contains(&format!("keepalive-time={STILL_EVERY_MS}")));
         assert!(text.contains("keyframe-max-dist=300"));
@@ -1457,6 +2719,7 @@ mod tests {
             (1920, 1080),
             true,
             None,
+            Scaler::Processor,
         );
         let preview = &text[text.find("queue name=preview").expect("a preview")..];
         // Switched at its start, not with a valve, which stopped the whole share.
@@ -1474,7 +2737,8 @@ mod tests {
             2,
             (1920, 1080),
             false,
-            None
+            None,
+            Scaler::Processor,
         )
         .contains("preview"));
     }
@@ -1490,6 +2754,7 @@ mod tests {
                 (1920, 1080),
                 preview,
                 None,
+                Scaler::Processor,
             );
             let looks = &text[text.find("queue name=look ").expect("a look")..];
             assert!(looks.contains("framerate=1/1"));
@@ -1628,6 +2893,7 @@ mod tests {
             formats,
             preview: switch,
             picked: None,
+            on_card: None,
         };
         assert!(capture.stop().is_none());
         let until = std::time::Instant::now() + Duration::from_secs(2);
@@ -1768,6 +3034,7 @@ mod tests {
             formats,
             preview: switch,
             picked: None,
+            on_card: None,
         };
         assert!(capture.stop().is_none());
         let until = Instant::now() + Duration::from_secs(2);

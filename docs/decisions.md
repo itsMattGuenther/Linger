@@ -2801,3 +2801,48 @@ streaming work. Each can be undone where it says.
   plumbing is worth. The Linux app also tries AV1 at a share's size once a
   run before it offers it there (`av1_encoder_at`), as `biggest` tries
   H.264 at the big options.
+
+## Decided: the Linux app shrinks the picture on the graphics card, and goes back by itself (#1033)
+
+Decided without Matt, overnight 2026-12-11, under his brief for the game
+streaming work. Each can be undone where it says.
+
+- **Only with the card's own encoder.** NVIDIA's H.264 encoder gets CUDA's
+  scaling, VA-API's gets `vapostproc`; any other computer shrinks on the
+  processor as before. An AV1 encoder from another maker isn't fed from this
+  card's memory. To change it, `scaler` and `fed_by` in
+  `client/src-tauri/src/screen_shell/linux.rs`.
+- **It knows it works by the first picture.** The start on the card must
+  bring a look at the picture, back from the card and not black, within 3
+  seconds (`FIRST_PICTURE_WITHIN`, `opened`); black ones before it are
+  waited past, as a game's loading screen is black. A picture the card
+  couldn't read can come out black with no error, the way WebKit's did on
+  Matt's two-card desktop (T-1907). Otherwise that pipeline is taken down,
+  nobody hears of it, and the share starts on the processor with today's
+  pipeline; the rest of the run shrinks there (`CARD_SCALING_FAILED`). A
+  share whose screen stays black for its first 3 seconds shrinks on the
+  processor too: no worse than today.
+- **The card's encoders are tried on the card's pictures first.** No
+  encoder is fed until somebody watches, so the start's check can't see
+  one refuse the card's memory. Once a run, each is fed a few plain
+  pictures shrunk on the card as a share's are (`card_takes`); where the
+  H.264 encoder won't take them, shares shrink on the processor, and where
+  AV1's won't, a share on the card goes without AV1.
+- **A second connection from the portal** (`spare` in `Picked`): the card's
+  try reads the stream on its own, so one that fails can't leave today's
+  path a connection in an unknown state. The portal opens a new one each
+  time it's asked (`handle_open_pipewire_remote`, xdg-desktop-portal 1.22).
+  It's asked for only where the card's scaling would be tried
+  (`may_scale_on_card`), and given 2 seconds; without one, the share shrinks
+  on the processor.
+- **The portal is asked for no more than the share's frame rate**
+  (`max-framerate`, `card_source_caps`), T-1914's other leftover, only on the
+  card's path: a portal that can't say it is offered the same caps without
+  it.
+- **An error after the share has started** counts against what it names:
+  an error from AV1's branch takes AV1 away, and the card's scaling (an element named
+  `card-*`) takes the scaling away. One that names neither, from a share
+  shrinking on the card, takes only the scaling away, so the next share is
+  today's pipeline and, failing again, is judged by today's rule, which takes
+  the encoders it used (`failed_parts`). A share keeps the encoders that
+  worked before #1033 unless they fail without it.
