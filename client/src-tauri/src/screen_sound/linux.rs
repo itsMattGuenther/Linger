@@ -114,9 +114,10 @@ fn pipewire_running() -> bool {
 /// gives: `PIPEWIRE_REMOTE`'s name (`pipewire-0` without one) in
 /// `PIPEWIRE_RUNTIME_DIR`, or else `XDG_RUNTIME_DIR`, as libpipewire looks.
 fn socket_at(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
-    let socket = env("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());
-    env("PIPEWIRE_RUNTIME_DIR")
-        .or_else(|| env("XDG_RUNTIME_DIR"))
+    let set = |name| env(name).filter(|value| !value.is_empty());
+    let socket = set("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());
+    set("PIPEWIRE_RUNTIME_DIR")
+        .or_else(|| set("XDG_RUNTIME_DIR"))
         .map(|dir| std::path::Path::new(&dir).join(socket))
 }
 
@@ -142,13 +143,13 @@ fn new_enough(said: &[u8]) -> bool {
             .all(|version| version.is_some_and(|version| version >= RAW_SINCE))
 }
 
-/// Whether PipeWire handles the computer's sound: a sound card (an
-/// `Audio/Device`, there even with all its outputs off) or anything to play
-/// or record sound through is in its graph. A PipeWire there for the screen
-/// alone has none of them.
+/// Whether PipeWire handles the computer's sound: something to play or
+/// record sound through (a node of class `Audio/`) is in its graph. Where
+/// PulseAudio plays the sound, PipeWire keeps the cards' devices with none
+/// of their outputs, and a PipeWire for the screen alone has no cards.
 fn plays_sound(graph: &[Object]) -> bool {
     graph.iter().any(|object| {
-        (object.is("Device") || object.is("Node"))
+        object.is("Node")
             && object.info.as_ref().is_some_and(|info| {
                 text(&info.props.class).is_some_and(|class| class.starts_with("Audio/"))
             })
@@ -1098,13 +1099,16 @@ mod tests {
                     "info": { "props": { "media.class": "Video/Device" } } }),
         ]);
         assert!(!plays_sound(&screen_only));
+        // PulseAudio holding the card: PipeWire keeps its device, with no
+        // outputs.
+        let card_held = objects(vec![json!({ "id": 40, "type": "PipeWire:Interface:Device",
+                    "info": { "props": { "media.class": "Audio/Device" } } })]);
+        assert!(!plays_sound(&card_held));
         let with_speakers = objects(graph(vec![]));
         assert!(plays_sound(&with_speakers));
-        // A sound card whose outputs are all off, or a headset not yet
-        // connected to a computer with one: still PipeWire's sound.
-        let card_off = objects(vec![json!({ "id": 40, "type": "PipeWire:Interface:Device",
-                    "info": { "props": { "media.class": "Audio/Device" } } })]);
-        assert!(plays_sound(&card_off));
+        // A headset not yet connected, with a webcam's microphone there.
+        let microphone = objects(vec![node(50, "Audio/Source", 2, json!({}))]);
+        assert!(plays_sound(&microphone));
     }
 
     #[test]
@@ -1131,6 +1135,14 @@ mod tests {
             Some(PathBuf::from("/run/pipewire/pipewire-1"))
         );
         assert_eq!(socket_at(env(&[])), None);
+        // Set empty, as unset: never a path in the app's own folder.
+        assert_eq!(
+            socket_at(env(&[
+                ("PIPEWIRE_RUNTIME_DIR", ""),
+                ("XDG_RUNTIME_DIR", "")
+            ])),
+            None
+        );
     }
 
     #[test]
