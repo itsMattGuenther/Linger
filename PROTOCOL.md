@@ -3027,8 +3027,9 @@ A watcher's app, old or new, plays the bigger pictures, since its decoder takes 
 
 **AV1 (#1032)** works both ways like this. Only the desktop apps' shells make it, where
 the graphics card encodes it, and only an app whose engine plays it on the graphics card
-asks for it; the Linux app never does, since it plays shared screens on the processor
-(#730).
+asks for it: one on Chromium's engine (the Windows app, Android), whose answer holds to
+that. The Linux app never does, since it plays shared screens on the processor (#730),
+nor do the iPhone's and a Mac's WebKit, which needn't.
 
 | Sharing app | Server | Watching apps | What happens |
 |---|---|---|---|

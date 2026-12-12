@@ -11,7 +11,7 @@ vi.mock("./shell", () => ({
   onShellAnswer: () => () => undefined,
 }));
 
-const { biggestHere, forgetProbes, makeable, playable, sharesFromHere } = await import("./probe");
+const { biggestHere, forgetProbes, holdsToHardware, makeable, playable, sharesFromHere } = await import("./probe");
 const { screenSpeed } = await import("./presets");
 
 /** An engine with the picker and WebCodecs, under a user agent. */
@@ -23,6 +23,10 @@ function engine(userAgent: string): void {
 }
 
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const EDGE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro Build/AP3A.241105.008; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36";
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -108,7 +112,7 @@ describe("what the app plays (SPEC §4.20)", () => {
 
   it("has AV1 first where the engine plays it on the graphics card, and never in the Linux app (#1032)", async () => {
     const asked: string[] = [];
-    engine("Windows NT 10.0");
+    engine(EDGE);
     vi.stubGlobal(
       "VideoDecoder",
       Object.assign(function VideoDecoder() {}, {
@@ -129,7 +133,7 @@ describe("what the app plays (SPEC §4.20)", () => {
   });
 
   it("has no AV1 where the engine would play it only on the processor (#1032)", async () => {
-    engine("Windows NT 10.0");
+    engine(EDGE);
     vi.stubGlobal(
       "VideoDecoder",
       Object.assign(function VideoDecoder() {}, {
@@ -137,6 +141,27 @@ describe("what the app plays (SPEC §4.20)", () => {
       }),
     );
     expect(await playable()).toEqual(["avc1", "vp8"]);
+  });
+
+  it("never asks WebKit for AV1, which needn't hold to playing it on the graphics card (#1032)", async () => {
+    for (const userAgent of [IPHONE, MAC]) {
+      forgetProbes();
+      const asked: string[] = [];
+      engine(userAgent);
+      vi.stubGlobal(
+        "VideoDecoder",
+        Object.assign(function VideoDecoder() {}, {
+          isConfigSupported: (config: VideoDecoderConfig) => {
+            asked.push(config.codec);
+            return Promise.resolve({ supported: true });
+          },
+        }),
+      );
+      expect(await playable()).toEqual(["avc1", "vp8"]);
+      expect(asked.some((one) => one.startsWith("av01"))).toBe(false);
+    }
+    expect([EDGE, ANDROID].map(holdsToHardware)).toEqual([true, true]);
+    expect([IPHONE, MAC, LINUX, "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"].map(holdsToHardware)).toEqual([false, false, false, false]);
   });
 
   it("is nothing where the Linux shell says WebKit would abort building a decoder, which is then never asked (#729)", async () => {

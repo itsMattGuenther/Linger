@@ -2776,7 +2776,11 @@ streaming work. Each can be undone where it says.
 - **A watcher asks for AV1 only where its engine plays it on the graphics
   card** (`hardwareAcceleration: "prefer-hardware"`, `decoderConfig` in
   `client/src/lib/screen/presets.ts`): on the processor a big share's AV1
-  costs far more than its H.264. The Linux app never asks (#730: its
+  costs far more than its H.264. The WebCodecs spec makes that a hint, so
+  only Chromium's engine is asked (the Windows app, Android), whose answer
+  is no without a decoder on the card; the iPhone's and a Mac's WebKit get
+  H.264 (`holdsToHardware` in `client/src/lib/screen/probe.ts`, which is
+  where to add an engine once it's shown to hold to it). The Linux app never asks (#730: its
   WebKit plays shared screens with GStreamer's software decoders), which
   also settles #1032's box about Linux watchers at each option: they get
   H.264, as measured for #730. To change it, `playable` in
@@ -2789,6 +2793,11 @@ streaming work. Each can be undone where it says.
   shape for what its AV1 encoders hand out, and nobody here has an AV1 card
   on Windows to see. The trial checks it once a run; a card that fails it,
   or whose AV1 won't open at a share's size, shares H.264 alone, as before.
-  An AV1 encoder that fails after a share has started ends that share as an
-  H.264 one failing does today, and the next goes from the page: rarer than
-  the plumbing to carry on in H.264 alone would be worth.
+- **An AV1 encoder that fails after a share has started ends that share**,
+  as an H.264 one failing does today, and gives up AV1 alone for the run:
+  the next share is the card's H.264, never the page's (`gives_up` in
+  `client/src-tauri/src/screen_shell/windows.rs`, `in_av1_branch` in
+  `linux.rs`). Carrying on in H.264 mid-share would be rarer than the
+  plumbing is worth. The Linux app also tries AV1 at a share's size once a
+  run before it offers it there (`av1_encoder_at`), as `biggest` tries
+  H.264 at the big options.

@@ -268,8 +268,8 @@ fn av1_settings(encoder: &str, speed: Speed) -> String {
 fn av1_branch(encoder: &str, speed: Speed) -> String {
     format!(
         " split. ! queue name=av1 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
-         ! videoconvert ! video/x-raw,format=NV12 \
-         ! {settings} ! av1parse ! video/x-av1,stream-format=obu-stream,alignment=tu \
+         ! videoconvert name=av1-convert ! video/x-raw,format=NV12 \
+         ! {settings} ! av1parse name=av1-parse ! video/x-av1,stream-format=obu-stream,alignment=tu \
          ! appsink name=frames-av1 sync=false async=false max-buffers=8 emit-signals=false",
         settings = av1_settings(encoder, speed)
     )
@@ -294,9 +294,47 @@ pub fn av1_encoder() -> Option<&'static str> {
     found.filter(|_| !AV1_FAILED.load(Ordering::Relaxed))
 }
 
+/// `av1_encoder`, where it also made a few frames at `size` in a trial, as
+/// `biggest` tries H.264 at the big options': the first trial is at 640×360,
+/// and a card can refuse a share's size. Found once a run for each size, as
+/// a share starts at it; where it fails, that share is H.264's alone.
+pub fn av1_encoder_at(size: (u32, u32)) -> Option<&'static str> {
+    static TRIED: Mutex<Option<std::collections::HashMap<(u32, u32), bool>>> = Mutex::new(None);
+    let encoder = av1_encoder()?;
+    let mut tried = TRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let makes_it = *tried
+        .get_or_insert_with(Default::default)
+        .entry(size)
+        .or_insert_with(|| {
+            let made = makes(
+                &av1_branch(encoder, trial_speed(size)),
+                "frames-av1",
+                "av1parse",
+                encoder,
+                size,
+            );
+            if !made {
+                eprintln!(
+                    "linger: AV1 isn't made at {}x{}: shares that size go in H.264",
+                    size.0, size.1
+                );
+            }
+            made
+        });
+    makes_it.then_some(encoder)
+}
+
+/// Whether the element named `name` is one of a share's AV1 branch
+/// (`av1_branch`): its error is AV1's, and takes only AV1 with it.
+fn in_av1_branch(name: &str) -> bool {
+    name.starts_with("av1") || name == "frames-av1"
+}
+
 /// Which of the card's encoders a share's error turns off for the rest of
 /// the run, AV1's and H.264's: either may be what failed, unless the error
-/// names AV1's, which takes only AV1 with it.
+/// comes from AV1's branch (`in_av1_branch`), which takes only AV1 with it.
 fn failed_encoders(from_av1: bool, made_av1: bool, made_h264: bool) -> (bool, bool) {
     (made_av1, made_h264 && !from_av1)
 }
@@ -565,7 +603,7 @@ impl Capture {
         let preview = gst::init().is_ok() && have(&PREVIEW_ELEMENTS);
         let card = Card {
             h264: h264_encoder(),
-            av1: av1_encoder(),
+            av1: av1_encoder_at(size),
         };
         let text = pipeline_text(
             picked.remote.as_raw_fd(),
@@ -774,9 +812,10 @@ impl Capture {
                         gst::MessageView::Error(error) => {
                             // The card's encoder may be what failed: the
                             // rest of this run shares without it (#733).
-                            // AV1's, named, takes only AV1 with it (#1032).
-                            let from_av1 =
-                                error.src().is_some_and(|source| source.name() == "av1enc");
+                            // AV1's branch's takes only AV1 with it (#1032).
+                            let from_av1 = error
+                                .src()
+                                .is_some_and(|source| in_av1_branch(&source.name()));
                             let (av1, h264) = failed_encoders(from_av1, made_av1, made_h264);
                             if av1 {
                                 AV1_FAILED.store(true, Ordering::Relaxed);
@@ -889,6 +928,35 @@ mod tests {
                 .wanted
                 .store(format.codec == ScreenCodec::Vp8, Ordering::Relaxed);
         }
+    }
+
+    #[test]
+    fn an_error_anywhere_in_the_av1_branch_is_av1s() {
+        let branch = av1_branch("nvav1enc", trial_speed((640, 360)));
+        for name in ["av1", "av1-convert", "av1enc", "av1-parse", "frames-av1"] {
+            assert!(branch.contains(&format!("name={name} ")), "{name}");
+            assert!(in_av1_branch(name), "{name}");
+        }
+        for name in ["pipewiresrc0", "h264enc", "frames-avc1", "split", "convert"] {
+            assert!(!in_av1_branch(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn av1_is_offered_only_at_a_size_the_card_made_in_a_trial() {
+        let _ = gst::init();
+        if av1_encoder().is_none() {
+            eprintln!("skipped: no AV1 encoder on this card");
+            return;
+        }
+        assert!(av1_encoder_at((1280, 720)).is_some());
+        // Past what any card's AV1 encoder takes (NVIDIA's and VA-API's
+        // stop at 8192 wide): that share goes in H.264.
+        assert!(av1_encoder_at((8448, 4752)).is_none());
+        assert!(
+            av1_encoder().is_some(),
+            "a size refused takes AV1 from no other size"
+        );
     }
 
     #[test]

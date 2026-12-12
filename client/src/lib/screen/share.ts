@@ -5,7 +5,7 @@ import { BlackWatch, LOOK_EVERY_MS, LOOK_HEIGHT, LOOK_WIDTH, looksBlack } from "
 import { ShareMeter } from "./details";
 import { isScreenCodec, packFrame, readFrame, readSound } from "./frames";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
-import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, type ScreenFps, type ScreenSpeed } from "./presets";
+import { encoderConfig, EVERY_CODEC, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, shellCardMakes, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
 import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
@@ -308,7 +308,7 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
     return;
   }
   picking = null;
-  const hardware = new Set(capture.codecs.filter((codec) => codec === "avc1"));
+  const hardware = shellCardMakes(capture.codecs);
   const source: Source = { kind: "shell", capture, sends: shellSends ? "asking" : "never" };
   const sharing = new Sharing(options.server, options.api, options.sessionId, speed, source, capture.codecs, hardware, sound, shellSends && options.sound === true);
   running = sharing;
@@ -399,7 +399,7 @@ class Sharing {
   #firstFrameTimer = 0;
   #stopReading: (() => void) | null = null;
   /** The shell's frames go out from a key frame on, after one is skipped. */
-  #shellWaitsForKey = new Set<ScreenCodec>(["vp8", "avc1"]);
+  #shellWaitsForKey = new Set<ScreenCodec>(EVERY_CODEC);
   /** Looked at for whether it has gone black (`black.ts`). */
   #black = new BlackWatch();
   #lookTimer = 0;

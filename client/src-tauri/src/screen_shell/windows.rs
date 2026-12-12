@@ -134,6 +134,11 @@ const READ_BACK_EVERY: Duration = Duration::from_millis(4);
 /// (`available`), in every window, rather than fail the same way again.
 static FAILED: AtomicBool = AtomicBool::new(false);
 
+/// Set once a share's AV1 encoder failed partway (#1032): that share ends
+/// as failed, and later shares this run are the card's H.264 alone, as
+/// before AV1, rather than the page's (`FAILED`).
+static AV1_FAILED: AtomicBool = AtomicBool::new(false);
+
 /// A share from here failed (`FAILED`).
 fn failed() {
     FAILED.store(true, Ordering::Relaxed);
@@ -145,7 +150,7 @@ pub fn gave_up() -> bool {
     FAILED.load(Ordering::Relaxed)
 }
 
-/// Where a share's H.264 comes from.
+/// Where a share's encoders come from: its H.264, and its AV1 on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     /// The graphics card's own encoder: what the app uses.
@@ -273,8 +278,11 @@ pub fn available() -> bool {
     let found = *FOUND.get_or_init(
         || match on_a_com_thread(|| trial(Which::Card, (640, 360))) {
             Ok(()) => {
-                // AV1's found now too, so a share needn't wait for it.
-                av1_found();
+                // AV1's found now too, beside this, so a share needn't
+                // wait for it and Share doesn't wait on its trial.
+                let _ = std::thread::Builder::new()
+                    .name("linger-screen-av1".into())
+                    .spawn(av1_found);
                 true
             }
             Err(why) => {
@@ -287,9 +295,10 @@ pub fn available() -> bool {
 }
 
 /// Whether a share from here offers AV1 too (#1032): the shell shares, and
-/// its card's AV1 encoder makes key frames a watcher can start from.
+/// its card's AV1 encoder makes key frames a watcher can start from and
+/// hasn't failed this run (`AV1_FAILED`).
 pub fn av1_available() -> bool {
-    available() && av1_found()
+    available() && av1_found() && !AV1_FAILED.load(Ordering::Relaxed)
 }
 
 /// Whether the card's AV1 encoder passes its trial, found once a run. Most
@@ -2072,6 +2081,17 @@ impl Shared {
     }
 }
 
+/// What a share's `encoder` failing gives up for the rest of the run: AV1's,
+/// AV1 alone (`AV1_FAILED`), so the next share is the card's H.264; any
+/// other, sharing from here (`FAILED`), so the next is the page's.
+fn gives_up(encoder: ScreenCodec) -> &'static AtomicBool {
+    if encoder == ScreenCodec::Av1 {
+        &AV1_FAILED
+    } else {
+        &FAILED
+    }
+}
+
 /// How a share ended by itself, said once, and never after it's stopped.
 struct Ending(Mutex<Option<Say>>);
 
@@ -2086,6 +2106,16 @@ impl Ending {
                 failed();
             }
             say(ended);
+        }
+    }
+
+    /// What `encoder` failing says: the share ends as failed, and gives up
+    /// what `gives_up` says for the rest of the run.
+    fn encoder_failed(&self, encoder: ScreenCodec, why: String) {
+        let said = lock(&self.0).take();
+        if let Some(say) = said {
+            gives_up(encoder).store(true, Ordering::Relaxed);
+            say(Ended::Failed(why));
         }
     }
 
@@ -2239,7 +2269,7 @@ impl Capture {
         self.formats.clone()
     }
 
-    /// Encode H.264 while somebody watching wants it; started again, it
+    /// Encode each format while somebody watching wants it; started again, it
     /// begins with a key frame.
     pub fn want(&self, codecs: &[ScreenCodec]) {
         self.asker().want(codecs);
@@ -2366,7 +2396,7 @@ impl Pump {
                 which,
                 codec,
                 Box::new(move |micros, key, bytes| frame(packed(codec, key, micros, &bytes))),
-                Box::new(move |why| ending.say(Ended::Failed(why))),
+                Box::new(move |why| ending.encoder_failed(codec, why)),
             )
         };
         let h264 = open(ScreenCodec::Avc1)?;
@@ -2593,7 +2623,7 @@ impl Pump {
                             key,
                         };
                         if let Err(why) = coded.encoder.submit(&self.gpu, job) {
-                            ending.say(Ended::Failed(why));
+                            ending.encoder_failed(coded.codec, why);
                         }
                     }
                     coded.was_wanted = wants;
@@ -3057,6 +3087,25 @@ mod tests {
             }
             sample
         }
+    }
+
+    #[test]
+    fn an_av1_encoder_failing_ends_the_share_and_gives_up_av1_alone() {
+        assert!(std::ptr::eq(gives_up(ScreenCodec::Av1), &AV1_FAILED));
+        assert!(std::ptr::eq(gives_up(ScreenCodec::Avc1), &FAILED));
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let heard = Arc::clone(&said);
+        let ending = Ending(Mutex::new(Some(Box::new(move |ended| {
+            if let Ended::Failed(why) = ended {
+                lock(&heard).push(why);
+            }
+        }))));
+        ending.encoder_failed(ScreenCodec::Av1, "AV1 broke".into());
+        // Said once: the H.264 encoder stopping with it says nothing more.
+        ending.encoder_failed(ScreenCodec::Avc1, "and H.264".into());
+        assert_eq!(*lock(&said), ["AV1 broke".to_string()]);
+        assert!(AV1_FAILED.load(Ordering::Relaxed));
+        assert!(!av1_available());
     }
 
     #[test]

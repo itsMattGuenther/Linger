@@ -65,11 +65,23 @@ function notWanted(): boolean {
 }
 
 /**
+ * Whether this engine's WebCodecs holds to `prefer-hardware` when asked what
+ * it plays (#1032): Chromium's (the Windows app's WebView2, Android's
+ * WebView) answers no where the graphics card can't decode it. The spec
+ * makes it a hint, and WebKit's (the iPhone's, a Mac's) isn't known to hold
+ * to it, so WebKit never asks for AV1.
+ */
+export function holdsToHardware(userAgent: string): boolean {
+  return /\bChrome\/\d/.test(userAgent);
+}
+
+/**
  * The formats this app can play: none where the Linux shell says WebKit
  * would abort on building a decoder (#729), which is then never asked. AV1
  * only where the engine plays it on the graphics card (#1032): played on
  * the processor, a big share's AV1 costs far more than its H.264, which a
- * watcher is then sent instead. Never in the Linux app, which plays shared
+ * watcher is then sent instead. Only asked of an engine that holds to
+ * that (`holdsToHardware`), and never in the Linux app, which plays shared
  * screens with GStreamer's software decoders (#730).
  */
 export function playable(): Promise<ScreenCodec[]> {
@@ -78,7 +90,7 @@ export function playable(): Promise<ScreenCodec[]> {
       if (!hasWebCodecs()) return [];
       if (!(await shellPlays())) return [];
       const found: ScreenCodec[] = [];
-      if (!sharesThroughShell() && (await supported(() => VideoDecoder.isConfigSupported(decoderConfig("av1"))))) found.push("av1");
+      if (!sharesThroughShell() && holdsToHardware(navigator.userAgent) && (await supported(() => VideoDecoder.isConfigSupported(decoderConfig("av1"))))) found.push("av1");
       for (const codec of ["avc1", "vp8"] as const) {
         if (await supported(() => VideoDecoder.isConfigSupported(decoderConfig(codec)))) found.push(codec);
       }
