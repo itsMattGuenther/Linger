@@ -43,7 +43,9 @@ function cleanUp() {
       child.kill("SIGTERM");
     }
   }
-  rmSync(data, { recursive: true, force: true });
+  // The server can still be writing in it as it goes, which made a run that
+  // had passed fail here: tried again, a little later each time.
+  rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 process.on("exit", cleanUp);
 process.on("SIGINT", () => process.exit(130));
