@@ -65,6 +65,11 @@ pub struct Picked {
 }
 
 impl Picked {
+    /// The size a share of it is sent at, at `speed`.
+    pub fn sent_size(&self, speed: Speed) -> (u32, u32) {
+        sent_size(self.size, speed)
+    }
+
     /// End the portal's session, which takes the desktop's "sharing" mark
     /// away.
     pub async fn close(self) {
@@ -300,6 +305,10 @@ pub fn av1_encoder() -> Option<&'static str> {
 /// a share starts at it; where it fails, that share is H.264's alone.
 pub fn av1_encoder_at(size: (u32, u32)) -> Option<&'static str> {
     static TRIED: Mutex<Option<std::collections::HashMap<(u32, u32), bool>>> = Mutex::new(None);
+    // Too small for the card's encoders, a share has none (`pipeline_text`).
+    if size.0 < SMALLEST_H264.0 || size.1 < SMALLEST_H264.1 {
+        return None;
+    }
     let encoder = av1_encoder()?;
     let mut tried = TRIED
         .lock()
@@ -957,6 +966,8 @@ mod tests {
             av1_encoder().is_some(),
             "a size refused takes AV1 from no other size"
         );
+        // Smaller than the card's encoders take: no trial, and no AV1.
+        assert!(av1_encoder_at((300, 150)).is_none());
     }
 
     #[test]

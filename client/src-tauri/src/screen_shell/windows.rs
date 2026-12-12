@@ -350,6 +350,10 @@ fn trial(which: Which, size: (u32, u32)) -> Result<(), String> {
 /// isn't written down anywhere, so a card whose AV1 isn't that shares in
 /// H.264 alone, as before (#1032).
 fn trial_of(which: Which, codec: ScreenCodec, size: (u32, u32)) -> Result<(), String> {
+    // One at a time: AV1's runs on its own thread (`available`), and two on
+    // one card at once could run past `TRIAL_FOR`, whose answer is kept.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE_AT_A_TIME);
     if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
         return Err("no Windows Graphics Capture".into());
     }
@@ -3106,6 +3110,8 @@ mod tests {
         assert_eq!(*lock(&said), ["AV1 broke".to_string()]);
         assert!(AV1_FAILED.load(Ordering::Relaxed));
         assert!(!av1_available());
+        // The rest of this run's tests have AV1 as the card gives it.
+        AV1_FAILED.store(false, Ordering::Relaxed);
     }
 
     #[test]

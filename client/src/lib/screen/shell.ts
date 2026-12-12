@@ -133,6 +133,23 @@ export function shellFailed(): void {
   if (mayShareThroughShell()) settle(false);
 }
 
+/**
+ * A share from the Windows app's shell failed partway: the page shares
+ * until the shell, asked again, says whether the rest of this run is its.
+ * Its card's H.264 or its capture failing says no; its AV1 encoder failing
+ * gives up AV1 alone, so the next share is the shell's H.264 (#1032).
+ */
+export function shellFailedPartway(): void {
+  if (!mayShareThroughShell()) return;
+  settle(false);
+  invoke<unknown>("screen_share_available").then(
+    (said) => {
+      if (said === true) settle(true);
+    },
+    () => undefined,
+  );
+}
+
 /** Told when the shell has said whether it shares. */
 export function onShellAnswer(listener: () => void): () => void {
   listeners.add(listener);

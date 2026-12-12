@@ -838,6 +838,22 @@ test.describe("through the Windows app's shell", () => {
     await expect.poll(() => page.evaluate(() => window.loop.share_state())).not.toBeNull();
     expect(await starts(page)).toBe(1);
   });
+
+  test("on Windows a share through the shell whose AV1 alone fails partway stops, and the next is the shell's again (#1032)", async ({ page }) => {
+    await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=av1,avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("av1-fails"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    expect(await starts(page)).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.loop.share_stopped()), { timeout: 10_000 }).toBe("no-frames");
+    // Asked again, the shell says it still shares: AV1 alone was given up.
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("ok"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).not.toBeNull();
+    expect(await starts(page)).toBe(2);
+  });
 });
 
 test.describe("through the Linux app's shell", () => {

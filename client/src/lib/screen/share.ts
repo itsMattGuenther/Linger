@@ -7,7 +7,7 @@ import { isScreenCodec, packFrame, readFrame, readSound } from "./frames";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { encoderConfig, EVERY_CODEC, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, shellCardMakes, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
-import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellShares, type ShellCapture } from "./shell";
+import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellFailedPartway, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, type ScreenClosing } from "./socket";
 
@@ -449,9 +449,10 @@ class Sharing {
         if (!this.#done) for (const listener of pictureListeners) listener(picture);
       };
       // The screen went (a shared window closed), or the shell couldn't read
-      // it; on Windows, the next share goes through the page.
+      // it; on Windows, the next share goes through the page, unless the
+      // shell gave up AV1 alone and says it still shares (#1032).
       source.capture.onEnded = (why) => {
-        if (why === "failed") shellFailed();
+        if (why === "failed") shellFailedPartway();
         this.finish(why === "gone" ? null : "no-frames");
       };
       // The shell looks at the share itself, and says what it saw. It looks

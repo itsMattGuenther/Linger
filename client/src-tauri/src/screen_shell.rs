@@ -322,6 +322,10 @@ pub async fn screen_share_start(
                 "no-screen".to_string()
             }
         })?;
+        // AV1 tried at the size it's sent at, once a run and off the async
+        // threads (#1032), so the start finds the answer waiting.
+        let size = picked.sent_size(speed);
+        let _ = tokio::task::spawn_blocking(move || linux::av1_encoder_at(size)).await;
         let capture = linux::Capture::start(
             picked,
             speed,

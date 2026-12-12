@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellBiggest, shellFailed, shellPlays, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellBiggest, shellFailed, shellFailedPartway, shellPlays, shellShares } = await import("./shell");
 const { screenSpeed } = await import("./presets");
 const HIGH = screenSpeed("high", false);
 const LOW = screenSpeed("low", false);
@@ -204,11 +204,28 @@ describe("sharing through the Windows app's shell (#1030)", () => {
     expect(shellShares()).toBe(false);
     // The Linux app has no page to share from, so its shell keeps sharing.
     forgetShell();
+    shell.answer = () => Promise.resolve(true);
     vi.stubGlobal("navigator", { userAgent: LINUX });
     shellShares();
     await vi.waitFor(() => expect(shellShares()).toBe(true));
     shellFailed();
     expect(shellShares()).toBe(true);
+  });
+
+  it("after a share fails partway, asks the shell again: its AV1 alone failing keeps the shell, anything else the page (#1032)", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    shell.answer = () => Promise.resolve(true);
+    shellShares();
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    shellFailedPartway();
+    // The page until the shell answers, then the shell, which still shares.
+    expect(shellShares()).toBe(false);
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    // Its card's H.264 failing: the shell says no, and the page's it stays.
+    shell.answer = () => Promise.resolve(false);
+    shellFailedPartway();
+    await vi.waitFor(() => expect(shell.calls.filter((call) => call.command === "screen_share_available")).toHaveLength(3));
+    expect(shellShares()).toBe(false);
   });
 
   it("offers H.264 alone where the shell makes nothing else", async () => {
