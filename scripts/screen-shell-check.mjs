@@ -48,8 +48,8 @@ function cleanUp() {
   // folder left in the temporary files after all that fails nothing.
   try {
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  } catch {
-    console.error(`Left ${data} behind: something was still writing in it.`);
+  } catch (error) {
+    console.error(`Left ${data} behind: ${error.code ?? error.message}`);
   }
 }
 process.on("exit", cleanUp);
