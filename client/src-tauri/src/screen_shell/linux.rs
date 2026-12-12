@@ -1332,7 +1332,9 @@ mod tests {
         assert!(text.contains(
             "! nvav1enc name=av1enc preset=low-latency-hq rc-mode=cbr bitrate=5333 gop-size=600 bframes=0 zerolatency=true "
         ));
-        assert!(text.contains("! av1parse ! video/x-av1,stream-format=obu-stream,alignment=tu "));
+        assert!(text.contains(
+            "! av1parse name=av1-parse ! video/x-av1,stream-format=obu-stream,alignment=tu "
+        ));
         assert!(text.contains("appsink name=frames-av1 "));
         let card = Card {
             h264: Some("vah264enc"),
