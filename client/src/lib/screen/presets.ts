@@ -88,8 +88,8 @@ export function bitsFor(fps: ScreenFps, width: number, height: number, newer: bo
  * app doesn't know; Best and Original only where this computer's card
  * makes them (`biggest`).
  */
-export function offeredQualities(serverAllows: ScreenQuality | null | undefined, biggest: ScreenQuality): ScreenQuality[] {
-  const allowed = serverAllows && SCREEN_QUALITIES.includes(serverAllows) ? serverAllows : "high";
+export function offeredQualities(serverAllows: string | null | undefined, biggest: ScreenQuality): ScreenQuality[] {
+  const allowed = SCREEN_QUALITIES.find((quality) => quality === serverAllows) ?? "high";
   const rank = (quality: ScreenQuality) => SCREEN_QUALITIES.length - SCREEN_QUALITIES.indexOf(quality);
   return SCREEN_QUALITIES.filter((quality) => rank(quality) <= rank(allowed) && (!isBig(quality) || rank(quality) <= rank(biggest)));
 }

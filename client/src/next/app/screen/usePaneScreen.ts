@@ -4,7 +4,7 @@ import type { User } from "../../../generated/User";
 import type { AuthedApi } from "../../../lib/api";
 import type { GatewayState } from "../../../lib/gateway";
 import type { ScreenQuality } from "../../../generated/ScreenQuality";
-import { offeredQualities } from "../../../lib/screen/presets";
+import { isBig, offeredQualities } from "../../../lib/screen/presets";
 import { hasWebCodecs, useBiggestHere, useSharesFromHere } from "../../../lib/screen/probe";
 import { useScreenShare, useShareStopped } from "../../../lib/screen/share";
 import { setWatchSoundOn, setWatchVolume, shareSoundOn, useCapturesSound, useWatchSoundOn, useWatchVolume } from "../../../lib/screen/sound";
@@ -67,7 +67,7 @@ export function usePaneScreen({
   const seatedHere = state !== null && roomId !== null && seatedIn(state, roomId);
   const canShare = useSharesFromHere(seatedHere && screensOn && !onPhone());
   const soundOffered = useCapturesSound(seatedHere && screensOn && soundOn && !onPhone());
-  const biggest = useBiggestHere(seatedHere && screensOn && canShare && quality !== null && quality !== "low" && quality !== "high");
+  const biggest = useBiggestHere(seatedHere && screensOn && canShare && quality !== null && isBig(quality));
   const hearing = useWatchSoundOn();
   const loudness = useWatchVolume();
   useEffect(() => {

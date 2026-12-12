@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FRAME_HEADER_BYTES, packFrame, readFrame } from "./frames";
 import { closingOf, readSaid, retryAfter } from "./socket";
-import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { bitsFor, encoderConfig, fitWithin, h264For, offeredQualities, screenSpeed } from "./presets";
 
 describe("a screen frame (PROTOCOL §8)", () => {
@@ -79,7 +78,7 @@ describe("a share's size and settings", () => {
     // A host keeping shares to Low: Low alone.
     expect(offeredQualities("low", "original")).toEqual(["low"]);
     // An option from a later server this app doesn't know: as a server from before.
-    expect(offeredQualities("medium" as unknown as ScreenQuality, "original")).toEqual(["high", "low"]);
+    expect(offeredQualities("medium", "original")).toEqual(["high", "low"]);
   });
 
   it("sends by the picture's size, not the option's name (#1031)", () => {

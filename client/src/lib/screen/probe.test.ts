@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // What the Linux app's shell says (`shell.ts`), stood in for.
-const shell = vi.hoisted(() => ({ through: false, may: false, shares: null as boolean | null, plays: true, biggest: "high" }));
+const shell = vi.hoisted(() => ({ through: false, may: false, shares: null as boolean | null, plays: true, biggest: "high", bigAnswer: null as Promise<string> | null }));
 vi.mock("./shell", () => ({
   sharesThroughShell: () => shell.through,
   mayShareThroughShell: () => shell.may,
   shellShares: () => shell.shares,
   shellPlays: () => Promise.resolve(shell.plays),
-  shellBiggest: () => Promise.resolve(shell.biggest),
+  shellBiggest: () => shell.bigAnswer ?? Promise.resolve(shell.biggest),
   onShellAnswer: () => () => undefined,
 }));
 
@@ -32,6 +32,7 @@ afterEach(() => {
   shell.shares = null;
   shell.plays = true;
   shell.biggest = "high";
+  shell.bigAnswer = null;
 });
 
 describe("where Share is offered (SPEC §4.20, #360)", () => {
@@ -145,6 +146,27 @@ describe("the biggest option, and what the encoder makes (#1031)", () => {
     shell.shares = false;
     expect(biggestHere()).toBeNull();
     expect(await settled()).toBe("high");
+  });
+
+  it("is the page's own while the Windows shell hasn't said, as a share pressed then goes from the page", async () => {
+    encoder(1080);
+    shell.may = true;
+    shell.biggest = "original";
+    expect(await settled()).toBe("high");
+  });
+
+  it("is the page's own when the Windows shell says it can't share while its card is still being asked", async () => {
+    encoder(2160);
+    shell.may = true;
+    shell.shares = true;
+    let answer: (said: string) => void = () => undefined;
+    shell.bigAnswer = new Promise((resolve) => (answer = resolve));
+    expect(biggestHere()).toBeNull();
+    // The shell fails before its card has answered, then answers.
+    shell.shares = false;
+    expect(biggestHere()).toBeNull();
+    answer("best");
+    expect(await settled()).toBe("original");
   });
 
   it("is the page's own where the Windows shell says it can't share", async () => {

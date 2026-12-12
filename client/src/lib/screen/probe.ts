@@ -115,9 +115,12 @@ export function makeable(speed: ScreenSpeed): Promise<{ codecs: ScreenCodec[]; h
 
 /** The biggest option this computer's card makes: null until known. Asked once. */
 let biggest: ScreenQuality | null = null;
-let askingBiggest = false;
-/** Whether the shell said `biggest`: the Windows app's page asks again once its shell has stopped sharing. */
+/** Whether the shell said `biggest`, rather than the page's own engine. */
 let biggestFromShell = false;
+/** Which the ask in flight is asking, the shell or the page: null with none. */
+let askingShell: boolean | null = null;
+/** Counts the asks: an answer to any but the latest is dropped. */
+let biggestAsks = 0;
 const biggestListeners = new Set<() => void>();
 
 /**
@@ -125,29 +128,31 @@ const biggestListeners = new Set<() => void>();
  * Best where its graphics card encodes H.264 that big, High otherwise.
  * Through the shell, the shell says (`screen_share_big`); from the page, its
  * engine is asked for the card's H.264 at each size, as `makeable` will be.
+ * Asked of whichever a share from here goes to now (`throughShell`), and
+ * again of the other once that changes: the Windows app's shell answering,
+ * or failing, after the question was asked.
  */
 export function biggestHere(): ScreenQuality | null {
-  if (biggestFromShell && !throughShell()) {
-    // The Windows app's shell has failed, and its page shares from now on:
-    // what the shell's card makes no longer says what the page's engine does.
-    biggest = null;
-    askingBiggest = false;
-    biggestFromShell = false;
-  }
-  if (biggest === null && !askingBiggest) {
-    askingBiggest = true;
-    const fromShell = throughShell();
+  const fromShell = throughShell();
+  if (biggest !== null && biggestFromShell !== fromShell) biggest = null;
+  if (biggest === null && askingShell !== fromShell) {
+    const ask = ++biggestAsks;
+    askingShell = fromShell;
     void findBiggest(fromShell).then(
-      (found) => settleBiggest(found, fromShell),
-      () => settleBiggest("high", fromShell),
+      (found) => settleBiggest(ask, found, fromShell),
+      () => settleBiggest(ask, "high", fromShell),
     );
   }
   return biggest;
 }
 
-/** Whether a share from here goes through the shell, or may: the Windows app's until its shell says it can't. */
+/**
+ * Whether a share pressed now goes through the shell, by the rule
+ * `startSharing` (share.ts) goes by: the Linux app's always, the Windows
+ * app's once its shell has said it can, and until it fails.
+ */
 function throughShell(): boolean {
-  return sharesThroughShell() || (mayShareThroughShell() && shellShares() !== false);
+  return sharesThroughShell() || (mayShareThroughShell() && shellShares() === true);
 }
 
 async function findBiggest(fromShell: boolean): Promise<ScreenQuality> {
@@ -160,12 +165,11 @@ async function findBiggest(fromShell: boolean): Promise<ScreenQuality> {
   return "high";
 }
 
-function settleBiggest(found: ScreenQuality, fromShell: boolean): void {
-  // Asked again meanwhile, from the page: this answer is the shell's, too late.
-  if (fromShell !== throughShell()) return;
+function settleBiggest(ask: number, found: ScreenQuality, fromShell: boolean): void {
+  if (ask !== biggestAsks) return;
+  askingShell = null;
   biggest = found;
   biggestFromShell = fromShell;
-  askingBiggest = false;
   for (const listener of biggestListeners) listener();
 }
 
@@ -189,8 +193,9 @@ export function forgetProbes(): void {
   plays = null;
   makes.clear();
   biggest = null;
-  askingBiggest = false;
   biggestFromShell = false;
+  askingShell = null;
+  biggestAsks += 1;
 }
 
 export { CODEC_STRING };
