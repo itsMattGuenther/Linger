@@ -1105,7 +1105,12 @@ mod tests {
         let frames = Arc::new(AtomicUsize::new(0));
         let looks = Arc::new(AtomicUsize::new(0));
         let (counted, seen) = (frames.clone(), looks.clone());
-        let Ran { pipeline, .. } = Capture::run(
+        let Ran {
+            pipeline,
+            formats,
+            switch,
+            watching,
+        } = Capture::run(
             &text,
             (640, 360),
             Outlets {
@@ -1121,7 +1126,19 @@ mod tests {
         )
         .expect("the pipeline runs");
         std::thread::sleep(Duration::from_millis(2_500));
-        let _ = pipeline.set_state(gst::State::Null);
+        // Stopped as the app's Stop does, so the bus thread ends too.
+        let capture = Capture {
+            pipeline,
+            formats,
+            preview: switch,
+            picked: None,
+        };
+        assert!(capture.stop().is_none());
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while !watching.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(watching.is_finished(), "the bus thread was still waiting");
         assert_eq!(
             frames.load(Ordering::Relaxed),
             0,

@@ -165,7 +165,8 @@ Consequences:
    so a game in front, which makes Windows hold the web view back, doesn't hold the
    share back. It follows the page's rules (the hello, waiting for what the server
    wants, skipping to a key frame when its line is behind, coming back after a drop
-   with a fresh token from the page) and tells the page what the socket heard, so Stop,
+   with a fresh token from the page, or the newest it has when the page is held back
+   too long to answer) and tells the page what the socket heard, so Stop,
    the box and the details line stay the page's. Where it can't reach the server, the
    page sends the frames as before.
    `docs/decisions.md` has why it isn't a WebRTC track, and why Linux captures in

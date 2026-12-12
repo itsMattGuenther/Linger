@@ -14,8 +14,11 @@
 //! (`screen_share_send`), hears what the server asked (`want`), why the
 //! socket ended for good (`closed`, with its code, so the words are the
 //! page's own as before), the counts for the details line once a second,
-//! and is asked for a fresh token before each try after a drop. The
-//! frontend owns tokens, as for the gateway (`gateway.rs`).
+//! and is asked for a fresh token before each try after a drop. A page held
+//! back behind a game that doesn't answer in time has the newest token it
+//! handed over tried instead, and that one turned away is a failed try, not
+//! a sign-in ended. The frontend owns tokens, as for the gateway
+//! (`gateway.rs`).
 //!
 //! **The same rules as the page's socket** (`client/src/lib/screen/share.ts`),
 //! so a share behaves the same whichever end sends it: one hello, then
@@ -468,6 +471,7 @@ pub async fn open(
         commands,
         timing,
         held: String::new(),
+        signed_out: false,
     };
     Ok((Sender { line, cmd }, runner.run(socket, token)))
 }
@@ -494,6 +498,8 @@ struct Runner {
     /// The newest token the page handed over, whenever it came: tried again
     /// when the page doesn't answer in time, as it's usually still good.
     held: String,
+    /// The page said, after its ask had timed out, that it couldn't get one.
+    signed_out: bool,
 }
 
 /// How one socket ended.
@@ -515,17 +521,30 @@ enum Fresh {
 impl Runner {
     async fn run(mut self, first: Socket, token: String) {
         self.held.clone_from(&token);
-        let mut next = Some((first, token));
+        // Whether the try's token is one the page just handed over, or the
+        // held one, tried while the page was late.
+        let mut next = Some((first, token, true));
         let mut attempts: u32 = 0;
         loop {
             let code = match next.take() {
-                Some((socket, token)) => match self.session(socket, &token, &mut attempts).await {
-                    Over::Stop => return,
-                    Over::Closed(code) => code,
-                },
+                Some((socket, token, fresh)) => {
+                    match self.session(socket, &token, &mut attempts).await {
+                        Over::Stop => return,
+                        // A held token can have run out (they last 15
+                        // minutes): turned away, it's a failed try, not
+                        // a person signed out.
+                        Over::Closed(NO_TOKEN) if !fresh => DROPPED,
+                        Over::Closed(code) => code,
+                    }
+                }
                 // A try that couldn't connect: a drop like any other.
                 None => DROPPED,
             };
+            // The page said, late, that it couldn't get a token.
+            if self.signed_out {
+                self.end(NO_TOKEN, true);
+                return;
+            }
             if !dropped(code) || attempts >= RETRIES {
                 self.end(code, attempts > 0);
                 return;
@@ -535,19 +554,23 @@ impl Runner {
             if self.pause(wait).await.is_none() {
                 return;
             }
-            let token = match self.fresh_token().await {
-                Fresh::Token(token) => token,
+            if self.signed_out {
+                self.end(NO_TOKEN, true);
+                return;
+            }
+            let (token, fresh) = match self.fresh_token().await {
+                Fresh::Token(token) => (token, true),
                 Fresh::None => {
                     self.end(NO_TOKEN, true);
                     return;
                 }
                 // A page that doesn't answer (held back behind a game) isn't
                 // a person signed out: the last token is tried.
-                Fresh::Late => self.held.clone(),
+                Fresh::Late => (self.held.clone(), false),
                 Fresh::Stop => return,
             };
             if let Ok(socket) = connect(&self.url, self.timing.dial).await {
-                next = Some((socket, token));
+                next = Some((socket, token, fresh));
             }
         }
     }
@@ -571,10 +594,13 @@ impl Runner {
         }
     }
 
-    /// A token the page handed over, kept for a try the page is late for.
+    /// A token the page handed over, kept for a try the page is late for;
+    /// or, late, that it couldn't get one, which ends the share at the next
+    /// try.
     fn keep(&mut self, token: Option<String>) {
-        if let Some(token) = token {
-            self.held = token;
+        match token {
+            Some(token) => self.held = token,
+            None => self.signed_out = true,
         }
     }
 
@@ -1276,6 +1302,63 @@ mod tests {
         heard.told(|told| *told == Told::Token).await;
         let mut served = accept(&listener).await;
         assert_eq!(hello(&mut served).await["token"], "token-1");
+    }
+
+    #[tokio::test]
+    async fn a_held_token_turned_away_is_a_failed_try_not_signed_out() {
+        let (listener, port) = listen().await;
+        let timing = Timing {
+            token: Duration::from_millis(50),
+            ..quick()
+        };
+        let (_sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), timing, &listener).await;
+        drop(served);
+        // The page never answers; each try's held token is turned away as
+        // run out (they last 15 minutes).
+        let refusing = tokio::spawn(async move {
+            loop {
+                let mut served = accept(&listener).await;
+                hello(&mut served).await;
+                let _ = served
+                    .close(Some(CloseFrame {
+                        code: NO_TOKEN.into(),
+                        reason: "".into(),
+                    }))
+                    .await;
+            }
+        });
+        let closed = loop {
+            if let Told::Closed { code, after_drop } = heard.told(|_| true).await {
+                break (code, after_drop);
+            }
+        };
+        refusing.abort();
+        assert_eq!(closed, (DROPPED, true));
+    }
+
+    #[tokio::test]
+    async fn a_page_that_says_late_it_has_no_token_ends_it_as_signed_out() {
+        let (listener, port) = listen().await;
+        let timing = Timing {
+            token: Duration::from_millis(50),
+            ..quick()
+        };
+        let (sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), timing, &listener).await;
+        drop(served);
+        heard.told(|told| *told == Told::Token).await;
+        // The held token is tried, and the line drops again; meanwhile the
+        // page answers its ask: no token.
+        drop(accept(&listener).await);
+        sender.token(None);
+        assert_eq!(
+            heard.told(|told| matches!(told, Told::Closed { .. })).await,
+            Told::Closed {
+                code: NO_TOKEN,
+                after_drop: true
+            }
+        );
     }
 
     #[tokio::test]

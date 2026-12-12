@@ -153,8 +153,9 @@ function cuttableLine() {
  * second until it shows.
  */
 function watcher(token, session, target) {
-  // `back`: where in `frames` the share came back, once it was shown again.
-  const seen = { frames: [], sounds: 0, said: [], closed: null, back: null };
+  // `back`: where in `frames` the share came back, once it was shown again
+  // after `cut` (said with or without a `showing` of nothing first).
+  const seen = { frames: [], sounds: 0, said: [], closed: null, cut: false, back: null };
   const socket = new WebSocket(`${base.replace(/^http/, "ws")}/api/v1/screen`);
   socket.binaryType = "arraybuffer";
   let asking = 0;
@@ -166,10 +167,10 @@ function watcher(token, session, target) {
       if (said.op === "showing" && said.target === null && !asking) {
         asking = setInterval(() => socket.send(JSON.stringify({ op: "watch", target, decode: ["avc1"] })), 500);
       }
-      if (said.op === "showing" && said.target === target && asking) {
+      if (said.op === "showing" && said.target === target) {
         clearInterval(asking);
         asking = 0;
-        seen.back = seen.frames.length;
+        if (seen.cut && seen.back === null) seen.back = seen.frames.length;
       }
       return;
     }
@@ -258,6 +259,7 @@ async function main() {
   );
 
   console.log("Cutting the line…");
+  seen.cut = true;
   line.cut();
   await sleep(5_000);
   // From when it's shown again: frames the server passed on just before the
