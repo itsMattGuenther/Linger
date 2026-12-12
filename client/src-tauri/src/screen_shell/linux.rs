@@ -256,6 +256,20 @@ pub fn biggest() -> ScreenQuality {
     })
 }
 
+/// The pipeline `encodes_at` tries: a few frames at `size`, at the rate and
+/// settings a share at Original sends that size with, 60 frames a second, so
+/// a card that makes 4K at 30 but not at 60 isn't offered Original.
+fn trial_text(encoder: &str, size: (u32, u32)) -> String {
+    let speed = speed(ScreenQuality::Original, true).fitted(size.0, size.1);
+    format!(
+        "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={},height={},framerate={}/1 ! tee name=split{}",
+        size.0,
+        size.1,
+        speed.fps,
+        h264_branch(encoder, speed)
+    )
+}
+
 /// Whether `encoder` makes H.264 frames from a share's branch, within a few
 /// seconds.
 fn encodes(encoder: &str) -> bool {
@@ -268,13 +282,7 @@ fn encodes_at(encoder: &str, size: (u32, u32)) -> bool {
     {
         return false;
     }
-    let speed = speed(ScreenQuality::Original, true).fitted(size.0, size.1);
-    let text = format!(
-        "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={},height={},framerate=30/1 ! tee name=split{}",
-        size.0,
-        size.1,
-        h264_branch(encoder, speed)
-    );
+    let text = trial_text(encoder, size);
     let Ok(pipeline) = gst::parse_launch(&text).map(|element| element.downcast::<gst::Pipeline>())
     else {
         return false;
@@ -756,6 +764,17 @@ mod tests {
                 .wanted
                 .store(format.codec == ScreenCodec::Vp8, Ordering::Relaxed);
         }
+    }
+
+    #[test]
+    fn the_cards_trial_is_at_the_rate_a_big_share_is_sent_at() {
+        let text = trial_text("nvh264enc", (3840, 2160));
+        assert!(
+            text.contains("width=3840,height=2160,framerate=60/1 "),
+            "{text}"
+        );
+        assert_eq!(speed(ScreenQuality::Original, true).fps, 60);
+        assert_eq!(speed(ScreenQuality::Best, true).fps, 60);
     }
 
     #[test]
