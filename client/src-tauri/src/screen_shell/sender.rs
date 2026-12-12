@@ -17,8 +17,10 @@
 //! and is asked for a fresh token before each try after a drop. A page held
 //! back behind a game that doesn't answer in time has the newest token it
 //! handed over tried instead, and that one turned away is a failed try, not
-//! a sign-in ended. The frontend owns tokens, as for the gateway
-//! (`gateway.rs`).
+//! a sign-in ended. Its "no token" ends the share only while no socket is
+//! open: said late while one runs, it changes nothing, and the next ask
+//! hears it again if it's still so. The frontend owns tokens, as for the
+//! gateway (`gateway.rs`).
 //!
 //! **The same rules as the page's socket** (`client/src/lib/screen/share.ts`),
 //! so a share behaves the same whichever end sends it: one hello, then
@@ -471,7 +473,6 @@ pub async fn open(
         commands,
         timing,
         held: String::new(),
-        signed_out: false,
     };
     Ok((Sender { line, cmd }, runner.run(socket, token)))
 }
@@ -498,8 +499,6 @@ struct Runner {
     /// The newest token the page handed over, whenever it came: tried again
     /// when the page doesn't answer in time, as it's usually still good.
     held: String,
-    /// The page said, after its ask had timed out, that it couldn't get one.
-    signed_out: bool,
 }
 
 /// How one socket ended.
@@ -540,11 +539,6 @@ impl Runner {
                 // A try that couldn't connect: a drop like any other.
                 None => DROPPED,
             };
-            // The page said, late, that it couldn't get a token.
-            if self.signed_out {
-                self.end(NO_TOKEN, true);
-                return;
-            }
             if !dropped(code) || attempts >= RETRIES {
                 self.end(code, attempts > 0);
                 return;
@@ -552,10 +546,6 @@ impl Runner {
             let wait = retry_after(self.timing.retry, attempts);
             attempts += 1;
             if self.pause(wait).await.is_none() {
-                return;
-            }
-            if self.signed_out {
-                self.end(NO_TOKEN, true);
                 return;
             }
             let (token, fresh) = match self.fresh_token().await {
@@ -580,27 +570,24 @@ impl Runner {
         (self.line.tell)(Told::Closed { code, after_drop });
     }
 
-    /// Wait `wait`, or less if the page says stop: then None.
+    /// Wait `wait`, or less if the page says stop, or says late that it
+    /// has no token, which ends the share: then None.
     async fn pause(&mut self, wait: Duration) -> Option<()> {
         let until = Instant::now() + wait;
         loop {
             tokio::select! {
                 () = sleep_until(until) => return Some(()),
                 cmd = self.commands.recv() => match cmd {
-                    Some(Cmd::Token(token)) => self.keep(token),
+                    // A late answer between tries: a token is kept for
+                    // the next, and none ends the share as signed out.
+                    Some(Cmd::Token(Some(token))) => self.held = token,
+                    Some(Cmd::Token(None)) => {
+                        self.end(NO_TOKEN, true);
+                        return None;
+                    }
                     Some(Cmd::Stop) | None => return None,
                 },
             }
-        }
-    }
-
-    /// A token the page handed over, kept for a try the page is late for;
-    /// or, late, that it couldn't get one, which ends the share at the next
-    /// try.
-    fn keep(&mut self, token: Option<String>) {
-        match token {
-            Some(token) => self.held = token,
-            None => self.signed_out = true,
         }
     }
 
@@ -667,7 +654,11 @@ impl Runner {
                     (self.line.tell)(Told::Counts(self.line.counts()));
                 }
                 cmd = self.commands.recv() => match cmd {
-                    Some(Cmd::Token(token)) => self.keep(token),
+                    // A late answer while the share runs again: a token is
+                    // kept for a later try; none changes nothing now, and
+                    // the next ask hears it again if it's still so.
+                    Some(Cmd::Token(Some(token))) => self.held = token,
+                    Some(Cmd::Token(None)) => {}
                     Some(Cmd::Stop) | None => {
                         self.line.shut();
                         let _ = queue.send(Message::Close(Some(
@@ -1337,8 +1328,124 @@ mod tests {
         assert_eq!(closed, (DROPPED, true));
     }
 
+    /// A share back on the held token, the server wanting it, when the page
+    /// answers its ask, late, with no token: as after #1043's fourth review.
+    async fn back_on_the_held_token_then_no_token(
+        listener: &TcpListener,
+        port: u16,
+    ) -> (Sender, Heard, Served) {
+        let timing = Timing {
+            token: Duration::from_millis(50),
+            ..quick()
+        };
+        let (sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), timing, listener).await;
+        drop(served);
+        heard.told(|told| *told == Told::Token).await;
+        let mut served = accept(listener).await;
+        assert_eq!(hello(&mut served).await["token"], "token-1");
+        say(
+            &mut served,
+            serde_json::json!({ "op": "want", "codecs": ["avc1"] }),
+        )
+        .await;
+        heard.told(|told| matches!(told, Told::Want { .. })).await;
+        sender.token(None);
+        // Two rounds of counts: the session has read the answer by then.
+        heard.told(|told| matches!(told, Told::Counts(_))).await;
+        heard.told(|told| matches!(told, Told::Counts(_))).await;
+        (sender, heard, served)
+    }
+
     #[tokio::test]
-    async fn a_page_that_says_late_it_has_no_token_ends_it_as_signed_out() {
+    async fn no_token_said_while_the_share_runs_ends_nothing() {
+        let (listener, port) = listen().await;
+        let (_sender, mut heard, mut served) =
+            back_on_the_held_token_then_no_token(&listener, port).await;
+        // Another device takes the share over: said as that, not signed out.
+        served
+            .close(Some(CloseFrame {
+                code: 4006.into(),
+                reason: "".into(),
+            }))
+            .await
+            .expect("closed");
+        assert_eq!(
+            heard.told(|told| matches!(told, Told::Closed { .. })).await,
+            Told::Closed {
+                code: 4006,
+                after_drop: false
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn no_token_said_while_the_share_runs_still_has_a_drop_tried_again() {
+        let (listener, port) = listen().await;
+        let (_sender, mut heard, served) =
+            back_on_the_held_token_then_no_token(&listener, port).await;
+        drop(served);
+        assert_eq!(
+            heard
+                .told(|told| matches!(told, Told::Token | Told::Closed { .. }))
+                .await,
+            Told::Token
+        );
+    }
+
+    #[tokio::test]
+    async fn no_token_said_between_tries_ends_it_as_signed_out() {
+        let (listener, port) = listen().await;
+        let timing = Timing {
+            token: Duration::from_millis(50),
+            retry: Duration::from_secs(2),
+            ..quick()
+        };
+        let (sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), timing, &listener).await;
+        drop(served);
+        // During the wait before the first try.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        sender.token(None);
+        assert_eq!(
+            heard
+                .told(|told| matches!(told, Told::Token | Told::Closed { .. }))
+                .await,
+            Told::Closed {
+                code: NO_TOKEN,
+                after_drop: true
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fresh_token_turned_away_ends_it_as_signed_out() {
+        let (listener, port) = listen().await;
+        let (sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), quick(), &listener).await;
+        drop(served);
+        heard.told(|told| *told == Told::Token).await;
+        sender.token(Some("token-2".into()));
+        let mut served = accept(&listener).await;
+        assert_eq!(hello(&mut served).await["token"], "token-2");
+        served
+            .close(Some(CloseFrame {
+                code: NO_TOKEN.into(),
+                reason: "".into(),
+            }))
+            .await
+            .expect("closed");
+        assert_eq!(
+            heard.told(|told| matches!(told, Told::Closed { .. })).await,
+            Told::Closed {
+                code: NO_TOKEN,
+                after_drop: true
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_after_a_held_one_is_turned_away_brings_the_share_back() {
         let (listener, port) = listen().await;
         let timing = Timing {
             token: Duration::from_millis(50),
@@ -1348,17 +1455,32 @@ mod tests {
             connected(dial(port, vec![AVC1], false), timing, &listener).await;
         drop(served);
         heard.told(|told| *told == Told::Token).await;
-        // The held token is tried, and the line drops again; meanwhile the
-        // page answers its ask: no token.
-        drop(accept(&listener).await);
-        sender.token(None);
+        // The page is late: the held token is tried, and has run out.
+        let mut served = accept(&listener).await;
+        assert_eq!(hello(&mut served).await["token"], "token-1");
+        served
+            .close(Some(CloseFrame {
+                code: NO_TOKEN.into(),
+                reason: "".into(),
+            }))
+            .await
+            .expect("closed");
+        // The next ask is answered.
         assert_eq!(
-            heard.told(|told| matches!(told, Told::Closed { .. })).await,
-            Told::Closed {
-                code: NO_TOKEN,
-                after_drop: true
-            }
+            heard
+                .told(|told| matches!(told, Told::Token | Told::Closed { .. }))
+                .await,
+            Told::Token
         );
+        sender.token(Some("token-2".into()));
+        let mut served = accept(&listener).await;
+        assert_eq!(hello(&mut served).await["token"], "token-2");
+        say(
+            &mut served,
+            serde_json::json!({ "op": "want", "codecs": ["avc1"] }),
+        )
+        .await;
+        heard.told(|told| matches!(told, Told::Want { .. })).await;
     }
 
     #[tokio::test]

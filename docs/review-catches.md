@@ -165,21 +165,21 @@ to be right for every shape that window takes.
   stand-in has a `quiet` mode that encodes only when wanted, as the real
   shells do, with tests on Linux and Windows.
 
-- **#1043 (4 catches): a page held back behind a game ended the shell's
+- **#1043 (5 catches): a page held back behind a game ended the shell's
   share.** After a drop the shell asks the page for a fresh token; a page
   that didn't answer in 20 seconds ended the share as signed out, the first
   fix spent each try without dialing, the second tried a held token that
   can have run out (they last 15 minutes) and took its refusal as signed
-  out, and a late "no token" was thrown away. Caught by the review gate,
-  three rounds running. *Missed because* the tests' page always answered at
-  once, and the slow page is the very case the shell sends for: each fix
-  was tested for the case it fixed, not for how a slow page goes on.
-  *Changed:* the shell keeps the newest token the page handed over,
-  whenever it came, tries it when the page is late, counts its refusal as a
-  failed try, and ends on a late "no token", each with a test.
-
-## A script that assumes one machine's layout
-
+  out, the third threw a late "no token" away, and the fourth latched it in
+  a flag that turned any later close of a running share into "not signed
+  in". Caught by the review gate, four rounds running. *Missed because*
+  each fix was tested for the case it fixed, not for how a slow page goes
+  on, and the wrong assumption (that an answer arriving after its ask timed
+  out can change a running share's state) was only named at the fourth.
+  *Changed:* one rule with no saved state: "no token" ends a share only
+  while no connection is open, and a held token turned away is a failed
+  try, each with a test; and a third round on the same kind of problem now
+  stops for the assumption, as AGENTS.md says, before a fourth fix.
 - **#757: NVIDIA's libraries were looked for where Arch keeps them.** On
   Fedora or Ubuntu the GPU check's NVIDIA run would have skipped itself.
   *Missed because* it was written and run on one Arch machine. *Changed:* it
