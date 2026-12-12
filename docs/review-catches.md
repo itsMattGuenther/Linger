@@ -180,6 +180,9 @@ to be right for every shape that window takes.
   while no connection is open, and a held token turned away is a failed
   try, each with a test; and a third round on the same kind of problem now
   stops for the assumption, as AGENTS.md says, before a fourth fix.
+
+## A script that assumes one machine's layout
+
 - **#757: NVIDIA's libraries were looked for where Arch keeps them.** On
   Fedora or Ubuntu the GPU check's NVIDIA run would have skipped itself.
   *Missed because* it was written and run on one Arch machine. *Changed:* it

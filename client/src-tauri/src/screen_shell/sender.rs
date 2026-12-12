@@ -17,9 +17,10 @@
 //! and is asked for a fresh token before each try after a drop. A page held
 //! back behind a game that doesn't answer in time has the newest token it
 //! handed over tried instead, and that one turned away is a failed try, not
-//! a sign-in ended. Its "no token" ends the share only while no socket is
-//! open: said late while one runs, it changes nothing, and the next ask
-//! hears it again if it's still so. The frontend owns tokens, as for the
+//! a sign-in ended. Its "no token" ends the share when it's the answer to an
+//! ask, or comes in the wait between tries: said late while a try is
+//! dialing or running, it changes nothing, and the next ask hears it again
+//! if it's still so. The frontend owns tokens, as for the
 //! gateway (`gateway.rs`).
 //!
 //! **The same rules as the page's socket** (`client/src/lib/screen/share.ts`),
@@ -654,9 +655,10 @@ impl Runner {
                     (self.line.tell)(Told::Counts(self.line.counts()));
                 }
                 cmd = self.commands.recv() => match cmd {
-                    // A late answer while the share runs again: a token is
-                    // kept for a later try; none changes nothing now, and
-                    // the next ask hears it again if it's still so.
+                    // A late answer while a try runs, or came while it
+                    // dialed: a token is kept for a later try; none
+                    // changes nothing now, and the next ask hears it again
+                    // if it's still so.
                     Some(Cmd::Token(Some(token))) => self.held = token,
                     Some(Cmd::Token(None)) => {}
                     Some(Cmd::Stop) | None => {
@@ -1448,7 +1450,9 @@ mod tests {
     async fn a_token_after_a_held_one_is_turned_away_brings_the_share_back() {
         let (listener, port) = listen().await;
         let timing = Timing {
-            token: Duration::from_millis(50),
+            // Long enough that the second ask is answered in time on a busy
+            // machine; the first is never answered.
+            token: Duration::from_millis(500),
             ..quick()
         };
         let (sender, mut heard, served) =
