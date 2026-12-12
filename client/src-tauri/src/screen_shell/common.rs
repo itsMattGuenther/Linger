@@ -77,6 +77,14 @@ impl Speed {
         }
     }
 
+    /// What AV1 aims for (#1032): two thirds of H.264's rate, about the
+    /// same picture from a card's AV1 encoder. The Linux shell's for now;
+    /// the Windows shell's AV1 is #1032's second part.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn av1_bits(self) -> u32 {
+        self.bits_per_second / 3 * 2
+    }
+
     /// Whether this option's frames are the bigger ones Best and Original
     /// send, which only a server that says it allows them takes.
     pub fn big(self) -> bool {
@@ -294,6 +302,97 @@ pub fn with_parameter_sets(frame: &[u8], sets: &[u8]) -> Vec<u8> {
     out
 }
 
+/// AV1's sequence header OBU, kept from the encoder's frames so a key frame
+/// without one gets it back (#1032): a watcher starting from any key frame
+/// needs it, and `ScreenCodec::Av1` says every key frame has it. NVIDIA's
+/// encoder puts it on each already; nothing says every card's does.
+#[derive(Default)]
+#[cfg_attr(windows, allow(dead_code))]
+pub struct Av1Headers {
+    header: Option<Vec<u8>>,
+}
+
+/// AV1's OBU types this reads: the temporal delimiter that starts a unit,
+/// and the sequence header.
+#[cfg_attr(windows, allow(dead_code))]
+const OBU_SEQUENCE_HEADER: u8 = 1;
+#[cfg_attr(windows, allow(dead_code))]
+const OBU_TEMPORAL_DELIMITER: u8 = 2;
+
+#[cfg_attr(windows, allow(dead_code))]
+impl Av1Headers {
+    /// `unit`, one temporal unit of OBUs with their sizes, with the last
+    /// sequence header put in after its temporal delimiter when it's a key
+    /// frame without one. One that has one is kept for later. A unit this
+    /// can't read goes as it is.
+    pub fn with_header(&mut self, unit: &[u8], key: bool) -> Vec<u8> {
+        let Some(obus) = obus(unit) else {
+            return unit.to_vec();
+        };
+        if let Some(&(_, start, end)) = obus.iter().find(|(kind, ..)| *kind == OBU_SEQUENCE_HEADER)
+        {
+            self.header = Some(unit[start..end].to_vec());
+            return unit.to_vec();
+        }
+        match (&self.header, key) {
+            (Some(header), true) => {
+                let at = match obus.first() {
+                    Some(&(OBU_TEMPORAL_DELIMITER, _, end)) => end,
+                    _ => 0,
+                };
+                let mut whole = Vec::with_capacity(unit.len() + header.len());
+                whole.extend_from_slice(&unit[..at]);
+                whole.extend_from_slice(header);
+                whole.extend_from_slice(&unit[at..]);
+                whole
+            }
+            _ => unit.to_vec(),
+        }
+    }
+}
+
+/// The OBUs in `unit`: each one's type and where it starts and ends. None
+/// if one runs past the end, or one without its size isn't the last.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn obus(unit: &[u8]) -> Option<Vec<(u8, usize, usize)>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < unit.len() {
+        let head = unit[at];
+        let kind = (head >> 3) & 0x0f;
+        let extended = head & 0x04 != 0;
+        let sized = head & 0x02 != 0;
+        let mut next = at + 1 + usize::from(extended);
+        let end = if sized {
+            let (size, read) = leb128(unit.get(next..)?)?;
+            next += read;
+            next.checked_add(size)?
+        } else {
+            unit.len()
+        };
+        if end > unit.len() || next > end {
+            return None;
+        }
+        found.push((kind, at, end));
+        at = end;
+    }
+    Some(found)
+}
+
+/// An unsigned LEB128 number at the start of `bytes`, and how many bytes it
+/// took: at most eight, as AV1's are.
+#[cfg_attr(windows, allow(dead_code))]
+fn leb128(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut value: u64 = 0;
+    for (index, byte) in bytes.iter().take(8).enumerate() {
+        value |= u64::from(byte & 0x7f) << (7 * index);
+        if byte & 0x80 == 0 {
+            return Some((usize::try_from(value).ok()?, index + 1));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +453,70 @@ mod tests {
                 .bits_per_second,
             2_500_000
         );
+    }
+
+    /// An OBU of `kind` with its size and `body`.
+    fn obu(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![(kind << 3) | 0x02, u8::try_from(body.len()).expect("small")];
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    #[test]
+    fn an_av1_key_frame_without_its_sequence_header_gets_the_last_one_back() {
+        let delimiter = obu(2, &[]);
+        let header = obu(1, &[1, 2, 3]);
+        let picture = obu(6, &[9; 20]);
+        let mut headers = Av1Headers::default();
+        // A key frame with its header goes as it is, and the header is kept.
+        let first = [delimiter.clone(), header.clone(), picture.clone()].concat();
+        assert_eq!(headers.with_header(&first, true), first);
+        // A frame between key frames needs none.
+        let between = [delimiter.clone(), picture.clone()].concat();
+        assert_eq!(headers.with_header(&between, false), between);
+        // A key frame without one gets it, after its temporal delimiter.
+        assert_eq!(headers.with_header(&between, true), first);
+        // Without a temporal delimiter, in front.
+        assert_eq!(
+            headers.with_header(&picture, true),
+            [header.clone(), picture.clone()].concat()
+        );
+    }
+
+    #[test]
+    fn an_av1_unit_that_cant_be_read_goes_as_it_is() {
+        let mut headers = Av1Headers::default();
+        headers.with_header(&[obu(1, &[7]), obu(6, &[1])].concat(), true);
+        // An OBU that says it's longer than what's there.
+        let cut = [0x32, 0x40, 1, 2];
+        assert_eq!(headers.with_header(&cut, true), cut);
+        // A size that never ends.
+        let endless = [0x32, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+        assert_eq!(headers.with_header(&endless, true), endless);
+        // Nothing kept yet: a key frame without a header goes as it is.
+        let mut fresh = Av1Headers::default();
+        let alone = obu(6, &[3]);
+        assert_eq!(fresh.with_header(&alone, true), alone);
+        // An OBU without its size is read to the end.
+        let unsized_last = [obu(2, &[]), vec![0x30, 5, 5]].concat();
+        let mut kept = Av1Headers::default();
+        kept.with_header(&obu(1, &[8]), true);
+        assert_eq!(
+            kept.with_header(&unsized_last, true),
+            [obu(2, &[]), obu(1, &[8]), vec![0x30, 5, 5]].concat()
+        );
+    }
+
+    #[test]
+    fn av1_aims_for_two_thirds_of_h264s_rate() {
+        assert_eq!(speed(ScreenQuality::High, true).av1_bits(), 5_333_332);
+        assert_eq!(
+            speed(ScreenQuality::Original, true)
+                .fitted(3840, 2160)
+                .av1_bits(),
+            13_333_332
+        );
+        assert_eq!(speed(ScreenQuality::Low, true).av1_bits(), 1_666_666);
     }
 
     #[test]

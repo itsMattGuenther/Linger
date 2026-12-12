@@ -222,6 +222,73 @@ async fn a_share_reaches_its_watcher_from_a_key_frame_and_voice_state_says_who()
 }
 
 #[tokio::test]
+async fn av1_reaches_a_watcher_who_plays_it_and_h264_one_who_doesnt() {
+    let (server, host, room) = common::voice_server_with_room("presentation").await;
+    let room = room.id.to_string();
+    let eli = common::join_member(&server, &host.access_token, "eli").await;
+    let ana = common::join_member(&server, &host.access_token, "ana").await;
+    let (mut host_gw, host_session) = gateway(&server, &host.access_token).await;
+    let (mut eli_gw, eli_session) = gateway(&server, &eli.access_token).await;
+    let (mut ana_gw, ana_session) = gateway(&server, &ana.access_token).await;
+    join_voice(&mut host_gw, &room).await;
+    join_voice(&mut eli_gw, &room).await;
+    join_voice(&mut ana_gw, &room).await;
+    drain(&mut eli_gw, SETTLE).await;
+
+    // A card that makes AV1 offers it first (#1032).
+    let mut share = screen(
+        &server,
+        json!({"op": "share", "token": host.access_token, "session_id": host_session, "fps": 60, "encode": ["av1", "avc1"]}),
+    )
+    .await;
+    assert_eq!(
+        recv_json(&mut share).await,
+        json!({"op": "want", "codecs": []})
+    );
+    let mut eli_watch = screen(
+        &server,
+        json!({"op": "watch", "token": eli.access_token, "session_id": eli_session, "target": host_session, "decode": ["av1", "avc1", "vp8"]}),
+    )
+    .await;
+    assert_eq!(
+        recv_json(&mut eli_watch).await,
+        json!({"op": "showing", "target": host_session, "codec": "av1"})
+    );
+    assert_eq!(
+        recv_json(&mut share).await,
+        json!({"op": "want", "codecs": ["av1"]})
+    );
+    assert_eq!(
+        recv_json(&mut share).await,
+        json!({"op": "keyframe", "codec": "av1"})
+    );
+    share
+        .send(WsMessage::Binary(frame(3, true, 5).into()))
+        .await
+        .unwrap();
+    assert_eq!(next_binary(&mut eli_watch).await, frame(3, true, 5));
+
+    // Ana's app plays H.264 and not AV1: H.264 for both.
+    let mut ana_watch = screen(
+        &server,
+        json!({"op": "watch", "token": ana.access_token, "session_id": ana_session, "target": host_session, "decode": ["avc1", "vp8"]}),
+    )
+    .await;
+    assert_eq!(
+        recv_json(&mut ana_watch).await,
+        json!({"op": "showing", "target": host_session, "codec": "avc1"})
+    );
+    assert_eq!(
+        recv_json(&mut eli_watch).await,
+        json!({"op": "showing", "target": host_session, "codec": "avc1"})
+    );
+    assert_eq!(
+        recv_json(&mut share).await,
+        json!({"op": "want", "codecs": ["avc1"]})
+    );
+}
+
+#[tokio::test]
 async fn a_hello_that_doesnt_pass_closes_with_its_reason() {
     let (server, host, room) = common::voice_server_with_room("garage").await;
     let room = room.id.to_string();

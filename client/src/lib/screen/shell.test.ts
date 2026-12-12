@@ -118,6 +118,19 @@ describe("sharing through the shell", () => {
     ]);
   });
 
+  it("offers AV1 first where the shell's card makes it, and asks for it by name (#1032)", async () => {
+    shell.answer = (command) => Promise.resolve(command === "screen_share_start" ? ["av1", "avc1", "vp8"] : undefined);
+    const capture = await captureInShell(HIGH, false);
+    if (typeof capture === "string") throw new Error(capture);
+    expect(capture.codecs).toEqual(["av1", "avc1", "vp8"]);
+    capture.want(["av1"]);
+    capture.keyframe("av1");
+    expect(shell.calls.slice(1)).toEqual([
+      { command: "screen_share_want", args: { codecs: ["av1"] } },
+      { command: "screen_share_keyframe", args: { codec: "av1" } },
+    ]);
+  });
+
   it("is a VP8 share where the shell says nothing it makes", async () => {
     shell.answer = () => Promise.resolve(null);
     const capture = await captureInShell(LOW, false);

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
 import { WatchMeter } from "./details";
-import { isSound, readFrame } from "./frames";
+import { isScreenCodec, isSound, readFrame } from "./frames";
 import { CUSHION_S, playsSound, type SoundPlayer, soundPlayer } from "./listen";
 import { MOST_HELD, Playout } from "./playout";
 import { decoderConfig } from "./presets";
@@ -353,7 +353,7 @@ class Watching {
     if (!said || said.op !== "showing") return;
     this.#attempts = 0;
     const target = typeof said.target === "string" ? said.target : null;
-    const codec = said.codec === "vp8" || said.codec === "avc1" ? said.codec : null;
+    const codec = isScreenCodec(said.codec) ? said.codec : null;
     this.#carries = target !== null && said.sound === true;
     this.#listen();
     if (target === null) {

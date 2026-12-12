@@ -66,7 +66,11 @@ function notWanted(): boolean {
 
 /**
  * The formats this app can play: none where the Linux shell says WebKit
- * would abort on building a decoder (#729), which is then never asked.
+ * would abort on building a decoder (#729), which is then never asked. AV1
+ * only where the engine plays it on the graphics card (#1032): played on
+ * the processor, a big share's AV1 costs far more than its H.264, which a
+ * watcher is then sent instead. Never in the Linux app, which plays shared
+ * screens with GStreamer's software decoders (#730).
  */
 export function playable(): Promise<ScreenCodec[]> {
   if (!plays) {
@@ -74,6 +78,7 @@ export function playable(): Promise<ScreenCodec[]> {
       if (!hasWebCodecs()) return [];
       if (!(await shellPlays())) return [];
       const found: ScreenCodec[] = [];
+      if (!sharesThroughShell() && (await supported(() => VideoDecoder.isConfigSupported(decoderConfig("av1"))))) found.push("av1");
       for (const codec of ["avc1", "vp8"] as const) {
         if (await supported(() => VideoDecoder.isConfigSupported(decoderConfig(codec)))) found.push(codec);
       }

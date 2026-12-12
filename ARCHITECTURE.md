@@ -153,8 +153,10 @@ Consequences:
    tray's Stop and, on Linux only, the capture itself (`screen_shell.rs`):
    WebKitGTK can't turn a shared screen into pictures on many computers, so the
    shell asks the desktop's ScreenCast portal, encodes the PipeWire stream with
-   GStreamer, and hands the page finished VP8 frames on a Tauri channel, which the
-   page sends like its own. **On Windows the shell captures too, where it can**
+   GStreamer, and hands the page finished frames on a Tauri channel, which the
+   page sends like its own: VP8, and the card's H.264 and AV1 where it makes them
+   (#733, #1032), each only while somebody watching wants it. A watching page asks
+   for AV1 only where its engine plays it on the graphics card. **On Windows the shell captures too, where it can**
    (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the system's
    picker, shaders that shrink the picture and turn it into NV12 on the graphics
    card, and the card's own H.264 encoder through Media Foundation, so the picture

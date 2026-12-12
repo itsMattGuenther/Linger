@@ -4,4 +4,4 @@
  * A video format a screen travels in. The apps make and play them with
  * WebCodecs; the server never opens one.
  */
-export type ScreenCodec = "vp8" | "avc1";
+export type ScreenCodec = "vp8" | "avc1" | "av1";

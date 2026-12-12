@@ -106,6 +106,39 @@ describe("what the app plays (SPEC §4.20)", () => {
     expect(asked).toEqual(["avc1.42E02A", "vp8"]);
   });
 
+  it("has AV1 first where the engine plays it on the graphics card, and never in the Linux app (#1032)", async () => {
+    const asked: string[] = [];
+    engine("Windows NT 10.0");
+    vi.stubGlobal(
+      "VideoDecoder",
+      Object.assign(function VideoDecoder() {}, {
+        isConfigSupported: (config: VideoDecoderConfig) => {
+          asked.push(`${config.codec} ${config.hardwareAcceleration ?? "no-preference"}`);
+          return Promise.resolve({ supported: true });
+        },
+      }),
+    );
+    expect(await playable()).toEqual(["av1", "avc1", "vp8"]);
+    expect(asked).toEqual(["av01.0.13M.08 prefer-hardware", "avc1.42E02A no-preference", "vp8 no-preference"]);
+    // The Linux app's WebKit plays on the processor (#730): never asked.
+    forgetProbes();
+    asked.length = 0;
+    shell.through = true;
+    expect(await playable()).toEqual(["avc1", "vp8"]);
+    expect(asked.some((one) => one.startsWith("av01"))).toBe(false);
+  });
+
+  it("has no AV1 where the engine would play it only on the processor (#1032)", async () => {
+    engine("Windows NT 10.0");
+    vi.stubGlobal(
+      "VideoDecoder",
+      Object.assign(function VideoDecoder() {}, {
+        isConfigSupported: (config: VideoDecoderConfig) => Promise.resolve({ supported: !config.codec.startsWith("av01") || config.hardwareAcceleration !== "prefer-hardware" }),
+      }),
+    );
+    expect(await playable()).toEqual(["avc1", "vp8"]);
+  });
+
   it("is nothing where the Linux shell says WebKit would abort building a decoder, which is then never asked (#729)", async () => {
     const { asked } = decoder();
     shell.through = true;

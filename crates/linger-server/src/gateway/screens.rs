@@ -845,6 +845,7 @@ mod tests {
         ScreenQuality::Original.ceiling()
     }
     const AVC: ScreenCodec = ScreenCodec::Avc1;
+    const AV1: ScreenCodec = ScreenCodec::Av1;
 
     fn room() -> RoomId {
         RoomId::new()
@@ -977,6 +978,51 @@ mod tests {
         assert_eq!(choose(&[VP8], &[&[AVC]]), (vec![], vec![None]));
         // Nobody watching: nothing made.
         assert_eq!(choose(&[AVC, VP8], &[]), (vec![], vec![]));
+    }
+
+    #[test]
+    fn av1_goes_only_when_every_watcher_plays_it_and_h264_otherwise() {
+        // #1032: a card that makes AV1 offers it first.
+        assert_eq!(
+            choose(&[AV1, AVC], &[&[AV1, AVC, VP8], &[AV1, AVC]]),
+            (vec![AV1], vec![Some(AV1), Some(AV1)])
+        );
+        // One watcher without it: H.264 for everybody, one encoder, as before.
+        assert_eq!(
+            choose(&[AV1, AVC, VP8], &[&[AV1, AVC, VP8], &[AVC, VP8]]),
+            (vec![AVC], vec![Some(AVC), Some(AVC)])
+        );
+        // A watcher who plays only AV1 and one who plays only VP8: both.
+        assert_eq!(
+            choose(&[AV1, AVC, VP8], &[&[AV1], &[VP8]]),
+            (vec![AV1, VP8], vec![Some(AV1), Some(VP8)])
+        );
+    }
+
+    #[test]
+    fn when_the_watcher_without_av1_leaves_the_rest_are_moved_to_it() {
+        let screens = Screens::default();
+        let here = room();
+        let mut sharer = Sharer::start(&screens, "s", here, &[AV1, AVC]);
+        let mut plays = Watcher::start(&screens, "w", here, "s", &[AV1, AVC]);
+        let older = Watcher::start(&screens, "o", here, "s", &[AVC]);
+        let wanted = |heard: Vec<ScreenShareSays>| {
+            heard.into_iter().rev().find_map(|say| match say {
+                ScreenShareSays::Want { codecs, .. } => Some(codecs),
+                _ => None,
+            })
+        };
+        assert_eq!(wanted(sharer.heard()), Some(vec![AVC]));
+        while plays.says.try_recv().is_ok() {}
+        assert!(screens.unwatch("o", older.socket).is_some());
+        assert_eq!(wanted(sharer.heard()), Some(vec![AV1]));
+        let mut showing = None;
+        while let Ok(say) = plays.says.try_recv() {
+            if let ToWatch::Say(ScreenWatchSays::Showing { codec, .. }) = say {
+                showing = codec;
+            }
+        }
+        assert_eq!(showing, Some(AV1));
     }
 
     #[test]

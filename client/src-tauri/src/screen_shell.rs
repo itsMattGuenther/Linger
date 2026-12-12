@@ -345,10 +345,10 @@ pub async fn screen_share_start(
         }
         let mut formats = capture.formats();
         // Best's and Original's pictures are too big for VP8 on the
-        // processor: only the card's H.264, where it makes them (which is
-        // where they're offered, `screen_share_big`).
+        // processor: only the card's AV1 and H.264, where it makes them
+        // (which is where they're offered, `screen_share_big`).
         if speed.big() && formats.contains(&ScreenCodec::Avc1) {
-            formats.retain(|codec| *codec == ScreenCodec::Avc1);
+            formats.retain(|codec| matches!(codec, ScreenCodec::Av1 | ScreenCodec::Avc1));
         }
         // Another start finished while the picker was open: that one goes.
         let before = lock(&app.state::<ScreenShares>()).replace(Running {

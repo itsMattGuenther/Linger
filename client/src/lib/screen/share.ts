@@ -3,7 +3,7 @@ import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
 import { BlackWatch, LOOK_EVERY_MS, LOOK_HEIGHT, LOOK_WIDTH, looksBlack } from "./black";
 import { ShareMeter } from "./details";
-import { packFrame, readFrame, readSound } from "./frames";
+import { isScreenCodec, packFrame, readFrame, readSound } from "./frames";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
@@ -599,7 +599,7 @@ class Sharing {
     if (said.op === "want" && Array.isArray(said.codecs)) {
       this.#attempts = 0;
       const asked: unknown[] = said.codecs;
-      const wanted = asked.filter((codec): codec is ScreenCodec => codec === "vp8" || codec === "avc1");
+      const wanted = asked.filter(isScreenCodec);
       for (const [codec, held] of this.#encoders) {
         if (!wanted.includes(codec)) {
           closeEncoder(held);
@@ -617,7 +617,7 @@ class Sharing {
         this.source.capture.want(wanted);
         for (const codec of wanted) this.source.capture.keyframe(codec);
       } else if (this.#latest) for (const codec of wanted) this.encode(codec, this.#latest, true);
-    } else if (said.op === "keyframe" && (said.codec === "vp8" || said.codec === "avc1")) {
+    } else if (said.op === "keyframe" && isScreenCodec(said.codec)) {
       if (this.source.kind === "shell") {
         this.source.capture.keyframe(said.codec);
         return;
