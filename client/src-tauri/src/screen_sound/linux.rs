@@ -272,7 +272,13 @@ fn record(
         let _ = started.send(Err("no recording".into()));
         return;
     };
-    let _ = started.send(Ok(Arc::new(Mutex::new(child))));
+    // Too late, the start has given up: it goes.
+    if let Err(mpsc::SendError(Ok(recorder))) = started.send(Ok(Arc::new(Mutex::new(child)))) {
+        let mut recorder = lock(&recorder);
+        let _ = recorder.kill();
+        let _ = recorder.wait();
+        return;
+    }
     let began = Instant::now();
     let mut clock = Clock::default();
     let mut read = vec![0_u8; 16 * 1024];
