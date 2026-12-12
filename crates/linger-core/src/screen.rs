@@ -60,6 +60,91 @@ impl ScreenCodec {
     }
 }
 
+/// How big and smooth a share may be (#1031, SPEC §4.20): the four options
+/// Share offers, smallest first. A server says the biggest it allows
+/// (`ServerInfo::screen_quality`, its host's `LINGER_SCREEN_QUALITY`), and
+/// the apps offer only up to that. A server from before says none, and the
+/// apps offer `Low` and `High`, as they did then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ScreenQuality {
+    /// 720p, 30 frames a second.
+    Low,
+    /// 1080p, 60 frames a second.
+    High,
+    /// 1440p, 60 frames a second.
+    Best,
+    /// The screen's own size up to 4K, 60 frames a second.
+    Original,
+}
+
+/// What the server lets one share send (PROTOCOL §8, "Limits"), by the
+/// biggest option it allows: room for that option's frames and its rate,
+/// and no more, since every byte a share sends is the host's upload once for
+/// each person watching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenCeiling {
+    /// The most a share sends on average over a second, its sound included.
+    pub bits_per_second: u64,
+    /// What it may send above that at once: room for two of its biggest
+    /// frames, a key frame in each of two formats.
+    pub burst_bytes: u64,
+    /// The biggest frame passed on, header included.
+    pub frame_bytes: usize,
+    /// The most bytes waiting to go to one watcher before it is skipped
+    /// forward to the next key frame: about three seconds at the ceiling.
+    pub watch_bytes: usize,
+}
+
+impl ScreenQuality {
+    /// What a server allowing up to `self` lets one share send. `Low` and
+    /// `High` are what every server allowed before the bigger options
+    /// (`limits::SCREEN_MAX_BITS_PER_SECOND` and the rest), so a host who
+    /// keeps to them keeps today's numbers.
+    #[must_use]
+    pub const fn ceiling(self) -> ScreenCeiling {
+        use crate::limits::{
+            MAX_SCREEN_FRAME_BYTES, MAX_SCREEN_WATCH_BYTES, SCREEN_BURST_BYTES,
+            SCREEN_MAX_BITS_PER_SECOND,
+        };
+        const BIG_FRAME: usize = 4 * 1024 * 1024;
+        match self {
+            Self::Low | Self::High => ScreenCeiling {
+                bits_per_second: SCREEN_MAX_BITS_PER_SECOND,
+                burst_bytes: SCREEN_BURST_BYTES,
+                frame_bytes: MAX_SCREEN_FRAME_BYTES,
+                watch_bytes: MAX_SCREEN_WATCH_BYTES,
+            },
+            // Best aims for 12 Mbit/s, and Original for 20.
+            Self::Best => ScreenCeiling {
+                bits_per_second: 20_000_000,
+                burst_bytes: 2 * BIG_FRAME as u64,
+                frame_bytes: BIG_FRAME,
+                watch_bytes: 8 * 1024 * 1024,
+            },
+            Self::Original => ScreenCeiling {
+                bits_per_second: 30_000_000,
+                burst_bytes: 2 * BIG_FRAME as u64,
+                frame_bytes: BIG_FRAME,
+                watch_bytes: 12 * 1024 * 1024,
+            },
+        }
+    }
+
+    /// Whether a share at `fps` frames a second is one this allows: `Low`
+    /// is 30 alone, so an app from before that asks for 60 there is turned
+    /// away (4005) rather than held to a ceiling that would make it choppy.
+    #[must_use]
+    pub const fn allows_fps(self, fps: u8) -> bool {
+        match fps {
+            30 => true,
+            60 => !matches!(self, Self::Low),
+            _ => false,
+        }
+    }
+}
+
 /// A list of formats, read leniently: a name this server doesn't know is
 /// left out rather than failing the message, so an app that learns a new
 /// format can still talk to an older server in the ones it shares.

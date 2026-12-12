@@ -9,6 +9,7 @@ mod common;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use linger_core::screen::ScreenQuality;
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -441,9 +442,12 @@ async fn a_screen_socket_hears_it_is_still_there_and_one_that_stops_answering_is
     drop(watch);
 }
 
-#[tokio::test]
-async fn a_frame_over_the_biggest_is_dropped_and_the_share_carries_on() {
-    let (server, host, room) = common::voice_server_with_room("studio").await;
+/// A share and a watcher on a server keeping shares to `quality`: a key
+/// frame a byte over that option's biggest goes nowhere and closes nothing,
+/// and one exactly that big reaches the watcher.
+async fn biggest_frame_at(quality: ScreenQuality) {
+    let (server, host, room) =
+        common::voice_server_tuned("studio", move |config| config.screen_quality = quality).await;
     let room = room.id.to_string();
     let eli = common::join_member(&server, &host.access_token, "eli").await;
     let (mut host_gw, host_session) = gateway(&server, &host.access_token).await;
@@ -451,7 +455,12 @@ async fn a_frame_over_the_biggest_is_dropped_and_the_share_carries_on() {
     join_voice(&mut host_gw, &room).await;
     join_voice(&mut eli_gw, &room).await;
     drain(&mut host_gw, SETTLE).await;
-    let mut share = screen(&server, share_hello(&host.access_token, &host_session, 30)).await;
+    let fps = if quality == ScreenQuality::Low {
+        30
+    } else {
+        60
+    };
+    let mut share = screen(&server, share_hello(&host.access_token, &host_session, fps)).await;
     assert_eq!(recv_json(&mut share).await["op"], "want");
     let mut watch = screen(
         &server,
@@ -459,20 +468,106 @@ async fn a_frame_over_the_biggest_is_dropped_and_the_share_carries_on() {
     )
     .await;
     assert_eq!(recv_json(&mut watch).await["op"], "showing");
-    // A key frame a byte over the biggest goes nowhere, and closes nothing.
-    let mut big = frame(1, true, 9);
-    big.resize(linger_core::limits::MAX_SCREEN_FRAME_BYTES + 1, 9);
+    let biggest = quality.ceiling().frame_bytes;
+    let mut over = frame(1, true, 9);
+    over.resize(biggest + 1, 9);
     share
-        .send(WsMessage::Binary(big.into()))
+        .send(WsMessage::Binary(over.into()))
         .await
         .expect("sent");
+    let mut most = frame(1, true, 7);
+    most.resize(biggest, 7);
     share
-        .send(WsMessage::Binary(frame(1, true, 5).into()))
+        .send(WsMessage::Binary(most.into()))
         .await
         .expect("still open");
     let got = next_binary(&mut watch).await;
-    assert_eq!(got.len(), frame(1, true, 5).len());
-    assert_eq!(got[12], 5);
+    assert_eq!(got.len(), biggest, "{quality:?}");
+    assert_eq!(got[12], 7);
+}
+
+#[tokio::test]
+async fn a_frame_over_the_biggest_is_dropped_and_the_share_carries_on() {
+    // Today's 1 MiB where a host keeps shares to High or Low, and 4 MiB
+    // where Best or Original is allowed (#1031), the default.
+    assert_eq!(
+        ScreenQuality::High.ceiling().frame_bytes,
+        linger_core::limits::MAX_SCREEN_FRAME_BYTES
+    );
+    assert_eq!(
+        ScreenQuality::Original.ceiling().frame_bytes,
+        4 * 1024 * 1024
+    );
+    for quality in [
+        ScreenQuality::Low,
+        ScreenQuality::High,
+        ScreenQuality::Best,
+        ScreenQuality::Original,
+    ] {
+        biggest_frame_at(quality).await;
+    }
+}
+
+async fn server_info(server: &common::TestServer, token: &str) -> Value {
+    reqwest::Client::new()
+        .get(server.url("/server"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_server_says_the_biggest_option_a_share_may_be() {
+    // Every option unless the host keeps shares smaller (#1031).
+    let (server, host, _room) = common::voice_server_with_room("x").await;
+    assert_eq!(
+        server_info(&server, &host.access_token).await["screen_quality"],
+        json!("original")
+    );
+    for (quality, said) in [
+        (ScreenQuality::Low, "low"),
+        (ScreenQuality::High, "high"),
+        (ScreenQuality::Best, "best"),
+    ] {
+        let (server, host, _room) =
+            common::voice_server_tuned("y", move |config| config.screen_quality = quality).await;
+        assert_eq!(
+            server_info(&server, &host.access_token).await["screen_quality"],
+            json!(said)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_kept_to_low_turns_a_60_fps_share_away_and_takes_30() {
+    // An app from before #1031 offers High wherever it shares: a host who
+    // keeps shares to Low turns it away with the code it knows, and it can
+    // share at Low.
+    let (server, host, room) =
+        common::voice_server_tuned("low", |config| config.screen_quality = ScreenQuality::Low)
+            .await;
+    let room = room.id.to_string();
+    let (mut gw, session) = gateway(&server, &host.access_token).await;
+    join_voice(&mut gw, &room).await;
+    drain(&mut gw, SETTLE).await;
+    let mut fast = screen(&server, share_hello(&host.access_token, &session, 60)).await;
+    assert_eq!(closed_with(&mut fast).await, Some(4005));
+    let mut slow = screen(&server, share_hello(&host.access_token, &session, 30)).await;
+    assert_eq!(recv_json(&mut slow).await["op"], "want");
+    // High still takes both, as every server did.
+    let (server, host, room) =
+        common::voice_server_tuned("high", |config| config.screen_quality = ScreenQuality::High)
+            .await;
+    let room = room.id.to_string();
+    let (mut gw, session) = gateway(&server, &host.access_token).await;
+    join_voice(&mut gw, &room).await;
+    drain(&mut gw, SETTLE).await;
+    let mut fast = screen(&server, share_hello(&host.access_token, &session, 60)).await;
+    assert_eq!(recv_json(&mut fast).await["op"], "want");
 }
 
 #[tokio::test]

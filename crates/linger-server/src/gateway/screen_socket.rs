@@ -14,9 +14,8 @@ use axum::response::Response;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use linger_core::limits::{
-    MAX_SCREEN_FRAME_BYTES, MAX_SCREEN_MESSAGE_BYTES, MAX_SCREEN_TEXT_BYTES, RATE_SCREEN_ASK,
-    RATE_SCREEN_HELLO, SCREEN_ALIVE_MISSED, SCREEN_HELLO_MS, SCREEN_SOUND_QUEUE,
-    SCREEN_WATCH_QUEUE,
+    MAX_SCREEN_TEXT_BYTES, RATE_SCREEN_ASK, RATE_SCREEN_HELLO, SCREEN_ALIVE_MISSED,
+    SCREEN_HELLO_MS, SCREEN_SOUND_QUEUE, SCREEN_WATCH_QUEUE,
 };
 use linger_core::screen::{
     ScreenCodec, ScreenHello, ScreenShareSays, ScreenSoundHead, ScreenWatchAsks, ScreenWatchSays,
@@ -37,9 +36,13 @@ type Stream = SplitStream<WebSocket>;
 /// twice the biggest frame, so one over it is dropped (`share`) rather than
 /// ending the share, which the app took as a dropped line and came back to,
 /// again and again.
+///
+/// The biggest frame is the host's option's (#1031): Best and Original take
+/// bigger ones than Low and High.
 pub async fn screen_route(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
-    ws.max_frame_size(MAX_SCREEN_MESSAGE_BYTES)
-        .max_message_size(MAX_SCREEN_MESSAGE_BYTES)
+    let most = 2 * state.gateway.screens.quality().ceiling().frame_bytes;
+    ws.max_frame_size(most)
+        .max_message_size(most)
         .on_upgrade(move |socket| handle(socket, state))
 }
 
@@ -132,7 +135,9 @@ async fn handle(socket: WebSocket, state: AppState) {
         ScreenHello::Share {
             fps, encode, sound, ..
         } => {
-            if !matches!(fps, 30 | 60) || encode.is_empty() {
+            // A speed the host's option doesn't allow (#1031: `low` is 30
+            // alone) is turned away as one the server doesn't know.
+            if !state.gateway.screens.quality().allows_fps(fps) || encode.is_empty() {
                 return close(&mut sink, Closing::BadHello).await;
             }
             let shape = Shape {
@@ -224,6 +229,8 @@ async fn share(state: &AppState, signed: Signed, shape: Shape, mut sink: Sink, m
         signed.room,
         socket,
     );
+    // What this share's frames may be, as its ceiling was when it started.
+    let frame_bytes = screens.quality().ceiling().frame_bytes;
     let (mut alive, gone) = alive_every(state);
     let mut heard = Instant::now();
     loop {
@@ -254,7 +261,7 @@ async fn share(state: &AppState, signed: Signed, shape: Shape, mut sink: Sink, m
                 }
                 match received {
                     // Over the biggest frame: dropped, as PROTOCOL §8 says.
-                    Some(Ok(Message::Binary(frame))) if frame.len() > MAX_SCREEN_FRAME_BYTES => {}
+                    Some(Ok(Message::Binary(frame))) if frame.len() > frame_bytes => {}
                     // Sound (#736), by its first byte: the board drops it
                     // unless the hello said the share carries some.
                     Some(Ok(Message::Binary(packet))) if ScreenSoundHead::read(&packet).is_some() => {

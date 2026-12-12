@@ -498,6 +498,15 @@ pub struct ServerInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub screen_sound: Option<bool>,
+    /// The biggest option a share may be here (#1031, SPEC §4.20): its
+    /// host's `LINGER_SCREEN_QUALITY`, `original` (every option) unless set.
+    /// The apps offer Share's options only up to it, and send the bigger
+    /// frames and rates Best and Original need only to a server that says
+    /// it. A server from before leaves it out, and the apps offer Low and
+    /// High, sent as they were then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub screen_quality: Option<crate::screen::ScreenQuality>,
     /// Whether this server sends phone notifications (SPEC §4.15, #830):
     /// `false` when its host set `LINGER_PUSH=off`. Always sent; a server
     /// from before leaves it out, and the phone app says the server needs an

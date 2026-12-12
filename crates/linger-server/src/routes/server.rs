@@ -57,6 +57,10 @@ async fn build_info(state: &AppState, viewer: UserId) -> Result<ServerInfo, ApiE
         voice: Some(state.gateway.forwards_voice()),
         screens: Some(state.gateway.passes_screens()),
         screen_sound: Some(state.gateway.passes_screens()),
+        // The biggest option a share may be here (#1031): the apps offer
+        // Share's options up to it, and Best's and Original's bigger frames
+        // only to a server that says it takes them.
+        screen_quality: Some(state.gateway.screens.quality()),
         // Phone notifications (#830): whether this server sends them, and
         // the relay a phone seals its push address with, which has to be
         // the one the server sends through.
