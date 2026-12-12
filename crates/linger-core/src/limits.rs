@@ -229,10 +229,6 @@ pub const SCREEN_ALIVE_MS: u64 = 5_000;
 /// server takes the socket as gone and lets its share or watching go: half a
 /// minute. The apps take half as long with nothing from the server.
 pub const SCREEN_ALIVE_MISSED: u32 = 6;
-/// What a screen socket lets in before it refuses the socket: twice the
-/// biggest frame, so a frame over `MAX_SCREEN_FRAME_BYTES` is dropped, as
-/// PROTOCOL §8 says, rather than ending the share.
-pub const MAX_SCREEN_MESSAGE_BYTES: usize = 2 * MAX_SCREEN_FRAME_BYTES;
 /// The biggest sound packet a screen socket passes on, header included
 /// (#736). One Opus packet of 20 ms is a few hundred bytes at the 128 kbit/s
 /// the apps send, and libopus never makes one over 1,275.

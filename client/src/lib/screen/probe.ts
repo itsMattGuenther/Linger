@@ -12,7 +12,8 @@ import { mayShareThroughShell, onShellAnswer, shellBiggest, sharesThroughShell, 
  */
 
 let plays: Promise<ScreenCodec[]> | null = null;
-const makes = new Map<ScreenQuality, Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }>>();
+/** By option and the server's rate for it (`newer`), which the encoder is asked at. */
+const makes = new Map<string, Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }>>();
 
 /** Whether this web engine has WebCodecs video at all. */
 export function hasWebCodecs(): boolean {
@@ -90,7 +91,8 @@ export function playable(): Promise<ScreenCodec[]> {
  * card's H.264 alone (#1031): too big for the others.
  */
 export function makeable(speed: ScreenSpeed): Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }> {
-  let found = makes.get(speed.quality);
+  const key = `${speed.quality} ${speed.newer}`;
+  let found = makes.get(key);
   if (!found) {
     found = (async () => {
       if (!hasWebCodecs()) return { codecs: [], hardware: new Set<ScreenCodec>() };
@@ -106,7 +108,7 @@ export function makeable(speed: ScreenSpeed): Promise<{ codecs: ScreenCodec[]; h
       if (softAvc && codecs.length === 0) codecs.push("avc1");
       return { codecs, hardware };
     })();
-    makes.set(speed.quality, found);
+    makes.set(key, found);
   }
   return found;
 }
@@ -114,6 +116,8 @@ export function makeable(speed: ScreenSpeed): Promise<{ codecs: ScreenCodec[]; h
 /** The biggest option this computer's card makes: null until known. Asked once. */
 let biggest: ScreenQuality | null = null;
 let askingBiggest = false;
+/** Whether the shell said `biggest`: the Windows app's page asks again once its shell has stopped sharing. */
+let biggestFromShell = false;
 const biggestListeners = new Set<() => void>();
 
 /**
@@ -123,18 +127,31 @@ const biggestListeners = new Set<() => void>();
  * engine is asked for the card's H.264 at each size, as `makeable` will be.
  */
 export function biggestHere(): ScreenQuality | null {
+  if (biggestFromShell && !throughShell()) {
+    // The Windows app's shell has failed, and its page shares from now on:
+    // what the shell's card makes no longer says what the page's engine does.
+    biggest = null;
+    askingBiggest = false;
+    biggestFromShell = false;
+  }
   if (biggest === null && !askingBiggest) {
     askingBiggest = true;
-    void findBiggest().then(
-      (found) => settleBiggest(found),
-      () => settleBiggest("high"),
+    const fromShell = throughShell();
+    void findBiggest(fromShell).then(
+      (found) => settleBiggest(found, fromShell),
+      () => settleBiggest("high", fromShell),
     );
   }
   return biggest;
 }
 
-async function findBiggest(): Promise<ScreenQuality> {
-  if (sharesThroughShell() || mayShareThroughShell()) return shellBiggest();
+/** Whether a share from here goes through the shell, or may: the Windows app's until its shell says it can't. */
+function throughShell(): boolean {
+  return sharesThroughShell() || (mayShareThroughShell() && shellShares() !== false);
+}
+
+async function findBiggest(fromShell: boolean): Promise<ScreenQuality> {
+  if (fromShell) return shellBiggest();
   if (!hasWebCodecs()) return "high";
   for (const quality of ["original", "best"] as const) {
     const speed = screenSpeed(quality, true);
@@ -143,14 +160,23 @@ async function findBiggest(): Promise<ScreenQuality> {
   return "high";
 }
 
-function settleBiggest(found: ScreenQuality): void {
+function settleBiggest(found: ScreenQuality, fromShell: boolean): void {
+  // Asked again meanwhile, from the page: this answer is the shell's, too late.
+  if (fromShell !== throughShell()) return;
   biggest = found;
+  biggestFromShell = fromShell;
+  askingBiggest = false;
   for (const listener of biggestListeners) listener();
 }
 
+/** Told when the biggest option is known, or the shell's answer about sharing changes it. */
 function onBiggestAnswer(listener: () => void): () => void {
   biggestListeners.add(listener);
-  return () => biggestListeners.delete(listener);
+  const offShell = onShellAnswer(listener);
+  return () => {
+    biggestListeners.delete(listener);
+    offShell();
+  };
 }
 
 /** `biggestHere`, for Share's menu: High until it's known, and without asking until `wanted`. */
@@ -164,6 +190,7 @@ export function forgetProbes(): void {
   makes.clear();
   biggest = null;
   askingBiggest = false;
+  biggestFromShell = false;
 }
 
 export { CODEC_STRING };

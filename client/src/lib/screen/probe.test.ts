@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // What the Linux app's shell says (`shell.ts`), stood in for.
-const shell = vi.hoisted(() => ({ through: false, may: false, shares: null as boolean | null, plays: true }));
+const shell = vi.hoisted(() => ({ through: false, may: false, shares: null as boolean | null, plays: true, biggest: "high" }));
 vi.mock("./shell", () => ({
   sharesThroughShell: () => shell.through,
   mayShareThroughShell: () => shell.may,
   shellShares: () => shell.shares,
   shellPlays: () => Promise.resolve(shell.plays),
+  shellBiggest: () => Promise.resolve(shell.biggest),
   onShellAnswer: () => () => undefined,
 }));
 
-const { forgetProbes, playable, sharesFromHere } = await import("./probe");
+const { biggestHere, forgetProbes, makeable, playable, sharesFromHere } = await import("./probe");
+const { screenSpeed } = await import("./presets");
 
 /** An engine with the picker and WebCodecs, under a user agent. */
 function engine(userAgent: string): void {
@@ -29,6 +31,7 @@ afterEach(() => {
   shell.may = false;
   shell.shares = null;
   shell.plays = true;
+  shell.biggest = "high";
 });
 
 describe("where Share is offered (SPEC §4.20, #360)", () => {
@@ -108,5 +111,56 @@ describe("what the app plays (SPEC §4.20)", () => {
     shell.plays = false;
     expect(await playable()).toEqual([]);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the biggest option, and what the encoder makes (#1031)", () => {
+  /** An engine whose encoder makes the card's H.264 up to `most` pixels high, and VP8; the bitrates it was asked at. */
+  function encoder(most: number): number[] {
+    const asked: number[] = [];
+    engine("Windows NT 10.0");
+    vi.stubGlobal("VideoEncoder", Object.assign(function VideoEncoder() {}, {
+      isConfigSupported: (config: VideoEncoderConfig) => {
+        asked.push(config.bitrate ?? 0);
+        const card = config.hardwareAcceleration === "prefer-hardware";
+        return Promise.resolve({ supported: config.codec === "vp8" || (card && config.height <= most) });
+      },
+    }));
+    return asked;
+  }
+
+  async function settled(): Promise<ReturnType<typeof biggestHere>> {
+    biggestHere();
+    await vi.waitFor(() => expect(biggestHere()).not.toBeNull());
+    return biggestHere();
+  }
+
+  it("is the Windows shell's while it shares, and the page's own once the shell has failed", async () => {
+    encoder(1080);
+    shell.may = true;
+    shell.shares = true;
+    shell.biggest = "original";
+    expect(await settled()).toBe("original");
+    // The shell's share failed: the page shares from now on, and its engine makes 1080p at most.
+    shell.shares = false;
+    expect(biggestHere()).toBeNull();
+    expect(await settled()).toBe("high");
+  });
+
+  it("is the page's own where the Windows shell says it can't share", async () => {
+    encoder(2160);
+    shell.may = true;
+    shell.shares = false;
+    shell.biggest = "high";
+    expect(await settled()).toBe("original");
+  });
+
+  it("asks the encoder at the server's own rate for High, once each", async () => {
+    const asked = encoder(1080);
+    await makeable(screenSpeed("high", false));
+    await makeable(screenSpeed("high", true));
+    await makeable(screenSpeed("high", true));
+    expect(new Set(asked)).toEqual(new Set([6_000_000, 8_000_000]));
+    expect(asked.filter((bits) => bits === 8_000_000).length).toBe(asked.filter((bits) => bits === 6_000_000).length);
   });
 });
