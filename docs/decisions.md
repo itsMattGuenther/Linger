@@ -2801,3 +2801,35 @@ streaming work. Each can be undone where it says.
   plumbing is worth. The Linux app also tries AV1 at a share's size once a
   run before it offers it there (`av1_encoder_at`), as `biggest` tries
   H.264 at the big options.
+
+## Decided: the Linux app shrinks the picture on the graphics card, and goes back by itself (#1033)
+
+Decided without Matt, overnight 2026-12-11, under his brief for the game
+streaming work. Each can be undone where it says.
+
+- **Only with the card's own encoder.** NVIDIA's H.264 encoder gets CUDA's
+  scaling, VA-API's gets `vapostproc`; any other computer shrinks on the
+  processor as before. An AV1 encoder from another maker isn't fed from this
+  card's memory. To change it, `scaler` and `fed_by` in
+  `client/src-tauri/src/screen_shell/linux.rs`.
+- **It knows it works by the first picture.** The start on the card must
+  bring its first look at the picture, back from the card and not black,
+  within 3 seconds (`FIRST_PICTURE_WITHIN`, `opened`). A picture the card
+  couldn't read can come out black with no error, the way WebKit's did on
+  Matt's two-card desktop (T-1907). Otherwise that pipeline is taken down,
+  nobody hears of it, and the share starts on the processor with today's
+  pipeline; the rest of the run shrinks there (`CARD_SCALING_FAILED`). A
+  share whose screen really is black as it starts shrinks on the processor
+  too: no worse than today.
+- **A second connection from the portal** (`spare` in `Picked`): the card's
+  try reads the stream on its own, so one that fails can't leave today's
+  path a connection in an unknown state. Where the portal won't give one,
+  the share shrinks on the processor.
+- **The portal is asked for no more than the share's frame rate**
+  (`max-framerate`, `card_source_caps`), T-1914's other leftover, only on the
+  card's path: a portal that can't say it is offered the same caps without
+  it.
+- **An error after the share has started** counts against what it names:
+  an error from AV1's branch takes AV1 away, the card's scaling (an element named
+  `card-*`) takes the scaling away, and one that names neither takes away
+  what the share was using on the card (`failed_parts`).

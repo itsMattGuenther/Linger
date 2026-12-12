@@ -1575,7 +1575,11 @@ the computer can't play it, without trying (#729). The Linux app plays shared sc
 GStreamer's software decoders, since WebKit can't drive the hardware ones (#730). It makes
 them with the graphics card's H.264 encoder where GStreamer has one that works (NVIDIA's,
 or VA-API's for AMD and Intel), offered first as the Windows app offers it, and VP8 on the
-processor otherwise; each format only while somebody watching wants it (#733). Where the
+processor otherwise; each format only while somebody watching wants it (#733). With
+NVIDIA's encoder or VA-API's, it also shrinks the picture on the card, straight from the
+portal's own buffers, and asks the portal for no more than the share's frame rate (#1033);
+where the card can't read those buffers, the share starts again on the processor as
+before, and nobody is told. Where the
 card makes AV1 too (NVIDIA's RTX 40 and later, AMD's RX 7000 and later, Intel's Arc), it
 offers AV1 first, at two thirds of H.264's rate for about the same picture (#1032); the
 server sends it only when everybody watching plays AV1 on their graphics card, and
