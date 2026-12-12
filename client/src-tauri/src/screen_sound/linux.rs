@@ -269,9 +269,10 @@ impl Capture {
                 Err(why) => return Err(why),
             }
         }
+        let recorder = Arc::clone(&capture.recorder);
         let linker = std::thread::Builder::new()
             .name("linger-screen-sound-links".into())
-            .spawn(move || keep_linking(tools, recording, &stop, &ended))
+            .spawn(move || keep_linking(tools, recording, &recorder, &stop, &ended))
             .map_err(|error| error.to_string())?;
         capture.threads.push(linker);
         Ok(capture)
@@ -417,8 +418,16 @@ impl Clock {
 
 /// Look at the graph every `LOOK_EVERY` and link what's new, until `stop`;
 /// the sound ends when the tools fail `TRIES` times in a row, or the
-/// recording, `pw-record`'s process `recording`, leaves the graph.
-fn keep_linking(tools: Tools, recording: u32, stop: &AtomicBool, ended: &Ended) {
+/// recording, `pw-record`'s process `recording`, leaves the graph. Then
+/// `recorder` is stopped before the end is told: a page told the sound has
+/// ended no longer holds the capture, so nothing would stop it after.
+fn keep_linking(
+    tools: Tools,
+    recording: u32,
+    recorder: &Mutex<Child>,
+    stop: &AtomicBool,
+    ended: &Ended,
+) {
     let mut failed = 0;
     loop {
         let waited = Instant::now();
@@ -438,6 +447,7 @@ fn keep_linking(tools: Tools, recording: u32, stop: &AtomicBool, ended: &Ended) 
         };
         failed += 1;
         if failed >= TRIES {
+            let _ = lock(recorder).kill();
             end(ended, stop, why);
             return;
         }
@@ -1141,6 +1151,71 @@ mod tests {
                 ("XDG_RUNTIME_DIR", "")
             ])),
             None
+        );
+    }
+
+    /// A stand-in for one of PipeWire's tools: `script`, run by `sh`, in
+    /// `dir`.
+    fn stand_in(dir: &std::path::Path, name: &str, script: &str) -> &'static str {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("stand-in");
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("mode");
+        Box::leak(path.to_string_lossy().into_owned().into_boxed_str())
+    }
+
+    #[test]
+    fn a_recording_whose_graph_cant_be_read_is_stopped_before_its_end_is_told() {
+        let dir = std::env::temp_dir().join(format!("linger-sound-ends-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let at = dir.to_string_lossy().into_owned();
+        // A recorder that says its process number and records nothing.
+        let record = stand_in(
+            &dir,
+            "pw-record",
+            &format!("echo $$ > '{at}/pid'\nexec sleep 30"),
+        );
+        // A graph with the recording in it once, then none to be had.
+        let dump = stand_in(
+            &dir,
+            "pw-dump",
+            &format!(
+                "[ -s '{at}/pid' ] || {{ echo '[]'; exit 0; }}\n\
+                 [ -e '{at}/shown' ] && exit 1\n\
+                 touch '{at}/shown'\n\
+                 printf '[{{\"id\":10,\"type\":\"PipeWire:Interface:Node\",\"info\":{{\"props\":\
+                 {{\"media.class\":\"Stream/Input/Audio\",\"application.process.id\":%s}}}}}}]' \
+                 \"$(cat '{at}/pid')\""
+            ),
+        );
+        let tools = Tools {
+            record,
+            dump,
+            link: "true",
+        };
+        let told = Arc::new(AtomicBool::new(false));
+        let capture = {
+            let told = Arc::clone(&told);
+            Capture::start_with(tools, |_| {}, move |_| told.store(true, Ordering::Relaxed))
+        };
+        let capture = capture.expect("started");
+        let began = Instant::now();
+        while !told.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(told.load(Ordering::Relaxed), "the end was never told");
+        // Stopped then, so gone within a moment.
+        let waited = Instant::now();
+        let mut stopped = false;
+        while !stopped && waited.elapsed() < Duration::from_secs(1) {
+            stopped = matches!(lock(&capture.recorder).try_wait(), Ok(Some(_)));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(capture);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            stopped,
+            "the recorder was still recording when its end was told"
         );
     }
 
