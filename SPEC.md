@@ -1612,14 +1612,18 @@ people watching see, then what to do, then why: the person sharing often reads t
 exclusive full screen can come out black on Windows, so both say what to do for that too
 (#1030).
 
-**Two choices**, picked when you start, named for how they look, with their size and
-speed under the name (#732): **High quality** (1080p, 60 fps), the best picture, for
-slides, motion and video alike, offered first; and **Low quality** (720p, 30 fps),
-lighter on everybody's connection, the host's server and the sharing computer. A bigger screen is scaled to fit, and
-a smaller window is sent at its own size. The labels say the size because a whole 4K
-screen at 1080p is half as sharp as the screen itself: to make small text readable,
-share one window. The host's server holds every share to a ceiling, whatever an app
-asks for.
+**Up to four choices**, picked when you start, named for how they look, with their size
+and speed under the name (#732, #1031), the biggest first: **Original size** (up to 4K,
+60 fps) and **Best quality** (1440p, 60 fps), offered only where the computer's graphics
+card can make them and the host's server allows them; **High quality** (1080p, 60 fps),
+for slides, motion and video alike; and **Low quality** (720p, 30 fps), lighter on
+everybody's connection, the host's server and the sharing computer. A bigger screen is
+scaled to fit, and a smaller window is sent at its own size, and at that size's rate. The
+labels say the size because a whole 4K screen at 1080p is half as sharp as the screen
+itself: to make small text readable, share at Original size, or share one window. The
+host's server holds every share to a ceiling, whatever an app asks for, and its host can
+keep shares smaller (`LINGER_SCREEN_QUALITY`, docs/host-guide.md); a server from before
+the bigger two offers High and Low.
 
 **Watching is a choice, and it's being there.** Nothing is sent to anybody until they
 press **Watch**, and Watch joins the room's voice first if you weren't in it: watching
@@ -1714,8 +1718,10 @@ arrange.
 the host's server, which passes a copy to each person watching and keeps nothing. It
 travels on the same secure connection the app already has with the server, not voice's
 port, so it works on networks that block voice. Each person watching costs the host
-up to about 2.5 Mbps of upload while they watch at Low quality and 6 Mbps at High,
-less while the screen is still, and about 128 kbps more with the computer's sound. **The host's server could see a shared screen**, the same way it could hear
+up to about 2.5 Mbps of upload while they watch at Low quality, 8 Mbps at High, 12 at
+Best and 20 at Original size (estimates from the rates the apps ask for, not yet
+measured on a host's server), less while the screen is still or smaller, and about
+128 kbps more with the computer's sound. **The host's server could see a shared screen**, the same way it could hear
 voice (§4.14). It isn't end-to-end encrypted, and Linger never says it is.
 
 **Never recorded, never kept.** No copy on the server, no preview pictures, no recordings,

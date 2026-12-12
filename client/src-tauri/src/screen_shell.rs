@@ -28,7 +28,7 @@ use std::ffi::OsStr;
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use linger_core::screen::ScreenCodec;
+use linger_core::screen::{ScreenCodec, ScreenQuality};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
@@ -154,7 +154,7 @@ struct Running {
     #[cfg(windows)]
     id: u64,
     #[cfg(windows)]
-    fps: u8,
+    speed: common::Speed,
     /// What the page is told, for the socket the shell sends on.
     #[cfg(windows)]
     says: Channel<ShareSays>,
@@ -194,6 +194,29 @@ pub async fn screen_share_available() -> bool {
             .await
             .unwrap_or(false);
         encodes && linux::portal_shares().await
+    }
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(windows::available)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    false
+}
+
+/// Whether this computer's graphics card makes Best's and Original's bigger
+/// pictures (#1031): where the shell encodes H.264 on the card, on Linux
+/// (NVIDIA's or VA-API's encoder, `linux::h264_encoder`) and on Windows
+/// (Media Foundation's, the only way the shell shares there). Elsewhere the
+/// page asks its own engine. Asking opens nothing.
+#[tauri::command]
+pub async fn screen_share_big() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        tokio::task::spawn_blocking(|| linux::h264_encoder().is_some())
+            .await
+            .unwrap_or(false)
     }
     #[cfg(windows)]
     {
@@ -252,13 +275,17 @@ fn draws_on_cpu(gdk_gl: Option<&OsStr>, disable_dmabuf: Option<&OsStr>) -> bool 
 /// makes it (#733), on Windows H.264 alone, from the card. Each is encoded
 /// only once `screen_share_want` asks for it. Refused with `declined` when
 /// the picker was closed, `no-screen` when the system gave none, and
-/// `no-encoder` when it couldn't be read or encoded.
+/// `no-encoder` when it couldn't be read or encoded. `quality` is Share's
+/// option (#1031), and `newer` whether the server said which it allows,
+/// which a server from before didn't: High is sent at its older rate there.
+/// Best and Original are made in H.264 alone, from the card.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri hands each one over by name.
 pub async fn screen_share_start(
     app: AppHandle,
     window: Window,
-    fps: u8,
+    quality: ScreenQuality,
+    newer: bool,
     shown: bool,
     frames: Channel<InvokeResponseBody>,
     pictures: Channel<InvokeResponseBody>,
@@ -266,7 +293,7 @@ pub async fn screen_share_start(
 ) -> Result<Vec<ScreenCodec>, String> {
     #[cfg(target_os = "linux")]
     {
-        let speed = common::speed(fps).ok_or("not a speed")?;
+        let speed = common::speed(quality, newer);
         stop_running(&app).await;
         let picked = linux::pick().await.map_err(|refused| match refused {
             linux::Refused::Declined => "declined".to_string(),
@@ -297,7 +324,13 @@ pub async fn screen_share_start(
             }
             return Err("no-screen".into());
         }
-        let formats = capture.formats();
+        let mut formats = capture.formats();
+        // Best's and Original's pictures are too big for VP8 on the
+        // processor: only the card's H.264, where it makes them (which is
+        // where they're offered, `screen_share_big`).
+        if speed.big() && formats.contains(&ScreenCodec::Avc1) {
+            formats.retain(|codec| *codec == ScreenCodec::Avc1);
+        }
         // Another start finished while the picker was open: that one goes.
         let before = lock(&app.state::<ScreenShares>()).replace(Running {
             window: window.label().to_string(),
@@ -310,7 +343,7 @@ pub async fn screen_share_start(
     }
     #[cfg(windows)]
     {
-        let speed = common::speed(fps).ok_or("not a speed")?;
+        let speed = common::speed(quality, newer);
         // A share from here failed in another window, which had asked
         // before then: this one shares from its page instead.
         if windows::gave_up() {
@@ -358,7 +391,7 @@ pub async fn screen_share_start(
             window: window.label().to_string(),
             capture,
             id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            fps,
+            speed,
             says,
             route,
             sending: None,
@@ -370,7 +403,7 @@ pub async fn screen_share_start(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = (app, window, fps, shown, frames, pictures, says);
+        let _ = (app, window, quality, newer, shown, frames, pictures, says);
         Err("no-screen".into())
     }
 }
@@ -488,7 +521,7 @@ pub async fn screen_share_send(
     #[cfg(windows)]
     {
         use std::sync::OnceLock;
-        let (id, fps, encode, asker, says) = {
+        let (id, speed, encode, asker, says) = {
             let shares = app.state::<ScreenShares>();
             let held = lock(&shares);
             let running = held
@@ -497,7 +530,7 @@ pub async fn screen_share_send(
                 .ok_or("refused")?;
             (
                 running.id,
-                running.fps,
+                running.speed,
                 running.capture.formats(),
                 running.capture.asker(),
                 running.says.clone(),
@@ -536,9 +569,11 @@ pub async fn screen_share_send(
         let dial = sender::Dial {
             base_url,
             session_id,
-            fps,
+            fps: u8::try_from(speed.fps).unwrap_or(60),
             encode,
             sound: heard.is_some(),
+            frame_bytes: speed.frame_bytes(),
+            most_waiting: speed.most_waiting(),
         };
         let tell = {
             let says = says.clone();

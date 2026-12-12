@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use linger_core::screen::ScreenCodec;
+use linger_core::screen::{ScreenCodec, ScreenQuality};
 use windows::core::{s, IInspectable, Interface, GUID, HRESULT, PCSTR};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
@@ -289,7 +289,7 @@ fn trial(which: Which) -> Result<(), String> {
     let size = (640, 360);
     let slot = Arc::new(gpu.slot(size)?);
     gpu.fill(&slot);
-    let speed = super::common::speed(60).ok_or("no speed")?;
+    let speed = super::common::speed(ScreenQuality::High, true);
     let (made, frames) = mpsc::channel();
     let encoder = Encoder::open(
         &gpu,
@@ -2153,6 +2153,8 @@ impl Pump {
             u32::try_from(picked.Height).unwrap_or(0),
             speed,
         );
+        // Its rate for the size it's sent at, not the option's (#1031).
+        let speed = speed.fitted(size.0, size.1);
         let slots = (0..SLOTS)
             .map(|_| gpu.slot(size).map(Arc::new))
             .collect::<Result<Vec<_>, _>>()?;
@@ -2517,8 +2519,8 @@ mod tests {
 
     #[test]
     fn a_share_is_sent_at_its_speeds_size_and_never_below_the_encoders_smallest() {
-        let high = crate::screen_shell::common::speed(60).expect("60");
-        let low = crate::screen_shell::common::speed(30).expect("30");
+        let high = crate::screen_shell::common::speed(ScreenQuality::High, false);
+        let low = crate::screen_shell::common::speed(ScreenQuality::Low, false);
         assert_eq!(sent(3840, 2160, high), (1920, 1080));
         assert_eq!(sent(1024, 768, low), (960, 720));
         assert_eq!(sent(200, 100, high), (320, 180));
@@ -2786,7 +2788,7 @@ mod tests {
         let encoder = Encoder::open(
             &gpu,
             (320, 180),
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
             Box::new(|_, _, _| {}),
             Box::new(|why| panic!("failed: {why}")),
@@ -2829,7 +2831,7 @@ mod tests {
         let encoder = Encoder::open(
             &gpu,
             (320, 180),
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
             Box::new(|_, _, _| {}),
             Box::new(|why| panic!("failed: {why}")),
@@ -2854,7 +2856,7 @@ mod tests {
         let encoder = Encoder::open(
             &gpu,
             (320, 180),
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
             Box::new({
                 let made = made.clone();
@@ -3002,7 +3004,7 @@ mod tests {
         let ended: Arc<Mutex<Vec<String>>> = Arc::default();
         let capture = Capture::start(
             item,
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             true,
             Outlets {
                 frame: {
@@ -3118,7 +3120,7 @@ mod tests {
             let ended: Arc<Mutex<Vec<String>>> = Arc::default();
             let capture = Capture::start(
                 main_screen(),
-                crate::screen_shell::common::speed(30).expect("30"),
+                crate::screen_shell::common::speed(ScreenQuality::Low, false),
                 false,
                 Outlets {
                     frame: {
@@ -3161,6 +3163,8 @@ mod tests {
                 fps: 30,
                 encode: capture.formats(),
                 sound: sound.is_ok(),
+                frame_bytes: linger_core::limits::MAX_SCREEN_FRAME_BYTES,
+                most_waiting: sender::MOST_WAITING,
             };
             let accepting = async {
                 let (stream, _) = listener.accept().await.expect("accept");

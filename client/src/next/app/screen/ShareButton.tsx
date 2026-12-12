@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { ScreenFps } from "../../../lib/screen/presets";
+import type { ScreenQuality } from "../../../generated/ScreenQuality";
 import { setShareSoundOn, useShareSoundOn } from "../../../lib/screen/sound";
 import { SHARE_CHOICES, SHARE_SOUND } from "../../core/screens";
 import { type ControlSize, IconButton, Menu, type MenuAnchor } from "../../kit";
@@ -17,19 +17,27 @@ export interface ShareControl {
    * `onShare` reads it.
    */
   sound?: boolean;
+  /**
+   * The options offered, biggest first (#1031): Low and High, and Best and
+   * Original where the server allows them and this computer's card makes
+   * them (`offeredQualities`). High and Low when left out.
+   */
+  qualities?: readonly ScreenQuality[];
   /** Call it straight from the press: the system's picker opens only from one. */
-  onShare: (fps: ScreenFps) => void;
+  onShare: (quality: ScreenQuality) => void;
   onStop: () => void;
 }
 
 /**
  * Share your screen, as a symbol beside Mute, Deafen and Leave. Pressing it
- * asks which speed, 30 or 60 frames a second, and the system's own picker
- * asks what to share. Where the computer's sound can go with it, a tick
- * under the two says whether it does, off until it's turned on (#736);
+ * asks which option, biggest first, and the system's own picker asks what
+ * to share. Where the computer's sound can go with it, a tick under the
+ * options says whether it does, off until it's turned on (#736);
  * ticking it leaves the menu open for the choice. While you share it's lit,
  * and pressing it stops.
  */
+const DEFAULT_QUALITIES: readonly ScreenQuality[] = ["high", "low"];
+
 export function ShareButton({ control, size }: { control: ShareControl; size: ControlSize }) {
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const soundOn = useShareSoundOn();
@@ -41,9 +49,9 @@ export function ShareButton({ control, size }: { control: ShareControl; size: Co
     setAnchor(null);
     if (refocus) opener.current?.focus();
   };
-  const pick = (fps: ScreenFps) => {
+  const pick = (quality: ScreenQuality) => {
     close(false);
-    control.onShare(fps);
+    control.onShare(quality);
   };
   return (
     <>
@@ -68,8 +76,7 @@ export function ShareButton({ control, size }: { control: ShareControl; size: Co
           // Closed as a speed is picked: the menu doesn't close itself, and
           // one left open came back when the share ended.
           items={[
-            { id: "60", ...SHARE_CHOICES[60], icon: "share", onSelect: () => pick(60) },
-            { id: "30", ...SHARE_CHOICES[30], icon: "share", onSelect: () => pick(30) },
+            ...(control.qualities ?? DEFAULT_QUALITIES).map((quality) => ({ id: quality, ...SHARE_CHOICES[quality], icon: "share" as const, onSelect: () => pick(quality) })),
             ...(control.sound ? [{ id: "sound", ...SHARE_SOUND, icon: "speaker" as const, checked: soundOn, onSelect: () => setShareSoundOn(!soundOn) }] : []),
           ]}
         />

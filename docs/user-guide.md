@@ -948,14 +948,21 @@ While you're in a room's voice, the voice bar and the room's voice line have
 **Share your screen** (a monitor with an arrow going up), beside Mute, Deafen
 and Leave. Pick how it looks:
 
-- **High quality** (1080p, 60 fps), the best picture: for slides, documents,
-  code, scrolling and video. Pick this one to present.
+- **Original size** (up to 4K, 60 fps): your screen as it is, sharp enough to
+  read small text on a whole 4K screen. Watching it takes a fast connection.
+- **Best quality** (1440p, 60 fps): sharper than High, for games and
+  detailed screens.
+- **High quality** (1080p, 60 fps): for slides, documents, code, scrolling and
+  video. Pick this one to present.
 - **Low quality** (720p, 30 fps), lighter on everybody's connection and on
   your computer: for a slow connection, or when lots of people are watching.
 
-A window smaller than that is sent at its own size. A whole screen bigger than
-1080p, a 4K one, is scaled down to fit, so to make small text readable, share
-one window rather than the whole screen.
+Original size and Best quality show up only where your computer's graphics
+card can make them and the server allows them: its host can keep shares
+smaller. A window smaller than the option is sent at its own size. A whole
+screen bigger than the option is scaled down to fit, so to make small text
+readable, share at Original size, or share one window rather than the whole
+screen.
 
 Then your computer's own window asks what to share: your whole screen or one
 window. Linger never sees that list, and never learns the name of what you
@@ -1073,7 +1080,7 @@ and it stays closed.
 
 **Sharing the computer's sound.** Showing a video, a game, or a slide with a
 clip in it? Tick **Share the computer's sound** in the Share menu before you
-pick High or Low quality. It's off until you turn it on, and your computer
+pick how it looks. It's off until you turn it on, and your computer
 remembers it. The people watching then hear what your computer plays, and
 never the call: Linger leaves out its own sounds, everybody's voices
 included, so nobody hears themselves come back. A small speaker after

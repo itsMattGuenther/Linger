@@ -37,7 +37,7 @@ export const INFO_RETRY_MS = 2 * 60_000;
  * whether it notifies phones (#830). Compared and copied from this one list,
  * so a field can't be compared and then left behind (#888: `push` was).
  */
-const LISTED = ["name", "accent_key", "screens", "screen_sound", "push", "push_relay"] as const satisfies readonly (keyof ServerInfo)[];
+const LISTED = ["name", "accent_key", "screens", "screen_sound", "screen_quality", "push", "push_relay"] as const satisfies readonly (keyof ServerInfo)[];
 
 /**
  * What the list shows of a server: `LISTED`, and for the host, how its

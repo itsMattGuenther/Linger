@@ -371,6 +371,7 @@ That keeps working, and [Updating](#updating-the-server) says how to move them.)
 | `LINGER_FILE_EXPIRY_DAYS` | When old files are deleted. `when-full` keeps them until the server needs the room: past 90% of `LINGER_POOL_BYTES`, the oldest go first until it's under 80%. A number of days deletes each file that long after it was shared, however much room there is. `off` keeps every sent file forever, and uploads are refused once it's full. Starred files, and files on pinned messages, never go. | `when-full` |
 | `LINGER_BACKUPS` | `off` stops the server's nightly copy of its database into `data/backups` ([Backups](#backups)). | on |
 | `LINGER_SCREENS` | `off` stops screen sharing in voice ([Shared screens](#shared-screens)). Voice carries on. | on |
+| `LINGER_SCREEN_QUALITY` | The biggest a shared screen may be: `low`, `high`, `best` or `original`. The apps offer only that option and the smaller ones ([Shared screens](#shared-screens)). | `original` |
 | `LINGER_PUSH` | `off` stops phone notifications from your server ([Phone notifications](#phone-notifications)): it never contacts Linger's relay, and forgets every phone that asked. | on |
 | `LINGER_PUSH_RELAY` | Where phone notifications go: an `https://` address with no `?` or `#` part. Only Linger's own relay can reach the phone apps, so leave it alone unless you're testing a relay of your own. | `https://push.linger.im` |
 | `LINGER_BACKUP_S3_*` | A bucket each nightly copy is also sent to, so it survives the machine: `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY`, plus `_ENDPOINT`, `_REGION` and `_PATH_STYLE` as for files, and `_PREFIX` for where in the bucket. See [Sending the copies to a bucket](#sending-the-copies-to-a-bucket). | unset — copies stay on the machine |
@@ -485,17 +486,33 @@ sends a copy to each person watching. It needs nothing set up. It travels on
 the server's own address, the one the app already uses, so it doesn't need
 UDP 3479 and works through the proxy in front of the server.
 
-What it costs is upload: up to about 2.5 Mbps for each person watching a
-share at Low quality (720p, 30 frames a second), and 6 Mbps at High quality
-(1080p, 60 frames a second), less for a still slide. A share with the
-computer's sound (#736) adds about 128 kbps for each person listening; your
-server sends it only to people who have their speaker on. Eight people
-watching a presentation for an hour is roughly 7 GB of data out; a game shared
-at 60 frames a second to eight people is closer to 20 GB an hour, and its
-sound about half a gigabyte more. Your server
-holds every share to 10 Mbps whatever an app sends, its sound included, and a
-room to three shares at once. The server passes the pictures on without opening them and keeps
-nothing; like voice, a host who changed the server could see them.
+What it costs is upload, for each person watching, by the option the person
+sharing picked. These are estimates from the rates the apps ask for, not yet
+measured on a real server; a still slide costs far less, and a window smaller
+than the option is sent at its own size's rate:
+
+| Option | Size | Upload per watcher | An hour, per watcher |
+|---|---|---|---|
+| Low quality | 720p, 30 frames a second | about 2.5 Mbps | about 1 GB |
+| High quality | 1080p, 60 frames a second | about 8 Mbps | about 3.5 GB |
+| Best quality | 1440p, 60 frames a second | about 12 Mbps | about 5.5 GB |
+| Original size | up to 4K, 60 frames a second | about 20 Mbps | about 9 GB |
+
+So a game shared at High quality to eight people is up to about 30 GB an
+hour, and at Original size up to about 70 GB. A share with the computer's
+sound (#736) adds about 128 kbps for each person listening, about 60 MB an
+hour; your server sends it only to people who have their speaker on. The
+apps offer Best and Original only where the sharing computer's graphics card
+can make them.
+
+To keep shares smaller, put `LINGER_SCREEN_QUALITY` in `.env`: `high` keeps
+them to 1080p, `best` to 1440p, and `low` to 720p at 30 frames a second (an
+app from before 0.5.6 that asks for High there is told the server didn't
+take the share). Run `docker compose up -d` after. Your server holds every
+share to a ceiling whatever an app sends, its sound included: 10 Mbps up to
+High, 20 at Best and 30 at Original. It holds a room to three shares at once.
+The server passes the pictures on without opening them and keeps nothing;
+like voice, a host who changed the server could see them.
 
 It is light on the server itself. On the smallest DigitalOcean server (one
 CPU, 2 GB of memory), eight people watching a busy screen at 60 frames a

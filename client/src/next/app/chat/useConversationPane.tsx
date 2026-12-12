@@ -470,6 +470,7 @@ export function useConversationPane({
     intend,
     screensOn: active ? infos[active.server]?.screens === true : false,
     soundOn: active ? infos[active.server]?.screenSound === true : false,
+    quality: active ? (infos[active.server]?.screenQuality ?? null) : null,
     shareBox,
   });
 

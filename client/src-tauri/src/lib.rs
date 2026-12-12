@@ -588,6 +588,7 @@ fn desktop_app() -> tauri::Builder<tauri::Wry> {
             screen_shell::screen_share_want,
             screen_shell::screen_share_preview,
             screen_shell::screen_share_send,
+            screen_shell::screen_share_big,
             screen_shell::screen_share_token,
             screen_shell::screen_share_stop,
             screen_sound::screen_sound_available,

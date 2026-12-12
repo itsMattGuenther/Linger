@@ -19,7 +19,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellPlays, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellMakesBig, shellPlays, shellShares } = await import("./shell");
+const { screenSpeed } = await import("./presets");
+const HIGH = screenSpeed("high", false);
+const LOW = screenSpeed("low", false);
 
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0";
@@ -34,7 +37,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 interface Started {
-  fps: number;
+  quality: string;
+  newer: boolean;
   shown: boolean;
   frames: { onmessage: (message: unknown) => void };
   pictures: { onmessage: (message: unknown) => void };
@@ -71,10 +75,19 @@ describe("sharing through the shell", () => {
     await vi.waitFor(() => expect(shellShares()).toBe(false));
   });
 
+  it("asks the shell whether the card makes Best and Original, and takes anything but yes as no (#1031)", async () => {
+    shell.answer = (command) => Promise.resolve(command === "screen_share_big" ? true : undefined);
+    expect(await shellMakesBig()).toBe(true);
+    shell.answer = (command) => (command === "screen_share_big" ? Promise.reject(new Error("unknown command")) : Promise.resolve(undefined));
+    expect(await shellMakesBig()).toBe(false);
+    shell.answer = () => Promise.resolve("yes");
+    expect(await shellMakesBig()).toBe(false);
+  });
+
   it("hands over the shell's frames, and asks it for key frames and to stop", async () => {
-    const capture = await captureInShell(60, true);
+    const capture = await captureInShell(HIGH, true);
     if (typeof capture === "string") throw new Error(capture);
-    expect(started().fps).toBe(60);
+    expect([started().quality, started().newer]).toEqual(["high", false]);
     const got: ArrayBuffer[] = [];
     capture.onFrame = (frame) => got.push(frame);
     const frame = new ArrayBuffer(16);
@@ -89,7 +102,7 @@ describe("sharing through the shell", () => {
 
   it("offers what the shell makes, H.264 first where the card makes it, and passes on the formats wanted and which key frame (#733)", async () => {
     shell.answer = (command) => Promise.resolve(command === "screen_share_start" ? ["avc1", "vp8", "a window's name"] : undefined);
-    const capture = await captureInShell(60, false);
+    const capture = await captureInShell(HIGH, false);
     if (typeof capture === "string") throw new Error(capture);
     // What a share can send, in the shell's order; nothing else.
     expect(capture.codecs).toEqual(["avc1", "vp8"]);
@@ -105,13 +118,13 @@ describe("sharing through the shell", () => {
 
   it("is a VP8 share where the shell says nothing it makes", async () => {
     shell.answer = () => Promise.resolve(null);
-    const capture = await captureInShell(30, false);
+    const capture = await captureInShell(LOW, false);
     if (typeof capture === "string") throw new Error(capture);
     expect(capture.codecs).toEqual(["vp8"]);
   });
 
   it("starts with the preview as you left it, hands over its pictures, and switches it", async () => {
-    const capture = await captureInShell(30, false);
+    const capture = await captureInShell(LOW, false);
     if (typeof capture === "string") throw new Error(capture);
     expect(started().shown).toBe(false);
     const got: ArrayBuffer[] = [];
@@ -125,7 +138,7 @@ describe("sharing through the shell", () => {
   });
 
   it("says when it ended by itself, and why", async () => {
-    const capture = await captureInShell(30, false);
+    const capture = await captureInShell(LOW, false);
     if (typeof capture === "string") throw new Error(capture);
     const ends: string[] = [];
     capture.onEnded = (why) => ends.push(why);
@@ -143,7 +156,7 @@ describe("sharing through the shell", () => {
       [new Error("the window went"), "no-screen"],
     ] as const) {
       shell.answer = () => Promise.reject(answer);
-      expect(await captureInShell(30, true)).toBe(refused);
+      expect(await captureInShell(LOW, true)).toBe(refused);
     }
   });
 });
@@ -186,7 +199,7 @@ describe("sharing through the Windows app's shell (#1030)", () => {
   it("offers H.264 alone where the shell makes nothing else", async () => {
     vi.stubGlobal("navigator", { userAgent: WINDOWS });
     shell.answer = (command) => Promise.resolve(command === "screen_share_start" ? ["avc1"] : undefined);
-    const capture = await captureInShell(60, true);
+    const capture = await captureInShell(HIGH, true);
     if (typeof capture === "string") throw new Error(capture);
     expect(capture.codecs).toEqual(["avc1"]);
   });
@@ -196,7 +209,7 @@ describe("the Windows app's shell sending a share itself (#1030)", () => {
   it("hands it the server, and hears its socket: what's wanted, what's sent, a token asked for, the sound stopping, and why it closed", async () => {
     vi.stubGlobal("navigator", { userAgent: WINDOWS });
     shell.answer = (command) => Promise.resolve(command === "screen_share_send" ? { sound: true } : command === "screen_share_start" ? ["avc1"] : undefined);
-    const capture = await captureInShell(60, true);
+    const capture = await captureInShell(HIGH, true);
     if (typeof capture === "string") throw new Error(capture);
     const heard: unknown[] = [];
     capture.onWant = (codecs, sound) => heard.push(["want", codecs, sound]);
@@ -234,7 +247,7 @@ describe("the Windows app's shell sending a share itself (#1030)", () => {
   it("is refused when the shell can't reach the server, and the page sends instead", async () => {
     vi.stubGlobal("navigator", { userAgent: WINDOWS });
     shell.answer = (command) => (command === "screen_share_send" ? Promise.reject("refused") : Promise.resolve(["avc1"]));
-    const capture = await captureInShell(60, true);
+    const capture = await captureInShell(HIGH, true);
     if (typeof capture === "string") throw new Error(capture);
     expect(await capture.send({ baseUrl: "https://linger.example", token: "t-1", sessionId: "s-1", sound: false })).toBe("refused");
   });

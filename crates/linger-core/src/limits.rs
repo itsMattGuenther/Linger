@@ -191,8 +191,10 @@ pub const MAX_VOICE_PEERS: usize = 60;
 pub const MAX_SCREENS_PER_ROOM: usize = 3;
 /// How long a screen socket has to say what it is for (PROTOCOL §8).
 pub const SCREEN_HELLO_MS: u64 = 10_000;
-/// The biggest frame a screen socket carries, header included. A 1080p key
-/// frame of a busy screen is a few hundred kilobytes.
+/// The biggest frame a screen socket carries at Low and High, header
+/// included, as every server has since #360. A 1080p key frame of a busy
+/// screen is a few hundred kilobytes. Best and Original take bigger ones
+/// (`ScreenQuality::ceiling`, #1031).
 pub const MAX_SCREEN_FRAME_BYTES: usize = 1024 * 1024;
 /// The biggest text message on a screen socket. A hello, the largest, is an
 /// access token and a few names.
@@ -208,12 +210,15 @@ pub const SCREEN_WATCH_QUEUE: usize = 60;
 /// The most bytes waiting to go to one watcher before it is skipped forward,
 /// whatever the count of frames: a watcher whose line stalls without closing
 /// must not hold a minute of a share in the server's memory. About three
-/// seconds at the share ceiling.
+/// seconds at the share ceiling. Up to High; more for the bigger options
+/// (`ScreenCeiling::watch_bytes`).
 pub const MAX_SCREEN_WATCH_BYTES: usize = 4 * 1024 * 1024;
 /// The most one share sends, on average over a second, whatever its app
-/// asks for. The apps aim for 4.5 Mbit/s at 30 frames a second and 6 at 60.
+/// asks for, on a server that allows up to High. The apps aim for 2.5 Mbit/s
+/// at Low and 8 at High (6 to a server from before #1031). Best and
+/// Original have their own (`ScreenQuality::ceiling`).
 pub const SCREEN_MAX_BITS_PER_SECOND: u64 = 10_000_000;
-/// What a share may send above that at once, for a key frame.
+/// What a share may send above that at once, for a key frame, up to High.
 pub const SCREEN_BURST_BYTES: u64 = 2 * 1024 * 1024;
 /// How often the server tells a screen socket it's still there (`alive`)
 /// and asks back (a WebSocket ping). A screen that isn't changing sends

@@ -1,6 +1,6 @@
 import type { RoomId } from "../../generated/RoomId";
 import { type GatewayState, voicePeersIn } from "../../lib/gateway";
-import type { ScreenFps } from "../../lib/screen/presets";
+import type { ScreenQuality } from "../../generated/ScreenQuality";
 import type { ShareStopped } from "../../lib/screen/share";
 
 /**
@@ -63,13 +63,16 @@ export function watchingWords(names: readonly string[]): string {
 }
 
 /**
- * Share's two choices (#732), named for what they look like, with the size
- * and speed on a second line: "Sharp text" promised a sharpness a whole 4K
- * screen, scaled to fit, never had.
+ * Share's choices (#732, #1031), named for what they look like, with the
+ * size and speed on a second line: "Sharp text" promised a sharpness a
+ * whole 4K screen, scaled to fit, never had. Original size is the screen as
+ * it is, up to 4K: a smaller one is sent at its own size.
  */
-export const SHARE_CHOICES: Readonly<Record<ScreenFps, { label: string; detail: string }>> = {
-  30: { label: "Low quality", detail: "720p, 30 fps" },
-  60: { label: "High quality", detail: "1080p, 60 fps" },
+export const SHARE_CHOICES: Readonly<Record<ScreenQuality, { label: string; detail: string }>> = {
+  original: { label: "Original size", detail: "Up to 4K, 60 fps" },
+  best: { label: "Best quality", detail: "1440p, 60 fps" },
+  high: { label: "High quality", detail: "1080p, 60 fps" },
+  low: { label: "Low quality", detail: "720p, 30 fps" },
 };
 
 /**

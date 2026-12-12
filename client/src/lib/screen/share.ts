@@ -3,8 +3,9 @@ import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { AuthedApi } from "../api";
 import { BlackWatch, LOOK_EVERY_MS, LOOK_HEIGHT, LOOK_WIDTH, looksBlack } from "./black";
 import { ShareMeter } from "./details";
-import { MAX_FRAME_BYTES, packFrame, readFrame, readSound } from "./frames";
-import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, SCREEN_SPEEDS, type ScreenFps, type ScreenSpeed } from "./presets";
+import { packFrame, readFrame, readSound } from "./frames";
+import type { ScreenQuality } from "../../generated/ScreenQuality";
+import { encoderConfig, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
 import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
@@ -187,7 +188,10 @@ export interface ShareOptions {
   server: string;
   api: AuthedApi;
   sessionId: string;
-  fps: ScreenFps;
+  /** Share's option (#1031). */
+  quality: ScreenQuality;
+  /** The server says which options it allows (`screen_quality`); one from before doesn't. */
+  newer: boolean;
   sound?: boolean;
 }
 
@@ -216,13 +220,13 @@ export async function startSharing(options: ShareOptions): Promise<void> {
     publish(null);
     return;
   }
-  const speed = SCREEN_SPEEDS[options.fps];
+  const speed = screenSpeed(options.quality, options.newer);
   // Asked before anything is awaited, inside the press (see above).
   const asked = navigator.mediaDevices.getDisplayMedia({
     video: { frameRate: { ideal: speed.fps, max: speed.fps }, width: { max: speed.maxWidth }, height: { max: speed.maxHeight } },
     audio: false,
   });
-  publish({ server: options.server, fps: options.fps, status: "picking", preview: null, pictures: false, wentBlack: false });
+  publish({ server: options.server, fps: speed.fps, status: "picking", preview: null, pictures: false, wentBlack: false });
   let stream: MediaStream;
   try {
     stream = await asked;
@@ -238,7 +242,7 @@ export async function startSharing(options: ShareOptions): Promise<void> {
     return;
   }
   const track = stream.getVideoTracks()[0];
-  const [made, sound] = await Promise.all([makeable(options.fps), options.sound === true ? captureSound() : Promise.resolve(null)]);
+  const [made, sound] = await Promise.all([makeable(speed), options.sound === true ? captureSound() : Promise.resolve(null)]);
   if (picking !== ask) {
     // Stopped while the picker was open.
     for (const each of stream.getTracks()) each.stop();
@@ -256,7 +260,7 @@ export async function startSharing(options: ShareOptions): Promise<void> {
   track.contentHint = speed.hint === "detail" ? "detail" : "motion";
   const sharing = new Sharing(options.server, options.api, options.sessionId, speed, { kind: "track", stream, track }, made.codecs, made.hardware, sound);
   running = sharing;
-  publish({ server: options.server, fps: options.fps, status: "starting", preview: stream, pictures: false, wentBlack: false, ...soundState(options, sound) });
+  publish({ server: options.server, fps: speed.fps, status: "starting", preview: stream, pictures: false, wentBlack: false, ...soundState(options, sound) });
   sharing.start();
 }
 
@@ -274,8 +278,9 @@ function soundState(options: ShareOptions, sound: SoundCapture | null): Pick<Scr
  * (#733); on Windows, H.264 from the card alone.
  */
 async function startInShell(options: ShareOptions, ask: object): Promise<void> {
-  publish({ server: options.server, fps: options.fps, status: "picking", preview: null, pictures: false, wentBlack: false });
-  const capture = await captureInShell(options.fps, previewShown);
+  const speed = screenSpeed(options.quality, options.newer);
+  publish({ server: options.server, fps: speed.fps, status: "picking", preview: null, pictures: false, wentBlack: false });
+  const capture = await captureInShell(speed, previewShown);
   if (picking !== ask) {
     if (typeof capture !== "string") capture.stop();
     return;
@@ -305,9 +310,9 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
   picking = null;
   const hardware = new Set(capture.codecs.filter((codec) => codec === "avc1"));
   const source: Source = { kind: "shell", capture, sends: shellSends ? "asking" : "never" };
-  const sharing = new Sharing(options.server, options.api, options.sessionId, SCREEN_SPEEDS[options.fps], source, capture.codecs, hardware, sound, shellSends && options.sound === true);
+  const sharing = new Sharing(options.server, options.api, options.sessionId, speed, source, capture.codecs, hardware, sound, shellSends && options.sound === true);
   running = sharing;
-  publish({ server: options.server, fps: options.fps, status: "starting", preview: null, pictures: true, wentBlack: false, ...(shellSends ? {} : soundState(options, sound)) });
+  publish({ server: options.server, fps: speed.fps, status: "starting", preview: null, pictures: true, wentBlack: false, ...(shellSends ? {} : soundState(options, sound)) });
   sharing.start();
 }
 
@@ -338,8 +343,6 @@ export function sharingOn(server: string): boolean {
  */
 const FIRST_FRAME_MS = 8_000;
 
-/** How much may wait in the socket before frames are skipped: about two seconds at 6 Mbit/s. */
-const MOST_WAITING = 1_500_000;
 /** How many frames may wait in an encoder before frames are skipped: the computer is behind. */
 const MOST_ENCODING = 2;
 /**
@@ -648,13 +651,13 @@ class Sharing {
       return;
     }
     // Bigger than the server passes on: not sent, and the next a key frame.
-    if (frame.byteLength > MAX_FRAME_BYTES) {
+    if (frame.byteLength > this.speed.frameBytes) {
       counts.tooBig += 1;
       this.#shellWaitsForKey.add(read.codec);
       if (this.source.kind === "shell") this.source.capture.keyframe(read.codec);
       return;
     }
-    if (socket.bufferedAmount > MOST_WAITING) {
+    if (socket.bufferedAmount > this.speed.mostWaiting) {
       counts.lineBehind += 1;
       this.#shellWaitsForKey.add(read.codec);
       if (this.source.kind === "shell") this.source.capture.keyframe(read.codec);
@@ -677,7 +680,7 @@ class Sharing {
     const sound = readSound(packet);
     const socket = this.#socket;
     if (!sound || this.#done || !this.#soundWanted || !socket || socket.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > MOST_WAITING) return;
+    if (socket.bufferedAmount > this.speed.mostWaiting) return;
     const now = this.#clock ? this.#clock.micros + (performance.now() - this.#clock.at) * 1_000 : performance.now() * 1_000;
     if (this.#soundOffset === null || Math.abs(sound.micros + this.#soundOffset - now) > SOUND_DRIFT_MICROS) this.#soundOffset = now - sound.micros;
     new DataView(packet).setBigUint64(4, BigInt(Math.max(0, Math.round(sound.micros + this.#soundOffset))));
@@ -808,7 +811,7 @@ class Sharing {
     // it. Skipped before it's encoded, it leaves the next one nothing
     // missing, so that one needn't be a key frame: one asked for here, five
     // to fifteen times the size, only put the line further behind.
-    if (socket.bufferedAmount > MOST_WAITING) {
+    if (socket.bufferedAmount > this.speed.mostWaiting) {
       this.meter.codec(codec).lineBehind += 1;
       return;
     }
@@ -867,7 +870,7 @@ class Sharing {
     chunk.copyTo(bytes);
     const packed = packFrame(codec, chunk.type === "key", chunk.timestamp, bytes);
     // Bigger than the server passes on: not sent, and the next a key frame.
-    if (packed.byteLength > MAX_FRAME_BYTES) {
+    if (packed.byteLength > this.speed.frameBytes) {
       this.meter.codec(codec).tooBig += 1;
       const held = this.#encoders.get(codec);
       if (held) held.wantKey = true;

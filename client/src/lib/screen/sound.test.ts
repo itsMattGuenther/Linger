@@ -162,7 +162,7 @@ function sounds(): { onmessage: (message: unknown) => void } {
 describe("a share's sound, sent", () => {
   it("says it carries sound, and sends it only once the server says somebody wants it", async () => {
     const { api, frames, share } = await load();
-    await share.startSharing({ server: SERVER, api, sessionId: "s", fps: 30, sound: true });
+    await share.startSharing({ server: SERVER, api, sessionId: "s", quality: "low", newer: false, sound: true });
     await settle();
     expect(shell.calls.map((call) => call.command)).toContain("screen_sound_start");
     const socket = FakeSocket.made[0];
@@ -204,7 +204,7 @@ describe("a share's sound, sent", () => {
 
   it("with the switch off, captures nothing, says nothing, and sends none even when asked", async () => {
     const { api, frames, share } = await load();
-    await share.startSharing({ server: SERVER, api, sessionId: "s", fps: 30 });
+    await share.startSharing({ server: SERVER, api, sessionId: "s", quality: "low", newer: false });
     await settle();
     expect(shell.calls.map((call) => call.command)).not.toContain("screen_sound_start");
     const socket = FakeSocket.made[0];
@@ -222,7 +222,7 @@ describe("a share's sound, sent", () => {
   it("goes ahead without the sound when it can't be captured, and says so", async () => {
     shell.captures = false;
     const { api, share } = await load();
-    await share.startSharing({ server: SERVER, api, sessionId: "s", fps: 30, sound: true });
+    await share.startSharing({ server: SERVER, api, sessionId: "s", quality: "low", newer: false, sound: true });
     await settle();
     const socket = FakeSocket.made[0];
     if (!socket) throw new Error("no socket");
