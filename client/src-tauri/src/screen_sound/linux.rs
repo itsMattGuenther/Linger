@@ -182,12 +182,18 @@ const PIPEWIRE: Tools = Tools {
 type Ended = Arc<Mutex<Option<Box<dyn FnOnce(String) + Send>>>>;
 
 fn end(ended: &Ended, stop: &AtomicBool, why: String) {
-    if stop.load(Ordering::Relaxed) {
-        return;
-    }
-    if let Some(ended) = lock(ended).take() {
+    if let Some(ended) = taken(ended, stop) {
         ended(why);
     }
+}
+
+/// Who's to be told of the end, taken so nobody else tells it: nobody once
+/// the capture is being dropped, or once it's been told.
+fn taken(ended: &Ended, stop: &AtomicBool) -> Option<Box<dyn FnOnce(String) + Send>> {
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    lock(ended).take()
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -447,8 +453,18 @@ fn keep_linking(
         };
         failed += 1;
         if failed >= TRIES {
-            let _ = lock(recorder).kill();
-            end(ended, stop, why);
+            // Taken first: the recorder's reader, its sound cut off, would
+            // otherwise tell its own reason ("pw-record stopped").
+            let told = taken(ended, stop);
+            let mut recording = lock(recorder);
+            let _ = recording.kill();
+            let _ = recording.wait();
+            drop(recording);
+            // Not if the capture began to be dropped meanwhile: stopped on
+            // purpose, it didn't end by itself.
+            if let Some(told) = told.filter(|_| !stop.load(Ordering::Relaxed)) {
+                told(why);
+            }
             return;
         }
     }
@@ -1154,20 +1170,53 @@ mod tests {
         );
     }
 
+    /// A folder of `name`'s own, emptied first, so a run that failed
+    /// before leaves nothing in it.
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("linger-sound-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a test folder");
+        dir
+    }
+
     /// A stand-in for one of PipeWire's tools: `script`, run by `sh`, in
-    /// `dir`.
+    /// `dir`. It's run once before it's handed over, again until it can be:
+    /// a process another test starts as it's written can hold it open for
+    /// writing for a moment, and running it then fails ("text file busy").
     fn stand_in(dir: &std::path::Path, name: &str, script: &str) -> &'static str {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("stand-in");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\n[ \"$1\" = --ready ] && exit 0\n{script}\n"),
+        )
+        .expect("stand-in");
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .expect("mode");
+        let began = Instant::now();
+        loop {
+            match Command::new(&path)
+                .arg("--ready")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                Ok(_) => break,
+                Err(error)
+                    if error.raw_os_error() == Some(libc::ETXTBSY)
+                        && began.elapsed() < Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("the stand-in {name} can't be run: {error}"),
+            }
+        }
         Box::leak(path.to_string_lossy().into_owned().into_boxed_str())
     }
 
     #[test]
     fn a_recording_whose_graph_cant_be_read_is_stopped_before_its_end_is_told() {
-        let dir = std::env::temp_dir().join(format!("linger-sound-ends-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = test_dir("ends");
         let at = dir.to_string_lossy().into_owned();
         // A recorder that says its process number and records nothing.
         let record = stand_in(
@@ -1193,17 +1242,19 @@ mod tests {
             dump,
             link: "true",
         };
-        let told = Arc::new(AtomicBool::new(false));
+        let told: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let capture = {
             let told = Arc::clone(&told);
-            Capture::start_with(tools, |_| {}, move |_| told.store(true, Ordering::Relaxed))
+            Capture::start_with(tools, |_| {}, move |why| *lock(&told) = Some(why))
         };
         let capture = capture.expect("started");
         let began = Instant::now();
-        while !told.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(10) {
+        while lock(&told).is_none() && began.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(told.load(Ordering::Relaxed), "the end was never told");
+        let why = lock(&told).clone().expect("the end was never told");
+        // The tool that failed, not the recorder it stopped.
+        assert!(why.ends_with("pw-dump failed"), "{why}");
         // Stopped then, so gone within a moment.
         let waited = Instant::now();
         let mut stopped = false;
@@ -1221,13 +1272,8 @@ mod tests {
 
     #[test]
     fn a_recorder_that_stops_at_once_gives_up_the_start_at_once() {
-        let dir = std::env::temp_dir().join(format!("linger-sound-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let dump = dir.join("pw-dump");
-        std::fs::write(&dump, "#!/bin/sh\necho '[]'\n").expect("dump");
-        std::fs::set_permissions(&dump, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("mode");
-        let dump: &'static str = Box::leak(dump.to_string_lossy().into_owned().into_boxed_str());
+        let dir = test_dir("starts");
+        let dump = stand_in(&dir, "pw-dump", "echo '[]'");
         let tools = Tools {
             record: "false",
             dump,
@@ -1436,8 +1482,7 @@ mod tests {
             eprintln!("skipped: no silent sink could be made");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("linger-sound-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a folder");
+        let dir = test_dir("real");
         let tone = tone(&dir);
         // Linger's own sound: this process's, through PipeWire's Pulse
         // server as Linger's voice goes, and a process's under it.

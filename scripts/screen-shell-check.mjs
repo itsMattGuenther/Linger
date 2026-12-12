@@ -43,7 +43,14 @@ function cleanUp() {
       child.kill("SIGTERM");
     }
   }
-  rmSync(data, { recursive: true, force: true });
+  // The server can still be writing in it as it goes, which made a run that
+  // had passed fail here: tried again, a little later each time, and a
+  // folder left in the temporary files after all that fails nothing.
+  try {
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    console.error(`Left ${data} behind: ${error.code ?? error.message}`);
+  }
 }
 process.on("exit", cleanUp);
 process.on("SIGINT", () => process.exit(130));
