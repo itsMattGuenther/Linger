@@ -1705,10 +1705,12 @@ that computer. With it on, the people watching hear what the sharing computer pl
 video, a game, a clip in a slide, and never the call itself: Linger leaves out everything
 it plays, everybody's voices and its own chimes, so nobody hears themselves come back,
 late. The sharer's box says the sound goes with it (a speaker after "Sharing your
-screen"), or that it couldn't. Only the Windows app shares it for now (Windows 10 version
-2004 and later), since Windows can capture every program's sound but one: Linger's. The
-Linux app shares the picture alone until it can leave its own voice out of what the
-desktop plays. Every app plays it: the computer apps in the call, through the Speakers
+screen"), or that it couldn't. The Windows app shares it (Windows 10 version 2004 and
+later), since Windows can capture every program's sound but one: Linger's. The Linux app
+shares it through PipeWire (#1034): every program's sound but Linger's and the programs it
+started, and none from a program that doesn't say which it is; where PipeWire 1.4 or later
+doesn't handle the computer's sound, or its tools aren't there, the picture goes alone, as
+before. Every app plays it: the computer apps in the call, through the Speakers
 picked in Settings; a phone where its web engine can decode it, and where it can't, its
 screen says so. A watched screen with sound has a speaker that turns it off and on, and
 on a computer a slider for how loud it is, both kept on that device and nobody else's

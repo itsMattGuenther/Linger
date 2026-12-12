@@ -7,11 +7,11 @@
 //! hands the page each one on a channel of raw bytes, for it to stamp on the
 //! share's own clock and send; where the Windows shell sends the share
 //! itself (#1030, `screen_shell/sender.rs`), `for_share` hands each one to
-//! the shell's line, which stamps and sends it. Only Windows captures for now
-//! (`screen_sound/windows.rs`): leaving Linger's own voice out of a PipeWire
-//! capture on Linux needs Linger's streams found in the audio graph and left
-//! out of it, which is later work (TASKS.md). One capture at a time, for the
-//! window that started it; closing that window stops it (`forget`).
+//! the shell's line, which stamps and sends it. Windows captures through its
+//! process loopback (`screen_sound/windows.rs`), and Linux through PipeWire,
+//! every program's output linked to a capture of Linger's but Linger's own
+//! (#1034, `screen_sound/linux.rs`). One capture at a time, for the window
+//! that started it; closing that window stops it (`forget`).
 //!
 //! **Watching.** The page hands each packet that came on its watch socket
 //! here, and this plays it in the call, through the Speakers picked in
@@ -19,9 +19,17 @@
 //! watching is being in voice, so there is always a call to play it in. A
 //! phone plays it in the page instead (`client/src/lib/screen/listen.ts`).
 
+#[cfg(target_os = "linux")]
+mod linux;
 mod pack;
 #[cfg(windows)]
 mod windows;
+
+/// This system's capture of the computer's sound.
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(windows)]
+use windows as platform;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -41,10 +49,10 @@ const SERVER_HEADER: &str = "linger-server";
 /// sound.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub enum SoundSays {
-    /// It stopped by itself: Windows stopped giving sound, and opening it
-    /// again didn't help. The share carries on without it.
+    /// It stopped by itself: Windows or PipeWire stopped giving sound, and
+    /// opening it again didn't help. The share carries on without it.
     Ended,
 }
 
@@ -63,6 +71,8 @@ struct Capturing {
     /// Held, never read: dropping it stops the capture.
     #[cfg(windows)]
     _capture: windows::Capture,
+    #[cfg(target_os = "linux")]
+    _capture: linux::Capture,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -70,14 +80,21 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Whether this app can share the computer's sound: Windows 10 2004 or
-/// later. Asking opens nothing.
+/// later, or Linux with PipeWire 1.4 or later playing the sound, and its
+/// tools (#1034). Asking opens no recording.
 #[tauri::command]
 pub async fn screen_sound_available() -> bool {
     #[cfg(windows)]
     {
         windows::available()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        tokio::task::spawn_blocking(linux::available)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     false
 }
 
@@ -92,13 +109,13 @@ pub async fn screen_sound_start(
     sounds: Channel<InvokeResponseBody>,
     says: Channel<SoundSays>,
 ) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let label = window.label().to_string();
         let before = lock(&app.state::<ScreenSounds>().capturing).take();
         let started = tokio::task::spawn_blocking(move || {
             drop(before);
-            windows::Capture::start(
+            platform::Capture::start(
                 move |packet| {
                     let _ = sounds.send(InvokeResponseBody::Raw(packet));
                 },
@@ -128,7 +145,7 @@ pub async fn screen_sound_start(
         }
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, window, sounds, says);
         Err("no-sound".into())
@@ -171,7 +188,8 @@ pub async fn screen_sound_stop(app: AppHandle, window: Window) {
 /// A window has gone, or loaded again: a capture it started stops.
 pub fn forget(app: &AppHandle, label: &str) {
     if let Some(capturing) = taken_from(app, label) {
-        // Stopping waits for the capture's thread, up to a tenth of a second.
+        // Stopping waits for the capture's threads: on Windows up to a tenth
+        // of a second, on Linux for a look at the graph under way.
         std::thread::spawn(move || drop(capturing));
     }
 }
