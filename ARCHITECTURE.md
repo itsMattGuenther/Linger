@@ -161,7 +161,8 @@ Consequences:
    portal hands out, asking only for the share's frame rate. A start that way that
    brings no picture within 3 seconds, or a black one, is taken down unheard and the
    share starts on the processor from the first connection, as before; the rest of
-   the run shrinks there. A watching page asks
+   the run shrinks there, as it does after a share on the card fails partway. The
+   start runs off the async runtime, since it can wait those 3 seconds. A watching page asks
    for AV1 only where its engine plays it on the graphics card. **On Windows the shell captures too, where it can**
    (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the system's
    picker, shaders that shrink the picture and turn it into NV12 on the graphics

@@ -69,11 +69,6 @@ pub struct Picked {
 }
 
 impl Picked {
-    /// The size a share of it is sent at, at `speed`.
-    pub fn sent_size(&self, speed: Speed) -> (u32, u32) {
-        sent_size(self.size, speed)
-    }
-
     /// End the portal's session, which takes the desktop's "sharing" mark
     /// away.
     pub async fn close(self) {
@@ -83,8 +78,9 @@ impl Picked {
 }
 
 /// Ask the desktop for a screen: its picker opens, and this waits for the
-/// person.
-pub async fn pick() -> Result<Picked, Refused> {
+/// person. With `spare`, a second connection to its stream is asked for
+/// too, for a start that shrinks the picture on the card (#1033).
+pub async fn pick(spare: bool) -> Result<Picked, Refused> {
     let refused = |error: ashpd::Error| match error {
         ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => Refused::Declined,
         other => Refused::NoScreen(other.to_string()),
@@ -139,12 +135,21 @@ pub async fn pick() -> Result<Picked, Refused> {
             return Err(refused(error));
         }
     };
-    // The portal opens a new connection each time it's asked. Without one,
-    // the share shrinks on the processor, as before.
-    let spare = portal
-        .open_pipe_wire_remote(&session, Default::default())
+    // The portal opens a new connection each time it's asked
+    // (`handle_open_pipewire_remote` in xdg-desktop-portal 1.22), the first
+    // left as it was. Without one, the share shrinks on the processor, as
+    // before.
+    let spare = if spare {
+        tokio::time::timeout(
+            SPARE_WITHIN,
+            portal.open_pipe_wire_remote(&session, Default::default()),
+        )
         .await
-        .ok();
+        .ok()
+        .and_then(Result::ok)
+    } else {
+        None
+    };
     Ok(Picked {
         portal,
         session,
@@ -244,6 +249,20 @@ const VA_ELEMENTS: [&str; 1] = ["vapostproc"];
 /// scaling failed after: the rest of this run's shares do it on the
 /// processor, as before.
 static CARD_SCALING_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// How long the portal has to hand over the second connection.
+const SPARE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a share would try shrinking its picture on the card: asked
+/// before the picker, so a computer that won't asks the portal for nothing
+/// more than before. Its first call tries the card's encoder, so not on the
+/// async runtime.
+pub fn may_scale_on_card() -> bool {
+    scaler(Card {
+        h264: h264_encoder(),
+        av1: None,
+    }) != Scaler::Processor
+}
 
 /// How long a share shrinking on the card has for its first picture, seen
 /// back from the card and not black, before it starts again on the
@@ -469,8 +488,10 @@ struct Failed {
 }
 
 /// What a share's error turns off for the rest of the run, from what it
-/// came from and what the share used: what it names alone, else anything
-/// the share used on the card, since that may be what failed.
+/// came from and what the share used: what it names alone. One that names
+/// neither takes the card's scaling away first, where the share used it, so
+/// the next share is today's pipeline, judged by today's rule: then the
+/// encoders it used.
 fn failed_parts(from: Part, made_av1: bool, made_h264: bool, on_card: bool) -> Failed {
     match from {
         Part::Av1 => Failed {
@@ -478,15 +499,20 @@ fn failed_parts(from: Part, made_av1: bool, made_h264: bool, on_card: bool) -> F
             h264: false,
             scaling: false,
         },
+        Part::Scaling | Part::Unknown if on_card => Failed {
+            av1: false,
+            h264: false,
+            scaling: true,
+        },
         Part::Scaling => Failed {
             av1: false,
             h264: false,
-            scaling: on_card,
+            scaling: false,
         },
         Part::Unknown => Failed {
             av1: made_av1,
             h264: made_h264,
-            scaling: on_card,
+            scaling: false,
         },
     }
 }
@@ -2311,7 +2337,37 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_takes_what_it_names_and_otherwise_what_the_share_used_on_the_card() {
+    fn va_apis_card_shrinks_into_its_own_memory_and_its_encoders_take_that() {
+        let speed = speed(ScreenQuality::High, true);
+        let card = Card {
+            h264: Some("vah264enc"),
+            av1: Some("vaav1enc"),
+        };
+        let on = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Va);
+        assert!(!on.contains("always-copy"));
+        assert!(!on.contains("cuda") && !on.contains("glupload"));
+        assert!(on.contains(
+            "! vapostproc name=card-scale add-borders=true \
+             ! video/x-raw(memory:VAMemory),format=NV12,width=1920,height=1080,pixel-aspect-ratio=1/1 ! tee name=split"
+        ));
+        // Each encoder takes the card's NV12 as it is.
+        for name in ["queue name=avc1", "queue name=av1"] {
+            let branch = &on[on.find(name).expect(name)..];
+            let branch = branch.split(" split. ").next().unwrap_or(branch);
+            assert!(!branch.contains("videoconvert"), "{branch}");
+            assert!(branch.contains("vah264enc") || branch.contains("vaav1enc"));
+        }
+        // VP8, the preview and the look come off the card, made small there.
+        assert!(on.contains(
+            "! vapostproc ! video/x-raw ! videoconvert ! video/x-raw,format=I420 ! vp8enc"
+        ));
+        assert!(on.contains(&format!(
+            "! vapostproc ! video/x-raw,width={LOOK_WIDTH},height={LOOK_HEIGHT} ! videoconvert ! video/x-raw,format=RGB"
+        )));
+    }
+
+    #[test]
+    fn a_failure_takes_what_it_names_and_otherwise_the_cards_scaling_first() {
         let failed = |av1, h264, scaling| Failed { av1, h264, scaling };
         // AV1's own encoder failed: H.264 and the scaling stay on the card.
         assert_eq!(
@@ -2323,14 +2379,25 @@ mod tests {
             failed_parts(Part::Scaling, true, true, true),
             failed(false, false, true)
         );
-        // Something else failed: anything on the card may have been it.
+        // Something else failed on the card: its scaling goes first, so the
+        // next share is today's pipeline, encoders and all.
         assert_eq!(
             failed_parts(Part::Unknown, true, true, true),
-            failed(true, true, true)
+            failed(false, false, true)
+        );
+        // And failing there too, by today's rule: the encoders it used.
+        assert_eq!(
+            failed_parts(Part::Unknown, true, true, false),
+            failed(true, true, false)
         );
         assert_eq!(
             failed_parts(Part::Unknown, false, true, false),
             failed(false, true, false)
+        );
+        // The scaling named on a share that didn't use it: nothing.
+        assert_eq!(
+            failed_parts(Part::Scaling, true, true, false),
+            failed(false, false, false)
         );
         // A share that used nothing on the card turns nothing off.
         assert_eq!(

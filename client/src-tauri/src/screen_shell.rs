@@ -315,23 +315,27 @@ pub async fn screen_share_start(
         };
         let speed = common::speed(kept_to(quality, biggest), newer);
         stop_running(&app).await;
-        let picked = linux::pick().await.map_err(|refused| match refused {
-            linux::Refused::Declined => "declined".to_string(),
-            linux::Refused::NoScreen(why) => {
-                eprintln!("linger: no screen to share: {why}");
-                "no-screen".to_string()
-            }
-        })?;
-        // AV1 tried at the size it's sent at, once a run and off the async
-        // threads (#1032), so the start finds the answer waiting.
-        let size = picked.sent_size(speed);
-        let _ = tokio::task::spawn_blocking(move || linux::av1_encoder_at(size)).await;
-        let capture = linux::Capture::start(
-            picked,
-            speed,
-            shown,
-            outlets(frames, pictures, says, Route::default()),
-        );
+        let on_card = tokio::task::spawn_blocking(linux::may_scale_on_card)
+            .await
+            .unwrap_or(false);
+        let picked = linux::pick(on_card)
+            .await
+            .map_err(|refused| match refused {
+                linux::Refused::Declined => "declined".to_string(),
+                linux::Refused::NoScreen(why) => {
+                    eprintln!("linger: no screen to share: {why}");
+                    "no-screen".to_string()
+                }
+            })?;
+        // Off the async runtime: a start on the card waits up to
+        // `FIRST_PICTURE_WITHIN` for its first picture (#1033), and one at a
+        // size not tried yet tries AV1 there first (#1032).
+        let outlets = outlets(frames, pictures, says, Route::default());
+        let capture = tokio::task::spawn_blocking(move || {
+            linux::Capture::start(picked, speed, shown, outlets)
+        })
+        .await
+        .map_err(|_| "no-encoder".to_string())?;
         let capture = match capture {
             Ok(capture) => capture,
             Err(failed) => {

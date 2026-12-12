@@ -2823,13 +2823,19 @@ streaming work. Each can be undone where it says.
   too: no worse than today.
 - **A second connection from the portal** (`spare` in `Picked`): the card's
   try reads the stream on its own, so one that fails can't leave today's
-  path a connection in an unknown state. Where the portal won't give one,
-  the share shrinks on the processor.
+  path a connection in an unknown state. The portal opens a new one each
+  time it's asked (`handle_open_pipewire_remote`, xdg-desktop-portal 1.22).
+  It's asked for only where the card's scaling would be tried
+  (`may_scale_on_card`), and given 2 seconds; without one, the share shrinks
+  on the processor.
 - **The portal is asked for no more than the share's frame rate**
   (`max-framerate`, `card_source_caps`), T-1914's other leftover, only on the
   card's path: a portal that can't say it is offered the same caps without
   it.
 - **An error after the share has started** counts against what it names:
-  an error from AV1's branch takes AV1 away, the card's scaling (an element named
-  `card-*`) takes the scaling away, and one that names neither takes away
-  what the share was using on the card (`failed_parts`).
+  an error from AV1's branch takes AV1 away, and the card's scaling (an element named
+  `card-*`) takes the scaling away. One that names neither, from a share
+  shrinking on the card, takes only the scaling away, so the next share is
+  today's pipeline and, failing again, is judged by today's rule, which takes
+  the encoders it used (`failed_parts`). A share keeps the encoders that
+  worked before #1033 unless they fail without it.
