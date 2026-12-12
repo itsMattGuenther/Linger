@@ -165,6 +165,16 @@ to be right for every shape that window takes.
   stand-in has a `quiet` mode that encodes only when wanted, as the real
   shells do, with tests on Linux and Windows.
 
+- **#1043 (2 catches): a page held back behind a game ended the shell's
+  share.** After a drop the shell asks the page for a fresh token; a page
+  that didn't answer in 20 seconds ended the share as signed out, and the
+  first fix spent each try without dialing, so it ended as dropped instead.
+  Caught by the review gate, twice. *Missed because* the tests' page always
+  answered at once, and the slow page is the very case the shell sends for.
+  *Changed:* the shell keeps the newest token the page handed over, whenever
+  it came, and tries it when the page is late, with tests for a page that
+  never answers and one that answers late.
+
 ## A script that assumes one machine's layout
 
 - **#757: NVIDIA's libraries were looked for where Arch keeps them.** On

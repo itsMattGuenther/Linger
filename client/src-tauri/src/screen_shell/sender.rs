@@ -83,8 +83,8 @@ fn dropped(code: u16) -> bool {
     !(4001..=4009).contains(&code)
 }
 
-/// What the screen socket's `closed` says when no token came: the sign-in
-/// ended (4001's words), as when the page couldn't get one.
+/// What the screen socket's `closed` says when the page said it couldn't get
+/// a token: the sign-in ended (4001's words), as the page's own sending says.
 pub const NO_TOKEN: u16 = 4001;
 /// What a socket that died without a closing code counts as.
 pub const DROPPED: u16 = 1006;
@@ -467,6 +467,7 @@ pub async fn open(
         line: line.clone(),
         commands,
         timing,
+        held: String::new(),
     };
     Ok((Sender { line, cmd }, runner.run(socket, token)))
 }
@@ -490,6 +491,9 @@ struct Runner {
     line: Arc<Line>,
     commands: mpsc::UnboundedReceiver<Cmd>,
     timing: Timing,
+    /// The newest token the page handed over, whenever it came: tried again
+    /// when the page doesn't answer in time, as it's usually still good.
+    held: String,
 }
 
 /// How one socket ended.
@@ -501,15 +505,16 @@ enum Over {
 /// What the page answered when asked for a token.
 enum Fresh {
     Token(String),
-    /// It couldn't get one: the person is signed out.
+    /// It said it couldn't get one.
     None,
-    /// It didn't answer in time.
+    /// It didn't answer in time: held back behind a game, say.
     Late,
     Stop,
 }
 
 impl Runner {
     async fn run(mut self, first: Socket, token: String) {
+        self.held.clone_from(&token);
         let mut next = Some((first, token));
         let mut attempts: u32 = 0;
         loop {
@@ -536,9 +541,9 @@ impl Runner {
                     self.end(NO_TOKEN, true);
                     return;
                 }
-                // A page that doesn't answer (held back behind a game) is
-                // a try that failed, not a person signed out.
-                Fresh::Late => continue,
+                // A page that doesn't answer (held back behind a game) isn't
+                // a person signed out: the last token is tried.
+                Fresh::Late => self.held.clone(),
                 Fresh::Stop => return,
             };
             if let Ok(socket) = connect(&self.url, self.timing.dial).await {
@@ -559,10 +564,17 @@ impl Runner {
             tokio::select! {
                 () = sleep_until(until) => return Some(()),
                 cmd = self.commands.recv() => match cmd {
-                    Some(Cmd::Token(_)) => {}
+                    Some(Cmd::Token(token)) => self.keep(token),
                     Some(Cmd::Stop) | None => return None,
                 },
             }
+        }
+    }
+
+    /// A token the page handed over, kept for a try the page is late for.
+    fn keep(&mut self, token: Option<String>) {
+        if let Some(token) = token {
+            self.held = token;
         }
     }
 
@@ -572,7 +584,10 @@ impl Runner {
         tokio::select! {
             () = sleep(self.timing.token) => Fresh::Late,
             cmd = self.commands.recv() => match cmd {
-                Some(Cmd::Token(Some(token))) => Fresh::Token(token),
+                Some(Cmd::Token(Some(token))) => {
+                    self.held.clone_from(&token);
+                    Fresh::Token(token)
+                }
                 Some(Cmd::Token(None)) => Fresh::None,
                 Some(Cmd::Stop) | None => Fresh::Stop,
             },
@@ -626,7 +641,7 @@ impl Runner {
                     (self.line.tell)(Told::Counts(self.line.counts()));
                 }
                 cmd = self.commands.recv() => match cmd {
-                    Some(Cmd::Token(_)) => {}
+                    Some(Cmd::Token(token)) => self.keep(token),
                     Some(Cmd::Stop) | None => {
                         self.line.shut();
                         let _ = queue.send(Message::Close(Some(
@@ -1248,7 +1263,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_page_that_never_hands_over_a_token_is_a_drop_not_signed_out() {
+    async fn a_page_that_never_hands_over_a_token_has_the_last_one_tried() {
         let (listener, port) = listen().await;
         let timing = Timing {
             token: Duration::from_millis(50),
@@ -1257,17 +1272,31 @@ mod tests {
         let (_sender, mut heard, served) =
             connected(dial(port, vec![AVC1], false), timing, &listener).await;
         drop(served);
-        // Asked each try, never answered: the tries run out as a drop.
-        let mut asked = 0;
-        let closed = loop {
-            match heard.told(|_| true).await {
-                Told::Token => asked += 1,
-                Told::Closed { code, after_drop } => break (code, after_drop),
-                _ => {}
-            }
+        // Asked, never answered: held back behind a game, not signed out.
+        heard.told(|told| *told == Told::Token).await;
+        let mut served = accept(&listener).await;
+        assert_eq!(hello(&mut served).await["token"], "token-1");
+    }
+
+    #[tokio::test]
+    async fn a_token_that_comes_late_is_the_one_tried_next() {
+        let (listener, port) = listen().await;
+        let timing = Timing {
+            token: Duration::from_millis(50),
+            retry: Duration::from_millis(300),
+            ..quick()
         };
-        assert_eq!(asked, RETRIES);
-        assert_eq!(closed, (DROPPED, true));
+        let (sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), timing, &listener).await;
+        drop(served);
+        heard.told(|told| *told == Told::Token).await;
+        // The first try, with the last token; refused, so it tries again.
+        drop(accept(&listener).await);
+        // The page's answer to the first ask comes during the wait after it.
+        sender.token(Some("token-late".into()));
+        heard.told(|told| *told == Told::Token).await;
+        let mut served = accept(&listener).await;
+        assert_eq!(hello(&mut served).await["token"], "token-late");
     }
 
     #[tokio::test]

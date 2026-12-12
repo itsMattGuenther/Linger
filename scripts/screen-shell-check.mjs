@@ -47,9 +47,10 @@ function cleanUp() {
 }
 process.on("exit", cleanUp);
 process.on("SIGINT", () => process.exit(130));
-// A timeout's stop too: the children are in groups of their own, so only
-// this takes them down with it.
+// A timeout's stop and a closed terminal too: the children are in groups of
+// their own, so only this takes them down with it.
 process.on("SIGTERM", () => process.exit(143));
+process.on("SIGHUP", () => process.exit(129));
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -152,7 +153,8 @@ function cuttableLine() {
  * second until it shows.
  */
 function watcher(token, session, target) {
-  const seen = { frames: [], sounds: 0, said: [], closed: null };
+  // `back`: where in `frames` the share came back, once it was shown again.
+  const seen = { frames: [], sounds: 0, said: [], closed: null, back: null };
   const socket = new WebSocket(`${base.replace(/^http/, "ws")}/api/v1/screen`);
   socket.binaryType = "arraybuffer";
   let asking = 0;
@@ -167,6 +169,7 @@ function watcher(token, session, target) {
       if (said.op === "showing" && said.target === target && asking) {
         clearInterval(asking);
         asking = 0;
+        seen.back = seen.frames.length;
       }
       return;
     }
@@ -255,10 +258,11 @@ async function main() {
   );
 
   console.log("Cutting the line…");
-  const cutAt = performance.now();
   line.cut();
   await sleep(5_000);
-  const after = seen.frames.filter((frame) => frame.at > cutAt);
+  // From when it's shown again: frames the server passed on just before the
+  // cut can still arrive just after it.
+  const after = seen.back === null ? [] : seen.frames.slice(seen.back);
   verdict("the shell asks for a fresh token to come back", said.includes("TOKEN"));
   verdict("after the cut the share comes back by itself, from a key frame", after.length > 60 && after[0].key === true, `${after.length} frames since, first ${after[0]?.key ? "a key frame" : "not a key frame"}`);
   verdict("the watcher stayed", seen.closed === null, seen.closed === null ? "" : `closed ${seen.closed}`);
