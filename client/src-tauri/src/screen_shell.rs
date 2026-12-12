@@ -205,27 +205,39 @@ pub async fn screen_share_available() -> bool {
     false
 }
 
-/// Whether this computer's graphics card makes Best's and Original's bigger
-/// pictures (#1031): where the shell encodes H.264 on the card, on Linux
-/// (NVIDIA's or VA-API's encoder, `linux::h264_encoder`) and on Windows
-/// (Media Foundation's, the only way the shell shares there). Elsewhere the
-/// page asks its own engine. Asking opens nothing.
+/// The biggest of Share's options this computer's graphics card makes
+/// (#1031): Original or Best where the shell's H.264 encoder on the card
+/// makes a few frames that big, on Linux (NVIDIA's or VA-API's,
+/// `linux::biggest`) and on Windows (Media Foundation's, `windows::biggest`);
+/// High otherwise. Elsewhere the page asks its own engine. Asking opens
+/// nothing.
 #[tauri::command]
-pub async fn screen_share_big() -> bool {
+pub async fn screen_share_big() -> ScreenQuality {
     #[cfg(target_os = "linux")]
     {
-        tokio::task::spawn_blocking(|| linux::h264_encoder().is_some())
+        tokio::task::spawn_blocking(linux::biggest)
             .await
-            .unwrap_or(false)
+            .unwrap_or(ScreenQuality::High)
     }
     #[cfg(windows)]
     {
-        tokio::task::spawn_blocking(windows::available)
+        tokio::task::spawn_blocking(windows::biggest)
             .await
-            .unwrap_or(false)
+            .unwrap_or(ScreenQuality::High)
     }
     #[cfg(not(any(target_os = "linux", windows)))]
-    false
+    ScreenQuality::High
+}
+
+/// `quality`, or the biggest this computer makes when it's bigger: a share
+/// asked for at Original size where the card stopped making H.264 that big
+/// goes at the size it makes, never on the processor (#1031).
+fn kept_to(quality: ScreenQuality, biggest: ScreenQuality) -> ScreenQuality {
+    if quality > ScreenQuality::High && quality > biggest {
+        biggest.max(ScreenQuality::High)
+    } else {
+        quality
+    }
 }
 
 /// Whether the page can play a shared screen: not where WebKit draws pages
@@ -293,7 +305,14 @@ pub async fn screen_share_start(
 ) -> Result<Vec<ScreenCodec>, String> {
     #[cfg(target_os = "linux")]
     {
-        let speed = common::speed(quality, newer);
+        let biggest = if quality > ScreenQuality::High {
+            tokio::task::spawn_blocking(linux::biggest)
+                .await
+                .unwrap_or(ScreenQuality::High)
+        } else {
+            ScreenQuality::High
+        };
+        let speed = common::speed(kept_to(quality, biggest), newer);
         stop_running(&app).await;
         let picked = linux::pick().await.map_err(|refused| match refused {
             linux::Refused::Declined => "declined".to_string(),
@@ -343,7 +362,14 @@ pub async fn screen_share_start(
     }
     #[cfg(windows)]
     {
-        let speed = common::speed(quality, newer);
+        let biggest = if quality > ScreenQuality::High {
+            tokio::task::spawn_blocking(windows::biggest)
+                .await
+                .unwrap_or(ScreenQuality::High)
+        } else {
+            ScreenQuality::High
+        };
+        let speed = common::speed(kept_to(quality, biggest), newer);
         // A share from here failed in another window, which had asked
         // before then: this one shares from its page instead.
         if windows::gave_up() {
@@ -713,6 +739,37 @@ async fn close(running: Running) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_big_share_is_kept_to_what_the_card_makes() {
+        use ScreenQuality::{Best, High, Low, Original};
+        // Asked for what the card makes: as asked.
+        assert_eq!(kept_to(Original, Original), Original);
+        assert_eq!(kept_to(Best, Original), Best);
+        // Bigger than it makes: the biggest it does, never below High.
+        assert_eq!(kept_to(Original, Best), Best);
+        assert_eq!(kept_to(Original, High), High);
+        assert_eq!(kept_to(Best, High), High);
+        // Low and High are never changed.
+        assert_eq!(kept_to(High, High), High);
+        assert_eq!(kept_to(Low, High), Low);
+    }
+
+    /// The biggest option this computer's card makes, found as Share's menu
+    /// finds it. NVIDIA's encoder here makes Original size; a computer with
+    /// no H.264 on its card gets High. Skipped where GStreamer can't run.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_biggest_option_here_is_what_the_card_makes() {
+        let biggest = linux::biggest();
+        eprintln!(
+            "the biggest here: {biggest:?} (H.264 by {:?})",
+            linux::h264_encoder()
+        );
+        if linux::h264_encoder().is_none() {
+            assert_eq!(biggest, ScreenQuality::High);
+        }
+    }
 
     #[test]
     fn what_the_shell_says_reads_as_the_page_reads_it() {

@@ -1,3 +1,4 @@
+import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { ScreenSpeed } from "./presets";
@@ -230,14 +231,16 @@ export function readSocketSaid(said: unknown): SocketSaid | null {
 }
 
 /**
- * Whether the shell makes Best's and Original's bigger pictures (#1031): on
- * the graphics card, where it encodes H.264 there. False where it can't say.
+ * The biggest of Share's options the shell makes (#1031): Original or Best
+ * where its graphics card encodes H.264 that big, High otherwise, and High
+ * where it can't say.
  */
-export async function shellMakesBig(): Promise<boolean> {
+export async function shellBiggest(): Promise<ScreenQuality> {
   try {
-    return (await invoke<unknown>("screen_share_big")) === true;
+    const said = await invoke<unknown>("screen_share_big");
+    return said === "original" || said === "best" ? said : "high";
   } catch {
-    return false;
+    return "high";
   }
 }
 

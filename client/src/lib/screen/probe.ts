@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { CODEC_STRING, decoderConfig, encoderConfig, isBig, screenSpeed, type ScreenSpeed } from "./presets";
-import { mayShareThroughShell, onShellAnswer, shellMakesBig, sharesThroughShell, shellPlays, shellShares } from "./shell";
+import { mayShareThroughShell, onShellAnswer, shellBiggest, sharesThroughShell, shellPlays, shellShares } from "./shell";
 
 /**
  * What this app can make and play (PROTOCOL §8, "The server picks the
@@ -134,7 +134,7 @@ export function biggestHere(): ScreenQuality | null {
 }
 
 async function findBiggest(): Promise<ScreenQuality> {
-  if (sharesThroughShell() || mayShareThroughShell()) return (await shellMakesBig()) ? "original" : "high";
+  if (sharesThroughShell() || mayShareThroughShell()) return shellBiggest();
   if (!hasWebCodecs()) return "high";
   for (const quality of ["original", "best"] as const) {
     const speed = screenSpeed(quality, true);

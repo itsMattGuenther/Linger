@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellMakesBig, shellPlays, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellBiggest, shellFailed, shellPlays, shellShares } = await import("./shell");
 const { screenSpeed } = await import("./presets");
 const HIGH = screenSpeed("high", false);
 const LOW = screenSpeed("low", false);
@@ -75,13 +75,15 @@ describe("sharing through the shell", () => {
     await vi.waitFor(() => expect(shellShares()).toBe(false));
   });
 
-  it("asks the shell whether the card makes Best and Original, and takes anything but yes as no (#1031)", async () => {
-    shell.answer = (command) => Promise.resolve(command === "screen_share_big" ? true : undefined);
-    expect(await shellMakesBig()).toBe(true);
+  it("asks the shell the biggest option its card makes, and takes anything else as High (#1031)", async () => {
+    for (const said of ["original", "best", "high"]) {
+      shell.answer = (command) => Promise.resolve(command === "screen_share_big" ? said : undefined);
+      expect(await shellBiggest()).toBe(said);
+    }
     shell.answer = (command) => (command === "screen_share_big" ? Promise.reject(new Error("unknown command")) : Promise.resolve(undefined));
-    expect(await shellMakesBig()).toBe(false);
-    shell.answer = () => Promise.resolve("yes");
-    expect(await shellMakesBig()).toBe(false);
+    expect(await shellBiggest()).toBe("high");
+    shell.answer = () => Promise.resolve(true);
+    expect(await shellBiggest()).toBe("high");
   });
 
   it("hands over the shell's frames, and asks it for key frames and to stop", async () => {

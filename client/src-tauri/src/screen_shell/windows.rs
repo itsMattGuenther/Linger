@@ -269,27 +269,50 @@ fn on_a_com_thread<T: Send + 'static>(
 /// nothing anybody sees.
 pub fn available() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
-    let found = *FOUND.get_or_init(|| match on_a_com_thread(|| trial(Which::Card)) {
-        Ok(()) => true,
-        Err(why) => {
-            eprintln!("linger: screens share from the page: {why}");
-            false
-        }
-    });
+    let found = *FOUND.get_or_init(
+        || match on_a_com_thread(|| trial(Which::Card, (640, 360))) {
+            Ok(()) => true,
+            Err(why) => {
+                eprintln!("linger: screens share from the page: {why}");
+                false
+            }
+        },
+    );
     found && !FAILED.load(Ordering::Relaxed)
 }
 
-/// Encode a few frames of a plain picture with `which`, as a share would.
-fn trial(which: Which) -> Result<(), String> {
+/// The biggest of Share's options this computer's card makes (#1031): a
+/// few frames encoded at 4K, then at 1440p, as a share at Original size or
+/// Best quality would. High where it makes neither. Found once a run.
+pub fn biggest() -> ScreenQuality {
+    static FOUND: OnceLock<ScreenQuality> = OnceLock::new();
+    if !available() {
+        return ScreenQuality::High;
+    }
+    *FOUND.get_or_init(|| {
+        for quality in [ScreenQuality::Original, ScreenQuality::Best] {
+            let speed = super::common::speed(quality, true);
+            let size = (speed.max_width, speed.max_height);
+            match on_a_com_thread(move || trial(Which::Card, size)) {
+                Ok(()) => return quality,
+                Err(why) => eprintln!("linger: the card can't share at {quality:?}: {why}"),
+            }
+        }
+        ScreenQuality::High
+    })
+}
+
+/// Encode a few frames of a plain picture `size` big with `which`, as a
+/// share would.
+fn trial(which: Which, size: (u32, u32)) -> Result<(), String> {
     if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
         return Err("no Windows Graphics Capture".into());
     }
     media_foundation()?;
     let gpu = Gpu::new()?;
-    let size = (640, 360);
     let slot = Arc::new(gpu.slot(size)?);
     gpu.fill(&slot);
-    let speed = super::common::speed(ScreenQuality::High, true);
+    let speed = super::common::speed(ScreenQuality::Original, true).fitted(size.0, size.1);
     let (made, frames) = mpsc::channel();
     let encoder = Encoder::open(
         &gpu,

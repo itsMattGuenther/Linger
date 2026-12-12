@@ -237,16 +237,42 @@ pub fn h264_encoder() -> Option<&'static str> {
     found.filter(|_| !H264_FAILED.load(Ordering::Relaxed))
 }
 
+/// The biggest of Share's options this computer's card makes (#1031): a
+/// few frames encoded at 4K, then at 1440p, with the encoder a share would
+/// use. High where it makes neither, or makes no H.264. Found once a run.
+pub fn biggest() -> ScreenQuality {
+    static FOUND: std::sync::OnceLock<ScreenQuality> = std::sync::OnceLock::new();
+    let Some(encoder) = h264_encoder() else {
+        return ScreenQuality::High;
+    };
+    *FOUND.get_or_init(|| {
+        [ScreenQuality::Original, ScreenQuality::Best]
+            .into_iter()
+            .find(|quality| {
+                let speed = speed(*quality, true);
+                encodes_at(encoder, (speed.max_width, speed.max_height))
+            })
+            .unwrap_or(ScreenQuality::High)
+    })
+}
+
 /// Whether `encoder` makes H.264 frames from a share's branch, within a few
 /// seconds.
 fn encodes(encoder: &str) -> bool {
+    encodes_at(encoder, (640, 360))
+}
+
+/// `encodes`, at `size`.
+fn encodes_at(encoder: &str, size: (u32, u32)) -> bool {
     if gst::init().is_err() || gst::ElementFactory::find(encoder).is_none() || !have(&["h264parse"])
     {
         return false;
     }
-    let speed = speed(ScreenQuality::High, true);
+    let speed = speed(ScreenQuality::Original, true).fitted(size.0, size.1);
     let text = format!(
-        "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width=640,height=360,framerate=30/1 ! tee name=split{}",
+        "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={},height={},framerate=30/1 ! tee name=split{}",
+        size.0,
+        size.1,
         h264_branch(encoder, speed)
     );
     let Ok(pipeline) = gst::parse_launch(&text).map(|element| element.downcast::<gst::Pipeline>())
@@ -1153,7 +1179,14 @@ mod tests {
             return;
         }
         let source = "videotestsrc is-live=true pattern=ball ! video/x-raw,width=640,height=360,framerate=30/1";
-        let text = pipeline_from(source, speed(30).expect("30"), 2, (640, 360), false, None);
+        let text = pipeline_from(
+            source,
+            speed(ScreenQuality::Low, false),
+            2,
+            (640, 360),
+            false,
+            None,
+        );
         let frames = Arc::new(AtomicUsize::new(0));
         let looks = Arc::new(AtomicUsize::new(0));
         let (counted, seen) = (frames.clone(), looks.clone());
@@ -1200,6 +1233,88 @@ mod tests {
             looks.load(Ordering::Relaxed) >= 1,
             "no look with nobody watching"
         );
+    }
+
+    /// Original size and Best quality on this computer's card (#1031): 60
+    /// frames a second hold, and every frame stays under the biggest the
+    /// server takes. Run by hand on a computer with a card that makes them:
+    /// `cargo test --lib big_shares_hold -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a graphics card that encodes H.264 at 4K"]
+    fn big_shares_hold_60_fps_on_the_card() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        let encoder = h264_encoder().expect("H.264 on the card");
+        // Moving bars, and an 8-pixel checkerboard, a hard picture to
+        // squeeze: GStreamer makes both quicker than 60 a second at 4K, where
+        // its ball makes 39 (measured 2026-12-12).
+        for (quality, pattern) in [
+            (ScreenQuality::Original, "smpte"),
+            (ScreenQuality::Original, "checkers-8"),
+            (ScreenQuality::Best, "checkers-8"),
+        ] {
+            let speed = speed(quality, true);
+            let size = (speed.max_width, speed.max_height);
+            let speed = speed.fitted(size.0, size.1);
+            let source = format!(
+                "videotestsrc is-live=true pattern={pattern} horizontal-speed=8 ! video/x-raw,format=I420,width={},height={},framerate=60/1",
+                size.0, size.1
+            );
+            let threads =
+                std::thread::available_parallelism().map_or(2, |count| count.get().min(8));
+            let text = pipeline_from(&source, speed, threads, size, false, Some(encoder));
+            let frames = Arc::new(AtomicUsize::new(0));
+            let biggest = Arc::new(Mutex::new((0usize, 0usize)));
+            let (counted, sized) = (frames.clone(), biggest.clone());
+            let Ran {
+                pipeline, formats, ..
+            } = Capture::run(
+                &text,
+                size,
+                Outlets {
+                    frame: move |frame: Vec<u8>| {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                        let key = ScreenFrameHead::read(&frame).is_some_and(|head| head.key);
+                        let mut held = sized
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if key {
+                            held.0 = held.0.max(frame.len());
+                        } else {
+                            held.1 = held.1.max(frame.len());
+                        }
+                    },
+                    picture: |_| {},
+                    looked: |_| {},
+                    ended: |_| {},
+                },
+            )
+            .expect("the pipeline runs");
+            for format in &formats {
+                format
+                    .wanted
+                    .store(format.codec == ScreenCodec::Avc1, Ordering::Relaxed);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            let from = (Instant::now(), frames.load(Ordering::Relaxed));
+            std::thread::sleep(Duration::from_secs(5));
+            let fps =
+                (frames.load(Ordering::Relaxed) - from.1) as f64 / from.0.elapsed().as_secs_f64();
+            let _ = pipeline.set_state(gst::State::Null);
+            let (key, other) = *biggest
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            eprintln!(
+                "{quality:?} {}x{} {pattern}: {fps:.1} fps, biggest key frame {} KB, other {} KB",
+                size.0,
+                size.1,
+                key / 1024,
+                other / 1024
+            );
+            assert!(fps > 57.0, "{quality:?} {pattern}: {fps:.1} fps");
+            assert!(key.max(other) < speed.frame_bytes());
+        }
     }
 
     /// Stop ends the thread that watched the share's bus, as the app's Stop
