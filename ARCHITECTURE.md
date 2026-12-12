@@ -158,8 +158,9 @@ Consequences:
    (#733, #1032), each only while somebody watching wants it. With NVIDIA's encoder or
    VA-API's, the shell shrinks the picture on the card too (#1033): the portal's
    DMA-BUF buffers through CUDA's or VA-API's scaling, on a second connection the
-   portal hands out, asking only for the share's frame rate. A start that way that
-   brings no picture within 3 seconds, or a black one, is taken down unheard and the
+   portal hands out, asking only for the share's frame rate, where the card's encoders
+   took the card's pictures in a trial once a run. A start that way that
+   brings no picture but black ones within 3 seconds is taken down unheard and the
    share starts on the processor from the first connection, as before; the rest of
    the run shrinks there, as it does after a share on the card fails partway. The
    start runs off the async runtime, since it can wait those 3 seconds. A watching page asks

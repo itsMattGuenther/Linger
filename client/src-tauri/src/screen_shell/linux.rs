@@ -266,7 +266,8 @@ pub fn may_scale_on_card() -> bool {
 
 /// How long a share shrinking on the card has for its first picture, seen
 /// back from the card and not black, before it starts again on the
-/// processor. The portal sends one as the stream starts.
+/// processor. The portal sends one as the stream starts; black ones before
+/// it (a game's loading screen) are waited past.
 const FIRST_PICTURE_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Where a share with `card`'s encoders shrinks its picture: on the card
@@ -275,11 +276,85 @@ const FIRST_PICTURE_WITHIN: std::time::Duration = std::time::Duration::from_secs
 /// from another maker than its H.264 isn't used with it.
 pub fn scaler(card: Card<'_>) -> Scaler {
     let ready = !CARD_SCALING_FAILED.load(Ordering::Relaxed) && gst::init().is_ok();
-    scaler_for(
+    let chosen = scaler_for(
         card,
         ready && have(&CUDA_ELEMENTS),
         ready && have(&VA_ELEMENTS),
-    )
+    );
+    if_taken(chosen, card, card_takes)
+}
+
+/// `chosen`, where the card's H.264 encoder takes the card's pictures
+/// (`takes`, `card_takes`); else the processor, as before.
+fn if_taken(
+    chosen: Scaler,
+    card: Card<'_>,
+    takes: impl Fn(Scaler, ScreenCodec, &str) -> bool,
+) -> Scaler {
+    match card.h264 {
+        Some(encoder)
+            if chosen != Scaler::Processor && takes(chosen, ScreenCodec::Avc1, encoder) =>
+        {
+            chosen
+        }
+        _ => Scaler::Processor,
+    }
+}
+
+/// Whether `encoder`, for `codec`, takes pictures out of `scaler`'s card
+/// memory as a share shrinking on the card feeds it (#1033): a few plain
+/// pictures shrunk on the card, as a share's are, and a frame out. The
+/// start's own check sees a share's first picture come back off the card,
+/// but its encoders are fed nothing until somebody watches; without this,
+/// one that can't take the card's pictures would end the share then. Found
+/// once a run for each encoder.
+fn card_takes(scaler: Scaler, codec: ScreenCodec, encoder: &str) -> bool {
+    static FOUND: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    if scaler == Scaler::Processor {
+        return true;
+    }
+    let mut found = lock(&FOUND);
+    *found
+        .get_or_insert_with(Default::default)
+        .entry(format!("{scaler:?} {encoder}"))
+        .or_insert_with(|| {
+            let size = (640, 360);
+            let speed = trial_speed(size);
+            let (branch, sink, parser) = if codec == ScreenCodec::Av1 {
+                (av1_branch_on(encoder, speed, scaler), "frames-av1", "av1parse")
+            } else {
+                (h264_branch_on(encoder, speed, scaler), "frames-avc1", "h264parse")
+            };
+            let (memory, shrink) = card_shrink(scaler);
+            let text = format!(
+                "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={w},height={h},framerate={fps}/1 \
+                 ! {shrink} ! video/x-raw({memory}),format=NV12,width={w},height={h} ! tee name=split{branch}",
+                w = size.0,
+                h = size.1,
+                fps = speed.fps,
+            );
+            let takes = made(&text, sink, parser, encoder);
+            if !takes {
+                eprintln!("linger: {encoder} doesn't take the card's pictures: shares go without it on the card");
+            }
+            takes
+        })
+}
+
+/// What a card's pictures are kept in, and what shrinks them there and
+/// makes them NV12 (#1033).
+fn card_shrink(scaler: Scaler) -> (&'static str, &'static str) {
+    match scaler {
+        Scaler::Va => (
+            "memory:VAMemory",
+            "vapostproc name=card-scale add-borders=true",
+        ),
+        Scaler::Cuda | Scaler::Processor => (
+            "memory:CUDAMemory",
+            "glupload name=card-gl ! cudaupload name=card-cuda \
+             ! cudaconvertscale name=card-scale add-borders=true",
+        ),
+    }
 }
 
 /// `scaler`'s choice, from whether CUDA's and VA-API's scaling can be used.
@@ -575,11 +650,16 @@ fn encodes_at(encoder: &str, size: (u32, u32)) -> bool {
 /// Whether `branch`, with `encoder` and its `parser`, makes a frame at
 /// `sink` from a few plain pictures `size` big, within a few seconds.
 fn makes(branch: &str, sink: &str, parser: &str, encoder: &str, size: (u32, u32)) -> bool {
+    made(&trial_text(branch, size), sink, parser, encoder)
+}
+
+/// Whether the trial pipeline `text` brings a frame of `encoder`'s to the
+/// appsink `sink`, through `parser`, within a few seconds.
+fn made(text: &str, sink: &str, parser: &str, encoder: &str) -> bool {
     if gst::init().is_err() || gst::ElementFactory::find(encoder).is_none() || !have(&[parser]) {
         return false;
     }
-    let text = trial_text(branch, size);
-    let Ok(pipeline) = gst::parse_launch(&text).map(|element| element.downcast::<gst::Pipeline>())
+    let Ok(pipeline) = gst::parse_launch(text).map(|element| element.downcast::<gst::Pipeline>())
     else {
         return false;
     };
@@ -799,17 +879,7 @@ fn on_card(
     scaler: Scaler,
 ) -> String {
     let (width, height) = size;
-    let (memory, shrink) = match scaler {
-        Scaler::Va => (
-            "memory:VAMemory",
-            "vapostproc name=card-scale add-borders=true",
-        ),
-        Scaler::Cuda | Scaler::Processor => (
-            "memory:CUDAMemory",
-            "glupload name=card-gl ! cudaupload name=card-cuda \
-             ! cudaconvertscale name=card-scale add-borders=true",
-        ),
-    };
+    let (memory, shrink) = card_shrink(scaler);
     let mut text = format!(
         "{source} \
          ! capsfilter name=source \
@@ -1000,24 +1070,20 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Told the share's first look, through the card's scaling and back, the
-/// start waiting on `gate` knows: it runs, or, black, it starts again on the
-/// processor, since a picture the card couldn't read can come out black
-/// without an error (#1033). Whether the share's own outlets hear of it.
+/// Told a look at the share, through the card's scaling and back, the
+/// start waiting on `gate` knows it runs, once one isn't black. A black one
+/// is waited past: a picture the card couldn't read can come out black
+/// without an error (#1033), but so does a game's loading screen, and only
+/// none but black ones within `FIRST_PICTURE_WITHIN` starts it again on
+/// the processor. Whether the share's own outlets hear of it.
 fn opened(gate: &Mutex<Gate>, black: bool) -> bool {
     let mut state = lock(gate);
     match &*state {
+        Gate::Starting(_) if black => false,
         Gate::Starting(told) => {
-            let told = told.clone();
-            if black {
-                let _ = told.send(Err("its first picture was black".into()));
-                *state = Gate::Abandoned;
-                false
-            } else {
-                let _ = told.send(Ok(()));
-                *state = Gate::Running;
-                true
-            }
+            let _ = told.send(Ok(()));
+            *state = Gate::Running;
+            true
         }
         Gate::Running => true,
         Gate::Abandoned => false,
@@ -1066,6 +1132,13 @@ impl Capture {
         // On the card, the portal's second connection, so that the start on
         // the processor has the first as it was, whatever this one's does.
         let spare = picked.spare.take();
+        // An AV1 encoder that won't take the card's pictures sits that out.
+        let fed = Card {
+            h264: card.h264,
+            av1: card
+                .av1
+                .filter(|av1| card_takes(scaler, ScreenCodec::Av1, av1)),
+        };
         let on_card = (scaler != Scaler::Processor)
             .then_some(spare)
             .flatten()
@@ -1077,7 +1150,7 @@ impl Capture {
                     threads,
                     size,
                     preview,
-                    card,
+                    fed,
                     scaler,
                 );
                 (remote, text)
@@ -1197,7 +1270,10 @@ impl Capture {
         take_down(&ran.pipeline);
         Err(match said {
             Ok(Err(why)) => why,
-            _ => format!("no picture within {} s", FIRST_PICTURE_WITHIN.as_secs()),
+            _ => format!(
+                "no picture but black ones within {} s",
+                FIRST_PICTURE_WITHIN.as_secs()
+            ),
         })
     }
 
@@ -2253,7 +2329,23 @@ mod tests {
     }
 
     #[test]
-    fn a_card_start_whose_first_picture_is_black_starts_again_on_the_processor() {
+    fn a_card_starts_on_its_first_picture_that_isnt_black() {
+        let (told, answer) = std::sync::mpsc::channel();
+        let gate = Mutex::new(Gate::Starting(told));
+        // A black one (a loading screen, or the card misreading) is waited past.
+        assert!(!opened(&gate, true));
+        assert!(!opened(&gate, true));
+        assert!(answer.try_recv().is_err());
+        assert!(matches!(*lock(&gate), Gate::Starting(_)));
+        // The first that isn't black: it runs, and the share hears of it.
+        assert!(opened(&gate, false));
+        assert!(matches!(answer.try_recv(), Ok(Ok(()))));
+        assert!(matches!(*lock(&gate), Gate::Running));
+        assert!(opened(&gate, true));
+    }
+
+    #[test]
+    fn a_card_start_whose_pictures_stay_black_starts_again_on_the_processor() {
         use std::time::Duration;
         if gst::init().is_err() || !have(&["videotestsrc"]) {
             return;
@@ -2271,16 +2363,58 @@ mod tests {
             Scaler::Cuda,
         );
         assert!(
-            began.elapsed() < FIRST_PICTURE_WITHIN,
-            "it waited out the window"
+            began.elapsed() >= FIRST_PICTURE_WITHIN,
+            "it waited past the black ones for the window"
         );
         started.capture.want(&[ScreenCodec::Vp8]);
         std::thread::sleep(Duration::from_millis(1_000));
         assert!(lock(&started.frames).len() > 10);
-        // The black look was the card's start's, not the share's.
+        // The black looks were the card's start's, not the share's.
         assert!(started.looks.load(Ordering::Relaxed) >= 1);
         assert!(lock(&started.endings).is_empty());
         assert!(started.capture.stop().is_none());
+    }
+
+    #[test]
+    fn a_card_whose_encoder_wont_take_its_pictures_shrinks_on_the_processor() {
+        let nvidia = Card {
+            h264: Some("nvh264enc"),
+            av1: Some("nvav1enc"),
+        };
+        assert_eq!(if_taken(Scaler::Cuda, nvidia, |_, _, _| true), Scaler::Cuda);
+        assert_eq!(
+            if_taken(Scaler::Cuda, nvidia, |_, _, _| false),
+            Scaler::Processor
+        );
+        // Asked of the H.264 encoder, for the card chosen, and of nothing
+        // when the processor was.
+        let asked = Mutex::new(Vec::new());
+        if_taken(Scaler::Cuda, nvidia, |scaler, codec, encoder| {
+            lock(&asked).push((scaler, codec, encoder.to_string()));
+            true
+        });
+        assert_eq!(
+            *lock(&asked),
+            [(Scaler::Cuda, ScreenCodec::Avc1, "nvh264enc".to_string())]
+        );
+        assert_eq!(
+            if_taken(Scaler::Processor, nvidia, |_, _, _| unreachable!()),
+            Scaler::Processor
+        );
+    }
+
+    #[test]
+    fn the_cards_encoders_take_its_pictures_and_anothers_dont() {
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() {
+            return;
+        }
+        assert!(card_takes(Scaler::Cuda, ScreenCodec::Avc1, "nvh264enc"));
+        if gst::ElementFactory::find("nvav1enc").is_some() {
+            assert!(card_takes(Scaler::Cuda, ScreenCodec::Av1, "nvav1enc"));
+        }
+        // VA-API's encoder can't take CUDA's memory (or isn't here).
+        assert!(!card_takes(Scaler::Cuda, ScreenCodec::Avc1, "vah264enc"));
     }
 
     #[test]
