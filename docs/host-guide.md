@@ -498,8 +498,10 @@ than the option is sent at its own size's rate:
 | Best quality | 1440p, 60 frames a second | about 12 Mbps | about 5.5 GB |
 | Original size | up to 4K, 60 frames a second | about 20 Mbps | about 9 GB |
 
-So a game shared at High quality to eight people is up to about 30 GB an
-hour, and at Original size up to about 70 GB. A share with the computer's
+So a game shared at High quality to eight people is about 30 GB an hour,
+and at Original size about 70 GB. Your server holds each share to a ceiling
+(10 Mbps up to High, 20 at Best, 30 at Original), so the most it can come to
+is about 36 GB and 108 GB. A share with the computer's
 sound (#736) adds about 128 kbps for each person listening, about 60 MB an
 hour; your server sends it only to people who have their speaker on. The
 apps offer Best and Original only where the sharing computer's graphics card

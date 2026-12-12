@@ -2091,9 +2091,9 @@ says what replaced it: a status somebody typed.
   chosen by kind (#830, §4.15)
 - Every emoji, shortcodes, and a server's own emoji (§4.17, #359)
 - Polls, asked with `/poll` by the host or a co-host (§4.18, #474)
-- Screen sharing at 30 or 60 frames a second, watched from every app, with the
-  computer's sound from Windows (§4.20, #360, #736); streaming a game on the graphics
-  card's encoder comes after it
+- Screen sharing up to 4K at 60 frames a second, made on the graphics card where it
+  can be, watched from every app, with the computer's sound from Windows and Linux
+  (§4.20, #360, #736, #1027)
 - Boards: a kind of room for keeping things, with posts and flat replies (§4.21, #987)
 
 **Ambient voice used to be on this list and is gone** (Matt, 2026-10-11 —
