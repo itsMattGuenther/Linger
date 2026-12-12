@@ -764,6 +764,18 @@ test.describe("through the Windows app's shell", () => {
     await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "failed", status: "sharing" });
   });
 
+  test("on Windows the computer's sound stopping while the shell dials stays said, though the answer says it started (#1030)", async ({ page }) => {
+    const { hellos } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("sound-ends"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-jules", 30, true), SERVER);
+    await expect.poll(() => hellos[0]).toMatchObject({ op: "share" });
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "failed" });
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "failed" });
+  });
+
   test("on Windows a share nobody watches yet keeps going, though the shell encodes nothing until somebody does (#1030)", async ({ page }) => {
     test.setTimeout(60_000);
     await standIn(page);

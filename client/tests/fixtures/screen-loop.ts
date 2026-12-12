@@ -416,6 +416,12 @@ if (new URLSearchParams(location.search).has("shell")) {
       if (shellMode === "unreachable" || shellMode === "hangs" || !shellSays || typeof baseUrl !== "string" || typeof token !== "string" || typeof sessionId !== "string") throw "refused";
       const formats = new URLSearchParams(location.search).get("formats");
       shellSending = sendFromShell({ baseUrl, token, sessionId, sound: read("sound") === true }, shellFps, formats === null ? ["vp8"] : formats.split(","), shellSays);
+      // `sound-ends`: the computer's sound stops while the server is dialed,
+      // before the answer that says it started.
+      if (shellMode === "sound-ends") {
+        tell(shellSays, { op: "sound-ended" });
+        await new Promise((answer) => window.setTimeout(answer, 200));
+      }
       return { sound: read("sound") === true };
     }
     if (command === "screen_sound_available") return true;

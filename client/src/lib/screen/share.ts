@@ -391,6 +391,8 @@ class Sharing {
   #fails = new Map<ScreenCodec, number[]>();
   #done = false;
   #seen = false;
+  /** The computer's sound stopped by itself: an answer after can't undo it. */
+  #soundGone = false;
   #firstFrameTimer = 0;
   #stopReading: (() => void) | null = null;
   /** The shell's frames go out from a key frame on, after one is skipped. */
@@ -503,7 +505,8 @@ class Sharing {
       if (sent !== "refused") {
         source.sends = "shell";
         this.meter.sentBy = "shell";
-        if (this.soundForShell) this.soundIs(sent.sound ? "on" : "failed");
+        // A sound that stopped while the shell dialed stays stopped.
+        if (this.soundForShell) this.soundIs(sent.sound && !this.#soundGone ? "on" : "failed");
         return;
       }
       // The shell couldn't reach the server: the page sends, and captures
@@ -583,6 +586,7 @@ class Sharing {
   /** The computer's sound stopped by itself: the picture goes on, and the box says so. */
   soundEnded(): void {
     this.sound = null;
+    this.#soundGone = true;
     if (!this.#done) this.soundIs("failed");
   }
 
