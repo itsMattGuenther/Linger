@@ -1578,8 +1578,8 @@ or VA-API's for AMD and Intel), offered first as the Windows app offers it, and 
 processor otherwise; each format only while somebody watching wants it (#733). Where the
 card makes AV1 too (NVIDIA's RTX 40 and later, AMD's RX 7000 and later, Intel's Arc), it
 offers AV1 first, at two thirds of H.264's rate for about the same picture (#1032); the
-server sends it only when everybody watching plays AV1 on their graphics card, and H.264
-to everybody otherwise. The Linux app's watchers never ask for AV1, since they play on the
+server sends it only when everybody watching plays AV1 on their graphics card, and
+otherwise what it sends today, H.264 most often. The Linux app's watchers never ask for AV1, since they play on the
 processor. The Windows
 app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
 into the encoder's format on the graphics card, and encoded by the card's own H.264

@@ -2758,15 +2758,15 @@ morning. Each says how to undo it.
 Decided without Matt, overnight 2026-12-11, under his brief for the game
 streaming work. Each can be undone where it says.
 
-- **No new field in `GET /server`.** Every server that passes screens on
-  (0.5.3 and later, checked against 0.5.5) reads a hello's format lists
+- **No new field in `GET /server`.** Every server since 0.5.3 (#711,
+  checked against 0.5.5) reads a hello's format lists
   leniently: a name it doesn't know is left out, not refused
   (`known_codecs` in `crates/linger-core/src/screen.rs`). So an app names
   `av1` to any server, and an older one sends H.264 as before. #1032 had
   planned to ask only servers that say they know it; that's not needed.
 - **The server's choice stays as it was**: the first of the sharer's
   formats that every watcher plays, for everybody. One watcher without AV1
-  means H.264 for all, as today. Sending each watcher its own best would
+  means what that rule gives today, H.264 most often. Sending each watcher its own best would
   have the sharer make and upload both, two thirds more of the sharer's
   upload, which is often a home connection's, for a picture about the same.
   To change it, `choose` in `crates/linger-server/src/gateway/screens.rs`.

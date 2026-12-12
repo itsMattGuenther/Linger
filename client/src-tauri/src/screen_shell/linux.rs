@@ -294,6 +294,13 @@ pub fn av1_encoder() -> Option<&'static str> {
     found.filter(|_| !AV1_FAILED.load(Ordering::Relaxed))
 }
 
+/// Which of the card's encoders a share's error turns off for the rest of
+/// the run, AV1's and H.264's: either may be what failed, unless the error
+/// names AV1's, which takes only AV1 with it.
+fn failed_encoders(from_av1: bool, made_av1: bool, made_h264: bool) -> (bool, bool) {
+    (made_av1, made_h264 && !from_av1)
+}
+
 /// The settings a trial encodes at `size` with.
 fn trial_speed(size: (u32, u32)) -> Speed {
     speed(ScreenQuality::Original, true).fitted(size.0, size.1)
@@ -770,10 +777,11 @@ impl Capture {
                             // AV1's, named, takes only AV1 with it (#1032).
                             let from_av1 =
                                 error.src().is_some_and(|source| source.name() == "av1enc");
-                            if made_av1 {
+                            let (av1, h264) = failed_encoders(from_av1, made_av1, made_h264);
+                            if av1 {
                                 AV1_FAILED.store(true, Ordering::Relaxed);
                             }
-                            if made_h264 && !from_av1 {
+                            if h264 {
                                 H264_FAILED.store(true, Ordering::Relaxed);
                             }
                             ended(Ended::Failed(error.error().to_string()));
@@ -1203,6 +1211,46 @@ mod tests {
             "{h264}: {heads:?}"
         );
         assert!(capture.stop().is_none());
+    }
+
+    #[test]
+    fn an_av1_encoder_this_computer_hasnt_is_turned_down_quickly() {
+        // This computer's NVIDIA card has no VA-API driver, so no vaav1enc:
+        // a card without one offers H.264 and VP8 as before (#1032).
+        if gst::init().is_err() || gst::ElementFactory::find("vaav1enc").is_some() {
+            return;
+        }
+        let began = std::time::Instant::now();
+        assert!(!makes(
+            &av1_branch("vaav1enc", trial_speed((640, 360))),
+            "frames-av1",
+            "av1parse",
+            "vaav1enc",
+            (640, 360),
+        ));
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
+        // An encoder that's here but takes none of AV1's settings makes
+        // nothing either, within the trial's few seconds.
+        let began = std::time::Instant::now();
+        assert!(!makes(
+            " split. ! queue ! videoconvert ! identity name=av1enc bitrate=1 ! appsink name=frames-av1",
+            "frames-av1",
+            "identity",
+            "identity",
+            (640, 360),
+        ));
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn an_av1_failure_takes_only_av1_and_any_other_takes_both() {
+        // AV1's own encoder failed: H.264 stays on the card.
+        assert_eq!(failed_encoders(true, true, true), (true, false));
+        // Something else failed: either encoder may have been the cause.
+        assert_eq!(failed_encoders(false, true, true), (true, true));
+        // A share that made neither turns neither off.
+        assert_eq!(failed_encoders(false, false, false), (false, false));
+        assert_eq!(failed_encoders(false, false, true), (false, true));
     }
 
     #[test]

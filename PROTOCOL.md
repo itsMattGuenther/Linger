@@ -2657,8 +2657,8 @@ session is that person's and has a voice seat. Then:
 - **`share`**: at most `MAX_SCREENS_PER_ROOM` (3) sessions share in one room at a time;
   `fps` is 30 or 60; `encode` names the formats the app can make, best first, and needs at
   least one the server knows. A name the server doesn't know is left out of either list,
-  as every server that passes screens on has done, so an app may name a newer format to
-  any of them (`av1`, #1032). A session that already shares is sharing again: its old
+  as servers have done since 0.5.3 (#711), so an app may name a newer format to any of
+  them (`av1`, #1032). A session that already shares is sharing again: its old
   socket closes (4006) and the new one takes over, at the new `fps`. `sound: true` says
   the share carries the computer's sound (below); left out, it carries none.
 - **`watch`**: `target` is a session sharing in the same room's voice, not this one.
@@ -3033,7 +3033,7 @@ asks for it; the Linux app never does, since it plays shared screens on the proc
 | Sharing app | Server | Watching apps | What happens |
 |---|---|---|---|
 | new, card makes AV1 | new | all play AV1 | AV1, at two thirds of H.264's rate |
-| new, card makes AV1 | new | any doesn't | H.264 for everybody, as before (the first format every watcher plays) |
+| new, card makes AV1 | new | any doesn't | As before: the next of the sharer's formats every watcher plays, H.264 most often, for everybody |
 | new, card makes AV1 | old | any | The old server leaves `av1` out of both lists: H.264, as before |
 | old, or no AV1 on the card | either | any | As before |
 
