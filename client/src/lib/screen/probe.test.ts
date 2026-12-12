@@ -160,7 +160,7 @@ describe("what the app plays (SPEC §4.20)", () => {
       expect(await playable()).toEqual(["avc1", "vp8"]);
       expect(asked.some((one) => one.startsWith("av01"))).toBe(false);
     }
-    expect([EDGE, ANDROID].map(holdsToHardware)).toEqual([true, true]);
+    expect([EDGE, ANDROID, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"].map(holdsToHardware)).toEqual([true, true, true]);
     expect([IPHONE, MAC, LINUX, "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"].map(holdsToHardware)).toEqual([false, false, false, false]);
   });
 

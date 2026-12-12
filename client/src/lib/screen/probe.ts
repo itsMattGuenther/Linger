@@ -72,7 +72,7 @@ function notWanted(): boolean {
  * to it, so WebKit never asks for AV1.
  */
 export function holdsToHardware(userAgent: string): boolean {
-  return /\bChrome\/\d/.test(userAgent);
+  return /Chrome\/\d/.test(userAgent);
 }
 
 /**
