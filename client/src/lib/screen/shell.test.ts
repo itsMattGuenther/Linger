@@ -192,6 +192,54 @@ describe("sharing through the Windows app's shell (#1030)", () => {
   });
 });
 
+describe("the Windows app's shell sending a share itself (#1030)", () => {
+  it("hands it the server, and hears its socket: what's wanted, what's sent, a token asked for, the sound stopping, and why it closed", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    shell.answer = (command) => Promise.resolve(command === "screen_share_send" ? { sound: true } : command === "screen_share_start" ? ["avc1"] : undefined);
+    const capture = await captureInShell(60, true);
+    if (typeof capture === "string") throw new Error(capture);
+    const heard: unknown[] = [];
+    capture.onWant = (codecs, sound) => heard.push(["want", codecs, sound]);
+    capture.onCounts = (counts) => heard.push(["counts", counts]);
+    capture.onToken = () => heard.push(["token"]);
+    capture.onSoundEnded = () => heard.push(["sound-ended"]);
+    capture.onClosed = (code, afterDrop) => heard.push(["closed", code, afterDrop]);
+    expect(await capture.send({ baseUrl: "https://linger.example", token: "t-1", sessionId: "s-1", sound: true })).toEqual({ sound: true });
+    expect(shell.calls.at(-1)).toEqual({ command: "screen_share_send", args: { baseUrl: "https://linger.example", token: "t-1", sessionId: "s-1", sound: true } });
+    const says = started().says.onmessage;
+    says({ op: "want", codecs: ["avc1", "a window's name"], sound: true });
+    says({ op: "counts", captured: 3, codecs: { avc1: { sent: 2, bytes: 100, line_behind: 1, too_big: 0 }, "a window's name": { sent: 9 } } });
+    says({ op: "token" });
+    says({ op: "sound-ended" });
+    says({ op: "closed", code: 4007, after_drop: true });
+    // Not quite what the shell says: nothing.
+    says({ op: "closed" });
+    says({ op: "want", codecs: "avc1" });
+    says({ op: "later" });
+    expect(heard).toEqual([
+      ["want", ["avc1"], true],
+      ["counts", { captured: 3, codecs: { avc1: { sent: 2, bytes: 100, lineBehind: 1, tooBig: 0 } } }],
+      ["token"],
+      ["sound-ended"],
+      ["closed", 4007, true],
+    ]);
+    capture.token("t-2");
+    capture.token(null);
+    expect(shell.calls.slice(-2)).toEqual([
+      { command: "screen_share_token", args: { token: "t-2" } },
+      { command: "screen_share_token", args: { token: null } },
+    ]);
+  });
+
+  it("is refused when the shell can't reach the server, and the page sends instead", async () => {
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    shell.answer = (command) => (command === "screen_share_send" ? Promise.reject("refused") : Promise.resolve(["avc1"]));
+    const capture = await captureInShell(60, true);
+    if (typeof capture === "string") throw new Error(capture);
+    expect(await capture.send({ baseUrl: "https://linger.example", token: "t-1", sessionId: "s-1", sound: false })).toBe("refused");
+  });
+});
+
 describe("whether WebKit can play a screen here (#729)", () => {
   it("is asked of the shell once, on Linux", async () => {
     shell.answer = (command) => Promise.resolve(command === "screen_watch_available");

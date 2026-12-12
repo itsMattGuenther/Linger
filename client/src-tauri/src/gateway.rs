@@ -249,6 +249,12 @@ pub fn client<E: Events>(
 ///
 /// Anything that is not http(s) or ws(s) is refused rather than guessed at.
 fn gateway_url(base_url: &str) -> Option<(String, bool)> {
+    socket_url(base_url, "/api/v1/gateway")
+}
+
+/// `https://host` → `wss://host{path}`, plus whether it is encrypted: the
+/// gateway's address, or the screen socket's (`screen_shell/sender.rs`).
+pub(crate) fn socket_url(base_url: &str, path: &str) -> Option<(String, bool)> {
     let trimmed = base_url.trim().trim_end_matches('/');
     // What someone might paste, what the socket needs, and whether it is encrypted.
     const SCHEMES: [(&str, &str, bool); 4] = [
@@ -265,14 +271,14 @@ fn gateway_url(base_url: &str) -> Option<(String, bool)> {
     if rest.is_empty() {
         return None;
     }
-    Some((format!("{scheme}://{rest}/api/v1/gateway"), tls))
+    Some((format!("{scheme}://{rest}{path}"), tls))
 }
 
 /// rustls needs one crypto provider chosen for the process before any TLS
 /// config is built, and building one without it panics. We pick *ring*: it
 /// compiles with no cmake or nasm on the box, which keeps `pnpm tauri build`
 /// working on a plain developer machine.
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // An error here means something else installed one first, which is
@@ -849,8 +855,14 @@ mod tests {
         // A computer draws boards (#990), and so does a phone (#992): the
         // same build of this file answers for both, with no switch by target.
         let said = serde_json::to_value(identify("t".into())).expect("identify serializes");
-        assert_eq!(said.pointer("/d/boards"), Some(&serde_json::Value::Bool(true)));
-        assert_eq!(said.pointer("/op"), Some(&serde_json::Value::String("identify".into())));
+        assert_eq!(
+            said.pointer("/d/boards"),
+            Some(&serde_json::Value::Bool(true))
+        );
+        assert_eq!(
+            said.pointer("/op"),
+            Some(&serde_json::Value::String("identify".into()))
+        );
     }
 
     #[test]

@@ -133,6 +133,31 @@ pub async fn screen_sound_start(
     }
 }
 
+/// The computer's sound captured for a share the shell sends itself
+/// (#1030, `screen_shell/sender.rs`), not for the page: each packet goes to
+/// the screen socket, which puts it on the frames' clock. Dropping it stops
+/// the capture.
+#[cfg(windows)]
+pub struct ForShare(#[allow(dead_code)] windows::Capture);
+
+/// Start capturing the computer's sound for a share the shell sends: each
+/// packet, wire-shaped and stamped on the system's clock, goes to `packet`,
+/// and `ended` is told if it stops by itself.
+///
+/// # Errors
+///
+/// Why it couldn't start: an older Windows, or no loopback.
+#[cfg(windows)]
+pub fn for_share(
+    packet: impl FnMut(Vec<u8>) + Send + 'static,
+    ended: impl FnOnce(String) + Send + 'static,
+) -> Result<ForShare, String> {
+    if !windows::available() {
+        return Err("this Windows has no process loopback".into());
+    }
+    windows::Capture::start(packet, ended).map(ForShare)
+}
+
 /// Stop capturing the sound `window` started.
 #[tauri::command]
 pub async fn screen_sound_stop(app: AppHandle, window: Window) {

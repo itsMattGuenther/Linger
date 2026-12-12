@@ -20,9 +20,18 @@ import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, 
  * from `voice.state`, the server's word; this is the window's own end.
  *
  * Where the pictures come from depends on the app: the page's own track,
- * encoded here with WebCodecs (Windows), or the desktop shell, which picks,
- * reads and encodes the screen itself and hands over finished frames (Linux,
- * `shell.ts`). The socket, the watchers and the endings are the same.
+ * encoded here with WebCodecs (Windows without a card that encodes, and a
+ * browser), or the desktop shell, which picks, reads and encodes the screen
+ * itself and hands over finished frames (Linux, `shell.ts`). The socket, the
+ * watchers and the endings are the same.
+ *
+ * The Windows app's shell, where it shares on the graphics card (#1030),
+ * sends its frames to the server on a screen socket of its own, with the
+ * computer's sound: a game in front of Linger makes Windows hold the page
+ * back, and frames that went through it waited too. The page hands it the
+ * server and a token, and hears what the socket hears; the words, Stop and
+ * the box stay here. Where the shell can't reach the server, the page sends
+ * as on Linux.
  *
  * The computer's sound, when the share carries it (#736), always comes from
  * the shell, which leaves Linger's own out (`sound.ts`); it goes out on the
@@ -284,7 +293,10 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
     } else stopped(options.server, capture);
     return;
   }
-  const sound = options.sound === true ? await captureSound() : null;
+  // The Windows app's shell sends the share itself, and captures the sound
+  // for it then (#1030): asked for here, it's started when the shell has the server.
+  const shellSends = mayShareThroughShell();
+  const sound = options.sound === true && !shellSends ? await captureSound() : null;
   if (picking !== ask) {
     capture.stop();
     sound?.stop();
@@ -292,9 +304,10 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
   }
   picking = null;
   const hardware = new Set(capture.codecs.filter((codec) => codec === "avc1"));
-  const sharing = new Sharing(options.server, options.api, options.sessionId, SCREEN_SPEEDS[options.fps], { kind: "shell", capture }, capture.codecs, hardware, sound);
+  const source: Source = { kind: "shell", capture, sends: shellSends ? "asking" : "never" };
+  const sharing = new Sharing(options.server, options.api, options.sessionId, SCREEN_SPEEDS[options.fps], source, capture.codecs, hardware, sound, shellSends && options.sound === true);
   running = sharing;
-  publish({ server: options.server, fps: options.fps, status: "starting", preview: null, pictures: true, wentBlack: false, ...soundState(options, sound) });
+  publish({ server: options.server, fps: options.fps, status: "starting", preview: null, pictures: true, wentBlack: false, ...(shellSends ? {} : soundState(options, sound)) });
   sharing.start();
 }
 
@@ -361,9 +374,12 @@ function trackProcessor(): TrackProcessorClass | null {
 
 /**
  * Where a share's pictures come from: the page's own track, encoded here,
- * or the desktop shell's frames, encoded there.
+ * or the desktop shell's frames, encoded there. The shell's are sent by the
+ * page (`never`, Linux), or by the shell itself once it has the server
+ * (Windows, #1030): `asking` until it answers, then `shell`, or `page` when
+ * it couldn't reach the server.
  */
-type Source = { kind: "track"; stream: MediaStream; track: MediaStreamTrack } | { kind: "shell"; capture: ShellCapture };
+type Source = { kind: "track"; stream: MediaStream; track: MediaStreamTrack } | { kind: "shell"; capture: ShellCapture; sends: "never" | "asking" | "shell" | "page" };
 
 class Sharing {
   #socket: WebSocket | null = null;
@@ -404,6 +420,8 @@ class Sharing {
     readonly hardware: ReadonlySet<ScreenCodec>,
     /** The computer's sound, when it was asked for and could be captured. */
     public sound: SoundCapture | null = null,
+    /** The computer's sound was asked for, for the shell to capture when it sends the share (#1030). */
+    readonly soundForShell = false,
   ) {
     this.meter = new ShareMeter(speed.fps, hardware, source.kind === "shell" ? "shell" : "page");
   }
@@ -416,10 +434,7 @@ class Sharing {
     if (sound) {
       sound.onPacket = (packet) => this.soundPacket(packet);
       // It stopped by itself: the picture goes on, and the box says so.
-      sound.onEnded = () => {
-        this.sound = null;
-        if (running === this && shown?.server === this.server) publish({ ...shown, sound: "failed" });
-      };
+      sound.onEnded = () => this.soundEnded();
     }
     const source = this.source;
     if (source.kind === "shell") {
@@ -435,6 +450,23 @@ class Sharing {
       };
       // The shell looks at the share itself, and says what it saw.
       source.capture.onLooked = (black) => this.looked(black);
+      // What the shell's own socket heard, when the shell sends it (#1030).
+      source.capture.onWant = (codecs) => this.wanted(codecs);
+      source.capture.onClosed = (code, afterDrop) => {
+        if (!this.#done) this.ended(closingOf(code), afterDrop);
+      };
+      source.capture.onCounts = (counts) => {
+        if (this.#done) return;
+        if (counts.captured > 0) this.#seen = true;
+        this.meter.fromShell(counts);
+      };
+      source.capture.onToken = () => {
+        this.api.accessToken().then(
+          (token) => source.capture.token(token.token),
+          () => source.capture.token(null),
+        );
+      };
+      source.capture.onSoundEnded = () => this.soundEnded();
       this.#stopReading = () => source.capture.stop();
       void this.connect();
       return;
@@ -456,6 +488,35 @@ class Sharing {
       return;
     }
     if (this.#done) return;
+    // The Windows app's shell sends it itself, once: from then on, the
+    // shell's socket comes back from drops by itself (#1030).
+    if (this.source.kind === "shell" && this.source.sends === "asking") {
+      const source = this.source;
+      const sent = await source.capture.send({ baseUrl: this.api.baseUrl, token, sessionId: this.sessionId, sound: this.soundForShell });
+      if (this.#done) return;
+      if (sent !== "refused") {
+        source.sends = "shell";
+        this.meter.sentBy = "shell";
+        if (this.soundForShell) this.soundIs(sent.sound ? "on" : "failed");
+        return;
+      }
+      // The shell couldn't reach the server: the page sends, and captures
+      // the sound itself, as it did before.
+      source.sends = "page";
+      if (this.soundForShell) {
+        const sound = await captureSound();
+        if (this.#done) {
+          sound?.stop();
+          return;
+        }
+        this.sound = sound;
+        if (sound) {
+          sound.onPacket = (packet) => this.soundPacket(packet);
+          sound.onEnded = () => this.soundEnded();
+        }
+        this.soundIs(sound ? "on" : "failed");
+      }
+    }
     const socket = openScreenSocket(this.api.baseUrl, {
       op: "share",
       token,
@@ -489,10 +550,34 @@ class Sharing {
       window.setTimeout(() => void this.connect(), wait);
       return;
     }
+    this.ended(why, this.#attempts > 0);
+  }
+
+  /** The screen socket ended for good, with `why`, on a try after a drop or not. */
+  ended(why: ScreenClosing, afterDrop: boolean): void {
     // Back after a drop to a server that has no seat for this session (a
     // restart forgets them all): the connection is what went, so say so.
-    const lost = this.#attempts > 0 && (why === "not-in-voice" || why === "ended");
+    const lost = afterDrop && (why === "not-in-voice" || why === "ended");
     this.finish(why === "replaced" ? null : lost ? "dropped" : why);
+  }
+
+  /** The server wants these formats: somebody is watching, or nobody is. */
+  wanted(codecs: ScreenCodec[]): void {
+    if (this.#done) return;
+    this.#wanted = codecs;
+    this.meter.wanted = codecs;
+    if (shown?.status !== "sharing" && shown?.server === this.server) publish({ ...shown, status: "sharing" });
+  }
+
+  /** What the share's box says of the computer's sound. */
+  soundIs(sound: "on" | "failed"): void {
+    if (running === this && shown?.server === this.server) publish({ ...shown, sound });
+  }
+
+  /** The computer's sound stopped by itself: the picture goes on, and the box says so. */
+  soundEnded(): void {
+    this.sound = null;
+    if (!this.#done) this.soundIs("failed");
   }
 
   said(data: unknown): void {
@@ -509,12 +594,10 @@ class Sharing {
           this.#encoders.delete(codec);
         }
       }
-      this.#wanted = wanted;
-      this.meter.wanted = wanted;
+      this.wanted(wanted);
       // Only a server that passes sound on says so, and only once somebody
       // watching has asked: an older one never does, and gets none.
       this.#soundWanted = said.sound === true;
-      if (shown?.status !== "sharing" && shown?.server === this.server) publish({ ...shown, status: "sharing" });
       // Somebody new is watching: they needn't wait for the screen to change.
       if (this.source.kind === "shell") {
         // The shell encodes only these from here on (#733).

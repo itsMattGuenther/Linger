@@ -674,6 +674,107 @@ test.describe("through the Windows app's shell", () => {
     });
   }
 
+  const sentBy = (page: Page) => page.evaluate(() => (window.loop.measure() as { share: { sentBy: string } | null }).share?.sentBy ?? null);
+
+  test("on Windows the shell sends the share on its own socket, and the page says it's sharing once the server wants it (#1030)", async ({ page }) => {
+    const { asked } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_send");
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#00ff00"));
+    await expect.poll(() => colour(page).then((got) => near(got, [0, 255, 0, 255])), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ status: "sharing" });
+    // One share socket, the shell's: the page never opened its own.
+    expect(asked.filter((op) => op === "share")).toHaveLength(1);
+    expect(await page.evaluate(() => window.loop.shell_sent())).toBeGreaterThan(0);
+    expect(await sentBy(page)).toBe("shell");
+    // The shell's counts are the details line's.
+    await expect.poll(() => page.evaluate(() => (window.loop.measure() as { share: { counts: { captured: number } } }).share.counts.captured)).toBeGreaterThan(0);
+    await page.evaluate(() => window.loop.stop());
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+  });
+
+  test("on Windows a shell that can't reach the server hands the share to the page, which sends it (#1030)", async ({ page }) => {
+    const { asked } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("unreachable"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#0000ff"));
+    await expect.poll(() => colour(page).then((got) => near(got, [0, 0, 255, 255])), { timeout: 15_000 }).toBe(true);
+    expect(await page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_send");
+    expect(asked.filter((op) => op === "share")).toHaveLength(1);
+    expect(await page.evaluate(() => window.loop.shell_sent())).toBe(0);
+    expect(await sentBy(page)).toBe("page");
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+    // The shell still shares the next time: only its socket couldn't go.
+    expect(await page.evaluate(() => window.loop.shell_shares())).toBe(true);
+  });
+
+  test("on Windows the shell's socket ending says why, as the page's own did (#1030)", async ({ page }) => {
+    const { restart } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    for (const [said, why] of [
+      [{ op: "closed", code: 4003, after_drop: false }, "room-full"],
+      // Back after a drop to a server that has forgotten the seat: the connection went.
+      [{ op: "closed", code: 4002, after_drop: true }, "dropped"],
+      [{ op: "closed", code: 4002, after_drop: false }, "not-in-voice"],
+      // Another socket took the share over: nothing to say.
+      [{ op: "closed", code: 4006, after_drop: false }, null],
+    ] as const) {
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      await expect.poll(() => page.evaluate(() => window.loop.shell_asked().filter((command) => command === "screen_share_send").length)).toBeGreaterThan(0);
+      await page.evaluate((message) => window.loop.shell_says(message), said);
+      await expect.poll(() => page.evaluate(() => window.loop.share_state())).toBeNull();
+      expect(await page.evaluate(() => window.loop.share_stopped())).toBe(why);
+    }
+    // The server going away closes the shell's socket: its code reaches the page.
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ status: "sharing" });
+    await restart();
+    await expect.poll(() => page.evaluate(() => window.loop.share_stopped())).toBe("dropped");
+  });
+
+  test("on Windows the shell asks for a fresh token to come back after a drop, and the page hands one over (#1030)", async ({ page }) => {
+    await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate((server) => window.loop.share(server, "token-for-the-shell", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_send");
+    await page.evaluate(() => window.loop.shell_says({ op: "token" }));
+    await expect.poll(() => page.evaluate(() => window.loop.shell_tokens())).toEqual(["token-for-the-shell"]);
+  });
+
+  test("on Windows with the switch on, the shell captures the sound for the share it sends, and the page captures none (#1030)", async ({ page }) => {
+    const { hellos, sound } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate((server) => window.loop.share(server, "token", "s-jules", 30, true), SERVER);
+    await expect.poll(() => hellos[0]).toMatchObject({ op: "share", sound: true });
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "on" });
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-jules"), SERVER);
+    await expect.poll(() => sound.out, { timeout: 10_000 }).toBeGreaterThan(10);
+    expect(await page.evaluate(() => window.loop.shell_asked())).not.toContain("screen_sound_start");
+    // It stopped by itself: the picture goes on, and the box says so.
+    await page.evaluate(() => window.loop.shell_says({ op: "sound-ended" }));
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "failed", status: "sharing" });
+  });
+
+  test("on Windows a shell that can't reach the server leaves the sound to the page too (#1030)", async ({ page }) => {
+    const { hellos } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("unreachable"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-jules", 30, true), SERVER);
+    await expect.poll(() => hellos[0]).toMatchObject({ op: "share", sound: true });
+    expect(await page.evaluate(() => window.loop.shell_asked())).toContain("screen_sound_start");
+    expect(await page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "on" });
+  });
+
   test("on Windows a share through the shell that fails partway stops, and the next is the page's", async ({ page }) => {
     await standIn(page);
     await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");

@@ -1,4 +1,5 @@
 import type { ScreenCodec } from "../../generated/ScreenCodec";
+import type { ShellCounts } from "./shell";
 
 /**
  * What a share and a watch did, counted on this computer for the details
@@ -122,6 +123,11 @@ export class ShareMeter {
   wanted: ScreenCodec[] = [];
   /** Each format's frames inside its encoder, by time stamp, oldest first. */
   readonly #inside: Partial<Record<ScreenCodec, number[]>> = {};
+  /**
+   * Who sends the frames to the server: this page, or the desktop shell on
+   * its own socket (Windows, #1030), which counts them itself (`fromShell`).
+   */
+  sentBy: "page" | "shell" = "page";
 
   constructor(
     /** Frames a second the share was started at. */
@@ -174,6 +180,22 @@ export class ShareMeter {
     counts.bytes += bytes;
     (this.sentAt[codec] ??= new Ring()).push(at);
   }
+
+  /**
+   * What the shell counted, sending the share itself, since it started.
+   * Only the totals come, so there are no times to measure gaps by.
+   */
+  fromShell(shell: ShellCounts): void {
+    this.counts.captured = shell.captured;
+    for (const [codec, each] of Object.entries(shell.codecs) as [ScreenCodec, ShellCounts["codecs"][ScreenCodec]][]) {
+      if (!each) continue;
+      const counts = this.codec(codec);
+      counts.sent = each.sent;
+      counts.bytes = each.bytes;
+      counts.lineBehind = each.lineBehind;
+      counts.tooBig = each.tooBig;
+    }
+  }
 }
 
 /** What a watch did, since it started. */
@@ -225,6 +247,8 @@ export class WatchMeter {
 /** A share's details over the last stretch, a second or so, and since it started. */
 export interface ShareReading {
   source: "page" | "shell";
+  /** Who sends the frames to the server. */
+  sentBy: "page" | "shell";
   fps: number;
   width: number;
   height: number;
@@ -296,6 +320,7 @@ export class ShareReader {
     const then = droppedOf(last.counts, first);
     const reading: ShareReading = {
       source: meter.source,
+      sentBy: meter.sentBy,
       fps: meter.fps,
       width: meter.width,
       height: meter.height,
@@ -407,8 +432,9 @@ export function shareLine(reading: ShareReading): string {
   const parts = [
     size(reading.width, reading.height),
     // Made by the desktop app itself, not its window: on Windows that's the
-    // card's own path, so a test on somebody's card says which ran (#1030).
-    formats ? `${formats}${reading.source === "shell" ? " by the app" : ""}` : null,
+    // card's own path, so a test on somebody's card says which ran (#1030),
+    // and whether the app sent it too or left that to its window.
+    formats ? `${formats}${reading.source !== "shell" ? "" : reading.sentBy === "shell" ? ", made and sent by the app" : " by the app"}` : null,
     `${whole(reading.captured)} fps in, ${whole(sent)} sent of ${reading.fps}`,
     `${reading.mbit.toFixed(1)} Mbit/s`,
     // The desktop app's own encoder (on Linux) drops where the page can't

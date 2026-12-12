@@ -1959,6 +1959,32 @@ impl Clock {
     }
 }
 
+/// Asks a running share for the formats somebody watching wants, and for
+/// key frames, from any thread. Once the share has stopped, nobody reads it.
+#[derive(Clone)]
+pub struct Asker(Arc<Shared>);
+
+impl Asker {
+    /// Encode H.264 while somebody watching wants it; started again, it
+    /// begins with a key frame.
+    pub fn want(&self, codecs: &[ScreenCodec]) {
+        let wanted = codecs.contains(&ScreenCodec::Avc1);
+        self.0.ask(|asked| {
+            if wanted && !asked.wanted {
+                asked.key = true;
+            }
+            asked.wanted = wanted;
+        });
+    }
+
+    /// Make the next frame a key frame, of H.264 or of every format.
+    pub fn keyframe(&self, codec: Option<ScreenCodec>) {
+        if codec.is_none_or(|codec| codec == ScreenCodec::Avc1) {
+            self.0.ask(|asked| asked.key = true);
+        }
+    }
+}
+
 /// A share from the shell, running.
 pub struct Capture {
     shared: Arc<Shared>,
@@ -2048,21 +2074,19 @@ impl Capture {
     /// Encode H.264 while somebody watching wants it; started again, it
     /// begins with a key frame.
     pub fn want(&self, codecs: &[ScreenCodec]) {
-        let wanted = codecs.contains(&ScreenCodec::Avc1);
-        self.shared.ask(|asked| {
-            if wanted && !asked.wanted {
-                asked.key = true;
-            }
-            asked.wanted = wanted;
-        });
+        self.asker().want(codecs);
     }
 
     /// Make the next frame a key frame: somebody new is watching, or a
     /// watcher fell behind.
     pub fn keyframe(&self, codec: Option<ScreenCodec>) {
-        if codec.is_none_or(|codec| codec == ScreenCodec::Avc1) {
-            self.shared.ask(|asked| asked.key = true);
-        }
+        self.asker().keyframe(codec);
+    }
+
+    /// What asks the share for formats and key frames from elsewhere: the
+    /// screen socket, when the shell sends the share itself (`sender.rs`).
+    pub fn asker(&self) -> Asker {
+        Asker(self.shared.clone())
     }
 
     /// Show the preview or hide it. Hidden, none of its pictures are made.
@@ -3057,5 +3081,186 @@ mod tests {
             .all(|picture| picture.starts_with(&[0xff, 0xd8])));
         assert!(!lock(&pictures).is_empty());
         assert!(lock(&ended).is_empty(), "ended: {:?}", lock(&ended));
+    }
+
+    /// What the stand-in server read off the socket, frames only, for `for`.
+    async fn frames_for(
+        served: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        how_long: Duration,
+    ) -> Vec<Vec<u8>> {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::protocol::Message;
+        let until = tokio::time::Instant::now() + how_long;
+        let mut frames = Vec::new();
+        while let Ok(Some(Ok(message))) = tokio::time::timeout_at(until, served.next()).await {
+            if let Message::Binary(data) = message {
+                if data.first() == Some(&linger_core::screen::SCREEN_FRAME_VERSION) {
+                    frames.push(data.to_vec());
+                }
+            }
+        }
+        frames
+    }
+
+    #[test]
+    fn a_whole_screen_goes_to_the_server_from_the_shell_itself() {
+        use super::super::sender;
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::protocol::Message;
+        let _com = com();
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let port = listener.local_addr().expect("an address").port();
+            let line: Arc<OnceLock<Arc<sender::Line>>> = Arc::default();
+            let ended: Arc<Mutex<Vec<String>>> = Arc::default();
+            let capture = Capture::start(
+                main_screen(),
+                crate::screen_shell::common::speed(30).expect("30"),
+                false,
+                Outlets {
+                    frame: {
+                        let line = line.clone();
+                        move |frame| {
+                            if let Some(line) = line.get() {
+                                line.frame(frame);
+                            }
+                        }
+                    },
+                    picture: |_| {},
+                    looked: |_| {},
+                    ended: {
+                        let ended = ended.clone();
+                        move |how| lock(&ended).push(format!("{how:?}"))
+                    },
+                },
+                Which::Software,
+            )
+            .expect("a share");
+            // The computer's sound too, where the runner has an audio engine.
+            let sound = crate::screen_sound::for_share(
+                {
+                    let line = line.clone();
+                    move |packet| {
+                        if let Some(line) = line.get() {
+                            line.sound(packet);
+                        }
+                    }
+                },
+                |_| {},
+            );
+            if let Err(why) = &sound {
+                println!("no sound here: {why}");
+            }
+            let asker = capture.asker();
+            let dial = sender::Dial {
+                base_url: format!("http://127.0.0.1:{port}"),
+                session_id: "s-1".into(),
+                fps: 30,
+                encode: capture.formats(),
+                sound: sound.is_ok(),
+            };
+            let accepting = async {
+                let (stream, _) = listener.accept().await.expect("accept");
+                tokio_tungstenite::accept_async(stream)
+                    .await
+                    .expect("upgrade")
+            };
+            let opening = sender::open(
+                dial,
+                "token-1".into(),
+                move |ask| match ask {
+                    sender::Ask::Want(codecs) => asker.want(&codecs),
+                    sender::Ask::Keyframe(codec) => asker.keyframe(Some(codec)),
+                },
+                |_| {},
+                sender::Timing::default(),
+            );
+            let (opened, mut served) = tokio::join!(opening, accepting);
+            let (sending, run) = opened.expect("connected");
+            let _ = line.set(sending.line());
+            tokio::spawn(run);
+            let Some(Ok(Message::Text(hello))) = served.next().await else {
+                panic!("the hello first");
+            };
+            let hello: serde_json::Value = serde_json::from_str(&hello).expect("json");
+            assert_eq!(hello["op"], "share");
+            assert_eq!(hello["encode"], serde_json::json!(["avc1"]));
+            assert_eq!(hello["sound"].as_bool(), sound.as_ref().ok().map(|_| true));
+            // Nobody watching yet: nothing comes.
+            assert!(frames_for(&mut served, Duration::from_millis(500))
+                .await
+                .is_empty());
+            served
+                .send(Message::Text(
+                    r#"{"op":"want","codecs":["avc1"],"sound":true}"#.into(),
+                ))
+                .await
+                .expect("want");
+            // The pointer moving makes the screen change, as it's captured too.
+            let moving = std::thread::spawn(|| {
+                let started = Instant::now();
+                let mut step = 0;
+                while started.elapsed() < Duration::from_secs(3) {
+                    step += 1;
+                    // SAFETY: a plain call.
+                    unsafe { SetCursorPos(100 + (step * 7) % 600, 100 + (step * 3) % 400) };
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+            });
+            let mut frames = frames_for(&mut served, Duration::from_millis(1500)).await;
+            let before = frames.len();
+            served
+                .send(Message::Text(r#"{"op":"keyframe","codec":"avc1"}"#.into()))
+                .await
+                .expect("keyframe");
+            frames.extend(frames_for(&mut served, Duration::from_millis(1500)).await);
+            moving.join().expect("moved");
+            let heads: Vec<_> = frames
+                .iter()
+                .map(|frame| linger_core::screen::ScreenFrameHead::read(frame).expect("a header"))
+                .collect();
+            println!(
+                "{} frames in 3 s, {} key frames, {} of them after the server asked",
+                frames.len(),
+                heads.iter().filter(|head| head.key).count(),
+                heads[before..].iter().filter(|head| head.key).count()
+            );
+            assert!(frames.len() >= 3, "only {} frames", frames.len());
+            assert!(heads[0].key && heads[0].codec == ScreenCodec::Avc1);
+            assert!(
+                heads[before..].iter().any(|head| head.key),
+                "no key frame after one was asked for"
+            );
+            let stamps: Vec<u64> = frames
+                .iter()
+                .map(|frame| u64::from_be_bytes(frame[4..12].try_into().expect("a stamp")))
+                .collect();
+            assert!(
+                stamps.windows(2).all(|pair| pair[1] > pair[0]),
+                "{stamps:?}"
+            );
+            // Stop: the socket closes as a stop.
+            capture.stop();
+            sending.stop();
+            let closed = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    match served.next().await {
+                        Some(Ok(Message::Close(frame))) => {
+                            return frame.map(|frame| u16::from(frame.code))
+                        }
+                        Some(Ok(_)) => {}
+                        _ => return None,
+                    }
+                }
+            })
+            .await
+            .expect("closed in time");
+            assert_eq!(closed, Some(1000));
+            drop(sound);
+            assert!(lock(&ended).is_empty(), "ended: {:?}", lock(&ended));
+        });
     }
 }

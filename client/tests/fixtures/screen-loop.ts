@@ -11,7 +11,14 @@
  * GStreamer would. `loop.shell` says how the next share through it goes.
  * Under a Windows user agent it plays the Windows app's shell (#1030), which
  * the page uses once it has said it can (`loop.shell_shares`), and not after
- * a share through it failed.
+ * a share through it failed. That shell sends its frames, and the computer's
+ * "sound", on a screen socket of its own once the page hands it the server
+ * (`screen_share_send`, as `src-tauri/src/screen_shell/sender.rs` does), and
+ * tells the page what the socket heard; `loop.shell("unreachable")` makes the
+ * next one unable to reach the server, so the page sends. `loop.shell_says`
+ * tells the page what the real shell's socket would, `loop.shell_tokens` is
+ * what it was handed when it asked for a token, and `loop.shell_sent` counts
+ * the frames it sent itself.
  *
  * `loop.pane` runs a conversation's screens as the app does
  * (`usePaneScreen`), with the room's voice as `loop.voice` says it.
@@ -236,6 +243,73 @@ function tell(channel: { id: number; sent: number }, message: unknown): void {
 /** Whether the stand-in shell's preview is on, as the page last said. */
 let shellPreview = false;
 
+type Told = { id: number; sent: number };
+
+/** The share's `says`, for the stand-in shell's own socket to tell the page what it heard. */
+let shellSays: Told | null = null;
+/** The stand-in shell sending a share itself, on its own socket (the Windows app, #1030). */
+let shellSending: { frame: (frame: ArrayBuffer, key: boolean) => void; stop: () => void } | null = null;
+/** Frames the stand-in shell sent on its own socket. */
+let shellSent = 0;
+/** The tokens the page handed the stand-in shell when it asked. */
+const shellTokens: (string | null)[] = [];
+
+/**
+ * The stand-in shell's own screen socket, as `sender.rs` runs it: the hello,
+ * then frames once the server wants them, from a key frame on; the sound
+ * only while the server says somebody wants it; and the page told what the
+ * server wanted, what went, and why the socket closed.
+ */
+function sendFromShell(to: { baseUrl: string; token: string; sessionId: string; sound: boolean }, fps: number, encode: string[], says: Told): typeof shellSending {
+  const socket = new WebSocket(`${to.baseUrl.replace(/^http/, "ws")}/api/v1/screen`);
+  socket.binaryType = "arraybuffer";
+  const state = { wanted: [] as unknown[], sound: false, waitKey: true, captured: 0, sent: 0, bytes: 0, closed: false };
+  socket.addEventListener("open", () => socket.send(JSON.stringify({ op: "share", token: to.token, session_id: to.sessionId, fps, encode, ...(to.sound ? { sound: true } : {}) })));
+  socket.addEventListener("message", (event) => {
+    if (typeof event.data !== "string") return;
+    const said = JSON.parse(event.data) as { op: string; codecs?: unknown[]; sound?: boolean };
+    if (said.op === "want") {
+      state.wanted = said.codecs ?? [];
+      state.sound = said.sound === true;
+      tell(says, { op: "want", codecs: state.wanted, sound: state.sound });
+      shellKeyframe();
+    }
+    if (said.op === "keyframe") shellKeyframe();
+  });
+  socket.addEventListener("close", (event) => {
+    if (state.closed) return;
+    state.closed = true;
+    tell(says, { op: "closed", code: event.code, after_drop: false });
+  });
+  const counts = window.setInterval(() => tell(says, { op: "counts", captured: state.captured, codecs: { vp8: { sent: state.sent, bytes: state.bytes, line_behind: 0, too_big: 0 } } }), 500);
+  let soundAt = 0;
+  // Not real Opus, as the page's stand-in sound isn't.
+  const sounds = to.sound
+    ? window.setInterval(() => {
+        soundAt += 20_000;
+        if (state.sound && socket.readyState === WebSocket.OPEN) socket.send(packSound(soundAt, new Uint8Array([0xfc, 0xff, 0xfe, soundAt % 251])));
+      }, 20)
+    : 0;
+  return {
+    frame: (frame, key) => {
+      state.captured += 1;
+      if (state.captured === 1) tell(says, { op: "counts", captured: 1, codecs: {} });
+      if (socket.readyState !== WebSocket.OPEN || !state.wanted.includes("vp8") || (state.waitKey && !key)) return;
+      state.waitKey = false;
+      socket.send(frame);
+      state.sent += 1;
+      state.bytes += frame.byteLength;
+      shellSent += 1;
+    },
+    stop: () => {
+      state.closed = true;
+      window.clearInterval(counts);
+      window.clearInterval(sounds);
+      socket.close(1000);
+    },
+  };
+}
+
 /** The stand-in shell's share: the canvas, encoded as VP8, on `frames`, and as JPEG on `pictures` while its preview is on. */
 function shellShare(fps: number, frames: { id: number; sent: number }, pictures: { id: number; sent: number }, says: { id: number; sent: number }): () => void {
   const canvas = document.createElement("canvas");
@@ -247,7 +321,10 @@ function shellShare(fps: number, frames: { id: number; sent: number }, pictures:
     output: (chunk) => {
       const bytes = new Uint8Array(chunk.byteLength);
       chunk.copyTo(bytes);
-      tell(frames, packFrame("vp8", chunk.type === "key", chunk.timestamp, bytes));
+      const frame = packFrame("vp8", chunk.type === "key", chunk.timestamp, bytes);
+      // Sent by the shell itself, once it has the server (#1030); to the page otherwise.
+      if (shellSending) shellSending.frame(frame, chunk.type === "key");
+      else tell(frames, frame);
     },
     error: () => undefined,
   });
@@ -284,6 +361,8 @@ function shellShare(fps: number, frames: { id: number; sent: number }, pictures:
   };
 }
 let shellKeyframe: () => void = () => undefined;
+/** The speed the stand-in shell's share was started at. */
+let shellFps = 30;
 let shellStop: (() => void) | null = null;
 /** The stand-in shell's sound for a share: a packet every 20 ms, until stopped. */
 let soundTimer = 0;
@@ -314,6 +393,21 @@ if (new URLSearchParams(location.search).has("shell")) {
     if (command === "screen_share_stop") {
       shellStop?.();
       shellStop = null;
+      shellSending?.stop();
+      shellSending = null;
+    }
+    if (command === "screen_share_token" && typeof args === "object" && args !== null) {
+      const token: unknown = Reflect.get(args, "token");
+      shellTokens.push(typeof token === "string" ? token : null);
+    }
+    if (command === "screen_share_send") {
+      const given = typeof args === "object" && args !== null ? args : {};
+      const read = (key: string): unknown => Reflect.get(given, key);
+      const [baseUrl, token, sessionId] = [read("baseUrl"), read("token"), read("sessionId")];
+      if (shellMode === "unreachable" || !shellSays || typeof baseUrl !== "string" || typeof token !== "string" || typeof sessionId !== "string") throw "refused";
+      const formats = new URLSearchParams(location.search).get("formats");
+      shellSending = sendFromShell({ baseUrl, token, sessionId, sound: read("sound") === true }, shellFps, formats === null ? ["vp8"] : formats.split(","), shellSays);
+      return { sound: read("sound") === true };
     }
     if (command === "screen_sound_available") return true;
     if (command === "screen_sound_play") soundPlayed += 1;
@@ -340,6 +434,10 @@ if (new URLSearchParams(location.search).has("shell")) {
     if (shellMode === "waits") await new Promise<void>((answer) => (answerPicker = answer));
     if (shellMode === "declined" || shellMode === "no-encoder" || shellMode === "no-screen") throw shellMode;
     if (!frames || !pictures || !says || typeof fps !== "number") throw "no-screen";
+    shellSending?.stop();
+    shellSending = null;
+    shellSays = says;
+    shellFps = fps;
     shellStop = shellShare(fps, frames, pictures, says);
     // `?formats=avc1,vp8`: a shell whose graphics card makes H.264 (#733).
     const formats = new URLSearchParams(location.search).get("formats");
@@ -451,6 +549,9 @@ declare global {
       shell: (mode: string) => void;
       shell_asked: () => string[];
       shell_shares: () => boolean | null;
+      shell_says: (said: unknown) => void;
+      shell_tokens: () => (string | null)[];
+      shell_sent: () => number;
       notices: () => unknown[];
       pick: () => void;
       box: () => void;
@@ -497,7 +598,7 @@ window.loop = {
       at: performance.now(),
       visibility: document.visibilityState,
       screen: screenTrack ? frameStats(screenTrack) : null,
-      share: share ? { counts: share.counts, width: share.width, height: share.height, wanted: share.wanted, hardware: [...share.hardware] } : null,
+      share: share ? { counts: share.counts, width: share.width, height: share.height, wanted: share.wanted, hardware: [...share.hardware], sentBy: share.sentBy } : null,
       watch: watch ? { counts: watch.counts, width: watch.width, height: watch.height, codec: watch.codec } : null,
     };
   },
@@ -514,6 +615,11 @@ window.loop = {
   },
   shell_asked: () => [...shellAsked],
   shell_shares: () => shellShares(),
+  shell_says: (said) => {
+    if (shellSays) tell(shellSays, said);
+  },
+  shell_tokens: () => [...shellTokens],
+  shell_sent: () => shellSent,
   notices: () => [...notices],
   pick: () => answerPicker?.(),
   box: showBox,

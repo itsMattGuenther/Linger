@@ -11,14 +11,40 @@ import type { ScreenFps } from "./presets";
  * can't turn those into pictures. On Windows (#1030) the shell captures with
  * Windows Graphics Capture and encodes on the graphics card, where the card
  * has an H.264 encoder that works, so the picture stays on the card until
- * it's encoded; elsewhere the page shares by itself. This gives `share.ts` the
- * shell's frames, already in the screen socket's shape (`frames.ts`), and
- * passes on what the share asks of the shell: the formats somebody watching
- * wants, a key frame, and stop.
+ * it's encoded; elsewhere the page shares by itself. On Linux this gives
+ * `share.ts` the shell's frames, already in the screen socket's shape
+ * (`frames.ts`), and passes on what the share asks of the shell: the formats
+ * somebody watching wants, a key frame, and stop. On Windows the shell sends
+ * the frames on the screen socket itself, with the computer's sound, once
+ * it's handed the server (`send`), and says what the socket heard: what the
+ * server wants, why it closed, what was sent, and when it needs a fresh token.
  */
 
 /** Why the shell gave no screen: the picker closed, none given, or none it can encode. */
 export type ShellRefused = "declined" | "no-screen" | "no-encoder";
+
+/** One format's part of what the shell sent on its own socket. */
+export interface ShellCodecCounts {
+  sent: number;
+  bytes: number;
+  lineBehind: number;
+  tooBig: number;
+}
+
+/** What the shell has sent on its own socket since the share started, for the details line (#1028). */
+export interface ShellCounts {
+  captured: number;
+  codecs: Partial<Record<ScreenCodec, ShellCodecCounts>>;
+}
+
+/** Where the shell sends a share itself: the server this window is signed in to. */
+export interface ShellSendTo {
+  baseUrl: string;
+  token: string;
+  sessionId: string;
+  /** The computer's sound too, captured by the shell. */
+  sound: boolean;
+}
 
 export interface ShellCapture {
   /** Each frame, as the screen socket sends it. */
@@ -29,6 +55,16 @@ export interface ShellCapture {
   onEnded: (why: "gone" | "failed") => void;
   /** About once a second: whether the share is black (`black.ts`). */
   onLooked: (black: boolean) => void;
+  /** The shell sends it (Windows): the server wants these, and the sound or not. */
+  onWant: (codecs: ScreenCodec[], sound: boolean) => void;
+  /** The shell sends it: its socket ended for good, with the server's code, on a try after a drop or not. */
+  onClosed: (code: number, afterDrop: boolean) => void;
+  /** The shell sends it: what it has sent, once a second and when the first frame is made. */
+  onCounts: (counts: ShellCounts) => void;
+  /** The shell sends it: a fresh access token, please (`token`), to try again after a drop. */
+  onToken: () => void;
+  /** The shell sends it: the computer's sound stopped by itself. */
+  onSoundEnded: () => void;
   /** The formats it makes, best first, for the share's hello. */
   codecs: ScreenCodec[];
   /** Encode these and no others: what the server says the watchers want. */
@@ -37,6 +73,14 @@ export interface ShellCapture {
   keyframe(codec?: ScreenCodec): void;
   /** Show the preview or hide it; hidden, the shell stops making it. */
   preview(shown: boolean): void;
+  /**
+   * Send it from the shell, on its own screen socket (Windows, #1030):
+   * answers whether the computer's sound goes with it, or "refused" when the
+   * shell can't reach the server, and the page sends it instead.
+   */
+  send(to: ShellSendTo): Promise<{ sound: boolean } | "refused">;
+  /** The token the shell asked for, or null when there's none to give. */
+  token(token: string | null): void;
   stop(): void;
 }
 
@@ -135,6 +179,56 @@ function ended(said: unknown): "gone" | "failed" | null {
   return said.why === "gone" ? "gone" : "failed";
 }
 
+function isCodec(codec: unknown): codec is ScreenCodec {
+  return codec === "avc1" || codec === "vp8";
+}
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/** What the shell's own socket said, read: anything not quite it is nothing. */
+type SocketSaid =
+  | { op: "want"; codecs: ScreenCodec[]; sound: boolean }
+  | { op: "closed"; code: number; afterDrop: boolean }
+  | { op: "counts"; counts: ShellCounts }
+  | { op: "token" }
+  | { op: "sound-ended" };
+
+export function readSocketSaid(said: unknown): SocketSaid | null {
+  if (typeof said !== "object" || said === null || !("op" in said)) return null;
+  switch (said.op) {
+    case "want": {
+      const codecs: unknown = "codecs" in said ? said.codecs : null;
+      if (!Array.isArray(codecs)) return null;
+      return { op: "want", codecs: codecs.filter(isCodec), sound: "sound" in said && said.sound === true };
+    }
+    case "closed": {
+      const code: unknown = "code" in said ? said.code : null;
+      if (typeof code !== "number") return null;
+      return { op: "closed", code, afterDrop: "after_drop" in said && said.after_drop === true };
+    }
+    case "counts": {
+      const codecs: unknown = "codecs" in said ? said.codecs : null;
+      const counts: ShellCounts = { captured: count("captured" in said ? said.captured : 0), codecs: {} };
+      if (typeof codecs === "object" && codecs !== null) {
+        for (const [codec, each] of Object.entries(codecs)) {
+          if (!isCodec(codec) || typeof each !== "object" || each === null) continue;
+          const read = (key: string): number => count(Reflect.get(each, key));
+          counts.codecs[codec] = { sent: read("sent"), bytes: read("bytes"), lineBehind: read("line_behind"), tooBig: read("too_big") };
+        }
+      }
+      return { op: "counts", counts };
+    }
+    case "token":
+      return { op: "token" };
+    case "sound-ended":
+      return { op: "sound-ended" };
+    default:
+      return null;
+  }
+}
+
 /**
  * Share a screen at `fps` through the shell, its preview `shown` or not:
  * the desktop's picker opens, and this resolves once something is picked,
@@ -146,10 +240,24 @@ export async function captureInShell(fps: ScreenFps, shown: boolean): Promise<Sh
     onPicture: () => undefined,
     onEnded: () => undefined,
     onLooked: () => undefined,
+    onWant: () => undefined,
+    onClosed: () => undefined,
+    onCounts: () => undefined,
+    onToken: () => undefined,
+    onSoundEnded: () => undefined,
     codecs: ["vp8"],
     want: (codecs) => void invoke("screen_share_want", { codecs }).catch(() => undefined),
     keyframe: (codec) => void invoke("screen_share_keyframe", { codec: codec ?? null }).catch(() => undefined),
     preview: (on) => void invoke("screen_share_preview", { shown: on }).catch(() => undefined),
+    send: async (to) => {
+      try {
+        const sent = await invoke<unknown>("screen_share_send", { baseUrl: to.baseUrl, token: to.token, sessionId: to.sessionId, sound: to.sound });
+        return { sound: typeof sent === "object" && sent !== null && "sound" in sent && sent.sound === true };
+      } catch {
+        return "refused";
+      }
+    },
+    token: (token) => void invoke("screen_share_token", { token }).catch(() => undefined),
     stop: () => void invoke("screen_share_stop").catch(() => undefined),
   };
   const frames = new Channel<unknown>((frame) => {
@@ -165,7 +273,16 @@ export async function captureInShell(fps: ScreenFps, shown: boolean): Promise<Sh
       return;
     }
     const why = ended(said);
-    if (why) capture.onEnded(why);
+    if (why) {
+      capture.onEnded(why);
+      return;
+    }
+    const socket = readSocketSaid(said);
+    if (socket?.op === "want") capture.onWant(socket.codecs, socket.sound);
+    else if (socket?.op === "closed") capture.onClosed(socket.code, socket.afterDrop);
+    else if (socket?.op === "counts") capture.onCounts(socket.counts);
+    else if (socket?.op === "token") capture.onToken();
+    else if (socket?.op === "sound-ended") capture.onSoundEnded();
   });
   try {
     const made = await invoke<unknown>("screen_share_start", { fps, shown, frames, pictures, says });
