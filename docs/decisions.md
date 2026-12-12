@@ -2782,5 +2782,13 @@ streaming work. Each can be undone where it says.
   H.264, as measured for #730. To change it, `playable` in
   `client/src/lib/screen/probe.ts`.
 - **Only the desktop apps' shells make AV1**, never the page: the page's
-  path stays as it was, the fallback. The Linux app's comes first; the
-  Windows app's (Media Foundation) follows in its own pull request.
+  path stays as it was, the fallback.
+- **The Windows app offers AV1 only where its card's first key frame is
+  one a watcher can start from** (`trial_of` in
+  `client/src-tauri/src/screen_shell/windows.rs`): Microsoft documents no
+  shape for what its AV1 encoders hand out, and nobody here has an AV1 card
+  on Windows to see. The trial checks it once a run; a card that fails it,
+  or whose AV1 won't open at a share's size, shares H.264 alone, as before.
+  An AV1 encoder that fails after a share has started ends that share as an
+  H.264 one failing does today, and the next goes from the page: rarer than
+  the plumbing to carry on in H.264 alone would be worth.

@@ -160,7 +160,8 @@ Consequences:
    (#1030, `screen_shell/windows.rs`): Windows Graphics Capture from the system's
    picker, shaders that shrink the picture and turn it into NV12 on the graphics
    card, and the card's own H.264 encoder through Media Foundation, so the picture
-   never leaves the card until it's encoded. The shell asks once a run whether its card's encoder makes frames; where
+   never leaves the card until it's encoded; and its AV1 encoder too where it has
+   one whose first key frame a watcher can start from (#1032), offered first. The shell asks once a run whether its card's encoder makes frames; where
    it doesn't, or a share from the shell fails, the page shares by itself as above.
    Once the page hands it the server and a token, the Windows shell sends that share
    on a screen socket of its own (`screen_shell/sender.rs`), with the computer's sound,

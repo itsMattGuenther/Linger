@@ -1584,7 +1584,8 @@ processor. The Windows
 app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
 into the encoder's format on the graphics card, and encoded by the card's own H.264
 encoder (NVIDIA's, AMD's or Intel's, through Media Foundation), so the picture stays on
-the card until it's encoded. It offers H.264 alone that way. The app sends that share to
+the card until it's encoded. It offers H.264 that way, and AV1 first where the card makes
+it as the Linux app's does (#1032). The app sends that share to
 the server itself, with the computer's sound, so a game in front, which makes Windows
 hold back Linger's window, doesn't hold back the share; the window keeps Share, Stop, the
 share's box and its preview. Where the app can't reach the server that way, the window
