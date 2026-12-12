@@ -764,6 +764,43 @@ test.describe("through the Windows app's shell", () => {
     await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "failed", status: "sharing" });
   });
 
+  test("on Windows a share nobody watches yet keeps going, though the shell encodes nothing until somebody does (#1030)", async ({ page }) => {
+    test.setTimeout(60_000);
+    await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("quiet"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    await expect.poll(() => page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_send");
+    // Past the 8 s a share waits for its first picture: the shell's looks
+    // say the picture's coming, though no frame is made.
+    await page.waitForTimeout(9_500);
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+    expect(await page.evaluate(() => window.loop.shell_sent())).toBe(0);
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#00ff00"));
+    await expect.poll(() => colour(page).then((got) => near(got, [0, 255, 0, 255])), { timeout: 15_000 }).toBe(true);
+    expect(await sentBy(page)).toBe("shell");
+  });
+
+  test("on Windows a server that never answers the shell hands the share to the page, which sends it (#1030)", async ({ page }) => {
+    test.setTimeout(60_000);
+    const { asked } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate(() => window.loop.shell("hangs"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    // The shell's dial waits 10 s, past the 8 s for a first picture.
+    await page.waitForTimeout(9_000);
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+    await expect.poll(() => asked.filter((op) => op === "share").length, { timeout: 10_000 }).toBe(1);
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#0000ff"));
+    await expect.poll(() => colour(page).then((got) => near(got, [0, 0, 255, 255])), { timeout: 15_000 }).toBe(true);
+    expect(await sentBy(page)).toBe("page");
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+  });
+
   test("on Windows a shell that can't reach the server leaves the sound to the page too (#1030)", async ({ page }) => {
     const { hellos } = await standIn(page);
     await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
@@ -812,6 +849,20 @@ test.describe("through the Linux app's shell", () => {
     await page.evaluate(() => window.loop.stop());
     expect(await page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_stop");
     expect(await page.evaluate(() => window.loop.share_state())).toBeNull();
+  });
+
+  test("on Linux a share nobody watches yet keeps going, though the shell encodes nothing until somebody does (#733)", async ({ page }) => {
+    test.setTimeout(60_000);
+    await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell");
+    await page.evaluate(() => window.loop.shell("quiet"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 60), SERVER);
+    await page.waitForTimeout(9_500);
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+    expect(await page.evaluate(() => window.loop.share_state())).not.toBeNull();
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#ff0000"));
+    await expect.poll(() => colour(page).then((got) => near(got, [255, 0, 0, 255])), { timeout: 15_000 }).toBe(true);
   });
 
   test("where the shell has WebKit draw without the GPU, Watch says this device can't play, and no decoder is built (#729)", async ({ page }) => {

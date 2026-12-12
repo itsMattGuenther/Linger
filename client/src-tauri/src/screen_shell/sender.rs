@@ -498,6 +498,16 @@ enum Over {
     Stop,
 }
 
+/// What the page answered when asked for a token.
+enum Fresh {
+    Token(String),
+    /// It couldn't get one: the person is signed out.
+    None,
+    /// It didn't answer in time.
+    Late,
+    Stop,
+}
+
 impl Runner {
     async fn run(mut self, first: Socket, token: String) {
         let mut next = Some((first, token));
@@ -521,12 +531,15 @@ impl Runner {
                 return;
             }
             let token = match self.fresh_token().await {
-                Some(Some(token)) => token,
-                Some(None) => {
+                Fresh::Token(token) => token,
+                Fresh::None => {
                     self.end(NO_TOKEN, true);
                     return;
                 }
-                None => return,
+                // A page that doesn't answer (held back behind a game) is
+                // a try that failed, not a person signed out.
+                Fresh::Late => continue,
+                Fresh::Stop => return,
             };
             if let Ok(socket) = connect(&self.url, self.timing.dial).await {
                 next = Some((socket, token));
@@ -553,15 +566,15 @@ impl Runner {
         }
     }
 
-    /// Ask the page for a token: Some(Some) it came, Some(None) it couldn't
-    /// get one or didn't answer, None stop.
-    async fn fresh_token(&mut self) -> Option<Option<String>> {
+    /// Ask the page for a token.
+    async fn fresh_token(&mut self) -> Fresh {
         (self.line.tell)(Told::Token);
         tokio::select! {
-            () = sleep(self.timing.token) => Some(None),
+            () = sleep(self.timing.token) => Fresh::Late,
             cmd = self.commands.recv() => match cmd {
-                Some(Cmd::Token(token)) => Some(token),
-                Some(Cmd::Stop) | None => None,
+                Some(Cmd::Token(Some(token))) => Fresh::Token(token),
+                Some(Cmd::Token(None)) => Fresh::None,
+                Some(Cmd::Stop) | None => Fresh::Stop,
             },
         }
     }
@@ -1232,6 +1245,29 @@ mod tests {
                 after_drop: true
             }
         );
+    }
+
+    #[tokio::test]
+    async fn a_page_that_never_hands_over_a_token_is_a_drop_not_signed_out() {
+        let (listener, port) = listen().await;
+        let timing = Timing {
+            token: Duration::from_millis(50),
+            ..quick()
+        };
+        let (_sender, mut heard, served) =
+            connected(dial(port, vec![AVC1], false), timing, &listener).await;
+        drop(served);
+        // Asked each try, never answered: the tries run out as a drop.
+        let mut asked = 0;
+        let closed = loop {
+            match heard.told(|_| true).await {
+                Told::Token => asked += 1,
+                Told::Closed { code, after_drop } => break (code, after_drop),
+                _ => {}
+            }
+        };
+        assert_eq!(asked, RETRIES);
+        assert_eq!(closed, (DROPPED, true));
     }
 
     #[tokio::test]

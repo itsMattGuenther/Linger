@@ -440,6 +440,7 @@ class Sharing {
     if (source.kind === "shell") {
       source.capture.onFrame = (frame) => this.shellFrame(frame);
       source.capture.onPicture = (picture) => {
+        this.#seen = true;
         if (!this.#done) for (const listener of pictureListeners) listener(picture);
       };
       // The screen went (a shared window closed), or the shell couldn't read
@@ -448,8 +449,13 @@ class Sharing {
         if (why === "failed") shellFailed();
         this.finish(why === "gone" ? null : "no-frames");
       };
-      // The shell looks at the share itself, and says what it saw.
-      source.capture.onLooked = (black) => this.looked(black);
+      // The shell looks at the share itself, and says what it saw. It looks
+      // whether or not anybody watches, and encodes nothing until somebody
+      // does (#733): a look is the picture coming, before any frame is.
+      source.capture.onLooked = (black) => {
+        this.#seen = true;
+        this.looked(black);
+      };
       // What the shell's own socket heard, when the shell sends it (#1030).
       source.capture.onWant = (codecs) => this.wanted(codecs);
       source.capture.onClosed = (code, afterDrop) => {

@@ -248,7 +248,9 @@ type Told = { id: number; sent: number };
 /** The share's `says`, for the stand-in shell's own socket to tell the page what it heard. */
 let shellSays: Told | null = null;
 /** The stand-in shell sending a share itself, on its own socket (the Windows app, #1030). */
-let shellSending: { frame: (frame: ArrayBuffer, key: boolean) => void; stop: () => void } | null = null;
+let shellSending: { frame: (frame: ArrayBuffer, key: boolean) => void; stop: () => void; wanted: () => boolean } | null = null;
+/** The page passed on a want with a format in it (`screen_share_want`). */
+let shellWanted = false;
 /** Frames the stand-in shell sent on its own socket. */
 let shellSent = 0;
 /** The tokens the page handed the stand-in shell when it asked. */
@@ -291,6 +293,7 @@ function sendFromShell(to: { baseUrl: string; token: string; sessionId: string; 
       }, 20)
     : 0;
   return {
+    wanted: () => state.wanted.length > 0,
     frame: (frame, key) => {
       state.captured += 1;
       if (state.captured === 1) tell(says, { op: "counts", captured: 1, codecs: {} });
@@ -332,6 +335,9 @@ function shellShare(fps: number, frames: { id: number; sent: number }, pictures:
   let tick = 0;
   const timer = window.setInterval(() => {
     if (!context || encoder.state !== "configured") return;
+    // `quiet` and `hangs` encode nothing until somebody watches, as the
+    // real shells do (#733); they still look once a second.
+    if ((shellMode === "quiet" || shellMode === "hangs") && !(shellSending ? shellSending.wanted() : shellWanted)) return;
     tick += 1;
     context.fillStyle = colour;
     context.fillRect(0, 0, 640, 360);
@@ -388,6 +394,7 @@ if (new URLSearchParams(location.search).has("shell")) {
     if (command === "screen_share_want" && typeof args === "object" && args !== null) {
       const codecs: unknown = Reflect.get(args, "codecs");
       shellAsked.push(`want ${Array.isArray(codecs) ? codecs.join(",") : "?"}`);
+      shellWanted = Array.isArray(codecs) && codecs.length > 0;
     }
     if (command === "screen_share_preview") shellPreview = typeof args === "object" && args !== null && Reflect.get(args, "shown") === true;
     if (command === "screen_share_stop") {
@@ -404,7 +411,9 @@ if (new URLSearchParams(location.search).has("shell")) {
       const given = typeof args === "object" && args !== null ? args : {};
       const read = (key: string): unknown => Reflect.get(given, key);
       const [baseUrl, token, sessionId] = [read("baseUrl"), read("token"), read("sessionId")];
-      if (shellMode === "unreachable" || !shellSays || typeof baseUrl !== "string" || typeof token !== "string" || typeof sessionId !== "string") throw "refused";
+      // `hangs`: a server that never answers, as the real shell's dial waits 10 s for.
+      if (shellMode === "hangs") await new Promise((answer) => window.setTimeout(answer, 10_000));
+      if (shellMode === "unreachable" || shellMode === "hangs" || !shellSays || typeof baseUrl !== "string" || typeof token !== "string" || typeof sessionId !== "string") throw "refused";
       const formats = new URLSearchParams(location.search).get("formats");
       shellSending = sendFromShell({ baseUrl, token, sessionId, sound: read("sound") === true }, shellFps, formats === null ? ["vp8"] : formats.split(","), shellSays);
       return { sound: read("sound") === true };
@@ -438,6 +447,7 @@ if (new URLSearchParams(location.search).has("shell")) {
     shellSending = null;
     shellSays = says;
     shellFps = fps;
+    shellWanted = false;
     shellStop = shellShare(fps, frames, pictures, says);
     // `?formats=avc1,vp8`: a shell whose graphics card makes H.264 (#733).
     const formats = new URLSearchParams(location.search).get("formats");

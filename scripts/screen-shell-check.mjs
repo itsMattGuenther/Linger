@@ -35,16 +35,26 @@ const children = [];
 const data = mkdtempSync(join(tmpdir(), "linger-screen-shell-"));
 
 function cleanUp() {
-  for (const child of children) child.kill("SIGTERM");
+  for (const child of children) {
+    // Each started in a group of its own: cargo's test binary under it goes too.
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      child.kill("SIGTERM");
+    }
+  }
   rmSync(data, { recursive: true, force: true });
 }
 process.on("exit", cleanUp);
 process.on("SIGINT", () => process.exit(130));
+// A timeout's stop too: the children are in groups of their own, so only
+// this takes them down with it.
+process.on("SIGTERM", () => process.exit(143));
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function start(command, args, options) {
-  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], ...options });
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], detached: true, ...options });
   children.push(child);
   return child;
 }
@@ -232,8 +242,10 @@ async function main() {
   );
   verdict("the sound reaches the watcher", seen.sounds > 100, `${seen.sounds} packets`);
   // The last few seconds, steady.
-  const steady = before.filter((frame) => frame.at > before.at(-1).at - 4_000);
-  const fps = (steady.length - 1) / ((steady.at(-1).at - steady[0].at) / 1_000);
+  // No frames at all fails here, with the rest still checked and the
+  // shell's output shown, rather than stopping the script.
+  const steady = before.length > 1 ? before.filter((frame) => frame.at > before.at(-1).at - 4_000) : [];
+  const fps = steady.length > 1 ? (steady.length - 1) / ((steady.at(-1).at - steady[0].at) / 1_000) : 0;
   const even = gaps(steady);
   verdict("frames reach the watcher at about 60 a second", fps > 57, `${fps.toFixed(1)} a second`);
   verdict(

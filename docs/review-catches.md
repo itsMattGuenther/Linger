@@ -153,6 +153,18 @@ to be right for every shape that window takes.
   session mid-replay. Rule: a test of code that waits on a queue uses the
   real queue (`docs/testing-strategy.md`, "What reviews have taught").
 
+- **#740: a shell share nobody watches stopped after 8 seconds.** Found in
+  #1043. The shell encodes nothing until somebody watches (#733), and
+  the page counted only frames as proof the screen was coming, so a share
+  nobody opened in 8 seconds ended as "couldn't read your screen"; on
+  Windows a server that never answered the shell's 10-second dial did the
+  same before the page could take over. Caught by the review gate.
+  *Missed because* the browser tests' stand-in shell encoded whether or not
+  anybody watched, so the case never came up. *Changed:* the shell's look
+  (once a second, watched or not) counts as the picture coming, and the
+  stand-in has a `quiet` mode that encodes only when wanted, as the real
+  shells do, with tests on Linux and Windows.
+
 ## A script that assumes one machine's layout
 
 - **#757: NVIDIA's libraries were looked for where Arch keeps them.** On
