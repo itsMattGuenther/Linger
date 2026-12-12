@@ -104,6 +104,8 @@ export function mayShareThroughShell(): boolean {
 /** Whether the shell can share a screen here: null until it has said. Asked once. */
 let available: boolean | null = null;
 let asking = false;
+/** Each time the shell is asked again after a failure: only the last answer counts. */
+let reasks = 0;
 const listeners = new Set<() => void>();
 
 export function shellShares(): boolean | null {
@@ -134,19 +136,23 @@ export function shellFailed(): void {
 }
 
 /**
- * A share from the Windows app's shell failed partway: the page shares
- * until the shell, asked again, says whether the rest of this run is its.
- * Its card's H.264 or its capture failing says no; its AV1 encoder failing
- * gives up AV1 alone, so the next share is the shell's H.264 (#1032).
+ * A share from the Windows app's shell failed partway: the shell, asked
+ * again, says whether the rest of this run is its. Its card's H.264 or its
+ * capture failing says no, and the rest shares from the page; its AV1
+ * encoder failing gives up AV1 alone, so the next share is the shell's
+ * H.264 (#1032). A share started before it answers is refused by a shell
+ * that gave up (`no-encoder`), and the page's is next.
  */
 export function shellFailedPartway(): void {
   if (!mayShareThroughShell()) return;
-  settle(false);
+  const ask = ++reasks;
   invoke<unknown>("screen_share_available").then(
     (said) => {
-      if (said === true) settle(true);
+      if (ask === reasks && said !== true) settle(false);
     },
-    () => undefined,
+    () => {
+      if (ask === reasks) settle(false);
+    },
   );
 }
 

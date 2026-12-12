@@ -358,7 +358,8 @@ function shellShare(fps: number, frames: { id: number; sent: number }, pictures:
   };
   shellKeyframe = keyframe;
   if (shellMode === "fails" || shellMode === "av1-fails") {
-    const gaveUp = shellMode === "fails";
+    // Only the Windows app's shell gives up: the Linux app's shares in VP8 after.
+    const gaveUp = shellMode === "fails" && /\bWindows\b/.test(navigator.userAgent);
     window.setTimeout(() => {
       if (gaveUp) shellGaveUp = true;
       tell(says, { op: "ended", why: "failed" });

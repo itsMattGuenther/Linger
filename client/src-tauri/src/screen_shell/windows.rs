@@ -3095,6 +3095,14 @@ mod tests {
 
     #[test]
     fn an_av1_encoder_failing_ends_the_share_and_gives_up_av1_alone() {
+        /// Puts AV1 back for the rest of this run's tests, failed or not.
+        struct PutBack;
+        impl Drop for PutBack {
+            fn drop(&mut self) {
+                AV1_FAILED.store(false, Ordering::Relaxed);
+            }
+        }
+        let _put_back = PutBack;
         assert!(std::ptr::eq(gives_up(ScreenCodec::Av1), &AV1_FAILED));
         assert!(std::ptr::eq(gives_up(ScreenCodec::Avc1), &FAILED));
         let said: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -3110,8 +3118,6 @@ mod tests {
         assert_eq!(*lock(&said), ["AV1 broke".to_string()]);
         assert!(AV1_FAILED.load(Ordering::Relaxed));
         assert!(!av1_available());
-        // The rest of this run's tests have AV1 as the card gives it.
-        AV1_FAILED.store(false, Ordering::Relaxed);
     }
 
     #[test]

@@ -217,15 +217,17 @@ describe("sharing through the Windows app's shell (#1030)", () => {
     shell.answer = () => Promise.resolve(true);
     shellShares();
     await vi.waitFor(() => expect(shellShares()).toBe(true));
+    const asked = () => shell.calls.filter((call) => call.command === "screen_share_available").length;
     shellFailedPartway();
-    // The page until the shell answers, then the shell, which still shares.
-    expect(shellShares()).toBe(false);
-    await vi.waitFor(() => expect(shellShares()).toBe(true));
-    // Its card's H.264 failing: the shell says no, and the page's it stays.
+    // Asked again, the shell still shares: its answer stands, never false between.
+    expect(asked()).toBe(2);
+    await Promise.resolve();
+    expect(shellShares()).toBe(true);
+    // Its card's H.264 failing: the shell says no, and the page's it is.
     shell.answer = () => Promise.resolve(false);
     shellFailedPartway();
-    await vi.waitFor(() => expect(shell.calls.filter((call) => call.command === "screen_share_available")).toHaveLength(3));
-    expect(shellShares()).toBe(false);
+    expect(asked()).toBe(3);
+    await vi.waitFor(() => expect(shellShares()).toBe(false));
   });
 
   it("offers H.264 alone where the shell makes nothing else", async () => {

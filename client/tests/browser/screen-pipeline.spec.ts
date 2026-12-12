@@ -848,7 +848,9 @@ test.describe("through the Windows app's shell", () => {
     expect(await starts(page)).toBe(1);
     await expect.poll(() => page.evaluate(() => window.loop.share_stopped()), { timeout: 10_000 }).toBe("no-frames");
     // Asked again, the shell says it still shares: AV1 alone was given up.
-    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    const asked = () => page.evaluate(() => window.loop.shell_asked().filter((command) => command === "screen_share_available").length);
+    await expect.poll(asked).toBe(2);
+    expect(await page.evaluate(() => window.loop.shell_shares())).toBe(true);
     await page.evaluate(() => window.loop.shell("ok"));
     await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
     await expect.poll(() => page.evaluate(() => window.loop.share_state())).not.toBeNull();
