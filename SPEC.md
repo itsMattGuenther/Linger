@@ -1709,7 +1709,8 @@ screen"), or that it couldn't. The Windows app shares it (Windows 10 version 200
 later), since Windows can capture every program's sound but one: Linger's. The Linux app
 shares it through PipeWire (#1034): every program's sound but Linger's and the programs it
 started, and none from a program that doesn't say which it is; where PipeWire 1.4 or later
-doesn't play the computer's sound, or its tools aren't there, the picture goes alone, as before. Every app plays it: the computer apps in the call, through the Speakers
+doesn't handle the computer's sound, or its tools aren't there, the picture goes alone, as
+before. Every app plays it: the computer apps in the call, through the Speakers
 picked in Settings; a phone where its web engine can decode it, and where it can't, its
 screen says so. A watched screen with sound has a speaker that turns it off and on, and
 on a computer a slider for how loud it is, both kept on that device and nobody else's

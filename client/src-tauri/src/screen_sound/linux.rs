@@ -92,9 +92,10 @@ fn targets(channel: &str) -> &'static [&'static str] {
 const RAW_SINCE: (u32, u32, u32) = (1, 4, 0);
 
 /// Whether this app can share the computer's sound here: PipeWire's tools,
-/// new enough, with PipeWire running and playing the sound. A computer whose
+/// new enough, with PipeWire running and handling the sound. A computer whose
 /// sound PulseAudio plays has PipeWire for the screen alone, with no sound
-/// in it. Asking reads the graph once and opens no recording.
+/// in it. Asking reads the graph once and opens no recording; the page asks
+/// once a run, so the answer rests on what stays put.
 pub fn available() -> bool {
     [RECORD, DUMP, LINK].iter().all(|tool| on_path(tool))
         && pipewire_running()
@@ -104,13 +105,19 @@ pub fn available() -> bool {
         })
 }
 
-/// Whether PipeWire's socket is where its tools will look for it: in
-/// `PIPEWIRE_RUNTIME_DIR`, or else `XDG_RUNTIME_DIR`, as libpipewire looks.
+/// Whether PipeWire's socket is where its tools will look for it.
 fn pipewire_running() -> bool {
-    let socket = std::env::var_os("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());
-    std::env::var_os("PIPEWIRE_RUNTIME_DIR")
-        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
-        .is_some_and(|dir| std::path::Path::new(&dir).join(socket).exists())
+    socket_at(|name| std::env::var_os(name)).is_some_and(|socket| socket.exists())
+}
+
+/// Where PipeWire's tools look for its socket, from the environment `env`
+/// gives: `PIPEWIRE_REMOTE`'s name (`pipewire-0` without one) in
+/// `PIPEWIRE_RUNTIME_DIR`, or else `XDG_RUNTIME_DIR`, as libpipewire looks.
+fn socket_at(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    let socket = env("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());
+    env("PIPEWIRE_RUNTIME_DIR")
+        .or_else(|| env("XDG_RUNTIME_DIR"))
+        .map(|dir| std::path::Path::new(&dir).join(socket))
 }
 
 /// Whether `pw-record --version` says a PipeWire of `RAW_SINCE` or later:
@@ -135,14 +142,16 @@ fn new_enough(said: &[u8]) -> bool {
             .all(|version| version.is_some_and(|version| version >= RAW_SINCE))
 }
 
-/// Whether PipeWire plays the computer's sound: it has somewhere to play it.
+/// Whether PipeWire handles the computer's sound: a sound card (an
+/// `Audio/Device`, there even with all its outputs off) or anything to play
+/// or record sound through is in its graph. A PipeWire there for the screen
+/// alone has none of them.
 fn plays_sound(graph: &[Object]) -> bool {
     graph.iter().any(|object| {
-        object.is("Node")
-            && object
-                .info
-                .as_ref()
-                .is_some_and(|info| text(&info.props.class) == Some("Audio/Sink"))
+        (object.is("Device") || object.is("Node"))
+            && object.info.as_ref().is_some_and(|info| {
+                text(&info.props.class).is_some_and(|class| class.starts_with("Audio/"))
+            })
     })
 }
 
@@ -1079,16 +1088,49 @@ mod tests {
     }
 
     #[test]
-    fn a_pipewire_with_nowhere_to_play_sound_doesnt_play_the_computers() {
+    fn a_pipewire_for_the_screen_alone_doesnt_play_the_computers_sound() {
         // PipeWire for the screen alone, PulseAudio playing the sound.
         let screen_only = objects(vec![
             client(3, Some(300), Some(300)),
             node(30, "Video/Source", 3, json!({})),
             node(31, "Stream/Input/Video", 3, json!({})),
+            json!({ "id": 32, "type": "PipeWire:Interface:Device",
+                    "info": { "props": { "media.class": "Video/Device" } } }),
         ]);
         assert!(!plays_sound(&screen_only));
         let with_speakers = objects(graph(vec![]));
         assert!(plays_sound(&with_speakers));
+        // A sound card whose outputs are all off, or a headset not yet
+        // connected to a computer with one: still PipeWire's sound.
+        let card_off = objects(vec![json!({ "id": 40, "type": "PipeWire:Interface:Device",
+                    "info": { "props": { "media.class": "Audio/Device" } } })]);
+        assert!(plays_sound(&card_off));
+    }
+
+    #[test]
+    fn pipewires_socket_is_looked_for_where_its_tools_look() {
+        use std::ffi::OsString;
+        use std::path::PathBuf;
+        let env = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            }
+        };
+        assert_eq!(
+            socket_at(env(&[("XDG_RUNTIME_DIR", "/run/user/1000")])),
+            Some(PathBuf::from("/run/user/1000/pipewire-0"))
+        );
+        assert_eq!(
+            socket_at(env(&[
+                ("XDG_RUNTIME_DIR", "/run/user/1000"),
+                ("PIPEWIRE_RUNTIME_DIR", "/run/pipewire"),
+                ("PIPEWIRE_REMOTE", "pipewire-1"),
+            ])),
+            Some(PathBuf::from("/run/pipewire/pipewire-1"))
+        );
+        assert_eq!(socket_at(env(&[])), None);
     }
 
     #[test]

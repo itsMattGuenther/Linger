@@ -128,7 +128,7 @@ const captureListeners = new Set<() => void>();
 /**
  * Whether this app can share the computer's sound: the desktop shell says
  * (`screen_sound_available`): Windows 10 2004 or later, and Linux with
- * PipeWire and its tools (#1034).
+ * PipeWire 1.4 or later handling the sound, and its tools (#1034).
  * False, without asking, outside a desktop app.
  */
 export function capturesSound(): boolean | null {

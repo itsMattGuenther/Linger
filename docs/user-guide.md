@@ -1090,7 +1090,7 @@ included, so nobody hears themselves come back. A small speaker after
 box says so and the picture goes on without it. Talk through your microphone
 as usual. The Windows app shares the sound on Windows 10 version 2004 or
 later. The Linux app shares it through PipeWire 1.4 or later, where PipeWire
-plays the computer's sound (Ubuntu 24.04 and Debian 12 have older ones,
+handles the computer's sound (Ubuntu 24.04 and Debian 12 have older ones,
 and a desktop whose sound goes through PulseAudio doesn't offer it); it
 needs PipeWire's command-line tools (`pw-record`, `pw-dump` and `pw-link`:
 Arch's `pipewire-audio`, Debian and Ubuntu's `pipewire-bin`, Fedora's
