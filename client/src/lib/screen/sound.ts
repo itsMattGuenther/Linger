@@ -126,8 +126,9 @@ let asking = false;
 const captureListeners = new Set<() => void>();
 
 /**
- * Whether this app can share the computer's sound: the desktop shell says,
- * and only Windows 10 2004 or later can (`screen_sound_available`).
+ * Whether this app can share the computer's sound: the desktop shell says
+ * (`screen_sound_available`): Windows 10 2004 or later, and Linux with
+ * PipeWire and its tools (#1034).
  * False, without asking, outside a desktop app.
  */
 export function capturesSound(): boolean | null {

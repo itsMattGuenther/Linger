@@ -2807,10 +2807,11 @@ it has started, and closes it (4002).
 
 **The computer's sound (#736).** A share can carry what the sharing computer plays, less
 everything Linger itself plays: a video, a game, a clip in a slide, never the call's own
-voices or chimes, which would come back to everybody late. Only the Windows app sends it
-for now, captured by its shell with Windows' process loopback, which leaves out Linger's
-own process and the web engine's under it (`client/src-tauri/src/screen_sound/`). Every
-app can play it.
+voices or chimes, which would come back to everybody late. The desktop apps send it,
+captured by their shell: on Windows with Windows' process loopback, which leaves out
+Linger's own process and the web engine's under it, and on Linux through PipeWire, every
+program's output linked to a recording of Linger's but those of Linger's own processes
+and those that play another's sound on (#1034) (`client/src-tauri/src/screen_sound/`). Every app can play it.
 
 - **The server says it passes sound on**, in `GET /server`'s `screen_sound: true`
   (exactly when it passes screens on), and on a share socket, in `want`: `sound: true`

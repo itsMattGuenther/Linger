@@ -1088,9 +1088,14 @@ never the call: Linger leaves out its own sounds, everybody's voices
 included, so nobody hears themselves come back. A small speaker after
 "Sharing your screen" says the sound is going; if it couldn't be shared, the
 box says so and the picture goes on without it. Talk through your microphone
-as usual. For now only the Windows app shares the sound, on Windows 10
-version 2004 or later; the Linux app shares the picture alone until it can
-keep its own voice out of what your desktop plays.
+as usual. The Windows app shares the sound on Windows 10 version 2004 or
+later. The Linux app shares it through PipeWire, which most desktops use
+now; it needs PipeWire's command-line tools (`pw-record`, `pw-dump` and
+`pw-link`: Arch's `pipewire-audio`, Debian and Ubuntu's `pipewire-bin`,
+Fedora's `pipewire-utils`). A program that doesn't say which program it is
+to PipeWire is left out, rather than risk sending the call back, and so is
+an equalizer or effects program your sound goes through: the programs'
+own sound is taken before it.
 
 **Hearing a shared screen.** A screen with sound has a speaker beside Full
 screen: press it to turn the sound off, and again to bring it back. On a

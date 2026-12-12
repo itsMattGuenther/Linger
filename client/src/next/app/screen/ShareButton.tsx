@@ -12,7 +12,8 @@ export interface ShareControl {
   unavailable?: string;
   /**
    * "Share the computer's sound" is offered (#736): this app can capture it
-   * (the Windows app, on Windows 10 2004 and later) and the server passes it
+   * (the Windows app, on Windows 10 2004 and later, and the Linux app with
+   * PipeWire, #1034) and the server passes it
    * on. Its on or off is kept on this computer (`lib/screen/sound.ts`), and
    * `onShare` reads it.
    */
