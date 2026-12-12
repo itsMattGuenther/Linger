@@ -75,6 +75,7 @@
  * typing, somebody leaving voice. What the page was asked to do is written to
  * `body[data-did]`.
  */
+import type { ScreenQuality } from "../../src/generated/ScreenQuality";
 import { StrictMode, useCallback, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CreatePollRequest } from "../../src/generated/CreatePollRequest";
@@ -397,6 +398,10 @@ function slide(): MediaStream {
 
 /** `&sound` (#736): what of the computer's sound there is here. */
 const SOUND = query.get("sound");
+const QUALITIES = query
+  .get("qualities")
+  ?.split(",")
+  .filter((one): one is ScreenQuality => one === "original" || one === "best" || one === "high" || one === "low");
 
 function screenPane(inVoiceHere: boolean, hearing: boolean, loudness: number): ChatPane["screen"] {
   const showing = SCREEN === "watching" || SCREEN === "waiting" || SCREEN === "unplayable" || SCREEN === "ended" || SCREEN === "lost";
@@ -441,7 +446,9 @@ function screenPane(inVoiceHere: boolean, hearing: boolean, loudness: number): C
       ? {
           sharing: SCREEN === "sharing",
           sound: SOUND !== null,
-          onShare: (fps) => note(`share:${fps}${SOUND !== null && shareSoundOn() ? " with sound" : ""}`),
+          // `&qualities=original,best,high,low`: the options offered (#1031).
+          ...(QUALITIES ? { qualities: QUALITIES } : {}),
+          onShare: (quality) => note(`share:${quality}${SOUND !== null && shareSoundOn() ? " with sound" : ""}`),
           onStop: () => note("stop sharing"),
         }
       : undefined,

@@ -23,12 +23,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use linger_core::limits::{
-    MAX_SCREENS_PER_ROOM, MAX_SCREEN_SOUND_BYTES, MAX_SCREEN_WATCH_BYTES, SCREEN_BURST_BYTES,
-    SCREEN_KEYFRAME_EVERY_MS, SCREEN_MAX_BITS_PER_SECOND,
-};
+use linger_core::limits::{MAX_SCREENS_PER_ROOM, MAX_SCREEN_SOUND_BYTES, SCREEN_KEYFRAME_EVERY_MS};
 use linger_core::screen::{
-    ScreenCodec, ScreenFrameHead, ScreenShare, ScreenShareSays, ScreenSoundHead, ScreenWatchSays,
+    ScreenCeiling, ScreenCodec, ScreenFrameHead, ScreenQuality, ScreenShare, ScreenShareSays,
+    ScreenSoundHead, ScreenWatchSays,
 };
 use linger_core::RoomId;
 use tokio::sync::mpsc;
@@ -108,7 +106,9 @@ struct Share {
     wanted: Vec<ScreenCodec>,
     /// When a key frame was last asked for, by format.
     asked: HashMap<ScreenCodec, Instant>,
-    /// What this share may still send at once (`SCREEN_BURST_BYTES` at most).
+    /// What this share may send (#1031): its server's, when it started.
+    ceiling: ScreenCeiling,
+    /// What this share may still send at once (`ceiling.burst_bytes` at most).
     budget: f64,
     filled: Instant,
 }
@@ -116,12 +116,13 @@ struct Share {
 impl Share {
     /// Whether `bytes` more fit under the share's ceiling at `now`, taken
     /// from what it may still send if so: a bucket that fills at
-    /// `SCREEN_MAX_BITS_PER_SECOND` and holds `SCREEN_BURST_BYTES`. Frames
-    /// and sound draw on the same one (#736).
+    /// the ceiling's bits a second and holds its burst. Frames and sound
+    /// draw on the same one (#736).
     fn afford(&mut self, bytes: usize, now: Instant) -> bool {
         let elapsed = now.saturating_duration_since(self.filled).as_secs_f64();
         self.filled = now;
-        self.budget = (self.budget + elapsed * bytes_per_second()).min(budget_cap());
+        self.budget =
+            (self.budget + elapsed * bytes_per_second(self.ceiling)).min(budget_cap(self.ceiling));
         #[allow(clippy::cast_precision_loss)]
         let cost = bytes as f64;
         if self.budget < cost {
@@ -161,9 +162,9 @@ impl Watch {
     /// much more than half its bytes' worth waiting. A watcher that's still
     /// full would only refuse one, and every key frame asked for on its
     /// behalf costs everybody else's picture its detail.
-    fn has_room(&self) -> bool {
+    fn has_room(&self, watch_bytes: usize) -> bool {
         self.line.frames.capacity() > 0
-            && self.line.queued.load(Ordering::Relaxed) < MAX_SCREEN_WATCH_BYTES / 2
+            && self.line.queued.load(Ordering::Relaxed) < watch_bytes / 2
     }
 
     /// Its own line couldn't keep up and it was skipped forward: the app
@@ -173,11 +174,24 @@ impl Watch {
     }
 }
 
-#[derive(Default)]
 struct Board {
     shares: HashMap<String, Share>,
     watches: HashMap<String, Watch>,
     sockets: u64,
+    /// The biggest option a share may be here (`LINGER_SCREEN_QUALITY`,
+    /// #1031), and so what a share may send.
+    quality: ScreenQuality,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            shares: HashMap::new(),
+            watches: HashMap::new(),
+            sockets: 0,
+            quality: ScreenQuality::Original,
+        }
+    }
 }
 
 /// The screen-sharing half of the gateway.
@@ -342,6 +356,17 @@ pub struct Showing {
 }
 
 impl Screens {
+    /// Keep shares to `quality` (the host's `LINGER_SCREEN_QUALITY`,
+    /// #1031): a share started from now on may send that option's ceiling.
+    pub fn keep_to(&self, quality: ScreenQuality) {
+        lock(self).quality = quality;
+    }
+
+    /// The biggest option a share may be here.
+    pub fn quality(&self) -> ScreenQuality {
+        lock(self).quality
+    }
+
     /// What `voice.state` says of `session`: the share it makes, and whose it
     /// watches.
     #[must_use]
@@ -396,7 +421,8 @@ impl Screens {
             socket,
             wanted: Vec::new(),
             asked: HashMap::new(),
-            budget: budget_cap(),
+            ceiling: board.quality.ceiling(),
+            budget: budget_cap(board.quality.ceiling()),
             filled: now,
         };
         if let Some(old) = board.shares.insert(session.to_owned(), share) {
@@ -700,6 +726,7 @@ impl Screens {
             return false;
         }
         let over = !share.afford(frame.len(), now);
+        let watch_bytes = share.ceiling.watch_bytes;
 
         let mut went = false;
         let mut behind = false;
@@ -718,12 +745,12 @@ impl Screens {
                     // take one: asked for while it's still full, the sharer
                     // sent one twice a second for as long as it stayed
                     // behind, and it took none of them.
-                    behind |= watch.has_room();
+                    behind |= watch.has_room(watch_bytes);
                     continue;
                 }
                 watch.gated = false;
             }
-            if watch.line.queued.load(Ordering::Relaxed) + frame.len() > MAX_SCREEN_WATCH_BYTES {
+            if watch.line.queued.load(Ordering::Relaxed) + frame.len() > watch_bytes {
                 // Too much waiting for it already, however few frames: it
                 // waits for a key frame, asked for once it has room, and is
                 // told its picture was behind.
@@ -797,13 +824,13 @@ impl Screens {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn bytes_per_second() -> f64 {
-    SCREEN_MAX_BITS_PER_SECOND as f64 / 8.0
+fn bytes_per_second(ceiling: ScreenCeiling) -> f64 {
+    ceiling.bits_per_second as f64 / 8.0
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn budget_cap() -> f64 {
-    SCREEN_BURST_BYTES as f64
+fn budget_cap(ceiling: ScreenCeiling) -> f64 {
+    ceiling.burst_bytes as f64
 }
 
 #[cfg(test)]
@@ -812,6 +839,11 @@ mod tests {
     use linger_core::limits::{SCREEN_SOUND_QUEUE, SCREEN_WATCH_QUEUE};
 
     const VP8: ScreenCodec = ScreenCodec::Vp8;
+
+    /// What a share may send on a board left as it starts: every option.
+    fn ceiling() -> ScreenCeiling {
+        ScreenQuality::Original.ceiling()
+    }
     const AVC: ScreenCodec = ScreenCodec::Avc1;
 
     fn room() -> RoomId {
@@ -1105,6 +1137,73 @@ mod tests {
     }
 
     #[test]
+    fn a_host_keeping_shares_to_high_keeps_todays_ceiling_for_the_shares_started_after() {
+        use linger_core::limits::{SCREEN_BURST_BYTES, SCREEN_MAX_BITS_PER_SECOND};
+        let screens = Screens::default();
+        assert_eq!(screens.quality(), ScreenQuality::Original);
+        let here = room();
+        let before = Sharer::start(&screens, "s", here, &[VP8]);
+        screens.keep_to(ScreenQuality::High);
+        assert_eq!(screens.quality(), ScreenQuality::High);
+        let after = Sharer::start(&screens, "t", here, &[VP8]);
+        let _watchers = (
+            Watcher::start(&screens, "w", here, "s", &[VP8]),
+            Watcher::start(&screens, "v", here, "t", &[VP8]),
+        );
+        let at = Instant::now() + Duration::from_millis(1);
+        // Today's burst, 2 MiB, takes two frames of 900 KB at once, not three.
+        let frame_of = |size| frame(VP8, true, size);
+        let big = 900_000;
+        const { assert!(SCREEN_BURST_BYTES < 3 * 900_012 && SCREEN_BURST_BYTES > 2 * 900_012) };
+        assert!(screens.frame_at("t", after.socket, &frame_of(big), at));
+        assert!(screens.frame_at("t", after.socket, &frame_of(big), at));
+        assert!(!screens.frame_at("t", after.socket, &frame_of(big), at));
+        // The share from before keeps the ceiling it started with.
+        for _ in 0..4 {
+            assert!(screens.frame_at("s", before.socket, &frame_of(big), at));
+        }
+        assert_eq!(
+            ScreenQuality::High.ceiling().bits_per_second,
+            SCREEN_MAX_BITS_PER_SECOND
+        );
+        assert_eq!(ScreenQuality::Low.ceiling(), ScreenQuality::High.ceiling());
+    }
+
+    #[test]
+    fn high_at_8_mbits_goes_through_a_server_kept_to_high_without_a_drop() {
+        // High aims for 8 Mbit/s on a server that says `screen_quality`
+        // (#1031), which may be kept to High's ceiling: ten seconds at 60
+        // frames a second, a 250 KB key frame every two, and the rest of
+        // each second's megabyte in even frames, pass whole.
+        let screens = Screens::default();
+        screens.keep_to(ScreenQuality::High);
+        let here = room();
+        let sharer = Sharer::start(&screens, "s", here, &[AVC]);
+        let mut watcher = Watcher::start(&screens, "w", here, "s", &[AVC]);
+        let start = Instant::now();
+        let second = 8_000_000 / 8;
+        let key = 250_000;
+        let mut passed = 0;
+        for index in 0..600u32 {
+            let at = start + Duration::from_micros(u64::from(index) * 1_000_000 / 60);
+            let keyed = index % 120 == 0;
+            let size = if keyed {
+                key
+            } else if (index / 60) % 2 == 0 {
+                (second - key) / 59
+            } else {
+                second / 60
+            };
+            assert!(
+                screens.frame_at("s", sharer.socket, &frame(AVC, keyed, size), at),
+                "frame {index} was dropped"
+            );
+            passed += watcher.got();
+        }
+        assert_eq!(passed, 600);
+    }
+
+    #[test]
     fn a_share_over_its_ceiling_is_dropped_and_its_watchers_wait_for_a_key_frame() {
         let screens = Screens::default();
         let here = room();
@@ -1112,7 +1211,7 @@ mod tests {
         let mut watcher = Watcher::start(&screens, "w", here, "s", &[VP8]);
         // One moment for all of it: the bucket fills only as time passes.
         let at = Instant::now() + Duration::from_millis(1);
-        let big = usize::try_from(SCREEN_BURST_BYTES / 4).expect("fits") - 2_000;
+        let big = usize::try_from(ceiling().burst_bytes / 4).expect("fits") - 2_000;
         // Four nearly quarter-bursts at once fit; a fifth is over.
         assert!(screens.frame_at("s", sharer.socket, &frame(VP8, true, big), at));
         for _ in 0..3 {
@@ -1169,7 +1268,8 @@ mod tests {
         // each: the watcher reads none of them.
         let start = Instant::now() + Duration::from_millis(1);
         let big = 900 * 1024;
-        let sent = (0..6)
+        let fit = ceiling().watch_bytes / (big + 12);
+        let sent = (0..u64::try_from(fit + 2).expect("fits"))
             .filter(|at| {
                 screens.frame_at(
                     "s",
@@ -1179,9 +1279,9 @@ mod tests {
                 )
             })
             .count();
-        // Four fit under MAX_SCREEN_WATCH_BYTES; past that it's held, not queued.
-        assert_eq!(sent, MAX_SCREEN_WATCH_BYTES / (big + 12));
-        assert!(watcher.queued.load(Ordering::Relaxed) <= MAX_SCREEN_WATCH_BYTES);
+        // As many as fit under the watcher's bytes; past that it's held, not queued.
+        assert_eq!(sent, fit);
+        assert!(watcher.queued.load(Ordering::Relaxed) <= ceiling().watch_bytes);
         // Once it has read them it carries on, from a key frame.
         assert_eq!(watcher.got(), sent);
         assert_eq!(watcher.queued.load(Ordering::Relaxed), 0);
@@ -1328,12 +1428,13 @@ mod tests {
         assert!(screens.sound_at("s", sharer.socket, &sound(300), at));
         assert_eq!(watcher.heard(), 1);
         // Spend the whole ceiling on frames, all at one moment.
-        let big = usize::try_from(SCREEN_BURST_BYTES / 4).expect("fits") - 2_000;
+        let big = usize::try_from(ceiling().burst_bytes / 4).expect("fits") - 2_000;
         assert!(screens.frame_at("s", sharer.socket, &frame(VP8, true, big), at));
         for _ in 0..3 {
             assert!(screens.frame_at("s", sharer.socket, &frame(VP8, false, big), at));
         }
-        let left = SCREEN_BURST_BYTES as usize - 4 * (big + 12) - (300 + 12);
+        let left =
+            usize::try_from(ceiling().burst_bytes).expect("fits") - 4 * (big + 12) - (300 + 12);
         // What's left goes on sound, a packet at a time, until it's gone.
         let packet = 1_000;
         let fits = left / (packet + 12);

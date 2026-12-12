@@ -357,7 +357,7 @@ function OneServer() {
                     share: {
                       sharing: SCREEN === "sharing",
                       unavailable: SCREEN === "full" ? "Three people are sharing here already." : undefined,
-                      onShare: (fps: number) => note(`share:${fps}`),
+                      onShare: (quality: string) => note(`share:${quality}`),
                       onStop: () => note("stop sharing"),
                       // `&sound`: the computer's sound goes with it (#736), or `=failed` couldn't.
                       box:

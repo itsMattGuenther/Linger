@@ -81,9 +81,26 @@ test("in voice, Share asks which speed and starts at the one picked", async ({ p
     expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   }
   await menu.getByRole("menuitem", { name: "High quality, 1080p, 60 fps" }).click();
-  await expect.poll(() => did(page)).toContain("share:60");
+  await expect.poll(() => did(page)).toContain("share:high");
   // Picking closes it: left open, it came back when the share ended.
   await expect(menu).toBeHidden();
+});
+
+test("where the server allows it and the card makes it, Share offers Original size and Best quality first (#1031)", async ({ page }) => {
+  await chat(page, "?voice=mine&screen=shared&qualities=original,best,high,low");
+  await page.getByRole("group", { name: "Voice in this conversation" }).getByRole("button", { name: "Share your screen" }).click();
+  const menu = page.getByRole("menu", { name: "Share your screen" });
+  const items = menu.getByRole("menuitem");
+  await expect(items).toHaveCount(4);
+  await expect(items.nth(0)).toHaveAccessibleName("Original size, Up to 4K, 60 fps");
+  await expect(items.nth(1)).toHaveAccessibleName("Best quality, 1440p, 60 fps");
+  await expect(items.nth(2)).toHaveAccessibleName("High quality, 1080p, 60 fps");
+  await expect(items.nth(3)).toHaveAccessibleName("Low quality, 720p, 30 fps");
+  for (const line of await menu.locator(".k-menu-text, .k-menu-detail").all()) {
+    expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
+  await menu.getByRole("menuitem", { name: "Original size, Up to 4K, 60 fps" }).click();
+  await expect.poll(() => did(page)).toContain("share:original");
 });
 
 // The computer's sound (#736): a tick under Share's two choices where this
@@ -111,7 +128,7 @@ test("where the computer's sound can go, Share has a tick for it, off until it's
   await expect(menu).toBeVisible();
   await fits();
   await menu.getByRole("menuitem", { name: "High quality, 1080p, 60 fps" }).click();
-  await expect.poll(() => did(page)).toContain("share:60 with sound");
+  await expect.poll(() => did(page)).toContain("share:high with sound");
   // Kept on this computer.
   await page.reload();
   await expect(page.getByRole("log")).toBeVisible();
@@ -120,8 +137,8 @@ test("where the computer's sound can go, Share has a tick for it, off until it's
   await expect(again).toHaveAttribute("aria-checked", "true");
   await again.click();
   await page.getByRole("menu", { name: "Share your screen" }).getByRole("menuitem", { name: "Low quality, 720p, 30 fps" }).click();
-  await expect.poll(() => did(page)).toContain("share:30");
-  expect(await did(page)).not.toContain("share:30 with sound");
+  await expect.poll(() => did(page)).toContain("share:low");
+  expect(await did(page)).not.toContain("share:low with sound");
 });
 
 test("where it can't go, Share has no tick for the computer's sound", async ({ page }) => {

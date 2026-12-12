@@ -10,6 +10,7 @@ use linger_core::limits::{
     PUSH_SEND_WITHIN_MS, RESUME_BUFFER_MAX_FRAMES, SCREEN_ALIVE_MS, SCREEN_SHARE_LINE_AFTER_MS,
     VOICE_JOIN_LINE_AFTER_MS,
 };
+use linger_core::screen::ScreenQuality;
 
 use crate::auth::{DEFAULT_PASSWORD_CHECKS_AT_ONCE, MAX_PASSWORD_CHECKS_AT_ONCE};
 
@@ -168,6 +169,11 @@ pub struct Config {
     /// (#360, SPEC §4.20). On unless set to `off`: a host's way to turn it
     /// off without an update, should it ever need to be.
     pub screens: bool,
+    /// `LINGER_SCREEN_QUALITY`: the biggest option a share may be (#1031,
+    /// SPEC §4.20), and with it what a share may send. Every option
+    /// (`original`) unless set: a host on home internet, whose upload a big
+    /// share crowds, can keep shares smaller.
+    pub screen_quality: ScreenQuality,
     /// `LINGER_PUSH` and `LINGER_PUSH_RELAY`: the relay phone notifications
     /// go through (SPEC §4.15, #830), or `None` when the host set
     /// `LINGER_PUSH=off`. Then the server never contacts a relay, takes no
@@ -371,6 +377,12 @@ pub enum ConfigError {
     )]
     Screens(String),
     #[error(
+        "LINGER_SCREEN_QUALITY is {0:?}. Leave it out (or write `original`) so people can share \
+         at every size up to their screen's own, or write `best` (up to 1440p), `high` (up to \
+         1080p) or `low` (720p) to keep shares smaller, and the upload they take with them."
+    )]
+    ScreenQuality(String),
+    #[error(
         "LINGER_PUSH is {0:?}. Leave it out (or write `on`) so phones signed in here get the \
          notifications their owners choose, through {DEFAULT_PUSH_RELAY}, or write `off` so \
          this server never sends any."
@@ -467,6 +479,7 @@ impl Config {
             backups,
             backup_bucket: backup_bucket(|name| std::env::var(name).ok(), backups)?,
             screens: screens(std::env::var("LINGER_SCREENS").ok())?,
+            screen_quality: screen_quality(std::env::var("LINGER_SCREEN_QUALITY").ok())?,
             push_relay: push_relay(
                 std::env::var("LINGER_PUSH").ok(),
                 std::env::var("LINGER_PUSH_RELAY").ok(),
@@ -708,6 +721,22 @@ fn screens(configured: Option<String>) -> Result<bool, ConfigError> {
         Ok(true)
     } else {
         Err(ConfigError::Screens(text.to_string()))
+    }
+}
+
+/// `LINGER_SCREEN_QUALITY` (#1031): `original` unless set, one of the four
+/// options' names in any case, and anything else a startup error.
+fn screen_quality(configured: Option<String>) -> Result<ScreenQuality, ConfigError> {
+    let Some(raw) = configured.filter(|value| !value.trim().is_empty()) else {
+        return Ok(ScreenQuality::Original);
+    };
+    let text = raw.trim();
+    match text.to_ascii_lowercase().as_str() {
+        "low" => Ok(ScreenQuality::Low),
+        "high" => Ok(ScreenQuality::High),
+        "best" => Ok(ScreenQuality::Best),
+        "original" => Ok(ScreenQuality::Original),
+        _ => Err(ConfigError::ScreenQuality(text.to_string())),
     }
 }
 
@@ -1297,6 +1326,7 @@ pub(crate) mod tests {
             backups: true,
             backup_bucket: None,
             screens: true,
+            screen_quality: linger_core::screen::ScreenQuality::Original,
             push_relay: None,
             push_within: Duration::from_millis(PUSH_SEND_WITHIN_MS),
         }
@@ -1579,6 +1609,37 @@ pub(crate) mod tests {
             screens(Some("sometimes".to_string())),
             Err(ConfigError::Screens(_))
         ));
+    }
+
+    #[test]
+    fn screen_quality_is_every_option_unless_kept_smaller() {
+        assert_eq!(screen_quality(None).unwrap(), ScreenQuality::Original);
+        assert_eq!(
+            screen_quality(Some(" ".to_string())).unwrap(),
+            ScreenQuality::Original
+        );
+        assert_eq!(
+            screen_quality(Some("low".to_string())).unwrap(),
+            ScreenQuality::Low
+        );
+        assert_eq!(
+            screen_quality(Some(" High ".to_string())).unwrap(),
+            ScreenQuality::High
+        );
+        assert_eq!(
+            screen_quality(Some("BEST".to_string())).unwrap(),
+            ScreenQuality::Best
+        );
+        assert_eq!(
+            screen_quality(Some("original".to_string())).unwrap(),
+            ScreenQuality::Original
+        );
+        for wrong in ["4k", "medium", "off", "1440p"] {
+            assert!(matches!(
+                screen_quality(Some(wrong.to_string())),
+                Err(ConfigError::ScreenQuality(_))
+            ));
+        }
     }
 
     #[test]

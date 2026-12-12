@@ -53,6 +53,7 @@ import {
 } from "../../../lib/push";
 import type { MessageId } from "../../../generated/MessageId";
 import type { RoomId } from "../../../generated/RoomId";
+import type { ScreenQuality } from "../../../generated/ScreenQuality";
 import { OWNER, PROTOCOL, tauriBus } from "../../core/bus";
 import { isSearchKey, isSettingsKey } from "../../core/keys";
 import { keepSame, type ListModel, listModel } from "../../core/list";
@@ -135,7 +136,8 @@ import { arrivalsBetween, CARD_EVERY_MS, cardsHushed, CHIME_EVERY_MS, due, loadA
 import { loadSoundPrefs, playSound } from "../../../lib/sound";
 import type { InVoice } from "../chat/VoiceStrip";
 import { VoiceDock, type VoiceDockProps } from "./VoiceDock";
-import { hasWebCodecs, useSharesFromHere } from "../../../lib/screen/probe";
+import { offeredQualities } from "../../../lib/screen/presets";
+import { hasWebCodecs, useBiggestHere, useSharesFromHere } from "../../../lib/screen/probe";
 import { type ScreenShareState, useScreenShare, useShareStopped } from "../../../lib/screen/share";
 import { shareSoundOn, useCapturesSound } from "../../../lib/screen/sound";
 import { stopWatching } from "../../../lib/screen/watch";
@@ -1058,6 +1060,8 @@ function Servers({
   const canShare = useSharesFromHere(voiceServer !== null && infos[voiceServer]?.screens === true && !onPhone());
   // The computer's sound with a share (#736): this app captures it, and the server passes it on.
   const soundOffered = useCapturesSound(voiceServer !== null && infos[voiceServer]?.screens === true && infos[voiceServer]?.screen_sound === true && !onPhone());
+  const serverQuality = voiceServer !== null ? (infos[voiceServer]?.screen_quality ?? null) : null;
+  const biggest = useBiggestHere(canShare && (serverQuality === "best" || serverQuality === "original"));
   const traySharing = (voiceState ? (myScreen(voiceState)?.sharing ?? false) : false) || (shareHere !== null && shareHere.server === voiceServer);
   const trayVoice = useRef<(action: string) => void>(() => undefined);
   trayVoice.current = (action) => {
@@ -1118,14 +1122,23 @@ function Servers({
       talkingNow(voiceState),
       voiceServer,
       talkKey,
-      screensOn ? { api: apisRef.current.get(voiceServer) ?? null, share: shareHere, stopped: shareStopped?.server === voiceServer ? shareStoppedWords(shareStopped.why) : null, sound: soundOffered } : null,
+      screensOn
+        ? {
+            api: apisRef.current.get(voiceServer) ?? null,
+            share: shareHere,
+            stopped: shareStopped?.server === voiceServer ? shareStoppedWords(shareStopped.why) : null,
+            sound: soundOffered,
+            qualities: offeredQualities(serverQuality, biggest),
+            newer: serverQuality !== null,
+          }
+        : null,
       watchOn,
     );
     if (!dock || !several) return dock;
     const info = infos[voiceServer];
     const inVoice = voiceState.myVoice ? (voiceState.voice[voiceState.myVoice.roomId]?.length ?? 0) : 0;
     return { ...dock, server: { name: info?.name ?? hostOf(voiceServer), accent: info?.accent_key ?? null, seats: seatsWords(inVoice) } };
-  }, [voiceState, voiceServer, several, infos, talkKey, shareHere, shareStopped, canShare, soundOffered]);
+  }, [voiceState, voiceServer, several, infos, talkKey, shareHere, shareStopped, canShare, soundOffered, serverQuality, biggest]);
 
   // On the phone a conversation, Media or Search covers the list and its
   // voice bar, so your voice comes with them, as a line under the title (#429).
@@ -2217,7 +2230,7 @@ function voiceDock(
   speaking: ReadonlySet<string>,
   server: string,
   talkKey: string,
-  screen: { api: ServerSession["api"] | null; share: ScreenShareState | null; stopped: string | null; sound: boolean } | null,
+  screen: { api: ServerSession["api"] | null; share: ScreenShareState | null; stopped: string | null; sound: boolean; qualities: ScreenQuality[]; newer: boolean } | null,
   watchOn: boolean,
 ): VoiceDockProps | undefined {
   const model = voiceModel(state, speaking, talkKeyName(talkKey));
@@ -2225,7 +2238,7 @@ function voiceDock(
   const watch = watchOn ? watchOf(state, server, model.roomId) : null;
   return {
     ...model,
-    ...(screen ? { share: { ...shareOf(state, server, model.roomId, screen.api, screen.share, screen.sound), stopped: screen.stopped } } : {}),
+    ...(screen ? { share: { ...shareOf(state, server, model.roomId, screen), stopped: screen.stopped } } : {}),
     ...(watch ? { watch } : {}),
     onGoToRoom: () => openChat(server, model.roomId),
     onMute: (muted) => void setVoiceMuted(server, muted).catch(() => undefined),
@@ -2246,7 +2259,12 @@ function voiceDock(
  * small copy when it runs in this window, and who is watching it by name,
  * from the server's word.
  */
-function shareOf(state: GatewayState, server: string, roomId: string, api: ServerSession["api"] | null, here: ScreenShareState | null, sound: boolean): NonNullable<VoiceDockProps["share"]> {
+function shareOf(
+  state: GatewayState,
+  server: string,
+  roomId: string,
+  { api, share: here, sound, qualities, newer }: { api: ServerSession["api"] | null; share: ScreenShareState | null; sound: boolean; qualities: ScreenQuality[]; newer: boolean },
+): NonNullable<VoiceDockProps["share"]> {
   const mine = myScreen(state);
   const sharingHere = here !== null && here.server === server;
   const sharing = sharingHere || (mine?.sharing ?? false);
@@ -2256,9 +2274,10 @@ function shareOf(state: GatewayState, server: string, roomId: string, api: Serve
     sharing,
     unavailable: !sharing && sharersIn(state, roomId).length >= 3 ? "Three people are sharing here already." : undefined,
     sound,
-    onShare: (fps) => {
+    qualities,
+    onShare: (quality) => {
       if (!api || state.sessionId === null) return;
-      void startSharingHere({ server, api, sessionId: state.sessionId, fps, sound: sound && shareSoundOn() });
+      void startSharingHere({ server, api, sessionId: state.sessionId, quality, newer, sound: sound && shareSoundOn() });
     },
     onStop: stopSharingEverywhere,
     box: sharing

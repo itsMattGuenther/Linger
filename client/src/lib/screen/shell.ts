@@ -1,6 +1,7 @@
+import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
-import type { ScreenFps } from "./presets";
+import type { ScreenSpeed } from "./presets";
 
 /**
  * A screen shared through the desktop shell (#360, SPEC §4.20, T-1907). On
@@ -230,11 +231,25 @@ export function readSocketSaid(said: unknown): SocketSaid | null {
 }
 
 /**
- * Share a screen at `fps` through the shell, its preview `shown` or not:
- * the desktop's picker opens, and this resolves once something is picked,
- * or with why not.
+ * The biggest of Share's options the shell makes (#1031): Original or Best
+ * where its graphics card encodes H.264 that big, High otherwise, and High
+ * where it can't say.
  */
-export async function captureInShell(fps: ScreenFps, shown: boolean): Promise<ShellCapture | ShellRefused> {
+export async function shellBiggest(): Promise<ScreenQuality> {
+  try {
+    const said = await invoke<unknown>("screen_share_big");
+    return said === "original" || said === "best" ? said : "high";
+  } catch {
+    return "high";
+  }
+}
+
+/**
+ * Share a screen at one of Share's options through the shell, its preview
+ * `shown` or not: the desktop's picker opens, and this resolves once
+ * something is picked, or with why not.
+ */
+export async function captureInShell(speed: ScreenSpeed, shown: boolean): Promise<ShellCapture | ShellRefused> {
   const capture: ShellCapture = {
     onFrame: () => undefined,
     onPicture: () => undefined,
@@ -285,7 +300,7 @@ export async function captureInShell(fps: ScreenFps, shown: boolean): Promise<Sh
     else if (socket?.op === "sound-ended") capture.onSoundEnded();
   });
   try {
-    const made = await invoke<unknown>("screen_share_start", { fps, shown, frames, pictures, says });
+    const made = await invoke<unknown>("screen_share_start", { quality: speed.quality, newer: speed.newer, shown, frames, pictures, says });
     // What this share makes, as the shell said it, in its order; VP8 alone
     // if it said nothing a share can send.
     const codecs = Array.isArray(made) ? made.filter((codec): codec is ScreenCodec => codec === "avc1" || codec === "vp8") : [];

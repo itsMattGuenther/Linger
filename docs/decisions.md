@@ -2722,3 +2722,33 @@ Google Play and the App Store) and the name "Linger" was reserved on
   hasn't approved Linger by mid-February 2027, that's Matt's call.
 - **Public from the day it's published** (Matt, 2026-12-06): there are few
   people using Linger yet, so a private first audience buys little.
+
+## Decided: Share's bigger options, and what a host can keep them to (#1031)
+
+Made while Matt was away (2026-12-11, game streaming), to be looked at in the
+morning. Each says how to undo it.
+
+- **Best (1440p, 60 fps) and Original size (up to 4K, 60 fps)**, offered first,
+  only where the server says it allows them (`screen_quality`) and the
+  sharing computer's graphics card makes H.264 that big. They're H.264 alone:
+  VP8 at that size would take the sharing computer's processor, which is
+  what the card is for.
+- **The rate follows the picture's size, not the option's name**: a 1080p
+  screen shared at Original size goes at 1080p's rate. Starting rates, by
+  eye, as #1031 says: 8 Mbit/s at 1080p 60, 12 at 1440p, 20 at 4K.
+- **High goes from 6 to 8 Mbit/s, but only on a server that says
+  `screen_quality`.** That's #1031's starting rate for 1080p 60, and it
+  costs a host about a third more upload per watcher at High. A server from
+  before gets exactly what it took then (6 Mbit/s, 1 MiB frames). Undo:
+  `bits_for` in `screen_shell/common.rs` and `bitsFor` in `presets.ts`.
+- **`LINGER_SCREEN_QUALITY`, `original` by default.** A host who sets `low`
+  has the server turn away a 60 fps hello, so an app from before 0.5.6 that
+  picks High there is told the server didn't take the share; new apps offer
+  Low alone there. Turning it away is the only way an old app's High stays
+  inside what the host chose. Undo: the `allows_fps` check in
+  `screen_socket.rs`.
+- **The ceilings**: up to High, today's 10 Mbit/s and 1 MiB frames; Best 20
+  Mbit/s, Original 30, both with frames up to 4 MiB and a watcher's waiting
+  room of 8 and 12 MiB (`ScreenQuality::ceiling`). The costs in the host
+  guide are estimates from the rates, marked so, until they're measured on a
+  real server.

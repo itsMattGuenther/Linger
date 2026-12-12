@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use linger_core::screen::ScreenCodec;
+use linger_core::screen::{ScreenCodec, ScreenQuality};
 use windows::core::{s, IInspectable, Interface, GUID, HRESULT, PCSTR};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
@@ -269,27 +269,50 @@ fn on_a_com_thread<T: Send + 'static>(
 /// nothing anybody sees.
 pub fn available() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
-    let found = *FOUND.get_or_init(|| match on_a_com_thread(|| trial(Which::Card)) {
-        Ok(()) => true,
-        Err(why) => {
-            eprintln!("linger: screens share from the page: {why}");
-            false
-        }
-    });
+    let found = *FOUND.get_or_init(
+        || match on_a_com_thread(|| trial(Which::Card, (640, 360))) {
+            Ok(()) => true,
+            Err(why) => {
+                eprintln!("linger: screens share from the page: {why}");
+                false
+            }
+        },
+    );
     found && !FAILED.load(Ordering::Relaxed)
 }
 
-/// Encode a few frames of a plain picture with `which`, as a share would.
-fn trial(which: Which) -> Result<(), String> {
+/// The biggest of Share's options this computer's card makes (#1031): a
+/// few frames encoded at 4K, then at 1440p, as a share at Original size or
+/// Best quality would. High where it makes neither. Found once a run.
+pub fn biggest() -> ScreenQuality {
+    static FOUND: OnceLock<ScreenQuality> = OnceLock::new();
+    if !available() {
+        return ScreenQuality::High;
+    }
+    *FOUND.get_or_init(|| {
+        for quality in [ScreenQuality::Original, ScreenQuality::Best] {
+            let speed = super::common::speed(quality, true);
+            let size = (speed.max_width, speed.max_height);
+            match on_a_com_thread(move || trial(Which::Card, size)) {
+                Ok(()) => return quality,
+                Err(why) => eprintln!("linger: the card can't share at {quality:?}: {why}"),
+            }
+        }
+        ScreenQuality::High
+    })
+}
+
+/// Encode a few frames of a plain picture `size` big with `which`, as a
+/// share would.
+fn trial(which: Which, size: (u32, u32)) -> Result<(), String> {
     if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
         return Err("no Windows Graphics Capture".into());
     }
     media_foundation()?;
     let gpu = Gpu::new()?;
-    let size = (640, 360);
     let slot = Arc::new(gpu.slot(size)?);
     gpu.fill(&slot);
-    let speed = super::common::speed(60).ok_or("no speed")?;
+    let speed = super::common::speed(ScreenQuality::Original, true).fitted(size.0, size.1);
     let (made, frames) = mpsc::channel();
     let encoder = Encoder::open(
         &gpu,
@@ -2153,6 +2176,8 @@ impl Pump {
             u32::try_from(picked.Height).unwrap_or(0),
             speed,
         );
+        // Its rate for the size it's sent at, not the option's (#1031).
+        let speed = speed.fitted(size.0, size.1);
         let slots = (0..SLOTS)
             .map(|_| gpu.slot(size).map(Arc::new))
             .collect::<Result<Vec<_>, _>>()?;
@@ -2517,8 +2542,8 @@ mod tests {
 
     #[test]
     fn a_share_is_sent_at_its_speeds_size_and_never_below_the_encoders_smallest() {
-        let high = crate::screen_shell::common::speed(60).expect("60");
-        let low = crate::screen_shell::common::speed(30).expect("30");
+        let high = crate::screen_shell::common::speed(ScreenQuality::High, false);
+        let low = crate::screen_shell::common::speed(ScreenQuality::Low, false);
         assert_eq!(sent(3840, 2160, high), (1920, 1080));
         assert_eq!(sent(1024, 768, low), (960, 720));
         assert_eq!(sent(200, 100, high), (320, 180));
@@ -2786,7 +2811,7 @@ mod tests {
         let encoder = Encoder::open(
             &gpu,
             (320, 180),
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
             Box::new(|_, _, _| {}),
             Box::new(|why| panic!("failed: {why}")),
@@ -2829,7 +2854,7 @@ mod tests {
         let encoder = Encoder::open(
             &gpu,
             (320, 180),
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
             Box::new(|_, _, _| {}),
             Box::new(|why| panic!("failed: {why}")),
@@ -2854,7 +2879,7 @@ mod tests {
         let encoder = Encoder::open(
             &gpu,
             (320, 180),
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             Which::Software,
             Box::new({
                 let made = made.clone();
@@ -2949,6 +2974,27 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
     }
 
+    #[test]
+    fn the_biggest_option_is_what_the_card_makes_and_high_without_one() {
+        // GitHub's Windows machine has no graphics card: there the answer is
+        // High, and a share asked for Original size goes at High (#1031).
+        let started = Instant::now();
+        let biggest = biggest();
+        println!(
+            "the biggest here: {biggest:?} (the card shares: {}), asked in {:?}",
+            available(),
+            started.elapsed()
+        );
+        assert!(started.elapsed() < Duration::from_secs(60));
+        if !available() {
+            assert_eq!(biggest, ScreenQuality::High);
+            assert_eq!(
+                super::super::kept_to(ScreenQuality::Original, biggest),
+                ScreenQuality::High
+            );
+        }
+    }
+
     /// `IGraphicsCaptureItemInterop`, for a screen without the picker: the
     /// tests' only, so the app itself can't capture anything not picked.
     /// Its first method, which would capture a window, is declared only so
@@ -3002,7 +3048,7 @@ mod tests {
         let ended: Arc<Mutex<Vec<String>>> = Arc::default();
         let capture = Capture::start(
             item,
-            crate::screen_shell::common::speed(30).expect("30"),
+            crate::screen_shell::common::speed(ScreenQuality::Low, false),
             true,
             Outlets {
                 frame: {
@@ -3118,7 +3164,7 @@ mod tests {
             let ended: Arc<Mutex<Vec<String>>> = Arc::default();
             let capture = Capture::start(
                 main_screen(),
-                crate::screen_shell::common::speed(30).expect("30"),
+                crate::screen_shell::common::speed(ScreenQuality::Low, false),
                 false,
                 Outlets {
                     frame: {
@@ -3161,6 +3207,8 @@ mod tests {
                 fps: 30,
                 encode: capture.formats(),
                 sound: sound.is_ok(),
+                frame_bytes: linger_core::limits::MAX_SCREEN_FRAME_BYTES,
+                most_waiting: sender::MOST_WAITING,
             };
             let accepting = async {
                 let (stream, _) = listener.accept().await.expect("accept");

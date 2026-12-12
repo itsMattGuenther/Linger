@@ -57,7 +57,6 @@ use std::time::Duration;
 
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use linger_core::limits::MAX_SCREEN_FRAME_BYTES;
 use linger_core::screen::{
     ScreenCodec, ScreenFrameHead, ScreenHello, ScreenShareSays, ScreenSoundHead,
     SCREEN_FRAME_HEADER_BYTES,
@@ -72,8 +71,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 /// Where the screen socket is, under the server's address (PROTOCOL §8).
 const SCREEN_PATH: &str = "/api/v1/screen";
 
-/// How much may wait to be handed to the system before frames are skipped:
-/// about two seconds at 6 Mbit/s, as the page's `MOST_WAITING`.
+/// How much may wait to be handed to the system before frames are skipped,
+/// at Low and High: about two seconds at 6 Mbit/s, as the page's. Best and
+/// Original wait for more (`Dial::most_waiting`, `common::Speed`).
 pub const MOST_WAITING: usize = 1_500_000;
 
 /// How far the sound's stamps may stray from the frames' clock before the
@@ -143,6 +143,12 @@ pub struct Dial {
     pub encode: Vec<ScreenCodec>,
     /// Whether the computer's sound goes with it.
     pub sound: bool,
+    /// The biggest frame sent: one over it is skipped, and a key frame
+    /// asked for (`MAX_SCREEN_FRAME_BYTES` at Low and High, #1031).
+    pub frame_bytes: usize,
+    /// How much may wait before frames are skipped (`MOST_WAITING` at Low
+    /// and High).
+    pub most_waiting: usize,
 }
 
 /// What the socket asks of the capture.
@@ -233,6 +239,9 @@ pub struct Line {
     /// What the share makes, best first: the first is counted until the
     /// server says what it wants.
     codecs: Vec<ScreenCodec>,
+    /// `Dial::frame_bytes` and `Dial::most_waiting`.
+    frame_bytes: usize,
+    most_waiting: usize,
     state: Mutex<State>,
     asks: Box<dyn Fn(Ask) + Send + Sync>,
     tell: Box<dyn Fn(Told) + Send + Sync>,
@@ -269,7 +278,7 @@ impl Line {
                 }
             }
             Then {
-                key: Self::send_frame(&mut state, head, frame),
+                key: self.send_frame(&mut state, head, frame),
                 first,
             }
         };
@@ -283,7 +292,12 @@ impl Line {
 
     /// Send `frame` if it should go; answers a format whose next frame
     /// should be a key frame, after one was skipped.
-    fn send_frame(state: &mut State, head: ScreenFrameHead, frame: Vec<u8>) -> Option<ScreenCodec> {
+    fn send_frame(
+        &self,
+        state: &mut State,
+        head: ScreenFrameHead,
+        frame: Vec<u8>,
+    ) -> Option<ScreenCodec> {
         let codec = head.codec;
         if !state.wanted.contains(&codec) {
             return None;
@@ -301,13 +315,13 @@ impl Line {
             return None;
         }
         // Bigger than the server passes on: not sent, and the next a key frame.
-        if frame.len() > MAX_SCREEN_FRAME_BYTES {
+        if frame.len() > self.frame_bytes {
             counts.too_big += 1;
             wait_for_key(&mut state.waits_for_key, codec);
             return Some(codec);
         }
         // The line to the server is behind: skip it rather than queue it.
-        if waiting > MOST_WAITING {
+        if waiting > self.most_waiting {
             counts.line_behind += 1;
             wait_for_key(&mut state.waits_for_key, codec);
             return Some(codec);
@@ -339,7 +353,7 @@ impl Line {
         let Some(open) = &state.open else {
             return;
         };
-        if open.waiting.load(Ordering::Relaxed) > MOST_WAITING {
+        if open.waiting.load(Ordering::Relaxed) > self.most_waiting {
             return;
         }
         let (queue, waiting) = (open.queue.clone(), open.waiting.clone());
@@ -455,6 +469,8 @@ pub async fn open(
     let socket = connect(&url, timing.dial).await.map_err(Refused)?;
     let line = Arc::new(Line {
         codecs: dial.encode.clone(),
+        frame_bytes: dial.frame_bytes,
+        most_waiting: dial.most_waiting,
         state: Mutex::new(State {
             open: None,
             wanted: Vec::new(),
@@ -734,7 +750,8 @@ async fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use linger_core::screen::ScreenSoundHead;
+    use linger_core::limits::MAX_SCREEN_FRAME_BYTES;
+    use linger_core::screen::{ScreenQuality, ScreenSoundHead};
     use tokio::net::TcpListener;
     use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
@@ -760,6 +777,8 @@ mod tests {
             fps: 60,
             encode,
             sound,
+            frame_bytes: MAX_SCREEN_FRAME_BYTES,
+            most_waiting: MOST_WAITING,
         }
     }
 
@@ -1060,11 +1079,41 @@ mod tests {
         assert_eq!(heard.asked().last(), Some(&Ask::Keyframe(AVC1)));
     }
 
+    #[tokio::test]
+    async fn a_bigger_options_frames_go_up_to_its_own_limit() {
+        // Original size (#1031): frames up to 4 MiB, to a server that says
+        // it takes them; past that, skipped as at High.
+        let (listener, port) = listen().await;
+        let big = crate::screen_shell::common::speed(ScreenQuality::Original, true);
+        let dial = Dial {
+            frame_bytes: big.frame_bytes(),
+            most_waiting: big.most_waiting(),
+            ..dial(port, vec![AVC1], false)
+        };
+        let (sender, mut heard, mut served) = connected(dial, quick(), &listener).await;
+        hello(&mut served).await;
+        say(
+            &mut served,
+            serde_json::json!({ "op": "want", "codecs": ["avc1"] }),
+        )
+        .await;
+        heard.told(|told| matches!(told, Told::Want { .. })).await;
+        let line = sender.line();
+        line.frame(frame(AVC1, true, 1_000, 3 * 1024 * 1024));
+        line.frame(frame(AVC1, true, 2_000, big.frame_bytes()));
+        line.frame(frame(AVC1, true, 3_000, 10));
+        assert_eq!(read(&binary(&mut served).await).1, 1_000);
+        assert_eq!(read(&binary(&mut served).await).1, 3_000);
+        assert_eq!(line.counts().codecs[&AVC1].too_big, 1);
+    }
+
     #[test]
     fn a_line_behind_skips_frames_until_a_key_frame_and_drops_the_sound() {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let line = Line {
             codecs: vec![AVC1],
+            frame_bytes: MAX_SCREEN_FRAME_BYTES,
+            most_waiting: MOST_WAITING,
             state: Mutex::new(State {
                 open: None,
                 wanted: Vec::new(),
@@ -1547,6 +1596,8 @@ mod tests {
             fps: 60,
             encode: vec![AVC1],
             sound: true,
+            frame_bytes: MAX_SCREEN_FRAME_BYTES,
+            most_waiting: MOST_WAITING,
         };
         let token = read("LINGER_SEND_TOKEN");
         let seconds: u64 = read("LINGER_SEND_SECONDS").parse().expect("seconds");

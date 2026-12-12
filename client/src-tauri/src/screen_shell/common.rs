@@ -1,14 +1,17 @@
 //! What sharing a screen from the shell is the same for on Linux and on
-//! Windows (#360, #1030): the two speeds, the sizes of what's sent, of the
+//! Windows (#360, #1030): the four options, the sizes of what's sent, of the
 //! preview and of the look for black, how a frame is packed for the screen
 //! socket, and where a share's output goes.
 
-use linger_core::screen::{ScreenCodec, ScreenFrameHead};
+use linger_core::screen::{ScreenCodec, ScreenFrameHead, ScreenQuality};
 
-/// One speed's settings, as `presets.ts` has them for the page.
+/// One option's settings, as `presets.ts` has them for the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Speed {
+    pub quality: ScreenQuality,
     pub fps: u32,
+    /// What the encoder aims for: the option's own rate until the picture's
+    /// size is known (`fitted`), then the rate for that size.
     pub bits_per_second: u32,
     /// The largest picture sent, as for the page's shares.
     pub max_width: u32,
@@ -16,26 +19,93 @@ pub struct Speed {
     /// libvpx's speed for real time: higher is less work for a little less
     /// sharpness. A 60 fps share does twice the frames in the same time.
     pub effort: i32,
+    /// The server says the options it allows (`screen_quality`, #1031): one
+    /// that does takes High at its newer rate, and Best and Original at all.
+    pub newer: bool,
 }
 
-/// The two speeds (SPEC §4.20), or None for any other.
-pub fn speed(fps: u8) -> Option<Speed> {
-    match fps {
-        30 => Some(Speed {
-            fps: 30,
-            bits_per_second: 2_500_000,
-            max_width: 1280,
-            max_height: 720,
-            effort: 8,
-        }),
-        60 => Some(Speed {
-            fps: 60,
-            bits_per_second: 6_000_000,
-            max_width: 1920,
-            max_height: 1080,
-            effort: 12,
-        }),
-        _ => None,
+/// An option's settings (SPEC §4.20), on a server that says what it allows
+/// (`newer`) or one from before.
+pub fn speed(quality: ScreenQuality, newer: bool) -> Speed {
+    let (fps, max_width, max_height, effort) = match quality {
+        ScreenQuality::Low => (30, 1280, 720, 8),
+        ScreenQuality::High => (60, 1920, 1080, 12),
+        ScreenQuality::Best => (60, 2560, 1440, 12),
+        ScreenQuality::Original => (60, 3840, 2160, 12),
+    };
+    Speed {
+        quality,
+        fps,
+        bits_per_second: bits_for(fps, max_width, max_height, newer),
+        max_width,
+        max_height,
+        effort,
+        newer,
+    }
+}
+
+/// What a picture `width` by `height` at `fps` is sent at (#1031), by its
+/// size and not the option's name, so a 1080p screen shared at Original
+/// size isn't sent at 4K's rate: 2.5 Mbit/s at 30 frames a second; at 60,
+/// 8 Mbit/s up to 1080p (6 to a server from before, as then), 12 up to
+/// 1440p, and 20 past it. In H.264; `presets.ts` has the page's copy.
+pub fn bits_for(fps: u32, width: u32, height: u32, newer: bool) -> u32 {
+    if fps <= 30 {
+        return 2_500_000;
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels <= 1920 * 1080 {
+        if newer {
+            8_000_000
+        } else {
+            6_000_000
+        }
+    } else if pixels <= 2560 * 1440 {
+        12_000_000
+    } else {
+        20_000_000
+    }
+}
+
+impl Speed {
+    /// These settings for a picture sent `width` by `height`.
+    #[must_use]
+    pub fn fitted(self, width: u32, height: u32) -> Self {
+        Self {
+            bits_per_second: bits_for(self.fps, width, height, self.newer),
+            ..self
+        }
+    }
+
+    /// Whether this option's frames are the bigger ones Best and Original
+    /// send, which only a server that says it allows them takes.
+    pub fn big(self) -> bool {
+        self.quality >= ScreenQuality::Best
+    }
+
+    /// The biggest frame sent (PROTOCOL §8): today's 1 MiB at Low and High,
+    /// which every server takes, and Best's and Original's own.
+    // Sent by the Windows shell itself (`screen_shell.rs`, #1030).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn frame_bytes(self) -> usize {
+        if self.big() {
+            self.quality.ceiling().frame_bytes
+        } else {
+            ScreenQuality::High.ceiling().frame_bytes
+        }
+    }
+
+    /// How much may wait to go on the screen socket before the share skips
+    /// to a key frame (`share.ts`'s `mostWaiting`): about two seconds at
+    /// High, and room for a few of Best's and Original's bigger key frames.
+    // Sent by the Windows shell itself (`screen_shell.rs`, #1030).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn most_waiting(self) -> usize {
+        if self.big() {
+            6_000_000
+        } else {
+            super::sender::MOST_WAITING
+        }
     }
 }
 
@@ -229,21 +299,78 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_two_speeds_match_the_pages() {
+    fn the_options_match_the_pages() {
         // presets.ts: Low quality, 720p at 30 fps and 2.5 Mbit/s; High
-        // quality, 1080p at 60 fps and 6 (#732).
-        let low = speed(30).expect("30");
+        // quality, 1080p at 60 fps and 6 (#732), 8 to a newer server; Best,
+        // 1440p at 12; Original size, up to 4K at 20 (#1031).
+        let shape = |speed: Speed| {
+            (
+                speed.fps,
+                speed.bits_per_second,
+                speed.max_width,
+                speed.max_height,
+            )
+        };
         assert_eq!(
-            (low.bits_per_second, low.max_width, low.max_height),
-            (2_500_000, 1280, 720)
+            shape(speed(ScreenQuality::Low, false)),
+            (30, 2_500_000, 1280, 720)
         );
-        let high = speed(60).expect("60");
         assert_eq!(
-            (high.bits_per_second, high.max_width, high.max_height),
-            (6_000_000, 1920, 1080)
+            shape(speed(ScreenQuality::High, false)),
+            (60, 6_000_000, 1920, 1080)
         );
-        assert_eq!(speed(24), None);
-        assert_eq!(speed(0), None);
+        assert_eq!(
+            shape(speed(ScreenQuality::High, true)),
+            (60, 8_000_000, 1920, 1080)
+        );
+        assert_eq!(
+            shape(speed(ScreenQuality::Best, true)),
+            (60, 12_000_000, 2560, 1440)
+        );
+        assert_eq!(
+            shape(speed(ScreenQuality::Original, true)),
+            (60, 20_000_000, 3840, 2160)
+        );
+    }
+
+    #[test]
+    fn the_rate_is_the_pictures_size_not_the_options_name() {
+        let original = speed(ScreenQuality::Original, true);
+        // A 1080p screen at Original size is sent at 1080p's rate.
+        assert_eq!(original.fitted(1920, 1080).bits_per_second, 8_000_000);
+        assert_eq!(original.fitted(2560, 1440).bits_per_second, 12_000_000);
+        assert_eq!(original.fitted(3440, 1440).bits_per_second, 20_000_000);
+        assert_eq!(original.fitted(3840, 2160).bits_per_second, 20_000_000);
+        // A small window at High, on a server from before: today's 6.
+        assert_eq!(
+            speed(ScreenQuality::High, false)
+                .fitted(800, 600)
+                .bits_per_second,
+            6_000_000
+        );
+        assert_eq!(
+            speed(ScreenQuality::Low, true)
+                .fitted(1280, 720)
+                .bits_per_second,
+            2_500_000
+        );
+    }
+
+    #[test]
+    fn only_best_and_original_send_the_bigger_frames() {
+        for quality in [ScreenQuality::Low, ScreenQuality::High] {
+            let speed = speed(quality, true);
+            assert!(!speed.big());
+            assert_eq!(speed.frame_bytes(), 1024 * 1024);
+            assert_eq!(speed.most_waiting(), 1_500_000);
+        }
+        for quality in [ScreenQuality::Best, ScreenQuality::Original] {
+            let speed = speed(quality, true);
+            assert!(speed.big());
+            assert_eq!(speed.frame_bytes(), 4 * 1024 * 1024);
+            // Room for a key frame as big as the server takes, and more.
+            assert!(speed.most_waiting() > speed.frame_bytes());
+        }
     }
 
     #[test]

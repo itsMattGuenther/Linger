@@ -3,7 +3,9 @@ import type { RoomId } from "../../../generated/RoomId";
 import type { User } from "../../../generated/User";
 import type { AuthedApi } from "../../../lib/api";
 import type { GatewayState } from "../../../lib/gateway";
-import { hasWebCodecs, useSharesFromHere } from "../../../lib/screen/probe";
+import type { ScreenQuality } from "../../../generated/ScreenQuality";
+import { isBig, offeredQualities } from "../../../lib/screen/presets";
+import { hasWebCodecs, useBiggestHere, useSharesFromHere } from "../../../lib/screen/probe";
 import { useScreenShare, useShareStopped } from "../../../lib/screen/share";
 import { setWatchSoundOn, setWatchVolume, shareSoundOn, useCapturesSound, useWatchSoundOn, useWatchVolume } from "../../../lib/screen/sound";
 import { awaitNext, closeEnded, drawOn, playWatchedAt, startWatching, stopWatching, useScreenWatch, watchNext, watchOver } from "../../../lib/screen/watch";
@@ -39,6 +41,7 @@ export function usePaneScreen({
   intend,
   screensOn,
   soundOn = false,
+  quality = null,
   shareBox = false,
 }: {
   server: string | null;
@@ -50,6 +53,8 @@ export function usePaneScreen({
   screensOn: boolean;
   /** It passes a screen's sound on too (`screen_sound`, #736). */
   soundOn?: boolean;
+  /** The biggest option it allows (`screen_quality`, #1031); null from a server from before. */
+  quality?: ScreenQuality | null;
   /** This window has no voice bar: your share from it gets its box here. */
   shareBox?: boolean;
 }): ChatPane["screen"] | undefined {
@@ -62,6 +67,7 @@ export function usePaneScreen({
   const seatedHere = state !== null && roomId !== null && seatedIn(state, roomId);
   const canShare = useSharesFromHere(seatedHere && screensOn && !onPhone());
   const soundOffered = useCapturesSound(seatedHere && screensOn && soundOn && !onPhone());
+  const biggest = useBiggestHere(seatedHere && screensOn && canShare && quality !== null && isBig(quality));
   const hearing = useWatchSoundOn();
   const loudness = useWatchVolume();
   useEffect(() => {
@@ -130,9 +136,10 @@ export function usePaneScreen({
             sharing: iShare,
             unavailable: !iShare && sharers.length >= 3 ? "Three people are sharing here already." : undefined,
             sound: soundOffered,
-            onShare: (fps) => {
+            qualities: offeredQualities(quality, biggest),
+            onShare: (picked) => {
               if (!api || state.sessionId === null) return;
-              void startSharingHere({ server, api, sessionId: state.sessionId, fps, sound: soundOffered && shareSoundOn() });
+              void startSharingHere({ server, api, sessionId: state.sessionId, quality: picked, newer: quality !== null, sound: soundOffered && shareSoundOn() });
             },
             onStop: stopSharingEverywhere,
           }
@@ -192,5 +199,5 @@ export function usePaneScreen({
       ...(box ? { box } : {}),
       ...(stopped ? { stopped } : {}),
     };
-  }, [server, state, roomId, screensOn, watch, share, shareStopped, shareBox, api, intend, seatedHere, canShare, soundOffered, hearing, loudness]);
+  }, [server, state, roomId, screensOn, watch, share, shareStopped, shareBox, api, intend, seatedHere, canShare, soundOffered, quality, biggest, hearing, loudness]);
 }

@@ -360,7 +360,7 @@ consumes the token. Once any user exists, both endpoints return `NOT_FOUND`.
 GET  /server             → { name, accent_key, icon_key, member_count, created_at,
                              storage_used_bytes, storage_limit_bytes, file_expiry_days,
                              file_expiry_when_full?, voice?, screens?, screen_sound?,
-                             push?, push_relay?, message_links?, health? }
+                             screen_quality?, push?, push_relay?, message_links?, health? }
 PATCH /server            (host or co-host) { name?, accent_key?, icon_key? }   # accent_key from PALETTE
 
 GET  /rooms              → Room[]                       # public rooms only
@@ -470,6 +470,12 @@ there.
 **`screen_sound`** says whether it passes a shared screen's sound on too (§8, "The
 computer's sound", #736): `true` exactly when `screens` is. A server from before it leaves
 it out, and the app offers no "Share the computer's sound" there.
+
+**`screen_quality`** is the biggest option a share may be (§8, "The server holds each
+share to a ceiling", #1031): `low`, `high`, `best` or `original`, its host's
+`LINGER_SCREEN_QUALITY`, `original` unless set. An app offers Share's options up to it.
+A server from before it leaves it out, and the app offers Low and High, sent as they were
+then.
 
 **`push`** says whether this server sends phone notifications (§5, "Phone notifications",
 #830): `false` when its host set `LINGER_PUSH=off`. **`push_relay`** is the relay it sends
@@ -2689,11 +2695,12 @@ picture already sent (for somebody who starts watching) keeps that picture's sta
 watcher that has shown it doesn't show it twice.
 
 The server reads bytes 0–2 and passes the message on as it came. Anything else on a share
-socket is dropped, as is a frame over `MAX_SCREEN_FRAME_BYTES` (1 MiB), one with an
-unknown version or format, or one in a format the server didn't ask for. The socket
-itself takes messages up to `MAX_SCREEN_MESSAGE_BYTES` (2 MiB), so a frame over the
-limit is dropped rather than closing the share; a sharing app doesn't send one, and makes
-its next frame a key frame.
+socket is dropped, as is a frame over the share's biggest (`ScreenCeiling::frame_bytes`:
+1 MiB, `MAX_SCREEN_FRAME_BYTES`, at Low and High; 4 MiB at Best and Original, #1031), one
+with an unknown version or format, or one in a format the server didn't ask for. The
+socket itself takes messages up to twice that, so a frame over the limit is dropped
+rather than closing the share; a sharing app doesn't send one, and makes its next frame a
+key frame.
 
 **The server picks the formats** (#360). For each share it works out, from its watchers'
 `decode` and the sharer's `encode`:
@@ -2739,22 +2746,42 @@ frame the app skips before encoding it (its line to the server, or the computer,
 leaves nothing missing, so the next one isn't made a key frame for it.
 
 **A watcher that falls behind is skipped forward.** The server holds at most
-`SCREEN_WATCH_QUEUE` frames (60), or `MAX_SCREEN_WATCH_BYTES` (4 MiB), waiting to go to
-one watcher. Past that, it drops that watcher's frames until the next key frame. It asks
+`SCREEN_WATCH_QUEUE` frames (60), or the bytes its options allow (`watch_bytes`: 4 MiB,
+`MAX_SCREEN_WATCH_BYTES`, up to High; 8 MiB to Best; 12 MiB to Original), waiting to go
+to one watcher. Past that, it drops that watcher's frames until the next key frame. It asks
 for one on that watcher's behalf only once the watcher has room for it again (a free
 place in its queue, and under half its bytes): a watcher that stays behind, a phone on a
 weak line, would otherwise have every key frame asked for twice a second, which costs
 everybody else's picture its detail. The share and the other watchers don't wait.
 
-**The server holds each share to a ceiling.** A share sends at most
-`SCREEN_MAX_BITS_PER_SECOND` (10 Mbit/s) over a second, with
-`SCREEN_BURST_BYTES` (2 MiB) to spare for key frames, whatever the app asks for; frames
-past it are dropped, and its watchers wait for the next key frame. The apps aim lower:
+**The server holds each share to a ceiling.** A share sends at most its ceiling's bits
+over a second, with some bytes to spare for key frames, whatever the app asks for; frames
+past it are dropped, and its watchers wait for the next key frame. The ceiling is the
+biggest option the server allows (`screen_quality`, `ScreenQuality::ceiling`, #1031),
+taken when the share starts:
 
-| Speed | Size | Rate the app asks of its encoder |
-|---|---|---|
-| 30 (Low quality) | Fits 1280×720 | up to 2.5 Mbit/s, sharpness kept over frames |
-| 60 (High quality) | Fits 1920×1080 | up to 6 Mbit/s, frames kept over sharpness |
+| Server allows | Bits a second | To spare | Biggest frame |
+|---|---|---|---|
+| `low` or `high` | 10 Mbit/s (`SCREEN_MAX_BITS_PER_SECOND`) | 2 MiB (`SCREEN_BURST_BYTES`) | 1 MiB |
+| `best` | 20 Mbit/s | 8 MiB | 4 MiB |
+| `original` | 30 Mbit/s | 8 MiB | 4 MiB |
+
+A server kept to `low` turns away a hello at 60 fps (4005), and takes 30. The apps aim
+lower, each option at the rate for the size the picture is sent at, not the option's
+name, so a 1080p screen shared at Original size goes at 1080p's rate:
+
+| Option | Hello's `fps` | Size | Rate the app asks of its encoder |
+|---|---|---|---|
+| Low quality | 30 | Fits 1280×720 | up to 2.5 Mbit/s, sharpness kept over frames |
+| High quality | 60 | Fits 1920×1080 | up to 8 Mbit/s (6 on a server that doesn't say `screen_quality`), frames kept over sharpness |
+| Best quality | 60 | Fits 2560×1440 | up to 12 Mbit/s, H.264 from the graphics card alone |
+| Original size | 60 | Up to 3840×2160 | up to 20 Mbit/s, H.264 from the graphics card alone |
+
+An app offers Best and Original only where the server says it allows them and the
+computer's graphics card makes H.264 that big; those frames can be up to 4 MiB, which
+only such a server takes. A watcher's decoder set up for `avc1.42E02A` plays the bigger
+pictures too (measured in Chromium and WebKit); the encoder is asked for the H.264 level
+the picture needs (5.1 to 1440p at 60, 5.2 past it).
 
 **Still there.** A screen that isn't changing sends nothing and a watcher asks nothing,
 so the server says `alive` on every screen socket every `SCREEN_ALIVE_MS` (5 s), and
@@ -2984,6 +3011,17 @@ app, the server and the watching app are from before it or after:
 
 A new watcher's `{ op: "sound" }` is ignored by an old server (an `op` it doesn't know,
 above), and an old server drops any sound packet as a frame of an unknown version.
+
+**Share's bigger options (#1031)** work both ways like this:
+
+| Sharing app | Server | What happens |
+|---|---|---|
+| new | new | Options up to the server's `screen_quality`; Best and Original where the card makes them |
+| new | old | No `screen_quality`: Low and High, at today's rates and frame sizes, which the old server takes as before |
+| old | new, `high` or more | Low and High as before, inside the server's ceiling |
+| old | new, kept to `low` | Low as before; High's hello at 60 fps is turned away (4005), and the old app says the server didn't take the share |
+
+A watcher's app, old or new, plays the bigger pictures, since its decoder takes them.
 
 **A share starting (#746)** works both ways too. The sound for a share starting, Watch
 in the voice bar and Watch staying lit are an app's own, drawn from `voice.state`, so

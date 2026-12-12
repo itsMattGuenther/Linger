@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FRAME_HEADER_BYTES, packFrame, readFrame } from "./frames";
 import { closingOf, readSaid, retryAfter } from "./socket";
-import { encoderConfig, fitWithin, SCREEN_SPEEDS } from "./presets";
+import { bitsFor, encoderConfig, fitWithin, h264For, offeredQualities, screenSpeed } from "./presets";
 
 describe("a screen frame (PROTOCOL §8)", () => {
   it("is a 12-byte header and the picture, the same both ways", () => {
@@ -41,19 +41,73 @@ describe("a share's size and settings", () => {
   });
 
   it("asks less at 30 frames a second than at 60, and H.264 in Annex B", () => {
-    expect(SCREEN_SPEEDS[30].bitrate).toBeLessThan(SCREEN_SPEEDS[60].bitrate);
-    // Low quality is 720p and High 1080p (#732), as the Linux shell's are.
-    expect([SCREEN_SPEEDS[30].maxWidth, SCREEN_SPEEDS[30].maxHeight, SCREEN_SPEEDS[30].bitrate]).toEqual([1280, 720, 2_500_000]);
-    expect([SCREEN_SPEEDS[60].maxWidth, SCREEN_SPEEDS[60].maxHeight, SCREEN_SPEEDS[60].bitrate]).toEqual([1920, 1080, 6_000_000]);
-    // The server's ceiling is 10 Mbit/s; both stay well under it.
-    expect(SCREEN_SPEEDS[60].bitrate).toBeLessThanOrEqual(6_000_000);
-    const avc = encoderConfig("avc1", SCREEN_SPEEDS[60], 1920, 1080, true);
+    const low = screenSpeed("low", false);
+    const high = screenSpeed("high", false);
+    expect(low.bitrate).toBeLessThan(high.bitrate);
+    // Low quality is 720p and High 1080p (#732), as the shell's are.
+    expect([low.fps, low.maxWidth, low.maxHeight, low.bitrate]).toEqual([30, 1280, 720, 2_500_000]);
+    expect([high.fps, high.maxWidth, high.maxHeight, high.bitrate]).toEqual([60, 1920, 1080, 6_000_000]);
+    const avc = encoderConfig("avc1", high, 1920, 1080, true);
     expect(avc.avc).toEqual({ format: "annexb" });
     expect(avc.hardwareAcceleration).toBe("prefer-hardware");
     expect(avc.framerate).toBe(60);
-    const vp8 = encoderConfig("vp8", SCREEN_SPEEDS[30], 1280, 720, false);
+    expect(avc.bitrate).toBe(6_000_000);
+    const vp8 = encoderConfig("vp8", low, 1280, 720, false);
     expect(vp8.avc).toBeUndefined();
     expect(vp8.latencyMode).toBe("realtime");
+  });
+
+  it("sends a server from before exactly what it took then (#1031)", () => {
+    // Its ceiling is 10 Mbit/s and 1 MiB a frame: Low and High as they were.
+    for (const quality of ["low", "high"] as const) {
+      const speed = screenSpeed(quality, false);
+      expect(speed.bitrate).toBeLessThanOrEqual(6_000_000);
+      expect(speed.frameBytes).toBe(1024 * 1024);
+      expect(speed.mostWaiting).toBe(1_500_000);
+    }
+    expect(offeredQualities(null, "original")).toEqual(["high", "low"]);
+    expect(offeredQualities(undefined, "original")).toEqual(["high", "low"]);
+  });
+
+  it("offers up to what the server allows, and Best and Original only where the card makes them (#1031)", () => {
+    expect(offeredQualities("original", "original")).toEqual(["original", "best", "high", "low"]);
+    expect(offeredQualities("best", "original")).toEqual(["best", "high", "low"]);
+    expect(offeredQualities("original", "best")).toEqual(["best", "high", "low"]);
+    expect(offeredQualities("original", "high")).toEqual(["high", "low"]);
+    expect(offeredQualities("high", "original")).toEqual(["high", "low"]);
+    // A host keeping shares to Low: Low alone.
+    expect(offeredQualities("low", "original")).toEqual(["low"]);
+    // An option from a later server this app doesn't know: as a server from before.
+    expect(offeredQualities("medium", "original")).toEqual(["high", "low"]);
+  });
+
+  it("sends by the picture's size, not the option's name (#1031)", () => {
+    const original = screenSpeed("original", true);
+    expect([original.fps, original.maxWidth, original.maxHeight]).toEqual([60, 3840, 2160]);
+    expect([screenSpeed("best", true).maxWidth, screenSpeed("best", true).maxHeight]).toEqual([2560, 1440]);
+    // A 1080p screen at Original size goes at 1080p's rate.
+    expect(encoderConfig("avc1", original, 1920, 1080, true).bitrate).toBe(8_000_000);
+    expect(encoderConfig("avc1", original, 2560, 1440, true).bitrate).toBe(12_000_000);
+    expect(encoderConfig("avc1", original, 3840, 2160, true).bitrate).toBe(20_000_000);
+    // High to a newer server: 8; Low stays 2.5 everywhere.
+    expect(screenSpeed("high", true).bitrate).toBe(8_000_000);
+    expect(bitsFor(30, 1280, 720, true)).toBe(2_500_000);
+    // Each under the server's own ceiling for it (`ScreenQuality::ceiling`).
+    expect(screenSpeed("high", true).bitrate).toBeLessThanOrEqual(10_000_000);
+    expect(screenSpeed("best", true).bitrate).toBeLessThanOrEqual(20_000_000);
+    expect(original.bitrate).toBeLessThanOrEqual(30_000_000);
+    // The bigger frames, which only a newer server takes.
+    expect([original.frameBytes, screenSpeed("best", true).frameBytes]).toEqual([4 * 1024 * 1024, 4 * 1024 * 1024]);
+  });
+
+  it("asks the encoder for an H.264 level that holds the picture (#1031)", () => {
+    expect(h264For(1920, 1080, 60)).toBe("avc1.42E02A");
+    expect(h264For(1280, 720, 30)).toBe("avc1.42E02A");
+    expect(h264For(2560, 1440, 60)).toBe("avc1.42E033");
+    expect(h264For(3440, 1440, 60)).toBe("avc1.42E034");
+    expect(h264For(3840, 2160, 60)).toBe("avc1.42E034");
+    expect(encoderConfig("avc1", screenSpeed("original", true), 3840, 2160, true).codec).toBe("avc1.42E034");
+    expect(encoderConfig("vp8", screenSpeed("high", true), 1920, 1080, false).codec).toBe("vp8");
   });
 });
 

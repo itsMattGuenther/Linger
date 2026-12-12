@@ -877,6 +877,27 @@ test.describe("through the Linux app's shell", () => {
     await expect.poll(() => colour(page).then((got) => near(got, [255, 0, 0, 255])), { timeout: 15_000 }).toBe(true);
   });
 
+  test("through the shell, Original size goes to the shell as the option, and says 60 fps in its hello (#1031)", async ({ page }) => {
+    const { hellos } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&big&formats=avc1,vp8");
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", "original", false, true), SERVER);
+    await expect.poll(() => hellos.filter((hello) => hello.op === "share").length).toBe(1);
+    expect(hellos[0]).toMatchObject({ op: "share", fps: 60 });
+    expect(await page.evaluate(() => window.loop.shell_quality())).toEqual({ quality: "original", newer: true });
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#00ff00"));
+    await expect.poll(() => colour(page).then((got) => near(got, [0, 255, 0, 255])), { timeout: 15_000 }).toBe(true);
+  });
+
+  test("through the shell, a server from before gets High as it was (#1031)", async ({ page }) => {
+    const { hellos } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell");
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 60), SERVER);
+    await expect.poll(() => hellos.filter((hello) => hello.op === "share").length).toBe(1);
+    expect(hellos[0]).toMatchObject({ op: "share", fps: 60 });
+    expect(await page.evaluate(() => window.loop.shell_quality())).toEqual({ quality: "high", newer: false });
+  });
+
   test("where the shell has WebKit draw without the GPU, Watch says this device can't play, and no decoder is built (#729)", async ({ page }) => {
     const { asked } = await standIn(page);
     // In the real app, building one there aborts the whole page.

@@ -28,7 +28,7 @@ use std::ffi::OsStr;
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use linger_core::screen::ScreenCodec;
+use linger_core::screen::{ScreenCodec, ScreenQuality};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
@@ -154,7 +154,7 @@ struct Running {
     #[cfg(windows)]
     id: u64,
     #[cfg(windows)]
-    fps: u8,
+    speed: common::Speed,
     /// What the page is told, for the socket the shell sends on.
     #[cfg(windows)]
     says: Channel<ShareSays>,
@@ -205,6 +205,41 @@ pub async fn screen_share_available() -> bool {
     false
 }
 
+/// The biggest of Share's options this computer's graphics card makes
+/// (#1031): Original or Best where the shell's H.264 encoder on the card
+/// makes a few frames that big, on Linux (NVIDIA's or VA-API's,
+/// `linux::biggest`) and on Windows (Media Foundation's, `windows::biggest`);
+/// High otherwise. Elsewhere the page asks its own engine. Asking opens
+/// nothing.
+#[tauri::command]
+pub async fn screen_share_big() -> ScreenQuality {
+    #[cfg(target_os = "linux")]
+    {
+        tokio::task::spawn_blocking(linux::biggest)
+            .await
+            .unwrap_or(ScreenQuality::High)
+    }
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(windows::biggest)
+            .await
+            .unwrap_or(ScreenQuality::High)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    ScreenQuality::High
+}
+
+/// `quality`, or the biggest this computer makes when it's bigger: a share
+/// asked for at Original size where the card stopped making H.264 that big
+/// goes at the size it makes, never on the processor (#1031).
+fn kept_to(quality: ScreenQuality, biggest: ScreenQuality) -> ScreenQuality {
+    if quality > ScreenQuality::High && quality > biggest {
+        biggest.max(ScreenQuality::High)
+    } else {
+        quality
+    }
+}
+
 /// Whether the page can play a shared screen: not where WebKit draws pages
 /// on the CPU, since its WebCodecs then aborts the page the moment it builds
 /// a decoder (#729), and the page can't tell beforehand
@@ -252,13 +287,17 @@ fn draws_on_cpu(gdk_gl: Option<&OsStr>, disable_dmabuf: Option<&OsStr>) -> bool 
 /// makes it (#733), on Windows H.264 alone, from the card. Each is encoded
 /// only once `screen_share_want` asks for it. Refused with `declined` when
 /// the picker was closed, `no-screen` when the system gave none, and
-/// `no-encoder` when it couldn't be read or encoded.
+/// `no-encoder` when it couldn't be read or encoded. `quality` is Share's
+/// option (#1031), and `newer` whether the server said which it allows,
+/// which a server from before didn't: High is sent at its older rate there.
+/// Best and Original are made in H.264 alone, from the card.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri hands each one over by name.
 pub async fn screen_share_start(
     app: AppHandle,
     window: Window,
-    fps: u8,
+    quality: ScreenQuality,
+    newer: bool,
     shown: bool,
     frames: Channel<InvokeResponseBody>,
     pictures: Channel<InvokeResponseBody>,
@@ -266,7 +305,14 @@ pub async fn screen_share_start(
 ) -> Result<Vec<ScreenCodec>, String> {
     #[cfg(target_os = "linux")]
     {
-        let speed = common::speed(fps).ok_or("not a speed")?;
+        let biggest = if quality > ScreenQuality::High {
+            tokio::task::spawn_blocking(linux::biggest)
+                .await
+                .unwrap_or(ScreenQuality::High)
+        } else {
+            ScreenQuality::High
+        };
+        let speed = common::speed(kept_to(quality, biggest), newer);
         stop_running(&app).await;
         let picked = linux::pick().await.map_err(|refused| match refused {
             linux::Refused::Declined => "declined".to_string(),
@@ -297,7 +343,13 @@ pub async fn screen_share_start(
             }
             return Err("no-screen".into());
         }
-        let formats = capture.formats();
+        let mut formats = capture.formats();
+        // Best's and Original's pictures are too big for VP8 on the
+        // processor: only the card's H.264, where it makes them (which is
+        // where they're offered, `screen_share_big`).
+        if speed.big() && formats.contains(&ScreenCodec::Avc1) {
+            formats.retain(|codec| *codec == ScreenCodec::Avc1);
+        }
         // Another start finished while the picker was open: that one goes.
         let before = lock(&app.state::<ScreenShares>()).replace(Running {
             window: window.label().to_string(),
@@ -310,7 +362,14 @@ pub async fn screen_share_start(
     }
     #[cfg(windows)]
     {
-        let speed = common::speed(fps).ok_or("not a speed")?;
+        let biggest = if quality > ScreenQuality::High {
+            tokio::task::spawn_blocking(windows::biggest)
+                .await
+                .unwrap_or(ScreenQuality::High)
+        } else {
+            ScreenQuality::High
+        };
+        let speed = common::speed(kept_to(quality, biggest), newer);
         // A share from here failed in another window, which had asked
         // before then: this one shares from its page instead.
         if windows::gave_up() {
@@ -358,7 +417,7 @@ pub async fn screen_share_start(
             window: window.label().to_string(),
             capture,
             id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            fps,
+            speed,
             says,
             route,
             sending: None,
@@ -370,7 +429,7 @@ pub async fn screen_share_start(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = (app, window, fps, shown, frames, pictures, says);
+        let _ = (app, window, quality, newer, shown, frames, pictures, says);
         Err("no-screen".into())
     }
 }
@@ -488,7 +547,7 @@ pub async fn screen_share_send(
     #[cfg(windows)]
     {
         use std::sync::OnceLock;
-        let (id, fps, encode, asker, says) = {
+        let (id, speed, encode, asker, says) = {
             let shares = app.state::<ScreenShares>();
             let held = lock(&shares);
             let running = held
@@ -497,7 +556,7 @@ pub async fn screen_share_send(
                 .ok_or("refused")?;
             (
                 running.id,
-                running.fps,
+                running.speed,
                 running.capture.formats(),
                 running.capture.asker(),
                 running.says.clone(),
@@ -536,9 +595,11 @@ pub async fn screen_share_send(
         let dial = sender::Dial {
             base_url,
             session_id,
-            fps,
+            fps: u8::try_from(speed.fps).unwrap_or(60),
             encode,
             sound: heard.is_some(),
+            frame_bytes: speed.frame_bytes(),
+            most_waiting: speed.most_waiting(),
         };
         let tell = {
             let says = says.clone();
@@ -678,6 +739,37 @@ async fn close(running: Running) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_big_share_is_kept_to_what_the_card_makes() {
+        use ScreenQuality::{Best, High, Low, Original};
+        // Asked for what the card makes: as asked.
+        assert_eq!(kept_to(Original, Original), Original);
+        assert_eq!(kept_to(Best, Original), Best);
+        // Bigger than it makes: the biggest it does, never below High.
+        assert_eq!(kept_to(Original, Best), Best);
+        assert_eq!(kept_to(Original, High), High);
+        assert_eq!(kept_to(Best, High), High);
+        // Low and High are never changed.
+        assert_eq!(kept_to(High, High), High);
+        assert_eq!(kept_to(Low, High), Low);
+    }
+
+    /// The biggest option this computer's card makes, found as Share's menu
+    /// finds it. NVIDIA's encoder here makes Original size; a computer with
+    /// no H.264 on its card gets High. Skipped where GStreamer can't run.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_biggest_option_here_is_what_the_card_makes() {
+        let biggest = linux::biggest();
+        eprintln!(
+            "the biggest here: {biggest:?} (H.264 by {:?})",
+            linux::h264_encoder()
+        );
+        if linux::h264_encoder().is_none() {
+            assert_eq!(biggest, ScreenQuality::High);
+        }
+    }
 
     #[test]
     fn what_the_shell_says_reads_as_the_page_reads_it() {

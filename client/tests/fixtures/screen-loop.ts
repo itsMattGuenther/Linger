@@ -57,6 +57,7 @@ import { shareGaps, watchGaps } from "../../src/lib/screen/details";
 import { startSharingHere } from "../../src/next/core/screenStop";
 import { shellShares } from "../../src/lib/screen/shell";
 import { currentWatch, drawOn, startWatching, stopWatching, useScreenWatch, watchMeter } from "../../src/lib/screen/watch";
+import type { ScreenQuality } from "../../src/generated/ScreenQuality";
 import type { ScreenFps } from "../../src/lib/screen/presets";
 import { packFrame, packSound } from "../../src/lib/screen/frames";
 import { heard } from "../../src/lib/screen/listen";
@@ -369,6 +370,9 @@ function shellShare(fps: number, frames: { id: number; sent: number }, pictures:
 let shellKeyframe: () => void = () => undefined;
 /** The speed the stand-in shell's share was started at. */
 let shellFps = 30;
+/** The option the stand-in shell's share was started at, and whether the server said which it allows (#1031). */
+let shellQuality: string | null = null;
+let shellNewer = false;
 let shellStop: (() => void) | null = null;
 /** The stand-in shell's sound for a share: a packet every 20 ms, until stopped. */
 let soundTimer = 0;
@@ -387,6 +391,8 @@ if (new URLSearchParams(location.search).has("shell")) {
     if (command === "show_notification") notices.push(args);
     if (command === "plugin:event|emit_to" && typeof args === "object" && args !== null) shellAsked.push(`emit_to ${String(Reflect.get(args, "event"))}`);
     if (command === "screen_share_available") return true;
+    // `?big`: the card makes Best and Original (#1031).
+    if (command === "screen_share_big") return new URLSearchParams(location.search).has("big") ? "original" : "high";
     // `?cpu`: the shell had WebKit draw without the GPU, where building a decoder aborts the page (#729).
     if (command === "screen_watch_available") return !new URLSearchParams(location.search).has("cpu");
     if (command === "screen_share_keyframe") shellKeyframe();
@@ -445,7 +451,11 @@ if (new URLSearchParams(location.search).has("shell")) {
     const pictures = channelOf(Reflect.get(given, "pictures"));
     shellPreview = Reflect.get(given, "shown") === true;
     const says = channelOf(Reflect.get(given, "says"));
-    const fps: unknown = Reflect.get(given, "fps");
+    // The option (#1031): Low is 30 frames a second, the rest 60.
+    const quality: unknown = Reflect.get(given, "quality");
+    shellQuality = typeof quality === "string" ? quality : null;
+    shellNewer = Reflect.get(given, "newer") === true;
+    const fps = quality === "low" ? 30 : typeof quality === "string" ? 60 : null;
     if (shellMode === "waits") await new Promise<void>((answer) => (answerPicker = answer));
     if (shellMode === "declined" || shellMode === "no-encoder" || shellMode === "no-screen") throw shellMode;
     if (!frames || !pictures || !says || typeof fps !== "number") throw "no-screen";
@@ -555,7 +565,10 @@ let fed: { socket: WebSocket; timer: number; encoder: VideoEncoder; hum: AudioEn
 declare global {
   interface Window {
     loop: {
-      share: (baseUrl: string, token: string, sessionId: string, fps: ScreenFps, sound?: boolean) => Promise<void>;
+      /** At an option, or 30 and 60 for Low and High; `newer`, a server that says which it allows (#1031). */
+      share: (baseUrl: string, token: string, sessionId: string, choice: ScreenFps | ScreenQuality, sound?: boolean, newer?: boolean) => Promise<void>;
+      /** The option and server word the stand-in shell's last share was started with (#1031). */
+      shell_quality: () => { quality: string | null; newer: boolean };
       watch: (baseUrl: string, token: string, sessionId: string, target: string) => Promise<void>;
       paint: (css: string) => void;
       busy: (on: boolean) => void;
@@ -594,7 +607,9 @@ declare global {
 }
 
 window.loop = {
-  share: (baseUrl, token, sessionId, fps, sound = false) => startSharingHere({ server: baseUrl, api: api(baseUrl, token), sessionId, fps, sound }),
+  share: (baseUrl, token, sessionId, choice, sound = false, newer = false) =>
+    startSharingHere({ server: baseUrl, api: api(baseUrl, token), sessionId, quality: choice === 30 ? "low" : choice === 60 ? "high" : choice, newer, sound }),
+  shell_quality: () => ({ quality: shellQuality, newer: shellNewer }),
   watch: async (baseUrl, token, sessionId, target) => {
     await startWatching({ server: baseUrl, api: api(baseUrl, token), sessionId, target, place: "loop", who: "sharer" });
     drawOn(watched instanceof HTMLCanvasElement ? watched : null);

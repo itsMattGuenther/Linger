@@ -1,3 +1,4 @@
+import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { useEffect, useState } from "react";
 import type { AuthedApi } from "../../lib/api";
 
@@ -20,6 +21,8 @@ export interface ServerTagInfo {
   screens?: boolean;
   /** Whether it passes a shared screen's sound on too (#736); left out by a server from before. */
   screenSound?: boolean;
+  /** The biggest option it allows a share (#1031); left out by a server from before. */
+  screenQuality?: ScreenQuality;
   /** Whether it answers a message's link (#993): Copy link, and its cards. Left out by a server from before. */
   messageLinks?: boolean;
 }
@@ -49,6 +52,7 @@ export function useServerInfos(apis: ReadonlyMap<string, AuthedApi>): Readonly<R
             voice: info.voice,
             screens: info.screens,
             screenSound: info.screen_sound,
+            ...(info.screen_quality === undefined ? {} : { screenQuality: info.screen_quality }),
             messageLinks: info.message_links === true,
           } })),
         )

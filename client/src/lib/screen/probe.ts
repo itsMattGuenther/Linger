@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
-import { CODEC_STRING, decoderConfig, encoderConfig, SCREEN_SPEEDS, type ScreenFps } from "./presets";
-import { mayShareThroughShell, onShellAnswer, sharesThroughShell, shellPlays, shellShares } from "./shell";
+import type { ScreenQuality } from "../../generated/ScreenQuality";
+import { CODEC_STRING, decoderConfig, encoderConfig, isBig, screenSpeed, type ScreenSpeed } from "./presets";
+import { mayShareThroughShell, onShellAnswer, shellBiggest, sharesThroughShell, shellPlays, shellShares } from "./shell";
 
 /**
  * What this app can make and play (PROTOCOL §8, "The server picks the
@@ -11,7 +12,8 @@ import { mayShareThroughShell, onShellAnswer, sharesThroughShell, shellPlays, sh
  */
 
 let plays: Promise<ScreenCodec[]> | null = null;
-const makes = new Map<ScreenFps, Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }>>();
+/** By option and the server's rate for it (`newer`), which the encoder is asked at. */
+const makes = new Map<string, Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }>>();
 
 /** Whether this web engine has WebCodecs video at all. */
 export function hasWebCodecs(): boolean {
@@ -82,20 +84,22 @@ export function playable(): Promise<ScreenCodec[]> {
 }
 
 /**
- * The formats this app can make at `fps`, best first: H.264 first only when
- * the graphics card makes it, since the card's encoder costs the computer
- * next to nothing; then VP8, which every engine plays; H.264 in software
- * only when there is nothing else.
+ * The formats this app can make at an option, best first: H.264 first only
+ * when the graphics card makes it, since the card's encoder costs the
+ * computer next to nothing; then VP8, which every engine plays; H.264 in
+ * software only when there is nothing else. Best and Original are the
+ * card's H.264 alone (#1031): too big for the others.
  */
-export function makeable(fps: ScreenFps): Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }> {
-  let found = makes.get(fps);
+export function makeable(speed: ScreenSpeed): Promise<{ codecs: ScreenCodec[]; hardware: ReadonlySet<ScreenCodec> }> {
+  const key = `${speed.quality} ${speed.newer}`;
+  let found = makes.get(key);
   if (!found) {
     found = (async () => {
       if (!hasWebCodecs()) return { codecs: [], hardware: new Set<ScreenCodec>() };
-      const speed = SCREEN_SPEEDS[fps];
       const test = (codec: ScreenCodec, hardware: boolean) => supported(() => VideoEncoder.isConfigSupported(encoderConfig(codec, speed, speed.maxWidth, speed.maxHeight, hardware)));
       const hardware = new Set<ScreenCodec>();
       if (await test("avc1", true)) hardware.add("avc1");
+      if (isBig(speed.quality)) return { codecs: hardware.has("avc1") ? ["avc1"] : [], hardware };
       const vp8 = await test("vp8", false);
       const softAvc = !hardware.has("avc1") && (await test("avc1", false));
       const codecs: ScreenCodec[] = [];
@@ -104,15 +108,94 @@ export function makeable(fps: ScreenFps): Promise<{ codecs: ScreenCodec[]; hardw
       if (softAvc && codecs.length === 0) codecs.push("avc1");
       return { codecs, hardware };
     })();
-    makes.set(fps, found);
+    makes.set(key, found);
   }
   return found;
+}
+
+/** The biggest option this computer's card makes: null until known. Asked once. */
+let biggest: ScreenQuality | null = null;
+/** Whether the shell said `biggest`, rather than the page's own engine. */
+let biggestFromShell = false;
+/** Which the ask in flight is asking, the shell or the page: null with none. */
+let askingShell: boolean | null = null;
+/** Counts the asks: an answer to any but the latest is dropped. */
+let biggestAsks = 0;
+const biggestListeners = new Set<() => void>();
+
+/**
+ * The biggest of Share's options this computer makes (#1031): Original or
+ * Best where its graphics card encodes H.264 that big, High otherwise.
+ * Through the shell, the shell says (`screen_share_big`); from the page, its
+ * engine is asked for the card's H.264 at each size, as `makeable` will be.
+ * Asked of whichever a share from here goes to now (`throughShell`), and
+ * again of the other once that changes: the Windows app's shell answering,
+ * or failing, after the question was asked.
+ */
+export function biggestHere(): ScreenQuality | null {
+  const fromShell = throughShell();
+  if (biggest !== null && biggestFromShell !== fromShell) biggest = null;
+  if (biggest === null && askingShell !== fromShell) {
+    const ask = ++biggestAsks;
+    askingShell = fromShell;
+    void findBiggest(fromShell).then(
+      (found) => settleBiggest(ask, found, fromShell),
+      () => settleBiggest(ask, "high", fromShell),
+    );
+  }
+  return biggest;
+}
+
+/**
+ * Whether a share pressed now goes through the shell, by the rule
+ * `startSharing` (share.ts) goes by: the Linux app's always, the Windows
+ * app's once its shell has said it can, and until it fails.
+ */
+function throughShell(): boolean {
+  return sharesThroughShell() || (mayShareThroughShell() && shellShares() === true);
+}
+
+async function findBiggest(fromShell: boolean): Promise<ScreenQuality> {
+  if (fromShell) return shellBiggest();
+  if (!hasWebCodecs()) return "high";
+  for (const quality of ["original", "best"] as const) {
+    const speed = screenSpeed(quality, true);
+    if (await supported(() => VideoEncoder.isConfigSupported(encoderConfig("avc1", speed, speed.maxWidth, speed.maxHeight, true)))) return quality;
+  }
+  return "high";
+}
+
+function settleBiggest(ask: number, found: ScreenQuality, fromShell: boolean): void {
+  if (ask !== biggestAsks) return;
+  askingShell = null;
+  biggest = found;
+  biggestFromShell = fromShell;
+  for (const listener of biggestListeners) listener();
+}
+
+/** Told when the biggest option is known, or the shell's answer about sharing changes it. */
+function onBiggestAnswer(listener: () => void): () => void {
+  biggestListeners.add(listener);
+  const offShell = onShellAnswer(listener);
+  return () => {
+    biggestListeners.delete(listener);
+    offShell();
+  };
+}
+
+/** `biggestHere`, for Share's menu: High until it's known, and without asking until `wanted`. */
+export function useBiggestHere(wanted: boolean): ScreenQuality {
+  return useSyncExternalStore(onBiggestAnswer, () => (wanted ? (biggestHere() ?? "high") : "high"));
 }
 
 /** For tests: forget what was found, so a page can probe again. */
 export function forgetProbes(): void {
   plays = null;
   makes.clear();
+  biggest = null;
+  biggestFromShell = false;
+  askingShell = null;
+  biggestAsks += 1;
 }
 
 export { CODEC_STRING };
