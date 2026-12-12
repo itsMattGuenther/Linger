@@ -4,19 +4,28 @@
 //! (#1030) through Windows Graphics Capture and the graphics card's own
 //! H.264 encoder, `screen_shell/windows.rs`. Each has why, and how.
 //!
-//! The page still runs the share: its screen socket to the server, who's
-//! watching, what to say when it ends (`client/src/lib/screen/share.ts`).
-//! This hands it the frames, already encoded and in the socket's shape, on a
-//! channel of raw bytes, and the preview's small pictures on another, and
-//! does what it asks: start (which opens the desktop's picker), a key frame,
-//! the preview shown or hidden, stop. One share at a time, in the window
-//! that started it; closing that window stops it (`forget`).
+//! The page runs the share: Share and Stop, its box and preview, what to say
+//! when it ends (`client/src/lib/screen/share.ts`). On Linux it also runs the
+//! screen socket to the server: this hands it the frames, already encoded
+//! and in the socket's shape, on a channel of raw bytes. On Windows the shell
+//! sends them on the screen socket itself, with the computer's sound, once
+//! the page hands it the server (`screen_share_send`, `screen_shell/sender.rs`),
+//! so a game in front of Linger, which makes Windows hold the page back,
+//! doesn't hold the share back; where the shell can't reach the server, the
+//! page sends them, as on Linux. Either way the preview's small pictures come
+//! to the page on a channel of their own, and this does what the page asks:
+//! start (which opens the desktop's picker), a key frame, the preview shown
+//! or hidden, stop. One share at a time, in the window that started it;
+//! closing that window, or loading its page again, stops it (`forget`).
 //!
 //! On macOS, and on a Windows whose card has no encoder that works, the
 //! page shares by itself, and these say there's nothing here.
 
+use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::ffi::OsStr;
+#[cfg(any(target_os = "linux", windows))]
+use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use linger_core::screen::ScreenCodec;
@@ -28,6 +37,8 @@ use tauri::{AppHandle, Manager, Window};
 mod common;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "linux", windows))]
+mod sender;
 #[cfg(windows)]
 mod windows;
 
@@ -42,6 +53,90 @@ pub enum ShareSays {
     /// About once a second: whether the share is black
     /// (`client/src/lib/screen/black.ts`).
     Looks { black: bool },
+    /// The share the shell sends itself (Windows, #1030): the server wants
+    /// these formats, and the sound or not, so it's going.
+    Want {
+        codecs: Vec<ScreenCodec>,
+        sound: bool,
+    },
+    /// A fresh access token, please (`screen_share_token`): the shell's
+    /// screen socket is about to try again after a drop.
+    Token,
+    /// The shell's screen socket ended for good, with the server's closing
+    /// code (PROTOCOL §8), or 1006 for a line that dropped and didn't come
+    /// back; `after_drop` when it ended on a try after a drop.
+    Closed { code: u16, after_drop: bool },
+    /// What the shell has sent so far, for the details line (#1028): once a
+    /// second, and when the first frame is made.
+    Counts {
+        captured: u64,
+        codecs: HashMap<ScreenCodec, CodecCounts>,
+    },
+    /// The computer's sound the shell sends stopped by itself; the picture
+    /// goes on.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    SoundEnded,
+}
+
+/// One format's part of what the shell sent (`ShareSays::Counts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CodecCounts {
+    pub sent: u64,
+    pub bytes: u64,
+    pub line_behind: u64,
+    pub too_big: u64,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+impl From<sender::Told> for ShareSays {
+    fn from(told: sender::Told) -> Self {
+        match told {
+            sender::Told::Want { codecs, sound } => Self::Want { codecs, sound },
+            sender::Told::Token => Self::Token,
+            sender::Told::Closed { code, after_drop } => Self::Closed { code, after_drop },
+            sender::Told::Counts(counts) => Self::Counts {
+                captured: counts.captured,
+                codecs: counts
+                    .codecs
+                    .into_iter()
+                    .map(|(codec, each)| {
+                        (
+                            codec,
+                            CodecCounts {
+                                sent: each.sent,
+                                bytes: each.bytes,
+                                line_behind: each.line_behind,
+                                too_big: each.too_big,
+                            },
+                        )
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+/// Where a share's frames go: to the page, which sends them on a screen
+/// socket of its own, until the shell sends them itself (`screen_share_send`).
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Clone, Default)]
+struct Route(Arc<Mutex<Option<Arc<sender::Line>>>>);
+
+#[cfg(any(target_os = "linux", windows))]
+impl Route {
+    fn line(&self) -> Option<Arc<sender::Line>> {
+        lock_route(&self.0).clone()
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn send_to(&self, line: Option<Arc<sender::Line>>) {
+        *lock_route(&self.0) = line;
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn lock_route<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The share running, if there is one.
@@ -55,7 +150,32 @@ struct Running {
     capture: linux::Capture,
     #[cfg(windows)]
     capture: windows::Capture,
+    /// Which share this is, so a socket opened for one isn't given to the next.
+    #[cfg(windows)]
+    id: u64,
+    #[cfg(windows)]
+    fps: u8,
+    /// What the page is told, for the socket the shell sends on.
+    #[cfg(windows)]
+    says: Channel<ShareSays>,
+    #[cfg(windows)]
+    route: Route,
+    /// The socket the shell sends on, and the computer's sound going with
+    /// it, once the page has handed over the server (`screen_share_send`).
+    #[cfg(windows)]
+    sending: Option<Sending>,
 }
+
+#[cfg(windows)]
+struct Sending {
+    sender: sender::Sender,
+    /// Held, never read: dropping it stops the capture.
+    _sound: Option<crate::screen_sound::ForShare>,
+}
+
+/// The next share's `Running::id`.
+#[cfg(windows)]
+static NEXT_SHARE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
     shares.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -155,7 +275,12 @@ pub async fn screen_share_start(
                 "no-screen".to_string()
             }
         })?;
-        let capture = linux::Capture::start(picked, speed, shown, outlets(frames, pictures, says));
+        let capture = linux::Capture::start(
+            picked,
+            speed,
+            shown,
+            outlets(frames, pictures, says, Route::default()),
+        );
         let capture = match capture {
             Ok(capture) => capture,
             Err(failed) => {
@@ -209,7 +334,8 @@ pub async fn screen_share_start(
             }
             Err(_) => return Err("no-screen".into()),
         };
-        let outlets = outlets(frames, pictures, says);
+        let route = Route::default();
+        let outlets = outlets(frames, pictures, says.clone(), route.clone());
         let capture = tokio::task::spawn_blocking(move || {
             windows::Capture::start(item, speed, shown, outlets, windows::Which::Card)
         })
@@ -231,6 +357,11 @@ pub async fn screen_share_start(
         let before = lock(&app.state::<ScreenShares>()).replace(Running {
             window: window.label().to_string(),
             capture,
+            id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            fps,
+            says,
+            route,
+            sending: None,
         });
         if let Some(before) = before {
             close(before).await;
@@ -244,14 +375,16 @@ pub async fn screen_share_start(
     }
 }
 
-/// Where a share's output goes: its frames, its preview's pictures, its
-/// looks for black, and how it ended, each to the page.
+/// Where a share's output goes: its frames to the page, or to the shell's
+/// own screen socket once `route` says so; its preview's pictures, its looks
+/// for black, and how it ended, each to the page.
 #[cfg(any(target_os = "linux", windows))]
 #[allow(clippy::type_complexity)] // The four outlets, each named for what it takes.
 fn outlets(
     frames: Channel<InvokeResponseBody>,
     pictures: Channel<InvokeResponseBody>,
     says: Channel<ShareSays>,
+    route: Route,
 ) -> common::Outlets<
     impl Fn(Vec<u8>) + Send + Sync + 'static,
     impl Fn(Vec<u8>) + Send + Sync + 'static,
@@ -259,8 +392,11 @@ fn outlets(
     impl Fn(common::Ended) + Send + Sync + 'static,
 > {
     common::Outlets {
-        frame: move |frame| {
-            let _ = frames.send(InvokeResponseBody::Raw(frame));
+        frame: move |frame| match route.line() {
+            Some(line) => line.frame(frame),
+            None => {
+                let _ = frames.send(InvokeResponseBody::Raw(frame));
+            }
         },
         picture: move |picture| {
             let _ = pictures.send(InvokeResponseBody::Raw(picture));
@@ -327,6 +463,159 @@ pub async fn screen_share_preview(app: AppHandle, window: Window, shown: bool) {
     let _ = (app, window, shown);
 }
 
+/// What `screen_share_send` answers: the shell sends the share, and the
+/// computer's sound goes with it or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Sends {
+    sound: bool,
+}
+
+/// Send the share `window` started on the screen socket from here (Windows,
+/// #1030), to `base_url`, as `session_id`, with `token`, and the computer's
+/// sound when `sound` asks for it: what the page did with the frames until
+/// now. From here on the page hears the socket on the share's `says`.
+/// Refused with `refused` when the server can't be reached from here at all,
+/// before anything is sent, or the share is gone: the page sends instead.
+#[tauri::command]
+pub async fn screen_share_send(
+    app: AppHandle,
+    window: Window,
+    base_url: String,
+    token: String,
+    session_id: String,
+    sound: bool,
+) -> Result<Sends, String> {
+    #[cfg(windows)]
+    {
+        use std::sync::OnceLock;
+        let (id, fps, encode, asker, says) = {
+            let shares = app.state::<ScreenShares>();
+            let held = lock(&shares);
+            let running = held
+                .as_ref()
+                .filter(|running| running.window == window.label() && running.sending.is_none())
+                .ok_or("refused")?;
+            (
+                running.id,
+                running.fps,
+                running.capture.formats(),
+                running.capture.asker(),
+                running.says.clone(),
+            )
+        };
+        // The computer's sound first, so the hello can say whether it goes.
+        let line: Arc<OnceLock<Arc<sender::Line>>> = Arc::default();
+        let heard = if sound {
+            let line = line.clone();
+            let says = says.clone();
+            let started = tokio::task::spawn_blocking(move || {
+                crate::screen_sound::for_share(
+                    move |packet| {
+                        if let Some(line) = line.get() {
+                            line.sound(packet);
+                        }
+                    },
+                    move |why| {
+                        eprintln!("linger: the computer's sound stopped: {why}");
+                        let _ = says.send(ShareSays::SoundEnded);
+                    },
+                )
+            })
+            .await;
+            match started {
+                Ok(Ok(heard)) => Some(heard),
+                Ok(Err(why)) => {
+                    eprintln!("linger: the computer's sound couldn't be shared: {why}");
+                    None
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let dial = sender::Dial {
+            base_url,
+            session_id,
+            fps,
+            encode,
+            sound: heard.is_some(),
+        };
+        let tell = {
+            let says = says.clone();
+            move |told: sender::Told| {
+                let _ = says.send(told.into());
+            }
+        };
+        let asks = move |ask| match ask {
+            sender::Ask::Want(codecs) => asker.want(&codecs),
+            sender::Ask::Keyframe(codec) => asker.keyframe(Some(codec)),
+        };
+        let opened = sender::open(dial, token, asks, tell, sender::Timing::default()).await;
+        let (sending, run) = match opened {
+            Ok(opened) => opened,
+            Err(sender::Refused(why)) => {
+                eprintln!("linger: the app couldn't reach the server, so its window sends the share: {why}");
+                let _ = tokio::task::spawn_blocking(move || drop(heard)).await;
+                return Err("refused".into());
+            }
+        };
+        let _ = line.set(sending.line());
+        let sends = Sends {
+            sound: heard.is_some(),
+        };
+        // Only for the share it was asked for, and only once: one stopped or
+        // replaced while this connected isn't sent, nor one another call
+        // started sending meanwhile, and this socket closes unopened.
+        let refused = {
+            let shares = app.state::<ScreenShares>();
+            let mut held = lock(&shares);
+            match held
+                .as_mut()
+                .filter(|running| running.id == id && running.sending.is_none())
+            {
+                Some(running) => {
+                    running.route.send_to(Some(sending.line()));
+                    running.sending = Some(Sending {
+                        sender: sending,
+                        _sound: heard,
+                    });
+                    None
+                }
+                None => Some((sending, heard)),
+            }
+        };
+        if let Some(refused) = refused {
+            let _ = tokio::task::spawn_blocking(move || drop(refused)).await;
+            return Err("refused".into());
+        }
+        tauri::async_runtime::spawn(run);
+        Ok(sends)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, window, base_url, token, session_id, sound);
+        Err("refused".into())
+    }
+}
+
+/// A fresh access token for the screen socket the shell sends the share
+/// `window` started on, as `ShareSays::Token` asked; none when the page
+/// couldn't get one, which ends the share as signed out unless the shell
+/// reads it late, with a try's connection open (`screen_shell/sender.rs`).
+#[tauri::command]
+pub async fn screen_share_token(app: AppHandle, window: Window, token: Option<String>) {
+    #[cfg(windows)]
+    if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
+        if running.window == window.label() {
+            if let Some(sending) = &running.sending {
+                sending.sender.token(token);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, window, token);
+}
+
 /// Stop the share `window` started.
 #[tauri::command]
 pub async fn screen_share_stop(app: AppHandle, window: Window) {
@@ -369,7 +658,19 @@ async fn close(running: Running) {
         picked.close().await;
     }
     #[cfg(windows)]
-    let _ = tokio::task::spawn_blocking(move || running.capture.stop()).await;
+    {
+        // The capture first, so nothing more goes to the socket; then the
+        // socket, closed as a stop, and the computer's sound.
+        running.route.send_to(None);
+        let Running {
+            capture, sending, ..
+        } = running;
+        let _ = tokio::task::spawn_blocking(move || {
+            capture.stop();
+            drop(sending);
+        })
+        .await;
+    }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = running;
 }

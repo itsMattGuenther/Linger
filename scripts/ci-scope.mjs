@@ -204,6 +204,9 @@ export function classify(paths, { read = fromDisk, before = null } = {}) {
     // test is run by name in ci.yml and check.sh (ci-scope.test.mjs checks).
     if (/^scripts\/(startup-time|pr-questions|review-catches|review-gate|tauri-versions|ios-flows|ios-plist|upstream-fixes|android-jni|android-manifest|installed-packages|maestro-driver|app-at-rest|browser-fakes)(\.test)?\.mjs$|^scripts\/fixtures\/(dexdump-[\w.]+\.txt|maestro-[\w-]+\.log)$|^scripts\/actionlint(-test)?\.sh$|^\.claude\/settings\.json$/.test(path)) continue;
     if (path.startsWith("crates/linger-core/") || path.startsWith("client/src/generated/")) add(...domains);
+    // The server's screen sockets also run the shell's check of the Windows
+    // app's own screen socket against them (scripts/screen-shell-check.mjs, #1030).
+    else if (/^crates\/linger-server\/src\/gateway\/screen/.test(path)) add("rust", "s3", "shell");
     else if (path.startsWith("crates/linger-server/")) add("rust", "s3");
     else if (path.startsWith(SHELL)) {
       // The shell's own tests run for any of it; the installers for what

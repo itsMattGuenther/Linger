@@ -110,6 +110,23 @@ describe("a share's details", () => {
     expect(line.startsWith("VP8 and H.264 by the app · 0 fps in, 0 sent of 30")).toBe(true);
   });
 
+  it("reads what the desktop app sent on its own socket from its counts, and says it sent them (#1030)", () => {
+    const meter = new ShareMeter(60, new Set(["avc1"]), "shell");
+    meter.wanted = ["avc1"];
+    meter.sentBy = "shell";
+    const reader = new ShareReader(meter);
+    meter.fromShell({ captured: 60, codecs: { avc1: { sent: 50, bytes: 500_000, lineBehind: 4, tooBig: 1 } } });
+    reader.read(0);
+    meter.fromShell({ captured: 120, codecs: { avc1: { sent: 108, bytes: 1_250_000, lineBehind: 6, tooBig: 2 } } });
+    const reading = reader.read(1_000);
+    expect(reading.captured).toBe(60);
+    expect(reading.codecs).toEqual([{ codec: "avc1", hardware: true, sent: 58 }]);
+    expect(reading.mbit).toBeCloseTo(6);
+    expect(reading.dropped.line).toBe(3);
+    expect(reading.droppedSince.line).toBe(8);
+    expect(shareLine(reading)).toBe("H.264 on the card, made and sent by the app · 60 fps in, 58 sent of 60 · 6.0 Mbit/s · dropped a second: 3 line");
+  });
+
   it("names only the drops it can see when the desktop app encodes, never a 0 for ones it can't (#1028)", () => {
     const meter = new ShareMeter(30, new Set(), "shell");
     meter.wanted = ["vp8"];

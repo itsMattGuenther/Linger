@@ -1088,6 +1088,68 @@ mod tests {
         }
     }
 
+    /// A share nobody watches yet makes no frames (#733), and still looks at
+    /// the picture once a second: the look is what tells the page the
+    /// screen is coming, which it waits 8 seconds for (#1030). Skipped where
+    /// this computer's GStreamer lacks the elements.
+    #[test]
+    fn a_share_nobody_watches_makes_no_frames_and_still_looks() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::Duration;
+        if gst::init().is_err() || !have(&ELEMENTS[1..]) || !have(&["videotestsrc"]) {
+            eprintln!("skipped: this GStreamer can't run a share's pipeline");
+            return;
+        }
+        let source = "videotestsrc is-live=true pattern=ball ! video/x-raw,width=640,height=360,framerate=30/1";
+        let text = pipeline_from(source, speed(30).expect("30"), 2, (640, 360), false, None);
+        let frames = Arc::new(AtomicUsize::new(0));
+        let looks = Arc::new(AtomicUsize::new(0));
+        let (counted, seen) = (frames.clone(), looks.clone());
+        let Ran {
+            pipeline,
+            formats,
+            switch,
+            watching,
+        } = Capture::run(
+            &text,
+            (640, 360),
+            Outlets {
+                frame: move |_| {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                },
+                picture: |_| {},
+                looked: move |_| {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                },
+                ended: |_| {},
+            },
+        )
+        .expect("the pipeline runs");
+        std::thread::sleep(Duration::from_millis(2_500));
+        // Stopped as the app's Stop does, so the bus thread ends too.
+        let capture = Capture {
+            pipeline,
+            formats,
+            preview: switch,
+            picked: None,
+        };
+        assert!(capture.stop().is_none());
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while !watching.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(watching.is_finished(), "the bus thread was still waiting");
+        assert_eq!(
+            frames.load(Ordering::Relaxed),
+            0,
+            "frames with nobody watching"
+        );
+        assert!(
+            looks.load(Ordering::Relaxed) >= 1,
+            "no look with nobody watching"
+        );
+    }
+
     /// Stop ends the thread that watched the share's bus, as the app's Stop
     /// does it. Skipped where this computer's GStreamer lacks the elements.
     #[test]

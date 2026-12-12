@@ -386,7 +386,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: client/src-tauri
+          # The server too, for the screen socket's check below.
+          workspaces: |
+            client/src-tauri
+            .
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: clippy (shell)
         # The root clippy job can't reach this crate: it is deliberately outside
         # the workspace, so it needs its own pass.
@@ -415,6 +421,14 @@ jobs:
             echo "::error::linux-voice-check passed with no test run"
             exit 1
           fi
+      - name: the shell's own screen socket against a real server
+        # The Windows app sends a share itself (#1030), with code that builds
+        # on Linux too: here it shares to a linger-server built from this
+        # commit, through a line the check cuts, and a watcher counts what
+        # arrives, so a server change that would break it fails here.
+        run: |
+          mkdir -p client/dist
+          timeout 1500 node scripts/screen-shell-check.mjs
 
   rules:
     # The AGENTS.md hard rules a grep can catch: no AI attribution in commits,

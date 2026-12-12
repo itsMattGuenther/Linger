@@ -103,6 +103,11 @@ test("the Windows hidden-window check runs for the shell, the list window and it
 test("server changes include real storage tests", () => {
   assert.deepEqual(active(["crates/linger-server/src/storage.rs"]), ["rust", "s3"]);
 });
+test("the server's screen sockets also run the shell's check of its own screen socket against them (#1030)", () => {
+  for (const path of ["crates/linger-server/src/gateway/screen_socket.rs", "crates/linger-server/src/gateway/screens.rs"])
+    assert.deepEqual(active([path]), ["rust", "s3", "shell"], path);
+  assert.deepEqual(active(["crates/linger-server/src/gateway/mod.rs"]), ["rust", "s3"]);
+});
 test("desktop changes test the separately built shell, packages and the iPhone app", () => {
   assert.deepEqual(active(["client/src-tauri/Cargo.lock"]), ["shell", "packages", "ios"]);
 });
