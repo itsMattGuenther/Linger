@@ -2882,8 +2882,8 @@ streaming work. Each can be undone where it says.
   loopback's (it says so with `node.link-group`), one fed through links
   from another output, and an effects program's once it records one. Its
   sound may be Linger's voice; the programs' own outputs are taken before
-  it. A loopback that plays a microphone or a line-in on isn't caught, and
-  goes into the share.
+  it. A program of its own (not a loopback) that plays a microphone or a
+  line-in on isn't caught, and goes into the share.
 - **Only what Linger linked stays linked**: anything else linked to the
   recording, by hand or by another program, is unlinked at the next look.
 - **Left, right and mono only**: a mono output goes to both sides, and a

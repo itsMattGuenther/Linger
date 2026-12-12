@@ -652,11 +652,11 @@ fn plan(graph: &[Object], ours: &dyn Fn(u32) -> bool, recorder: u32) -> Option<P
 }
 
 /// The nodes another output's sound reaches, other than the recording:
-/// whatever an output is linked into, and on from there along links; a
-/// filter or loopback's own outputs (one `node.link-group`, which passes
-/// sound inside itself); and a program's outputs once it records one, as an
-/// effects program does. An output among them plays somebody's sound on,
-/// Linger's perhaps.
+/// whatever an output is linked into, and on from there along links, and a
+/// program's outputs once it records one, as an effects program does. An
+/// output among them plays somebody's sound on, Linger's perhaps. A filter
+/// or loopback passes sound on inside itself, where no link shows it; its
+/// outputs say so with `node.link-group`, and `plan` leaves them all out.
 fn passed_on(nodes: &HashMap<u32, &Props>, links: &[Link], recording: u32) -> HashSet<u32> {
     let class = |id: &u32| {
         nodes
@@ -683,7 +683,6 @@ fn passed_on(nodes: &HashMap<u32, &Props>, links: &[Link], recording: u32) -> Ha
         let Some(props) = nodes.get(&id) else {
             continue;
         };
-        let group = text(&props.link_group);
         let client = class(&id)
             .starts_with(RECORDING)
             .then(|| number(&props.client))
@@ -693,9 +692,7 @@ fn passed_on(nodes: &HashMap<u32, &Props>, links: &[Link], recording: u32) -> Ha
                 .iter()
                 .filter(|(other, other_props)| {
                     class(other).starts_with(OUTPUT)
-                        && (group.is_some_and(|group| text(&other_props.link_group) == Some(group))
-                            || client
-                                .is_some_and(|client| number(&other_props.client) == Some(client)))
+                        && client.is_some_and(|client| number(&other_props.client) == Some(client))
                 })
                 .map(|(other, _)| *other),
         );
@@ -850,6 +847,10 @@ mod tests {
             // A microphone and the speakers' own monitor: not programs' sound.
             node(25, "Audio/Source", 2, json!({ "device.id": 8 })),
             port(26, 25, "output", "FL"),
+            // A mixer's own internal output (a GoXLR's, say): not a program's.
+            client(9, Some(900), Some(900)),
+            node(90, "Stream/Output/Audio/Internal", 9, json!({})),
+            port(91, 90, "output", "FL"),
             // A program playing on the speakers, linked to the recording on its left.
             client(3, Some(300), Some(300)),
             node(30, OUTPUT, 3, json!({})),
@@ -933,6 +934,19 @@ mod tests {
             node(70, OUTPUT, 7, json!({})),
             port(71, 70, "output", "FL"),
             link(71, 70, 41, 40),
+            // A loopback of a microphone: nothing of a program's plays into
+            // it, but it says it's a loopback, which may carry anything.
+            client(8, Some(5), Some(5)),
+            node(
+                80,
+                "Stream/Input/Audio",
+                8,
+                json!({ "node.link-group": "loopback-8-1" }),
+            ),
+            port(81, 80, "input", "FL"),
+            node(82, OUTPUT, 8, json!({ "node.link-group": "loopback-8-1" })),
+            port(83, 82, "output", "FL"),
+            link(26, 25, 81, 80),
         ]);
         assert_eq!(links(graph), vec![(71, 11)]);
     }
