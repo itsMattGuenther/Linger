@@ -2863,6 +2863,13 @@ streaming work. Each can be undone where it says.
   so nothing could be. Without the tools, "Share the computer's sound"
   isn't offered, and the picture goes alone as before. To change it,
   `screen_sound/linux.rs`.
+- **PipeWire 1.4 or later, playing the computer's sound.** 1.4 (2025) is
+  the first whose `pw-record` writes raw samples (`--raw`); an older one
+  stops at once on it, so Ubuntu 24.04 and Debian 12 aren't offered the
+  computer's sound. Nor is a computer whose PipeWire has nowhere to play
+  sound (no `Audio/Sink`), as where PulseAudio plays it and PipeWire is
+  there for the screen alone. To change it, `RAW_SINCE` and
+  `available` in `screen_sound/linux.rs`.
 - **Whose sound it is comes from process numbers alone**: the one a program
   reports (`application.process.id`, on its node or its client) and the one
   PipeWire saw connect (`pipewire.sec.pid`). For a Pulse program, which

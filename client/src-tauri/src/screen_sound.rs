@@ -80,8 +80,8 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Whether this app can share the computer's sound: Windows 10 2004 or
-/// later, or Linux with PipeWire and its tools (#1034). Asking opens
-/// nothing.
+/// later, or Linux with PipeWire 1.4 or later playing the sound, and its
+/// tools (#1034). Asking opens no recording.
 #[tauri::command]
 pub async fn screen_sound_available() -> bool {
     #[cfg(windows)]
@@ -188,7 +188,8 @@ pub async fn screen_sound_stop(app: AppHandle, window: Window) {
 /// A window has gone, or loaded again: a capture it started stops.
 pub fn forget(app: &AppHandle, label: &str) {
     if let Some(capturing) = taken_from(app, label) {
-        // Stopping waits for the capture's thread, up to a tenth of a second.
+        // Stopping waits for the capture's threads: on Windows up to a tenth
+        // of a second, on Linux for a look at the graph under way.
         std::thread::spawn(move || drop(capturing));
     }
 }

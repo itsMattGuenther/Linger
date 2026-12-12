@@ -186,8 +186,8 @@ Consequences:
    WASAPI's process loopback, leaving Linger's own process tree out so the call never
    goes back in the share, and sends its 20 ms Opus packets on the share's socket
    itself where it sends the share, or hands them to the page to send otherwise. On
-   Linux (#1034, `screen_sound/linux.rs`) a recording of its own (`pw-record`, linked
-   to nothing) is linked to every program's output whose process is known and isn't
+   Linux (#1034, `screen_sound/linux.rs`), with PipeWire 1.4 or later playing the
+   sound, a recording of its own (`pw-record`, linked to nothing) is linked to every program's output whose process is known and isn't
    Linger or one it started (asked one process at a time, as "is this my child",
    never by listing what runs), and that doesn't play another output's sound on (a filter,
    an effects program), with PipeWire's own `pw-dump` and `pw-link` run each second,

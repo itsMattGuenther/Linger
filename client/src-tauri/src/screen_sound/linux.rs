@@ -87,17 +87,63 @@ fn targets(channel: &str) -> &'static [&'static str] {
     }
 }
 
+/// The first PipeWire whose `pw-record` writes raw samples (`--raw`, 1.4.0):
+/// an older one stops at once on it.
+const RAW_SINCE: (u32, u32, u32) = (1, 4, 0);
+
 /// Whether this app can share the computer's sound here: PipeWire's tools,
-/// with PipeWire running. Asking opens nothing.
+/// new enough, with PipeWire running and playing the sound. A computer whose
+/// sound PulseAudio plays has PipeWire for the screen alone, with no sound
+/// in it. Asking reads the graph once and opens no recording.
 pub fn available() -> bool {
-    [RECORD, DUMP, LINK].iter().all(|tool| on_path(tool)) && pipewire_running()
+    [RECORD, DUMP, LINK].iter().all(|tool| on_path(tool))
+        && pipewire_running()
+        && run(RECORD, &["--version"]).is_ok_and(|said| new_enough(&said))
+        && run(DUMP, &[]).is_ok_and(|dump| {
+            serde_json::from_slice::<Vec<Object>>(&dump).is_ok_and(|graph| plays_sound(&graph))
+        })
 }
 
-/// Whether PipeWire's socket is where its tools will look for it.
+/// Whether PipeWire's socket is where its tools will look for it: in
+/// `PIPEWIRE_RUNTIME_DIR`, or else `XDG_RUNTIME_DIR`, as libpipewire looks.
 fn pipewire_running() -> bool {
     let socket = std::env::var_os("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());
-    std::env::var_os("XDG_RUNTIME_DIR")
+    std::env::var_os("PIPEWIRE_RUNTIME_DIR")
+        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
         .is_some_and(|dir| std::path::Path::new(&dir).join(socket).exists())
+}
+
+/// Whether `pw-record --version` says a PipeWire of `RAW_SINCE` or later:
+/// each version it names (the one it was built with, the one it runs on).
+fn new_enough(said: &[u8]) -> bool {
+    let said = String::from_utf8_lossy(said);
+    let versions: Vec<Option<(u32, u32, u32)>> = said
+        .split("libpipewire ")
+        .skip(1)
+        .map(|rest| {
+            let mut parts = rest
+                .split_whitespace()
+                .next()?
+                .split('.')
+                .map(|part| part.parse::<u32>().ok());
+            Some((parts.next()??, parts.next()??, parts.next()??))
+        })
+        .collect();
+    !versions.is_empty()
+        && versions
+            .iter()
+            .all(|version| version.is_some_and(|version| version >= RAW_SINCE))
+}
+
+/// Whether PipeWire plays the computer's sound: it has somewhere to play it.
+fn plays_sound(graph: &[Object]) -> bool {
+    graph.iter().any(|object| {
+        object.is("Node")
+            && object
+                .info
+                .as_ref()
+                .is_some_and(|info| text(&info.props.class) == Some("Audio/Sink"))
+    })
 }
 
 /// Whether `tool` is a program on the PATH.
@@ -198,12 +244,16 @@ impl Capture {
             threads: vec![reader],
         };
         // The first look, here: the recording is in the graph, and what
-        // plays now is linked, before the share says it has sound.
+        // plays now is linked, before the share says it has sound. A
+        // recording that has stopped already won't come.
         let began = Instant::now();
         loop {
+            if !matches!(lock(&capture.recorder).try_wait(), Ok(None)) {
+                return Err(format!("{} stopped", tools.record));
+            }
             match look(tools, recording) {
                 Ok(true) => break,
-                Ok(false) if began.elapsed() < START_WITHIN => {
+                Ok(false) | Err(_) if began.elapsed() < START_WITHIN => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 Ok(false) => return Err("the recording never appeared".into()),
@@ -1006,6 +1056,64 @@ mod tests {
         assert!(next.abs_diff(late + 20_000) < 1_000, "{next}");
         // Nothing played for most of a second: the stamps go where the clock is.
         assert_eq!(clock.stamp(1_000_000, 960), 980_000);
+    }
+
+    #[test]
+    fn only_a_pipewire_whose_recorder_writes_raw_samples_will_do() {
+        let said = |version: &str| {
+            format!("pw-record\nCompiled with libpipewire {version}\nLinked with libpipewire {version}\n")
+        };
+        // Debian 12's, Ubuntu 24.04's, 25.04's: no `--raw`.
+        for old in ["0.3.65", "1.0.5", "1.2.7"] {
+            assert!(!new_enough(said(old).as_bytes()), "{old}");
+        }
+        for new in ["1.4.0", "1.6.12", "2.0.0"] {
+            assert!(new_enough(said(new).as_bytes()), "{new}");
+        }
+        // Built with an old one, running on a new one: the old one's options.
+        assert!(!new_enough(
+            b"pw-record\nCompiled with libpipewire 1.2.7\nLinked with libpipewire 1.4.2\n"
+        ));
+        assert!(!new_enough(b"pw-record\n"));
+        assert!(!new_enough(b"Compiled with libpipewire 1.x\n"));
+    }
+
+    #[test]
+    fn a_pipewire_with_nowhere_to_play_sound_doesnt_play_the_computers() {
+        // PipeWire for the screen alone, PulseAudio playing the sound.
+        let screen_only = objects(vec![
+            client(3, Some(300), Some(300)),
+            node(30, "Video/Source", 3, json!({})),
+            node(31, "Stream/Input/Video", 3, json!({})),
+        ]);
+        assert!(!plays_sound(&screen_only));
+        let with_speakers = objects(graph(vec![]));
+        assert!(plays_sound(&with_speakers));
+    }
+
+    #[test]
+    fn a_recorder_that_stops_at_once_gives_up_the_start_at_once() {
+        let dir = std::env::temp_dir().join(format!("linger-sound-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let dump = dir.join("pw-dump");
+        std::fs::write(&dump, "#!/bin/sh\necho '[]'\n").expect("dump");
+        std::fs::set_permissions(&dump, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("mode");
+        let dump: &'static str = Box::leak(dump.to_string_lossy().into_owned().into_boxed_str());
+        let tools = Tools {
+            record: "false",
+            dump,
+            link: "true",
+        };
+        let began = Instant::now();
+        let started = Capture::start_with(tools, |_| {}, |_| {});
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(started.is_err());
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
     }
 
     #[test]
