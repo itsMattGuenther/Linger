@@ -121,12 +121,12 @@ class MainActivity : TauriActivity() {
   // so the share comes here instead of starting another copy of the app.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    val tapped = PushBridge.tapped(intent)
-    // A share or a tapped notification opens something in the page: a video
-    // left full screen would hide it (#1050).
-    if (tapped || SharedInbox.isShare(intent)) fullScreen.leave()
+    // What comes in from outside (a share, a tapped notification, an invite
+    // link) opens something in the page, which a video left full screen
+    // would hide (#1050).
+    fullScreen.leave()
     takeShare(intent)
-    if (tapped) pushOpened()
+    if (PushBridge.tapped(intent)) pushOpened()
   }
 
   // A tapped notification (#830, LingerMessagingService): the page asks which

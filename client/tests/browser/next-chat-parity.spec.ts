@@ -1145,8 +1145,7 @@ test.describe("files in the conversation", () => {
   // A video full screen (#1050) is on the browser's own black, edge to edge,
   // in every theme: in Daylight it kept the message's light gray, its border
   // and its corners.
-  test("a video full screen is on black in Daylight, with no border or corners", async ({ page, browserName }) => {
-    test.skip(browserName !== "chromium", "WebKit's headless runs here can't go full screen");
+  test("a video full screen is on black in Daylight, with no border or corners", async ({ page }) => {
     await open(page);
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "daylight";
@@ -1163,6 +1162,7 @@ test.describe("files in the conversation", () => {
           background: style.backgroundColor,
           border: style.borderTopWidth,
           corner: style.borderTopLeftRadius,
+          tall: element.getBoundingClientRect().height === window.innerHeight,
         };
       });
     const inline = await look();
@@ -1171,7 +1171,7 @@ test.describe("files in the conversation", () => {
     expect(inline.border).toBe("1px");
 
     await video.evaluate((element) => element.requestFullscreen());
-    await expect.poll(look).toEqual({ full: true, background: "rgba(0, 0, 0, 0)", border: "0px", corner: "0px" });
+    await expect.poll(look).toEqual({ full: true, background: "rgba(0, 0, 0, 0)", border: "0px", corner: "0px", tall: true });
     expect(await video.evaluate((element) => getComputedStyle(element, "::backdrop").backgroundColor)).toBe("rgb(0, 0, 0)");
   });
 

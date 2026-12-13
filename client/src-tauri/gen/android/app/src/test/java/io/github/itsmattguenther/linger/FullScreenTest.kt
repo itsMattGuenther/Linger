@@ -1,6 +1,7 @@
 package io.github.itsmattguenther.linger
 
 import android.webkit.WebChromeClient
+import java.io.File
 import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,5 +111,18 @@ class FullScreenTest {
     assertFalse(icons.video(true))
     assertFalse(icons.page(true))
     assertTrue(icons.video(false))
+  }
+
+  /**
+   * What comes in from outside (a share, a tapped notification, an invite
+   * link) opens something in the page, which a video left full screen would
+   * hide. onNewIntent is the screen's own call, which a plain test can't
+   * make, so this reads it, as theme.rs reads MainActivity for the bars.
+   */
+  @Test
+  fun anythingFromOutsideLeavesFullScreen() {
+    val activity = File("src/main/java/io/github/itsmattguenther/linger/MainActivity.kt").readText()
+    val arriving = activity.substringAfter("override fun onNewIntent(intent: Intent) {").substringBefore("\n  }")
+    assertTrue("onNewIntent leaves full screen", arriving.lines().any { it.trim() == "fullScreen.leave()" })
   }
 }
