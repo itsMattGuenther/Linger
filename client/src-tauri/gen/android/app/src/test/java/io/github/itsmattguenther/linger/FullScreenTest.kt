@@ -87,4 +87,28 @@ class FullScreenTest {
       .map { method -> "${method.name}(${method.parameterTypes.joinToString { it.simpleName }})" }
     assertEquals("WebChromeClient methods FullScreenChromeClient doesn't pass on", emptyList<String>(), missing)
   }
+
+  /**
+   * Over a video's black the bars' icons are light, even on Daylight, whose
+   * dark ones would be lost there; leaving puts the page's back (#1050).
+   */
+  @Test
+  fun overAVideoTheIconsAreLightAndLeavingPutsThePagesBack() {
+    val icons = BarIcons()
+    assertTrue(icons.page(true))
+    assertFalse(icons.video(true))
+    assertTrue(icons.video(false))
+    assertFalse(icons.page(false))
+    assertFalse(icons.video(true))
+    assertFalse(icons.video(false))
+  }
+
+  /** A theme the page says while a video is up waits for the video to leave. */
+  @Test
+  fun aThemeSaidDuringAVideoWaitsForItToLeave() {
+    val icons = BarIcons()
+    assertFalse(icons.video(true))
+    assertFalse(icons.page(true))
+    assertTrue(icons.video(false))
+  }
 }

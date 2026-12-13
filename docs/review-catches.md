@@ -509,6 +509,16 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1051: a full-screen video on Android, tried in one theme.** In
+  Daylight the bars swiped back over the video kept the page's dark icons,
+  lost on the black. Caught by Greptile. Checking it showed the video itself
+  kept Daylight's light gray ground, border and corners in full screen.
+  *Missed because* every emulator check ran in The door, the theme the app
+  opens on. *Changed:* the bars' icons over a video are light in every
+  theme, chosen by a class `FullScreenTest` drives, and the video drops its
+  message look in full screen, which `next-chat-parity.spec.ts` checks in
+  Daylight.
+
 - **#1039 (4 catches): the Windows share, tested only with pictures
   coming.** Before the first picture (a minimized window sends none), the
   share's loop woke at once, again and again, and kept a core busy, as it

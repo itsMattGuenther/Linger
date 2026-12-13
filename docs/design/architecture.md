@@ -734,9 +734,14 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   once wry has set it: it shows the video over the whole app on black with
   the phone's bars hidden, Back leaves full screen before it goes back in the
   page, and everything else (the microphone ask, the file picker, alerts) goes
-  on to wry's. `FullScreenTest` checks the leaving and that no chrome client
-  method is left out. An iPhone's web view plays a video full screen in its
-  own player, which wry turns on.
+  on to wry's. The bars, swiped back in over the video, have light icons in
+  every theme (`BarIcons` in `SystemBars.kt`), and leaving puts the page's
+  back. The video's own style in the page drops its sunken ground, border and
+  corners in full screen (`Attachments.css`), which left it on light gray in
+  Daylight. `FullScreenTest` checks the leaving, the bars' icons and that no
+  chrome client method is left out, and `next-chat-parity.spec.ts` the black.
+  An iPhone's web view plays a video full screen in its own player, which wry
+  turns on.
 - **Downloads on an iPhone** (#703, SPEC §4.10). Safari, handed a
   download by another app, opened a blank tab, so an iPhone doesn't hand it
   over: `core/download.ts` sends the card's and Media's downloads to the

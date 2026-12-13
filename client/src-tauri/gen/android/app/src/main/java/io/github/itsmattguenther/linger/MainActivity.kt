@@ -47,6 +47,9 @@ class MainActivity : TauriActivity() {
         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
       )
       fullScreenFrame = frame
+      // Light icons over the black, whatever the page's theme: Daylight's
+      // dark ones would be lost there when a swipe brings the bars back.
+      SystemBars.video(this, true)
       bars().apply {
         systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         hide(WindowInsetsCompat.Type.systemBars())
@@ -61,8 +64,8 @@ class MainActivity : TauriActivity() {
         frame.removeView(view)
       }
       fullScreenFrame = null
-      // Only shown again: what the page set them to (SystemBars) holds.
       bars().show(WindowInsetsCompat.Type.systemBars())
+      SystemBars.video(this, false)
     },
   )
 
