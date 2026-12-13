@@ -9,7 +9,7 @@
  */
 import type { ServerHealth } from "../../generated/ServerHealth";
 import type { GatewayStatus } from "../../lib/gateway";
-import { isOlderVersion, MICROSOFT_STORE, newestOf, systemUpdate, type UpdateCheck } from "../../lib/updates";
+import { fromStore, isOlderVersion, newestOf, systemUpdate, type UpdateCheck } from "../../lib/updates";
 import { serverNames } from "./servers";
 
 /**
@@ -348,7 +348,7 @@ export function updateNotes({ check, updated, putOff, problem, tooOld = [], othe
     // Not "now": the system's repository fills a few minutes after a release
     // (arch-repo.yml), so nothing here promises it's there yet. Settings says
     // how, in words true on any such system (`systemUpdate`).
-    const detail = check.by === MICROSOFT_STORE ? systemUpdate(check.by) : "It comes with your next system update.";
+    const detail = fromStore(check.by) ? systemUpdate(check.by) : "It comes with your next system update.";
     notes.push({ kind: "release", version, words: `Linger ${version} is out`, line, detail, password: false, problem: null });
   }
   return notes;

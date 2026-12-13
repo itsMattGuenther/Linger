@@ -1,0 +1,227 @@
+name: mac
+# The Mac app, for the Mac App Store (#1053). A Mac's Linger comes only from
+# the App Store, on the iPhone app's listing, so it has the iPhone app's id
+# (`tauri.macos.conf.json`) and nothing in release.yml: no download, no
+# update feed entry. Two jobs, built for both kinds of Mac:
+#
+# - `sandbox`: signed for testing (ad hoc, with the sandbox's entitlements but
+#   not Apple's profile), then opened on GitHub's Mac to check it runs inside
+#   Apple's sandbox (scripts/mac-sandbox-check.sh). Needs no secret, so it
+#   runs on a pull request that changes the Mac's files, and from the Actions
+#   tab on any branch.
+# - `testflight`: from the Actions tab, on `main`, naming what to build
+#   (`main` or a release's tag), like ios.yml. Signed for the App Store with
+#   Apple's certificates and profile, made into the installer package the App
+#   Store takes, and sent to App Store Connect, where it goes to TestFlight.
+#   The signing secrets are the `release` environment's, which only `main`
+#   and `v*` tags can reach (#652). docs/releasing.md, "The Mac", has the
+#   steps, and what to renew each year.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mac.yml
+      - scripts/mac-sandbox-check.sh
+      - client/src-tauri/tauri.macos.conf.json
+      - client/src-tauri/Info.macos.plist
+      - client/src-tauri/Entitlements.macos.plist
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Sign it for the App Store and send it to TestFlight (from main only)"
+        type: boolean
+        default: false
+      ref:
+        description: "What to send: main, or a release's tag like v0.5.6"
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}-${{ inputs.testflight || false }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The team the App Store knows Linger by, the iPhone app's
+  # (`tauri.ios.conf.json`).
+  TEAM: SFTT38V54H
+  APP_ID: io.github.itsmattguenther.linger
+
+jobs:
+  sandbox:
+    name: opens in the Mac's sandbox
+    if: ${{ !inputs.testflight }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: corepack enable
+      - name: install frontend deps
+        working-directory: client
+        run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master, 2026-10-09
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client/src-tauri
+          key: mac-universal
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Ad hoc ("-"): a signature of its own, which the sandbox needs to
+      # apply at all, with the entitlements the App Store's copy has but the
+      # two identifiers only Apple's profile can vouch for.
+      - name: build the Mac app, signed for testing
+        working-directory: client
+        run: |
+          pnpm tauri build --ci --target universal-apple-darwin --bundles app \
+            --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'
+      - name: open it in the sandbox
+        run: scripts/mac-sandbox-check.sh client/src-tauri/target/universal-apple-darwin/release/bundle/macos/Linger.app "$RUNNER_TEMP/evidence"
+      - name: keep what the check saw
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-sandbox-check
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+
+  testflight:
+    name: the Mac app, to TestFlight
+    if: ${{ inputs.testflight && github.ref == 'refs/heads/main' }}
+    environment: release
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: what to build
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" == main || "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            { echo "::error::'$REF' isn't main or a release tag like v0.5.6"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: corepack enable
+      - name: install frontend deps
+        working-directory: client
+        run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master, 2026-10-09
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: what this Mac builds with
+        run: |
+          xcodebuild -version
+          xcrun altool --version
+      # Where altool looks for it, by its Key ID.
+      - name: the App Store Connect key
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+        run: |
+          set -euo pipefail
+          dir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$dir"
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$dir/AuthKey_$APPLE_API_KEY_ID.p8")
+          grep -q -- '-----BEGIN PRIVATE KEY-----' "$dir/AuthKey_$APPLE_API_KEY_ID.p8" ||
+            { echo "::error::APPLE_API_KEY_P8 isn't the .p8 file's text"; exit 1; }
+      # One .p12 holds both of Apple's certificates for a Mac App Store app:
+      # the one that signs the app and the one that signs its installer
+      # package. They go in a keychain made for this run only, and the
+      # profile beside them, all gone with the runner.
+      - name: the signing certificates and profile
+        env:
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_P12_PASSWORD: ${{ secrets.MAC_SIGNING_P12_PASSWORD }}
+          MAC_PROFILE: ${{ secrets.MAC_PROFILE }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          (umask 077
+            printf '%s' "$MAC_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+            printf '%s' "$MAC_PROFILE" | base64 --decode > "$RUNNER_TEMP/embedded.provisionprofile")
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$MAC_SIGNING_P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/productbuild
+          rm "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          # Searched first, before the ones this Mac already has.
+          searched=("$keychain")
+          while IFS= read -r line; do searched+=("$line"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
+          security list-keychains -d user -s "${searched[@]}"
+          identities="$(security find-identity -v "$keychain")"
+          app_identity="$(printf '%s\n' "$identities" | sed -n -E 's/.*"((Apple Distribution|3rd Party Mac Developer Application): [^"]+)".*/\1/p' | head -1)"
+          installer_identity="$(printf '%s\n' "$identities" | sed -n -E 's/.*"(3rd Party Mac Developer Installer: [^"]+)".*/\1/p' | head -1)"
+          [ -n "$app_identity" ] && [ -n "$installer_identity" ] ||
+            { echo "::error::MAC_SIGNING_P12 needs both the app's and the installer's certificates"; exit 1; }
+          echo "APP_IDENTITY=$app_identity" >> "$GITHUB_ENV"
+          echo "INSTALLER_IDENTITY=$installer_identity" >> "$GITHUB_ENV"
+          # The profile has to be for this app, from this team, for the App Store.
+          security cms -D -i "$RUNNER_TEMP/embedded.provisionprofile" > "$RUNNER_TEMP/profile.plist"
+          got="$(plutil -extract Entitlements.com\\.apple\\.application-identifier raw "$RUNNER_TEMP/profile.plist")"
+          [ "$got" = "$TEAM.$APP_ID" ] ||
+            { echo "::error::MAC_PROFILE is for '$got', not $TEAM.$APP_ID"; exit 1; }
+          # The entitlements the store's copy carries: the sandbox's, and the
+          # two identifiers the profile vouches for.
+          cp client/src-tauri/Entitlements.macos.plist "$RUNNER_TEMP/Entitlements.plist"
+          plutil -insert com\\.apple\\.application-identifier -string "$TEAM.$APP_ID" "$RUNNER_TEMP/Entitlements.plist"
+          plutil -insert com\\.apple\\.developer\\.team-identifier -string "$TEAM" "$RUNNER_TEMP/Entitlements.plist"
+      # Each upload needs a build number App Store Connect hasn't seen for the
+      # version: this run's number and attempt, as ios.yml does.
+      - name: build the Mac app, signed for the App Store
+        working-directory: client
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          config="$(node -e '
+            const [identity, entitlements, profile, build] = process.argv.slice(1);
+            console.log(JSON.stringify({ bundle: { macOS: {
+              signingIdentity: identity, entitlements, bundleVersion: build,
+              files: { "embedded.provisionprofile": profile },
+            } } }));
+          ' "$APP_IDENTITY" "$RUNNER_TEMP/Entitlements.plist" "$RUNNER_TEMP/embedded.provisionprofile" "$BUILD_NUMBER")"
+          pnpm tauri build --ci --target universal-apple-darwin --bundles app --config "$config"
+      - name: the app, as built
+        run: |
+          set -euo pipefail
+          app=client/src-tauri/target/universal-apple-darwin/release/bundle/macos/Linger.app
+          for key in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion LSMinimumSystemVersion LSApplicationCategoryType ITSAppUsesNonExemptEncryption; do
+            printf '%s: %s\n' "$key" "$(plutil -extract "$key" raw "$app/Contents/Info.plist")"
+          done
+          lipo -archs "$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
+          codesign --verify --deep --strict "$app"
+          codesign -d --entitlements - "$app"
+          [ -f "$app/Contents/embedded.provisionprofile" ] || { echo "::error::the profile isn't in the app"; exit 1; }
+          echo "APP=$PWD/$app" >> "$GITHUB_ENV"
+      - name: the installer package the App Store takes
+        run: |
+          set -euo pipefail
+          xcrun productbuild --sign "$INSTALLER_IDENTITY" --component "$APP" /Applications "$RUNNER_TEMP/Linger.pkg"
+          echo "PKG=$RUNNER_TEMP/Linger.pkg" >> "$GITHUB_ENV"
+      - name: keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-app
+          path: ${{ env.PKG }}
+      - name: to App Store Connect
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          xcrun altool --validate-app --type macos --file "$PKG" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+          xcrun altool --upload-app --type macos --file "$PKG" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+      - name: forget the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true

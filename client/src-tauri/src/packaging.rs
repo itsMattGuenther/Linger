@@ -15,12 +15,19 @@
 //! updates it itself. Windows gives a program running from a package an
 //! identity, so that is what tells the two copies apart: the download's
 //! updater would install a second Linger beside the Store's.
+//!
+//! A Mac's Linger comes only from the Mac App Store (#1053), and the App
+//! Store runs every app it sells in Apple's sandbox, which tells a program
+//! so: it's the one place a Mac copy can come from, and Apple updates it.
 
 use std::path::{Path, PathBuf};
 
 /// What [`package_manager`] names the Microsoft Store (#372), for the page to
 /// say how this copy updates (`lib/updates.ts`).
 pub const MICROSOFT_STORE: &str = "microsoft-store";
+
+/// What [`package_manager`] names the Mac App Store (#1053).
+pub const MAC_APP_STORE: &str = "mac-app-store";
 
 /// Where the marker would be for a program at `exe`: `<prefix>/share/linger/`
 /// for `<prefix>/bin/linger-client`.
@@ -43,9 +50,24 @@ pub fn package_manager() -> Option<String> {
     in_store_package().then(|| MICROSOFT_STORE.to_string())
 }
 
+/// The package manager that installed this running copy, if any. On a Mac
+/// that's the App Store, for a copy in Apple's sandbox, as every copy it
+/// installs is.
+#[cfg(target_os = "macos")]
+pub fn package_manager() -> Option<String> {
+    sandboxed(std::env::var_os("APP_SANDBOX_CONTAINER_ID").as_deref()).then(|| MAC_APP_STORE.to_string())
+}
+
+/// Whether a program is in Apple's sandbox: macOS names its container in
+/// `APP_SANDBOX_CONTAINER_ID` for every sandboxed program, and for no other.
+#[cfg(any(target_os = "macos", test))]
+fn sandboxed(container: Option<&std::ffi::OsStr>) -> bool {
+    container.is_some_and(|id| !id.is_empty())
+}
+
 /// The package manager that installed this running copy, if any: on Linux,
 /// the one the marker beside the program names.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn package_manager() -> Option<String> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -121,6 +143,16 @@ mod tests {
         assert!(!packaged(15700));
         assert!(!packaged(0));
         assert!(!packaged(87));
+    }
+
+    #[test]
+    fn only_apples_sandbox_means_the_mac_app_store() {
+        use std::ffi::OsStr;
+        assert!(sandboxed(Some(OsStr::new("io.github.itsmattguenther.linger"))));
+        // A copy outside the sandbox (`pnpm tauri dev`, a build by hand)
+        // isn't the store's.
+        assert!(!sandboxed(None));
+        assert!(!sandboxed(Some(OsStr::new(""))));
     }
 
     #[test]

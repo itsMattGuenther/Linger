@@ -63,6 +63,12 @@ pub const WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// rather than shown as a wall of Markdown.
 const LINE_MAX: usize = 140;
 
+/// The feed entry a Mac reads its newest version from (#1053): any entry
+/// would do, since a Mac only asks which version is newest and never
+/// downloads, so it's one every release has.
+#[cfg(target_os = "macos")]
+const MAC_READS: &str = "linux-x86_64";
+
 /// How long installing at start-up waits for the release feed. Offline, Linger
 /// starts as it is and tries again next time.
 const START_TIMEOUT: Duration = Duration::from_secs(15);
@@ -248,6 +254,13 @@ fn how(app: &AppHandle) -> How {
 /// starts the new Linger once it's in.
 fn updater(app: &AppHandle, timeout: Option<Duration>) -> Result<Updater, String> {
     let mut builder = app.updater_builder();
+    // A release carries nothing for a Mac, whose Linger the App Store
+    // updates (#1053), so a Mac only asks the feed which version is newest,
+    // and every entry in it names the same version.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.target(MAC_READS);
+    }
     if matches!(bundle_type(), Some(BundleType::Nsis)) {
         builder = builder.installer_arg("/S");
     }

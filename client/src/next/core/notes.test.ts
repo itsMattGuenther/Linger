@@ -109,6 +109,13 @@ describe("the foot's update lines (#772)", () => {
     ]);
   });
 
+  it("tell a Mac's copy it's out and the App Store brings new versions, with no button (#1053)", () => {
+    const notes = updateNotes(state({ kind: "managed", by: "mac-app-store", newer: { version: "0.5.7", line: null } }));
+    expect(notes).toEqual([
+      { kind: "release", version: "0.5.7", words: "Linger 0.5.7 is out", line: null, detail: "The App Store brings new versions once Apple has checked them.", password: false, problem: null },
+    ]);
+  });
+
   it("can be put off until tomorrow, except the calm line, which needs nothing", () => {
     const putOff = (version: string) => version === "0.5.4";
     expect(updateNotes(state({ ...ready, silent: false }, { putOff }))).toEqual([]);
