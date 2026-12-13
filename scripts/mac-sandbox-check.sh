@@ -63,7 +63,12 @@ container="$HOME/Library/Containers/$want_id"
 running() { pgrep -f "$program" || true; }
 started="$(date '+%Y-%m-%d %H:%M:%S')"
 web_before="$(pgrep -f com.apple.WebKit.WebContent || true)"
-new_web() { pgrep -f com.apple.WebKit.WebContent | grep -vxF "$web_before" || true; }
+# macOS's grep reads an empty pattern as matching every line, so with none
+# running before, every one running now is new.
+new_web() {
+  if [ -z "$web_before" ]; then pgrep -f com.apple.WebKit.WebContent || true
+  else pgrep -f com.apple.WebKit.WebContent | grep -vxF "$web_before" || true; fi
+}
 open --stdout "$out/stdout.txt" --stderr "$out/stderr.txt" "$app" || fail "open refused it"
 for _ in $(seq 1 60); do [ -n "$(running)" ] && break; sleep 1; done
 pid="$(running | head -1)"
@@ -87,7 +92,7 @@ screencapture -x "$out/1-opened.png" 2>/dev/null || echo "note: no screenshot (t
 open "linger://invite?server=linger.example&code=abcd2345" || fail "open refused the linger:// link"
 sleep 5
 screencapture -x "$out/2-link.png" 2>/dev/null || true
-[ "$(running | wc -l | tr -d ' ')" = 1 ] && pass "a linger:// link started no second copy (2-link.png shows it arrived)" ||
+[ "$(running | wc -l | tr -d ' ')" = 1 ] && pass "a linger:// link started no second copy" ||
   fail "after a link: $(running | wc -l | tr -d ' ') copies running"
 
 open "$app" || fail "open refused it the second time"

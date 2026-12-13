@@ -2,7 +2,7 @@ name: mac
 # The Mac app, for the Mac App Store (#1053). A Mac's Linger comes only from
 # the App Store, on the iPhone app's listing, so it has the iPhone app's id
 # (`tauri.macos.conf.json`) and nothing in release.yml: no download, no
-# update feed entry. Two jobs, built for both kinds of Mac:
+# update feed entry. Two jobs, built for both kinds of Mac, and a guard:
 #
 # - `sandbox`: signed for testing (ad hoc, with the sandbox's entitlements but
 #   not Apple's profile), then opened on GitHub's Mac to check it runs inside
@@ -13,6 +13,7 @@ name: mac
 #   (`main` or a release's tag), like ios.yml. Signed for the App Store with
 #   Apple's certificates and profile, made into the installer package the App
 #   Store takes, and sent to App Store Connect, where it goes to TestFlight.
+#   A third job, `not-main`, fails a TestFlight run asked for anywhere else.
 #   The signing secrets are the `release` environment's, which only `main`
 #   and `v*` tags can reach (#652). docs/releasing.md, "The Mac", has the
 #   steps, and what to renew each year.
@@ -24,7 +25,8 @@ on:
       - client/src-tauri/tauri.macos.conf.json
       - client/src-tauri/Info.macos.plist
       - client/src-tauri/Entitlements.macos.plist
-      # Rust and config with something only a Mac does.
+      # The Rust and config the Mac App Store build changed. Other Mac-only
+      # Rust (notifications, the talk key) is built nightly (desktop.yml).
       - client/src-tauri/src/packaging.rs
       - client/src-tauri/src/updates.rs
       - client/src-tauri/tauri.conf.json
@@ -117,7 +119,7 @@ jobs:
           REF: ${{ inputs.ref }}
         run: |
           [[ "$REF" == main || "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-            { echo "::error::'$REF' isn't main or a release tag like v0.5.6"; exit 1; }
+            { echo "::error::'$REF' isn't main or a release tag like v1.0.0"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}

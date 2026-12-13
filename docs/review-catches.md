@@ -1229,9 +1229,9 @@ shell for Linux.
   reads the release feed's Linux entry, since a release has none for a Mac,
   but only the update check's builder was told so: `newest_version` built
   its own, found no Mac entry and said nothing. Caught by the review gate.
-  *Missed because* the Mac half is `#[cfg(target_os = "macos")]` and only
-  the Mac's sandbox run builds it, which checks that the app opens, not
-  what the feed says. *Changed:* both build the updater through `feed()`,
+  *Missed because* the Mac half is `#[cfg(target_os = "macos")]`, built
+  only on GitHub's Macs (the sandbox check and the nightly shell build), and
+  neither reads the feed. *Changed:* both build the updater through `feed()`,
   which sets the Mac's entry.
 
 ## Two at once
