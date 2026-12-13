@@ -726,6 +726,17 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   dragged, and double-tapped in and out, the viewer's `touch-action: none`
   keeping the fingers its own. `next-phone.spec.ts` checks the viewport, a
   two-finger pinch, the photo's own zoom, and every main screen at 320 wide.
+- **A video full screen on Android** (#1050). A video in a conversation is a
+  plain `<video controls>`, so its full screen button is the web view's, and
+  Android's web view goes full screen only through its chrome client. wry's
+  (`RustWebChromeClient`) ended every ask at once, so the button did nothing.
+  MainActivity puts `FullScreenChromeClient` (`FullScreen.kt`) around wry's
+  once wry has set it: it shows the video over the whole app on black with
+  the phone's bars hidden, Back leaves full screen before it goes back in the
+  page, and everything else (the microphone ask, the file picker, alerts) goes
+  on to wry's. `FullScreenTest` checks the leaving and that no chrome client
+  method is left out. An iPhone's web view plays a video full screen in its
+  own player, which wry turns on.
 - **Downloads on an iPhone** (#703, SPEC §4.10). Safari, handed a
   download by another app, opened a blank tab, so an iPhone doesn't hand it
   over: `core/download.ts` sends the card's and Media's downloads to the
