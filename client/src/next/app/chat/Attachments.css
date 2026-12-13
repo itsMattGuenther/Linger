@@ -51,7 +51,6 @@
 /* Full screen (#1050): the video on the browser's own black, edge to edge,
    in every theme. Daylight's sunken surface would put it on light gray. */
 .nx-att-video-player:fullscreen {
-  max-height: none;
   border: 0;
   border-radius: 0;
   background: transparent;
