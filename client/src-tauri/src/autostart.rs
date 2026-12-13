@@ -25,8 +25,9 @@
 //!   Sway, i3) doesn't. Linger leaves that compositor's own config alone:
 //!   Settings says the switch may do nothing there, and links to the one
 //!   line to add (`docs/user-guide.md`, "Starting Linger when you sign in").
-//! - **Elsewhere** (macOS, until there's an installer for it): not offered,
-//!   and Settings shows no switch.
+//! - **Elsewhere** (macOS, whose App Store copy is sandboxed and would need
+//!   Apple's own login-item service): not offered, and Settings shows no
+//!   switch.
 //!
 //! Settings calls these itself: it is a setting of this computer, with nothing
 //! for the list window to keep in step. `capabilities/next-settings.json` and

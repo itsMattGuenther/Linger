@@ -62,7 +62,9 @@ done
 container="$HOME/Library/Containers/$want_id"
 running() { pgrep -f "$program" || true; }
 started="$(date '+%Y-%m-%d %H:%M:%S')"
-open --stdout "$out/stdout.txt" --stderr "$out/stderr.txt" "$app"
+web_before="$(pgrep -f com.apple.WebKit.WebContent || true)"
+new_web() { pgrep -f com.apple.WebKit.WebContent | grep -vxF "$web_before" || true; }
+open --stdout "$out/stdout.txt" --stderr "$out/stderr.txt" "$app" || fail "open refused it"
 for _ in $(seq 1 60); do [ -n "$(running)" ] && break; sleep 1; done
 pid="$(running | head -1)"
 [ -n "$pid" ] && pass "it opens (process $pid)" || fail "it never started"
@@ -70,8 +72,11 @@ pid="$(running | head -1)"
 for _ in $(seq 1 30); do [ -d "$container" ] && break; sleep 1; done
 [ -d "$container" ] && pass "it runs in the sandbox, in its own container" ||
   fail "no container at $container: it isn't sandboxed"
-for _ in $(seq 1 30); do pgrep -f com.apple.WebKit.WebContent >/dev/null && break; sleep 1; done
-pgrep -f com.apple.WebKit.WebContent >/dev/null && pass "its page started (WebKit's web process is up)" ||
+# A web process that wasn't there before it opened. It isn't tied to Linger
+# by name (WebKit starts it for the app through launchd), so the
+# screenshots below are what shows the page itself.
+for _ in $(seq 1 30); do [ -n "$(new_web)" ] && break; sleep 1; done
+[ -n "$(new_web)" ] && pass "its page started (a WebKit web process started with it)" ||
   fail "its page never started"
 
 sleep 15
@@ -79,13 +84,13 @@ screencapture -x "$out/1-opened.png" 2>/dev/null || echo "note: no screenshot (t
 [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && pass "still running after 15 seconds" ||
   fail "it stopped by itself"
 
-open "linger://invite?server=linger.example&code=abcd2345"
+open "linger://invite?server=linger.example&code=abcd2345" || fail "open refused the linger:// link"
 sleep 5
 screencapture -x "$out/2-link.png" 2>/dev/null || true
-[ "$(running | wc -l | tr -d ' ')" = 1 ] && pass "a linger:// link reached the open copy, and no second one started" ||
+[ "$(running | wc -l | tr -d ' ')" = 1 ] && pass "a linger:// link started no second copy (2-link.png shows it arrived)" ||
   fail "after a link: $(running | wc -l | tr -d ' ') copies running"
 
-open "$app"
+open "$app" || fail "open refused it the second time"
 sleep 5
 [ "$(running | wc -l | tr -d ' ')" = 1 ] && pass "opening it again brought back the open copy" ||
   fail "after a second open: $(running | wc -l | tr -d ' ') copies running"

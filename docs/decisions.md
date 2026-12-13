@@ -2922,6 +2922,9 @@ Store.
   `io.github.itsmattguenther.linger` (`tauri.macos.conf.json`), which Apple
   requires for the Mac to join the iPhone app's App Store page; Windows and
   Linux keep `com.linger.desktop`. The id can't change after the first upload.
+  A Mac running Linger from source takes the new id too, so its first run
+  after this starts with no servers, as a new install does: they're added
+  again.
 - **The App Store's sandbox.** Every app it sells runs there: Linger may reach
   servers, take voice in, use the microphone and read and write the files a
   person picks or saves to Downloads (`Entitlements.macos.plist`), and its

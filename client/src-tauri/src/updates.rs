@@ -47,7 +47,7 @@ use serde_json::Value;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 
 /// The updater's key in `tauri.conf.json`'s `plugins` table.
 const PLUGIN: &str = "updater";
@@ -253,14 +253,7 @@ fn how(app: &AppHandle) -> How {
 /// since it needs Windows' admin prompt (#772). `/R` (from passive mode)
 /// starts the new Linger once it's in.
 fn updater(app: &AppHandle, timeout: Option<Duration>) -> Result<Updater, String> {
-    let mut builder = app.updater_builder();
-    // A release carries nothing for a Mac, whose Linger the App Store
-    // updates (#1053), so a Mac only asks the feed which version is newest,
-    // and every entry in it names the same version.
-    #[cfg(target_os = "macos")]
-    {
-        builder = builder.target(MAC_READS);
-    }
+    let mut builder = feed(app);
     if matches!(bundle_type(), Some(BundleType::Nsis)) {
         builder = builder.installer_arg("/S");
     }
@@ -626,6 +619,17 @@ pub async fn update_check(app: AppHandle) -> UpdateCheck {
     }
 }
 
+/// The updater's builder, reading this copy's entry in the release feed.
+/// A release carries nothing for a Mac, whose Linger the App Store updates
+/// (#1053), so a Mac only asks the feed which version is newest, from an
+/// entry every release has, and every entry names the same version.
+fn feed(app: &AppHandle) -> UpdaterBuilder {
+    let builder = app.updater_builder();
+    #[cfg(target_os = "macos")]
+    let builder = builder.target(MAC_READS);
+    builder
+}
+
 /// The newest published release, whatever installed this copy (#314). A copy
 /// the package manager owns still asks, since a host on Omarchy needs to know
 /// their server is behind as much as anybody. `None` when the feed couldn't be
@@ -635,8 +639,7 @@ pub async fn newest_version(app: AppHandle) -> Option<String> {
     if !ready(&app) {
         return None;
     }
-    let updater = app
-        .updater_builder()
+    let updater = feed(&app)
         .version_comparator(|_current, _published| true)
         .build()
         .ok()?;
