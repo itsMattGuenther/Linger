@@ -1142,6 +1142,39 @@ test.describe("files in the conversation", () => {
     await expect(other.getByRole("button", { name: /Download/ })).toBeVisible();
   });
 
+  // A video full screen (#1050) is on the browser's own black, edge to edge,
+  // in every theme: in Daylight it kept the message's light gray, its border
+  // and its corners.
+  test("a video full screen is on black in Daylight, with no border or corners", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "daylight";
+    });
+    const id = await post(page, "a clip", "u-eli", {
+      attachments: [attachment("vid-full", "clip.mp4", "video/mp4", { width: 640, height: 360 })],
+    });
+    const video = row(page, id).locator("video");
+    const look = () =>
+      video.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          full: document.fullscreenElement === element,
+          background: style.backgroundColor,
+          border: style.borderTopWidth,
+          corner: style.borderTopLeftRadius,
+          tall: element.getBoundingClientRect().height === window.innerHeight,
+        };
+      });
+    const inline = await look();
+    expect(inline.full).toBe(false);
+    expect(inline.background).not.toBe("rgba(0, 0, 0, 0)");
+    expect(inline.border).toBe("1px");
+
+    await video.evaluate((element) => element.requestFullscreen());
+    await expect.poll(look).toEqual({ full: true, background: "rgba(0, 0, 0, 0)", border: "0px", corner: "0px", tall: true });
+    expect(await video.evaluate((element) => getComputedStyle(element, "::backdrop").backgroundColor)).toBe("rgb(0, 0, 0)");
+  });
+
   // The picture viewer (FILE-4): over the whole window, fitted without
   // cropping or blowing a small picture up, centered with its name, refitted
   // when the window changes size, and closed by Escape, a click or its button

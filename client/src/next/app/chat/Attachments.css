@@ -48,6 +48,17 @@
   background: var(--surface-sunken);
 }
 
+/* Full screen (#1050): the video on the browser's own black, edge to edge,
+   in every theme. Daylight's sunken surface would put it on light gray.
+   Chromium's and WebKit's own full-screen styles lift the message's height
+   limit; it's lifted here too, for an older web view whose style doesn't. */
+.nx-att-video-player:fullscreen {
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .nx-att-video-failed {
   position: absolute;
   inset: 0;

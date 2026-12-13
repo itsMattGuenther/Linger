@@ -40,6 +40,9 @@ object SystemBars {
   /** The app's screen, while it has one. */
   var activity: WeakReference<ComponentActivity>? = null
 
+  /** Which icons the bars get now. On the screen's own thread. */
+  private val icons = BarIcons()
+
   /**
    * The bars for a light theme's page, or a dark one's. On the screen's own
    * thread. The navigation bar keeps the backing the plain
@@ -62,6 +65,38 @@ object SystemBars {
   @JvmStatic
   fun follow(light: Boolean) {
     val screen = activity?.get() ?: return
-    screen.runOnUiThread { draw(screen, light) }
+    screen.runOnUiThread { draw(screen, icons.page(light)) }
   }
+
+  /**
+   * A video went full screen over the page (#1050), or left it: the bars
+   * redrawn for what's under them. On the screen's own thread.
+   */
+  fun video(screen: ComponentActivity, on: Boolean) = draw(screen, icons.video(on))
+}
+
+/**
+ * Which icons the bars get, kept apart from drawing them so a plain test
+ * reaches it: dark ones on a light theme's page, light ones on a dark
+ * theme's, and light ones over a full-screen video's black whatever the
+ * theme (#1050). A theme the page says while a video is up waits for it to
+ * leave.
+ */
+internal class BarIcons {
+  private var pageLight = false
+  private var video = false
+
+  /** The page put a theme on. Whether the bars are drawn as on a light page. */
+  fun page(light: Boolean): Boolean {
+    pageLight = light
+    return light()
+  }
+
+  /** A video went full screen, or left. Whether the bars are drawn as on a light page. */
+  fun video(on: Boolean): Boolean {
+    video = on
+    return light()
+  }
+
+  private fun light() = pageLight && !video
 }

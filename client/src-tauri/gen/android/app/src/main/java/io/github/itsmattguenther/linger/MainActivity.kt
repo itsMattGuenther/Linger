@@ -5,13 +5,71 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
+
+  // A video in a conversation, full screen (#1050, FullScreen.kt): over the
+  // whole app on black, with the phone's bars hidden until a swipe brings
+  // them back for a moment. Turning the phone needs nothing more: the
+  // manifest keeps the screen through it. Back leaves full screen instead
+  // of going back in the page.
+  private var fullScreenFrame: FrameLayout? = null
+  private val leaveFullScreen: OnBackPressedCallback = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      fullScreen.leave()
+    }
+  }
+  private val fullScreen: FullScreenView<View> = FullScreenView(
+    put = { view ->
+      val frame = FrameLayout(this).apply {
+        setBackgroundColor(Color.BLACK)
+        addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+      }
+      (window.decorView as ViewGroup).addView(
+        frame,
+        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+      )
+      fullScreenFrame = frame
+      // Light icons over the black, whatever the page's theme: Daylight's
+      // dark ones would be lost there when a swipe brings the bars back.
+      SystemBars.video(this, true)
+      bars().apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
+      }
+      // Added last, so it comes before wry's, which goes back in the page.
+      onBackPressedDispatcher.addCallback(this, leaveFullScreen)
+    },
+    take = { view ->
+      leaveFullScreen.remove()
+      fullScreenFrame?.let { frame ->
+        (window.decorView as ViewGroup).removeView(frame)
+        frame.removeView(view)
+      }
+      fullScreenFrame = null
+      bars().show(WindowInsetsCompat.Type.systemBars())
+      SystemBars.video(this, false)
+    },
+  )
+
+  private fun bars() = WindowCompat.getInsetsController(window, window.decorView)
 
   // The call bar's Mute, Unmute and Leave (#429, VoiceCallService): to the
   // page, which acts on them as on its own buttons (app/list/ListWindow.tsx).
@@ -63,6 +121,10 @@ class MainActivity : TauriActivity() {
   // so the share comes here instead of starting another copy of the app.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    // What comes in from outside (a share, a tapped notification, an invite
+    // link) opens something in the page, which a video left full screen
+    // would hide (#1050).
+    fullScreen.leave()
     takeShare(intent)
     if (PushBridge.tapped(intent)) pushOpened()
   }
@@ -128,12 +190,25 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     webView.settings.textZoom = 100
     webView.settings.setSupportZoom(false)
+    // A new web view: whatever the old one had full screen goes.
+    fullScreen.leave()
     this.webView = webView
+    // Full screen for its videos (#1050). wry sets its chrome client after
+    // this, in the same turn of the main thread (`CreateWebView` in its
+    // android main_pipe.rs), so ours goes around it on the next turn. A web
+    // view too old to hand wry's back keeps wry's as it is.
+    Handler(Looper.getMainLooper()).post {
+      if (this.webView !== webView) return@post
+      if (!WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_CHROME_CLIENT)) return@post
+      val wry = WebViewCompat.getWebChromeClient(webView) ?: return@post
+      if (wry !is FullScreenChromeClient) webView.webChromeClient = FullScreenChromeClient(wry, fullScreen)
+    }
   }
 
   // The page, and any call in it, ends with the app's one screen: the bar
   // goes too.
   override fun onDestroy() {
+    fullScreen.leave()
     unregisterReceiver(callBar)
     VoiceCallService.update(applicationContext, null, false, false)
     webView = null
