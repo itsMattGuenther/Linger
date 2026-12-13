@@ -52,7 +52,8 @@ codesign --verify --deep --strict "$app" 2>"$out/codesign.txt" && pass "its sign
   fail "its signature doesn't hold: $(cat "$out/codesign.txt")"
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$out/entitlements.plist" || true
 for wanted in app-sandbox network.client device.audio-input; do
-  plutil -extract "com\.apple\.security\.$wanted" raw "$out/entitlements.plist" 2>/dev/null | grep -q true &&
+  # A dot in a key's name is escaped, or plutil reads it as a key inside a key.
+  plutil -extract "com\.apple\.security\.${wanted//./\\.}" raw "$out/entitlements.plist" 2>/dev/null | grep -q true &&
     pass "entitled: $wanted" || fail "not entitled: $wanted"
 done
 
@@ -92,8 +93,7 @@ sleep 5
   fail "the first copy stopped"
 
 # Whatever the sandbox refused, for the log. A refusal isn't a failure by
-# itself: some are expected (the single-copy socket in /tmp, which Launch
-# Services does the job of on a Mac).
+# itself: what counts is that the app still works, checked above.
 log show --style compact --start "$started" --predicate 'sender == "Sandbox"' 2>/dev/null |
   grep -i -E "linger|$want_id" > "$out/sandbox-refusals.txt" || true
 echo "--- what the sandbox refused ($(wc -l < "$out/sandbox-refusals.txt" | tr -d ' ') lines, in sandbox-refusals.txt):"

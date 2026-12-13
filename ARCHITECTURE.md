@@ -308,9 +308,9 @@ Mac's own `Info.macos.plist` (the microphone and local network lines) and
 program knows it's the store's copy because macOS names a sandboxed program's
 container in `APP_SANDBOX_CONTAINER_ID` (`packaging.rs`); like the Microsoft
 Store's, it reports the App Store as what updates it, and still reads the feed
-to say when a newer version is out. In the sandbox the single-instance
-plugin's socket in `/tmp` is refused, and that's fine: Launch Services keeps a
-Mac app to one copy and hands it `linger://` links. `.github/workflows/mac.yml`
+to say when a newer version is out. On a Mac, Launch Services keeps an app to
+one copy and hands the open one its `linger://` links, inside the sandbox too,
+whatever the single-instance plugin can do there. `.github/workflows/mac.yml`
 builds it for both kinds of Mac, opens it in the sandbox on GitHub's Mac
 (`scripts/mac-sandbox-check.sh`), and, from `main`, signs it for the App Store
 and sends it to TestFlight (`docs/releasing.md`, "The Mac").
