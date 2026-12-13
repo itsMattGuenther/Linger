@@ -229,10 +229,15 @@ jobs:
           codesign --verify --deep --strict "$app"
           codesign -d --entitlements - "$app"
           [ -f "$app/Contents/embedded.provisionprofile" ] || { echo "::error::the profile isn't in the app"; exit 1; }
-          # The package installs as root, so a file only its owner can read
-          # can't be read by the person running it, and Apple refuses it.
-          unreadable="$(find "$app" ! -perm -o=r)"
-          [ -z "$unreadable" ] || { echo "::error::only its owner can read: $unreadable"; exit 1; }
+          # The package installs as root, so what only its owner can read,
+          # open or run is closed to the person using it, and Apple refuses
+          # it. A link is judged by what it points to, which is checked too.
+          closed="$(find "$app" ! -type l \( ! -perm -o=r -o \( -perm -u=x ! -perm -o=x \) \))"
+          if [ -n "$closed" ]; then
+            printf '%s\n' "$closed"
+            echo "::error::files in the app other people can't read, open or run (listed above)"
+            exit 1
+          fi
           echo "APP=$PWD/$app" >> "$GITHUB_ENV"
       - name: the installer package the App Store takes
         run: |
