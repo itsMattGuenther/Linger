@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The Mac app's additions to its Info.plist (#1053). `tauri.macos.conf.json`
+  names this file, so only a Mac build merges it over Tauri's own; the
+  iPhone's are in Info.ios.plist. The words under each permission are what
+  the Mac shows when it asks, the same as the iPhone's.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Linger uses the microphone only when you record a voice message or join a voice room.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Linger uses your local network only to reach a Linger server you've added on it, such as one at home.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>

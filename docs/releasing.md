@@ -596,6 +596,50 @@ before any tester saw a build.
   build that links it strongly ("the app, as built"). App Store Connect's age
   rating answers **Age Assurance: Yes**, and comes out at 13+.
 
+## The Mac
+
+A Mac gets Linger only from the Mac App Store, on the iPhone app's listing
+(#1053), so nothing in the release is for a Mac. `.github/workflows/mac.yml`
+builds the app for both kinds of Mac on GitHub's, signs it for the App Store
+and sends it to TestFlight. It runs only by hand, from `main`:
+
+```bash
+gh workflow run mac.yml -f testflight=true -f ref=v1.0.0   # or -f ref=main for a test build
+gh run list --workflow mac.yml --limit 1                   # wait for it to go green
+```
+
+App Store Connect takes a few minutes to process the build; it then shows
+under TestFlight (macOS) and, once the Mac version is submitted, on the app's
+page. Until 1.0 it goes to testers only.
+
+The same workflow's `sandbox` job needs no secrets: it builds the app signed
+for testing and opens it inside Apple's sandbox on GitHub's Mac
+(`scripts/mac-sandbox-check.sh`). It runs on a pull request that changes the
+Mac's own files, and `gh workflow run mac.yml --ref <branch>` runs it on any
+branch.
+
+**What it signs with**, in the `release` environment:
+
+- `MAC_APP_P12` and `MAC_INSTALLER_P12`: base64 of a `.p12` each, Apple's
+  two certificates for a Mac App Store app with their private keys: the one
+  that signs the app (*Mac App Distribution*, "3rd Party Mac Developer
+  Application" in the keychain) and the one that signs its installer package
+  (*Mac Installer Distribution*, "3rd Party Mac Developer Installer"). Made
+  on Linux with `openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe
+  PBE-SHA1-3DES -macalg sha1`: macOS's `security` can't open the newer
+  encryption OpenSSL uses by default.
+- `MAC_P12_PASSWORD`: both files' password.
+- `MAC_PROFILE`: base64 of the *Mac App Store Connect* provisioning profile
+  for `io.github.itsmattguenther.linger`, made with the app certificate. The
+  workflow checks it's for that id and team before building.
+- `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, the iPhone's
+  App Store Connect key, which uploads it.
+
+**Once a year**, both certificates and the profile run out (the first ones
+on 2027-12-13). Make new ones on developer.apple.com, a new profile with the new
+app certificate, and replace the three secrets. Nothing already in the App
+Store stops working when they lapse; only new uploads do.
+
 ## Worth knowing
 
 **One thing to do by hand, once ever:** the first image push creates the ghcr
@@ -606,8 +650,8 @@ package as *private*, and a private package means `docker compose up` fails with
 **Two signatures are easy to confuse.** The **update** signature is in place: the
 app verifies it before installing anything, with no way to skip. The **installer**
 signature — what your OS checks the first time you run a download — is the one
-this project does not have, which is why Windows shows a warning. macOS is
-deliberately not built at all yet. Both are decisions, not gaps; see
-[docs/decisions.md](decisions.md).
+this project does not have, which is why Windows shows a warning. That's a
+decision, not a gap; see [docs/decisions.md](decisions.md). A Mac needs neither:
+the App Store signs and updates its copy (*The Mac*, above).
 
 The work queue is GitHub's issues.

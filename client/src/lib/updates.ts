@@ -128,6 +128,7 @@ export function onUpdateDownloaded(listener: () => void): () => void {
  */
 export function updateLead(check: UpdateCheck | null): string {
   if (check?.kind === "managed" && check.by === MICROSOFT_STORE) return "This copy of Linger came from the Microsoft Store, which updates it.";
+  if (check?.kind === "managed" && check.by === MAC_APP_STORE) return "This copy of Linger came from the App Store, which updates it.";
   if (check?.kind === "managed") return "Your system installed this copy of Linger, and updates it along with everything else.";
   const silent = check?.kind === "newer" || check?.kind === "current" ? check.silent : true;
   if (!silent) {
@@ -170,6 +171,14 @@ export function updateLine(check: UpdateCheck | null, busy: boolean, now = Date.
 /** What the shell names the Microsoft Store when it installed this copy (#372, `packaging.rs`). */
 export const MICROSOFT_STORE = "microsoft-store";
 
+/** What the shell names the Mac App Store, where a Mac's Linger comes from (#1053, `packaging.rs`). */
+export const MAC_APP_STORE = "mac-app-store";
+
+/** Whether a store installed this copy: it checks each release before it offers it. */
+export function fromStore(by: string): boolean {
+  return by === MICROSOFT_STORE || by === MAC_APP_STORE;
+}
+
 /**
  * How a copy the system owns gets a new version, in words true on any system
  * that installs it that way: never a menu only one desktop has (#772). The
@@ -179,6 +188,7 @@ export const MICROSOFT_STORE = "microsoft-store";
  */
 export function systemUpdate(by: string): string {
   if (by === MICROSOFT_STORE) return "The Microsoft Store brings new versions once it has checked them.";
+  if (by === MAC_APP_STORE) return "The App Store brings new versions once Apple has checked them.";
   return by === "pacman" ? "It comes with your next system update (sudo pacman -Syu)." : `It comes with your next system update, through ${by}.`;
 }
 

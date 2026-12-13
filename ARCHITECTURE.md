@@ -300,6 +300,21 @@ download's WebView2 folder. Whether somebody moving from the download keeps
 their settings and sign-ins hasn't been tried. `client/scripts/windows-store-check.mjs` installs the package on a
 GitHub Windows runner and checks each of these.
 
+A Mac gets Linger only from the Mac App Store (#1053), on the iPhone app's
+listing, so the Mac build has the iPhone app's id and nothing in the release's
+downloads or update feed. `tauri.macos.conf.json` sets the id and names the
+Mac's own `Info.macos.plist` (the microphone and local network lines) and
+`Entitlements.macos.plist`, what the App Store's sandbox lets it do. The
+program knows it's the store's copy because macOS names a sandboxed program's
+container in `APP_SANDBOX_CONTAINER_ID` (`packaging.rs`); like the Microsoft
+Store's, it reports the App Store as what updates it, and still reads the feed
+to say when a newer version is out. On a Mac, Launch Services keeps an app to
+one copy and hands the open one its `linger://` links, inside the sandbox too,
+whatever the single-instance plugin can do there. `.github/workflows/mac.yml`
+builds it for both kinds of Mac, opens it in the sandbox on GitHub's Mac
+(`scripts/mac-sandbox-check.sh`), and, from `main`, signs it for the App Store
+and sends it to TestFlight (`docs/releasing.md`, "The Mac").
+
 ---
 
 ## 3. Repository layout
@@ -931,7 +946,8 @@ E2EE launders a false promise, which is worse than an honest limitation.
    next start or after half an hour with nobody using Linger. The list window
    decides when, never in voice or while sharing a screen. The .deb, .rpm and
    .msi need a password to install, so they download but wait for Update; a
-   copy a package manager or the Microsoft Store owns is never touched.
+   copy a package manager, the Microsoft Store or the Mac App Store owns is
+   never touched.
    **The Arch package is signed too, by a separate key.** The package and the
    repository database are signed with the Linger packages OpenPGP key
    (`packaging/arch/linger.asc`, fingerprint

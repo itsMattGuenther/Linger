@@ -1225,6 +1225,14 @@ shell for Linux.
   Docker image. *Changed:* the app's `main.mm` hands Swift's function to the
   Rust before the app starts (`linger_register_age_check`), so the library
   names nothing of the app's.
+- **#1053: a Mac host would never hear their server was behind.** The Mac
+  reads the release feed's Linux entry, since a release has none for a Mac,
+  but only the update check's builder was told so: `newest_version` built
+  its own, found no Mac entry and said nothing. Caught by the review gate.
+  *Missed because* the Mac half is `#[cfg(target_os = "macos")]`, built
+  only on GitHub's Macs (the sandbox check and the nightly shell build), and
+  neither reads the feed. *Changed:* both build the updater through `feed()`,
+  which sets the Mac's entry.
 
 ## Two at once
 

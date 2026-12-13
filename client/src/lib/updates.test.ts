@@ -73,6 +73,10 @@ describe("updateLead (#772)", () => {
       "This copy of Linger came from the Microsoft Store, which updates it.",
     );
   });
+
+  it("tells a Mac's copy that the App Store updates it (#1053)", () => {
+    expect(updateLead({ kind: "managed", by: "mac-app-store", newer: null })).toBe("This copy of Linger came from the App Store, which updates it.");
+  });
 });
 
 describe("releaseNotesUrl", () => {
@@ -115,6 +119,12 @@ describe("a copy the system updates", () => {
   it("tells the Store's copy the Store brings it, without promising it's there yet (#372)", () => {
     expect(updateLine({ kind: "managed", by: "microsoft-store", newer: { version: "0.5.7", line: null } }, false)).toBe(
       "Linger 0.5.7 is out. The Microsoft Store brings new versions once it has checked them.",
+    );
+  });
+
+  it("tells a Mac's copy the App Store brings it, once Apple has checked it (#1053)", () => {
+    expect(updateLine({ kind: "managed", by: "mac-app-store", newer: { version: "0.5.7", line: null } }, false)).toBe(
+      "Linger 0.5.7 is out. The App Store brings new versions once Apple has checked them.",
     );
   });
 });
