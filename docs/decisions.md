@@ -101,6 +101,9 @@ the installer once — that is the T-002/T-003 sign-off, a different errand.
   unsigned macOS build now is not a step towards a signed one later, it is a
   thing that has to be uninstalled by hand. **Shipping nothing orphans nobody.**
 
+**The Mac half was reversed on 2026-12-13** (#1053): the Mac gets Linger from
+the Mac App Store, below ("the Mac through the Mac App Store").
+
 **None of this is expensive to reverse.** The minisign updater key is
 OS-independent and does not change. Adding a `darwin-aarch64` entry to a later
 `latest.json` is a pure addition. With no macOS installs in the world, there is
@@ -2902,3 +2905,31 @@ streaming work. Each can be undone where it says.
 - **What plays as the share starts is linked before the share says it has
   sound**, and what starts later within about a second.
 
+## Decided: the Mac through the Mac App Store (#1053)
+
+**Matt, 2026-12-13.** Linger had no Mac version: on 2026-08-27 it was held
+back because notarizing needs Apple's $99-a-year membership (above, "v1 ships
+unsigned"). The membership exists now, for the iPhone app, so that blocker is
+gone, and Matt wants Linger in the Mac App Store at 1.0, beside the Microsoft
+Store.
+
+- **The Mac App Store only.** No Mac download on linger.im and no in-app
+  updater on a Mac: Apple updates it, as on the iPhone. This follows the
+  Windows plan, where everybody is sent to the Store, and it needs no
+  Developer ID certificate or notarizing at all. Until 1.0, Mac testers get
+  it through TestFlight, as the iPhone's testers do.
+- **One listing with the iPhone app.** The Mac app has the iPhone app's id,
+  `io.github.itsmattguenther.linger` (`tauri.macos.conf.json`), which Apple
+  requires for the Mac to join the iPhone app's App Store page; Windows and
+  Linux keep `com.linger.desktop`. The id can't change after the first upload.
+- **The App Store's sandbox.** Every app it sells runs there: Linger may reach
+  servers, take voice in, use the microphone and read and write the files a
+  person picks or saves to Downloads (`Entitlements.macos.plist`), and its
+  copy knows it's the store's by the sandbox (`packaging.rs`).
+  `scripts/mac-sandbox-check.sh` opens it in the sandbox on GitHub's Mac;
+  signing in, voice, notifications and the talk key are checked by a person
+  on a real Mac, through TestFlight, before 1.0.
+- **Sharing a screen from a Mac comes after this.** Watching works already.
+- **How to undo it:** delete `tauri.macos.conf.json`, the two Mac plists and
+  `mac.yml`, and remove the macOS platform from the app in App Store Connect
+  before anything is submitted for review.
