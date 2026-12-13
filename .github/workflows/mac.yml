@@ -132,28 +132,32 @@ jobs:
           (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$dir/AuthKey_$APPLE_API_KEY_ID.p8")
           grep -q -- '-----BEGIN PRIVATE KEY-----' "$dir/AuthKey_$APPLE_API_KEY_ID.p8" ||
             { echo "::error::APPLE_API_KEY_P8 isn't the .p8 file's text"; exit 1; }
-      # One .p12 holds both of Apple's certificates for a Mac App Store app:
-      # the one that signs the app and the one that signs its installer
-      # package. They go in a keychain made for this run only, and the
-      # profile beside them, all gone with the runner.
+      # Apple's two certificates for a Mac App Store app, each a .p12 with
+      # its key: the one that signs the app and the one that signs its
+      # installer package. They go in a keychain made for this run only, and
+      # the profile beside them, all gone with the runner.
       - name: the signing certificates and profile
         env:
-          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
-          MAC_SIGNING_P12_PASSWORD: ${{ secrets.MAC_SIGNING_P12_PASSWORD }}
+          MAC_APP_P12: ${{ secrets.MAC_APP_P12 }}
+          MAC_INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          MAC_P12_PASSWORD: ${{ secrets.MAC_P12_PASSWORD }}
           MAC_PROFILE: ${{ secrets.MAC_PROFILE }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/signing.keychain-db"
           keychain_password="$(uuidgen)"
           (umask 077
-            printf '%s' "$MAC_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+            printf '%s' "$MAC_APP_P12" | base64 --decode > "$RUNNER_TEMP/app.p12"
+            printf '%s' "$MAC_INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
             printf '%s' "$MAC_PROFILE" | base64 --decode > "$RUNNER_TEMP/embedded.provisionprofile")
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$MAC_SIGNING_P12_PASSWORD" \
-            -T /usr/bin/codesign -T /usr/bin/productbuild
-          rm "$RUNNER_TEMP/signing.p12"
+          for which in app installer; do
+            security import "$RUNNER_TEMP/$which.p12" -k "$keychain" -P "$MAC_P12_PASSWORD" \
+              -T /usr/bin/codesign -T /usr/bin/productbuild
+            rm "$RUNNER_TEMP/$which.p12"
+          done
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           # Searched first, before the ones this Mac already has.
           searched=("$keychain")
@@ -163,7 +167,7 @@ jobs:
           app_identity="$(printf '%s\n' "$identities" | sed -n -E 's/.*"((Apple Distribution|3rd Party Mac Developer Application): [^"]+)".*/\1/p' | head -1)"
           installer_identity="$(printf '%s\n' "$identities" | sed -n -E 's/.*"(3rd Party Mac Developer Installer: [^"]+)".*/\1/p' | head -1)"
           [ -n "$app_identity" ] && [ -n "$installer_identity" ] ||
-            { echo "::error::MAC_SIGNING_P12 needs both the app's and the installer's certificates"; exit 1; }
+            { echo "::error::MAC_APP_P12 and MAC_INSTALLER_P12 must hold the app's and the installer's certificates"; exit 1; }
           echo "APP_IDENTITY=$app_identity" >> "$GITHUB_ENV"
           echo "INSTALLER_IDENTITY=$installer_identity" >> "$GITHUB_ENV"
           # The profile has to be for this app, from this team, for the App Store.

@@ -620,20 +620,23 @@ branch.
 
 **What it signs with**, in the `release` environment:
 
-- `MAC_SIGNING_P12`: base64 of one `.p12` with both of Apple's certificates
-  for a Mac App Store app and their private keys: the one that signs the app
-  (*Mac App Distribution*, "3rd Party Mac Developer Application" in the
-  keychain) and the one that signs its installer package (*Mac Installer
-  Distribution*, "3rd Party Mac Developer Installer").
-- `MAC_SIGNING_P12_PASSWORD`: that file's password.
+- `MAC_APP_P12` and `MAC_INSTALLER_P12`: base64 of a `.p12` each, Apple's
+  two certificates for a Mac App Store app with their private keys: the one
+  that signs the app (*Mac App Distribution*, "3rd Party Mac Developer
+  Application" in the keychain) and the one that signs its installer package
+  (*Mac Installer Distribution*, "3rd Party Mac Developer Installer"). Made
+  on Linux with `openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe
+  PBE-SHA1-3DES -macalg sha1`: macOS's `security` can't open the newer
+  encryption OpenSSL uses by default.
+- `MAC_P12_PASSWORD`: both files' password.
 - `MAC_PROFILE`: base64 of the *Mac App Store Connect* provisioning profile
   for `io.github.itsmattguenther.linger`, made with the app certificate. The
   workflow checks it's for that id and team before building.
 - `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, the iPhone's
   App Store Connect key, which uploads it.
 
-**Once a year**, both certificates and the profile run out (Apple's portal
-says when). Make new ones on developer.apple.com, a new profile with the new
+**Once a year**, both certificates and the profile run out (the first ones
+on 2027-12-13). Make new ones on developer.apple.com, a new profile with the new
 app certificate, and replace the three secrets. Nothing already in the App
 Store stops working when they lapse; only new uploads do.
 
