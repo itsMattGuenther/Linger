@@ -44,8 +44,8 @@
 //! The order is why `sonora` is used twice ([`Cleaner`]): the echo canceller
 //! needs the microphone as it came, and the levelling a voice with the noise
 //! already gone, or it turns the noise up with the voice. Between the two
-//! the voice is worked on [`HEADROOM_DB`] down, so nothing clips before the
-//! limiter.
+//! the voice is carried [`HEADROOM_DB`] down, so nothing clips on its way to
+//! the limiter.
 //!
 //! Three switches choose them ([`Cleanup`]), all on unless the person turned
 //! one off in Settings: somebody whose own hardware levels and gates their
@@ -123,15 +123,18 @@ impl Cleanup {
     }
 
     /// Everything before RNNoise: the rumble filter, the echo canceller and
-    /// WebRTC's noise suppression, with the voice taken [`HEADROOM_DB`] down.
+    /// WebRTC's noise suppression, handing the voice on [`HEADROOM_DB`] down.
     fn first(self) -> Config {
         Config {
             // Rumble goes whenever anything is cleaned: it's what the others
-            // would otherwise work on. It runs before the voice is taken
-            // down, on the microphone exactly as it came.
+            // would otherwise work on.
             high_pass_filter: Some(HighPassFilter::default()),
+            // The voice goes down after everything here, not before: the
+            // echo canceller tells a microphone clipping on loud speakers
+            // by samples at the very top, which a voice taken down first
+            // never reaches.
             capture_level_adjustment: Some(CaptureLevelAdjustment {
-                pre_gain_factor: ratio(-HEADROOM_DB),
+                post_gain_factor: ratio(-HEADROOM_DB),
                 ..CaptureLevelAdjustment::default()
             }),
             echo_canceller: self.echo.then(|| EchoCanceller {
@@ -177,13 +180,13 @@ impl Cleanup {
     }
 }
 
-/// How far down the voice is taken between the microphone and the limiter
-/// (#1055). `sonora` holds what it hands over to what 16 bits can say, and
-/// the clean-up is two of it with RNNoise between them, so a loud voice's
-/// peaks, which the rumble filter and RNNoise can each push a little over
-/// the top, would be flattened before the limiter could take them down.
-/// Six decibels down they never reach the top, and the limiter sees them
-/// whole, as it did when the clean-up was one `sonora`.
+/// How far down the voice is carried from the first `sonora` to the
+/// limiter (#1055). `sonora` holds what it hands over to what 16 bits can
+/// say, and the clean-up is two of it with RNNoise between them, so a loud
+/// voice's peaks, which the first `sonora` and RNNoise can each push a
+/// little over the top, would be flattened before the limiter could take
+/// them down. Six decibels down they never reach the top, and the limiter
+/// sees them whole, as it did when the clean-up was one `sonora`.
 const HEADROOM_DB: f32 = 6.0;
 
 /// Decibels as a factor to multiply by.
@@ -245,8 +248,8 @@ pub fn chosen() -> Cleanup {
 /// microphone costs nothing.
 pub struct Cleaner {
     cleanup: Cleanup,
-    /// The rumble filter, the echo canceller and WebRTC's suppression, with
-    /// the voice taken [`HEADROOM_DB`] down: on whenever anything is.
+    /// The rumble filter, the echo canceller and WebRTC's suppression,
+    /// handing the voice on [`HEADROOM_DB`] down: on whenever anything is.
     first: Option<AudioProcessing>,
     /// RNNoise (#1055), after WebRTC's suppression in `first`.
     noise: Option<Box<DenoiseState<'static>>>,
@@ -324,7 +327,9 @@ impl Cleaner {
     /// Clean one frame in place: mono at [`SAMPLE_RATE`], a whole number of
     /// ten-millisecond pieces, as every frame from a microphone is. Anything
     /// left over at the end is passed as it came, as is every sample if the
-    /// clean-up fails: a voice sent raw is better than one not sent.
+    /// clean-up fails: a voice sent raw is better than one not sent. With
+    /// noise removal on, raw is ten milliseconds out of step with what's
+    /// cleaned, so a failure is heard once as a click.
     pub fn clean(&mut self, frame: &mut [i16]) {
         let Some(first) = self.first.as_mut() else {
             return;
@@ -593,6 +598,30 @@ mod tests {
         assert!(moved.abs() <= 3.0, "a normal voice moved by {moved:.1} dB");
     }
 
+    /// The echo canceller hears the microphone at its own level: it tells a
+    /// microphone clipping on loud speakers by samples at the very top,
+    /// which a voice turned down before it never reaches (#1055). So the
+    /// headroom is taken after it.
+    #[test]
+    fn the_echo_canceller_hears_the_microphone_as_it_came() {
+        let first = Cleanup::ALL.first();
+        assert!(first.echo_canceller.is_some());
+        assert!(first.pre_amplifier.is_none(), "the microphone is turned up or down first");
+        let adjustment = first
+            .capture_level_adjustment
+            .expect("the voice is handed on with headroom");
+        assert!(
+            (adjustment.pre_gain_factor - 1.0).abs() < f32::EPSILON,
+            "the microphone is turned by {} before the echo canceller",
+            adjustment.pre_gain_factor
+        );
+        assert!(adjustment.analog_mic_gain_emulation.is_none());
+        assert!(
+            (adjustment.post_gain_factor - ratio(-HEADROOM_DB)).abs() < f32::EPSILON,
+            "the headroom isn't taken at the end"
+        );
+    }
+
     /// A voice louder than the samples can hold once levelled is held under
     /// the top by the limiter, not flattened against it.
     #[test]
@@ -660,9 +689,10 @@ mod tests {
     /// #1055: a ceiling fan behind a quiet microphone, which the levelling
     /// turns up with the voice. With WebRTC's suppression alone the fan came
     /// out 5 dB louder than it went in, 24 dB under the voice, there to hear
-    /// between words. With RNNoise after it, it comes out 42 to 45 dB under,
-    /// whichever ten milliseconds it starts in: close to silent, in a voice
-    /// message and in a call, and the voice still at a speaking level.
+    /// between words. With RNNoise after it, it comes out 42 to 45 dB under
+    /// (measured with the fan starting at points through a ten-millisecond
+    /// piece; the test runs one): close to silent, in a voice message and in
+    /// a call, and the voice still at a speaking level.
     #[test]
     fn a_fan_is_close_to_silent_between_words() {
         let rate = SAMPLE_RATE as usize;

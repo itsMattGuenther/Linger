@@ -2966,8 +2966,10 @@ under the voice, through the app's own clean-up (`voice/cleanup.rs`):
 - **Between echo cancelling and levelling,** so the echo canceller has the
   microphone as it came and the levelling has the voice with the noise gone.
   That makes the clean-up two `sonora`s with RNNoise between, and the voice
-  is worked on 6 dB down until the limiter, since `sonora` clips what it
-  hands over at full scale.
+  is carried 6 dB down from the first to the limiter, since `sonora` clips
+  what it hands over at full scale. It's turned down at the end of the
+  first, not the start: the echo canceller tells a microphone clipping on
+  loud speakers by samples at the very top.
 - **DeepFilterNet wasn't taken:** stronger again, but several times the size
   and the processor, and RNNoise met the bar.
 - **Unchanged:** the switch still means what it says, and off sends the
