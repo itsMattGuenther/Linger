@@ -30,10 +30,11 @@ empties the list (`docs/releasing.md`).
   an air conditioner or a washer behind you is close to silent between your
   words now, where it used to come through, turned up with a quiet voice. The
   phone app is unchanged.
-- **The door fills more of the app icon** (#1065). It's about 1.4 times as
-  big on the phone's home screen, the computer's taskbar or dock, and in the
-  Microsoft Store, so it fills most of its tile the way other apps' pictures
-  do. Every look with the door changes; The original stays as it was.
+- **The door fills more of the app icon** (#1065). On the phone's home
+  screen, the computer's taskbar or dock, and in the Microsoft Store, it's
+  about 72% of the tile's height now, up from about half, so it fills its
+  tile the way other apps' pictures do. Every look with the door changes.
+  The original stays as it was.
 
 ## Written down, not planned
 

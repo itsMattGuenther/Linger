@@ -84,9 +84,9 @@ const ART = {
 // On a phone's own icon the door is about 72% of the tile's height (#1065,
 // Matt's pick from a side-by-side, 2026-12-14). Android shows only the middle
 // two-thirds of its layers (72 of 108 dp), so its door is drawn at two-thirds
-// the size to fill the same share; the step's ends then stay inside the circle
-// some launchers cut the icon to (the middle 66 dp), which they reach at
-// about 546.
+// the size to fill the same share. The step's ends then stay inside Android's
+// safe zone, the middle 66 dp circle that no launcher's mask or motion cuts
+// into, which they would leave at a LAYER_BOX of about 546.
 const FULL_BOX = 802.8;
 const LAYER_BOX = FULL_BOX * (72 / 108);
 
