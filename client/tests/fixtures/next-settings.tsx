@@ -24,7 +24,7 @@
  *   `hyprland` or `hyprland-conf` (the portal, with Hyprland's bind line in
  *   its Lua or older config), `desktop` (the portal elsewhere), `permission`
  *   (a Mac that hasn't allowed it under Input Monitoring yet, #1061),
- *   `reopen` (a Mac that allowed it after a no in this run), and only
+ *   `reopen` (a Mac that allowed it, but hadn't earlier in this run), and only
  *   with Linger in front: `mac`, `nodesktop`, `installed`. Unset, nothing is
  *   said.
  * - `?long`: names and topics far too long for their places.

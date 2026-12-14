@@ -736,10 +736,11 @@ test.describe("on a Mac (#1061)", () => {
     await open(page, "?section=sound&macinput");
     await page.getByRole("switch", { name: "Push to talk" }).click();
     const panel = page.getByRole("tabpanel");
-    const waiting = "Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there.";
+    const waiting = "Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there, then quit Linger and open it again.";
     await expect(panel).toContainText(waiting);
     // The person turns it on in System Settings and comes back to Settings.
-    // macOS said no earlier in this run, so this copy may need reopening.
+    // macOS hadn't allowed it earlier in this run, so this copy may need
+    // reopening.
     await page.evaluate(() => {
       window.shell?.allowTalkKey(true);
       window.dispatchEvent(new Event("focus"));
@@ -762,7 +763,7 @@ test.describe("on a Mac (#1061)", () => {
       window.shell?.allowTalkKey(false);
       window.dispatchEvent(new Event("focus"));
     });
-    await expect(panel).toContainText("Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there.");
+    await expect(panel).toContainText("Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there, then quit Linger and open it again.");
   });
 });
 

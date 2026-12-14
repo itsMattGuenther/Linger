@@ -284,9 +284,9 @@ pub enum Reach {
     /// watches (#1061). Until then, only while a Linger window is in front.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Permission,
-    /// Whatever app is in front, but macOS allowed it only after saying no
-    /// earlier in this run: a copy already running then may not hear the key
-    /// until it's quit and opened again (#1061).
+    /// Whatever app is in front, but macOS hadn't allowed it earlier in this
+    /// run: a copy already running then may not hear the key until it's quit
+    /// and opened again (#1061).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Reopen,
     /// Whatever app is in front, once the desktop has given Linger's shortcut
@@ -450,7 +450,7 @@ enum Allowed {
     No,
     /// Allowed, and every time this run asked.
     Yes,
-    /// Allowed now, after a no earlier in this run.
+    /// Allowed now, but not when this run asked earlier.
     SinceRefused,
 }
 
@@ -495,7 +495,8 @@ mod mac_keys {
 
     use super::{Allowed, MacKey};
 
-    /// macOS said no to Input Monitoring at some point in this run.
+    /// macOS hadn't allowed Input Monitoring at some point in this run:
+    /// not yet asked, or turned down, which it doesn't tell apart.
     static REFUSED: AtomicBool = AtomicBool::new(false);
 
     /// CoreGraphics' combined session state: the keys and buttons as the
@@ -511,8 +512,8 @@ mod mac_keys {
     }
 
     /// Whether macOS lets Linger hear the key with another app in front: the
-    /// person allowed it under Input Monitoring. Asking shows nothing. A no
-    /// is remembered for the rest of the run.
+    /// person allowed it under Input Monitoring. Asking shows nothing. A
+    /// "not allowed" is remembered for the rest of the run.
     fn preflight() -> bool {
         // SAFETY: takes nothing and reads no memory of ours.
         let yes = unsafe { CGPreflightListenEventAccess() };
@@ -522,7 +523,7 @@ mod mac_keys {
         yes
     }
 
-    /// What macOS allows now, and whether it said no earlier in this run:
+    /// What macOS allows now, and whether it hadn't earlier in this run:
     /// macOS offers to quit and reopen an app it has just allowed, so a copy
     /// refused when it asked may not hear the key until then, whatever macOS
     /// says now.
@@ -814,7 +815,7 @@ mod tests {
         let f5 = mac_key("F5");
         assert_eq!(mac_reach(f5, || Allowed::Yes), Reach::Anywhere);
         assert_eq!(mac_reach(f5, || Allowed::No), Reach::Permission);
-        // Allowed only after a no in this run: it may take reopening Linger.
+        // Allowed only since earlier in this run: it may take reopening Linger.
         assert_eq!(mac_reach(f5, || Allowed::SinceRefused), Reach::Reopen);
         // A key a Mac has no code for stays in Linger's window, allowed or
         // not, and macOS isn't asked about it.

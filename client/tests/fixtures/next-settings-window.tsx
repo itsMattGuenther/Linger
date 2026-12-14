@@ -135,7 +135,9 @@ const desktop = fakeDesktop({
     voice_talk_key_reach: () => {
       if (!query.has("macinput")) return null;
       desktop.note("talkreach");
-      // As the shell does: a no is remembered for the rest of the run.
+      // As the shell does: "not allowed" is remembered for the rest of the
+      // run. Only Settings' own questions are played here; the shell also
+      // remembers one it saw when voice started watching for the key.
       if (!macAllows) macRefused = true;
       return !macAllows ? { kind: "permission" } : macRefused ? { kind: "reopen" } : { kind: "anywhere" };
     },
