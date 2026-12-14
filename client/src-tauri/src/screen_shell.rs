@@ -2,29 +2,32 @@
 //! than by the page: on Linux (#360, SPEC §4.20, T-1907) through the
 //! desktop's portal and GStreamer, `screen_shell/linux.rs`; on Windows
 //! (#1030) through Windows Graphics Capture and the graphics card's own
-//! H.264 encoder, `screen_shell/windows.rs`. Each has why, and how.
+//! H.264 encoder, `screen_shell/windows.rs`; on a Mac (#1062) through
+//! macOS's own picker, ScreenCaptureKit and VideoToolbox,
+//! `screen_shell/macos.rs`. Each has why, and how.
 //!
 //! The page runs the share: Share and Stop, its box and preview, what to say
 //! when it ends (`client/src/lib/screen/share.ts`). On Linux it also runs the
 //! screen socket to the server: this hands it the frames, already encoded
-//! and in the socket's shape, on a channel of raw bytes. On Windows the shell
-//! sends them on the screen socket itself, with the computer's sound, once
-//! the page hands it the server (`screen_share_send`, `screen_shell/sender.rs`),
-//! so a game in front of Linger, which makes Windows hold the page back,
-//! doesn't hold the share back; where the shell can't reach the server, the
-//! page sends them, as on Linux. Either way the preview's small pictures come
+//! and in the socket's shape, on a channel of raw bytes. On Windows and on a
+//! Mac the shell sends them on the screen socket itself, with the computer's
+//! sound, once the page hands it the server (`screen_share_send`,
+//! `screen_shell/sender.rs`), so a game in front of Linger, which makes
+//! Windows hold the page back, doesn't hold the share back, nor a Mac's
+//! Linger window covered by what's shared; where the shell can't reach the
+//! server, the page sends them, as on Linux. Either way the preview's small pictures come
 //! to the page on a channel of their own, and this does what the page asks:
 //! start (which opens the desktop's picker), a key frame, the preview shown
 //! or hidden, stop. One share at a time, in the window that started it;
 //! closing that window, or loading its page again, stops it (`forget`).
 //!
-//! On macOS, and on a Windows whose card has no encoder that works, the
-//! page shares by itself, and these say there's nothing here.
+//! On a Windows whose card has no encoder that works, the page shares by
+//! itself; elsewhere (the phones) these say there's nothing here.
 
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::ffi::OsStr;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -33,11 +36,13 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod common;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod sender;
 #[cfg(windows)]
 mod windows;
@@ -53,7 +58,7 @@ pub enum ShareSays {
     /// About once a second: whether the share is black
     /// (`client/src/lib/screen/black.ts`).
     Looks { black: bool },
-    /// The share the shell sends itself (Windows, #1030): the server wants
+    /// The share the shell sends itself (Windows, #1030; a Mac, #1062): the server wants
     /// these formats, and the sound or not, so it's going.
     Want {
         codecs: Vec<ScreenCodec>,
@@ -87,7 +92,7 @@ pub struct CodecCounts {
     pub too_big: u64,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl From<sender::Told> for ShareSays {
     fn from(told: sender::Told) -> Self {
         match told {
@@ -118,23 +123,23 @@ impl From<sender::Told> for ShareSays {
 
 /// Where a share's frames go: to the page, which sends them on a screen
 /// socket of its own, until the shell sends them itself (`screen_share_send`).
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[derive(Clone, Default)]
 struct Route(Arc<Mutex<Option<Arc<sender::Line>>>>);
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl Route {
     fn line(&self) -> Option<Arc<sender::Line>> {
         lock_route(&self.0).clone()
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     fn send_to(&self, line: Option<Arc<sender::Line>>) {
         *lock_route(&self.0) = line;
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn lock_route<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -150,31 +155,40 @@ struct Running {
     capture: linux::Capture,
     #[cfg(windows)]
     capture: windows::Capture,
+    #[cfg(target_os = "macos")]
+    capture: macos::Capture,
     /// Which share this is, so a socket opened for one isn't given to the next.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     id: u64,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     speed: common::Speed,
     /// What the page is told, for the socket the shell sends on.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     says: Channel<ShareSays>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     route: Route,
     /// The socket the shell sends on, and the computer's sound going with
     /// it, once the page has handed over the server (`screen_share_send`).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     sending: Option<Sending>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 struct Sending {
     sender: sender::Sender,
     /// Held, never read: dropping it stops the capture.
-    _sound: Option<crate::screen_sound::ForShare>,
+    _sound: Option<HeldSound>,
 }
 
-/// The next share's `Running::id`.
+/// The computer's sound going with a share: Windows' own capture of it, or
+/// a Mac's share's capture with its sound turned on.
 #[cfg(windows)]
+type HeldSound = crate::screen_sound::ForShare;
+#[cfg(target_os = "macos")]
+type HeldSound = macos::SoundOn;
+
+/// The next share's `Running::id`.
+#[cfg(any(windows, target_os = "macos"))]
 static NEXT_SHARE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
@@ -184,8 +198,8 @@ fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
 /// Whether this app shares a screen from the shell: Linux, with the
 /// desktop's screen-sharing portal and GStreamer's PipeWire and VP8 plugins;
 /// Windows, with Windows Graphics Capture and a graphics card whose H.264
-/// encoder works (found by encoding a few frames, once a run). Asking opens
-/// nothing.
+/// encoder works (found by encoding a few frames, once a run); a Mac on
+/// macOS 14 or later whose encoder makes a few frames. Asking opens nothing.
 #[tauri::command]
 pub async fn screen_share_available() -> bool {
     #[cfg(target_os = "linux")]
@@ -201,16 +215,22 @@ pub async fn screen_share_available() -> bool {
             .await
             .unwrap_or(false)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(macos::available)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     false
 }
 
 /// The biggest of Share's options this computer's graphics card makes
 /// (#1031): Original or Best where the shell's H.264 encoder on the card
 /// makes a few frames that big, on Linux (NVIDIA's or VA-API's,
-/// `linux::biggest`) and on Windows (Media Foundation's, `windows::biggest`);
-/// High otherwise. Elsewhere the page asks its own engine. Asking opens
-/// nothing.
+/// `linux::biggest`), on Windows (Media Foundation's, `windows::biggest`)
+/// and on a Mac (VideoToolbox's, `macos::biggest`); High otherwise.
+/// Elsewhere the page asks its own engine. Asking opens nothing.
 #[tauri::command]
 pub async fn screen_share_big() -> ScreenQuality {
     #[cfg(target_os = "linux")]
@@ -225,7 +245,13 @@ pub async fn screen_share_big() -> ScreenQuality {
             .await
             .unwrap_or(ScreenQuality::High)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(macos::biggest)
+            .await
+            .unwrap_or(ScreenQuality::High)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     ScreenQuality::High
 }
 
@@ -285,7 +311,7 @@ fn draws_on_cpu(gdk_gl: Option<&OsStr>, disable_dmabuf: Option<&OsStr>) -> bool 
 /// `pictures` while it's `shown`. Answers with the formats it makes, best
 /// first, for the share's hello: on Linux H.264 too where the graphics card
 /// makes it (#733), on Windows H.264 alone, from the card, and on either AV1
-/// first where the card makes that (#1032). Each is encoded
+/// first where the card makes that (#1032); on a Mac H.264 alone (#1062). Each is encoded
 /// only once `screen_share_want` asks for it. Refused with `declined` when
 /// the picker was closed, `no-screen` when the system gave none, and
 /// `no-encoder` when it couldn't be read or encoded. `quality` is Share's
@@ -436,7 +462,74 @@ pub async fn screen_share_start(
         }
         Ok(formats)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        let biggest = if quality > ScreenQuality::High {
+            tokio::task::spawn_blocking(macos::biggest)
+                .await
+                .unwrap_or(ScreenQuality::High)
+        } else {
+            ScreenQuality::High
+        };
+        let speed = common::speed(kept_to(quality, biggest), newer);
+        stop_running(&app).await;
+        // macOS's picker is asked for on the main thread, as its windows are.
+        let (answer, picked) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || macos::pick(answer))
+            .map_err(|_| "no-screen")?;
+        let picked = tokio::task::spawn_blocking(move || picked.recv())
+            .await
+            .map_err(|_| "no-screen")?;
+        let picked = match picked {
+            Ok(Ok(picked)) => picked,
+            Ok(Err(macos::Refused::Declined)) => return Err("declined".into()),
+            Ok(Err(macos::Refused::NoScreen(why))) => {
+                eprintln!("linger: no screen to share: {why}");
+                return Err("no-screen".into());
+            }
+            Err(_) => return Err("no-screen".into()),
+        };
+        let route = Route::default();
+        let outlets = outlets(frames, pictures, says.clone(), route.clone());
+        let capture = tokio::task::spawn_blocking(move || {
+            macos::Capture::start(picked, speed, shown, outlets)
+        })
+        .await
+        .map_err(|_| "no-encoder")?;
+        let capture = match capture {
+            Ok(capture) => capture,
+            Err(failed) => {
+                eprintln!("linger: the shared screen couldn't be shared: {failed}");
+                // macOS refusing the capture (its Screen Recording setting)
+                // is a screen not given; anything else, the encoder.
+                return Err(match failed {
+                    macos::StartFailed::Capture(_) => "no-screen",
+                    macos::StartFailed::Encoder(_) => "no-encoder",
+                }
+                .into());
+            }
+        };
+        // The window that asked closed while the picker was open.
+        if app.get_webview_window(window.label()).is_none() {
+            let _ = tokio::task::spawn_blocking(move || capture.stop()).await;
+            return Err("no-screen".into());
+        }
+        let formats = capture.formats();
+        let before = lock(&app.state::<ScreenShares>()).replace(Running {
+            window: window.label().to_string(),
+            capture,
+            id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            speed,
+            says,
+            route,
+            sending: None,
+        });
+        if let Some(before) = before {
+            close(before).await;
+        }
+        Ok(formats)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = (app, window, quality, newer, shown, frames, pictures, says);
         Err("no-screen".into())
@@ -446,7 +539,7 @@ pub async fn screen_share_start(
 /// Where a share's output goes: its frames to the page, or to the shell's
 /// own screen socket once `route` says so; its preview's pictures, its looks
 /// for black, and how it ended, each to the page.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[allow(clippy::type_complexity)] // The four outlets, each named for what it takes.
 fn outlets(
     frames: Channel<InvokeResponseBody>,
@@ -493,13 +586,13 @@ fn outlets(
 /// for the share `window` started.
 #[tauri::command]
 pub async fn screen_share_keyframe(app: AppHandle, window: Window, codec: Option<ScreenCodec>) {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             running.capture.keyframe(codec);
         }
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, codec);
 }
 
@@ -507,13 +600,13 @@ pub async fn screen_share_keyframe(app: AppHandle, window: Window, codec: Option
 /// as the server said them (PROTOCOL §8, `want`), and stop encoding the rest.
 #[tauri::command]
 pub async fn screen_share_want(app: AppHandle, window: Window, codecs: Vec<ScreenCodec>) {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             running.capture.want(&codecs);
         }
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, codecs);
 }
 
@@ -521,13 +614,13 @@ pub async fn screen_share_want(app: AppHandle, window: Window, codecs: Vec<Scree
 /// making its pictures.
 #[tauri::command]
 pub async fn screen_share_preview(app: AppHandle, window: Window, shown: bool) {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             running.capture.show_preview(shown);
         }
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, shown);
 }
 
@@ -539,7 +632,7 @@ pub struct Sends {
 }
 
 /// Send the share `window` started on the screen socket from here (Windows,
-/// #1030), to `base_url`, as `session_id`, with `token`, and the computer's
+/// #1030; a Mac, #1062), to `base_url`, as `session_id`, with `token`, and the computer's
 /// sound when `sound` asks for it: what the page did with the frames until
 /// now. From here on the page hears the socket on the share's `says`.
 /// Refused with `refused` when the server can't be reached from here at all,
@@ -553,7 +646,7 @@ pub async fn screen_share_send(
     session_id: String,
     sound: bool,
 ) -> Result<Sends, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         use std::sync::OnceLock;
         let (id, speed, encode, asker, says) = {
@@ -571,23 +664,40 @@ pub async fn screen_share_send(
                 running.says.clone(),
             )
         };
+        // A Mac's sound comes from the share's own capture (`macos.rs`).
+        #[cfg(target_os = "macos")]
+        let sounder = {
+            let shares = app.state::<ScreenShares>();
+            let held = lock(&shares);
+            held.as_ref()
+                .filter(|running| running.id == id)
+                .and_then(|running| running.capture.sounder())
+        };
         // The computer's sound first, so the hello can say whether it goes.
         let line: Arc<OnceLock<Arc<sender::Line>>> = Arc::default();
         let heard = if sound {
             let line = line.clone();
             let says = says.clone();
+            let packet = move |packet| {
+                if let Some(line) = line.get() {
+                    line.sound(packet);
+                }
+            };
             let started = tokio::task::spawn_blocking(move || {
-                crate::screen_sound::for_share(
-                    move |packet| {
-                        if let Some(line) = line.get() {
-                            line.sound(packet);
-                        }
-                    },
-                    move |why| {
+                #[cfg(windows)]
+                {
+                    crate::screen_sound::for_share(packet, move |why| {
                         eprintln!("linger: the computer's sound stopped: {why}");
                         let _ = says.send(ShareSays::SoundEnded);
-                    },
-                )
+                    })
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = says;
+                    sounder
+                        .ok_or_else(|| "the share stopped".to_string())
+                        .and_then(|sounder| sounder.start(packet))
+                }
             })
             .await;
             match started {
@@ -661,7 +771,7 @@ pub async fn screen_share_send(
         tauri::async_runtime::spawn(run);
         Ok(sends)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (app, window, base_url, token, session_id, sound);
         Err("refused".into())
@@ -674,7 +784,7 @@ pub async fn screen_share_send(
 /// reads it late, with a try's connection open (`screen_shell/sender.rs`).
 #[tauri::command]
 pub async fn screen_share_token(app: AppHandle, window: Window, token: Option<String>) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
         if running.window == window.label() {
             if let Some(sending) = &running.sending {
@@ -682,7 +792,7 @@ pub async fn screen_share_token(app: AppHandle, window: Window, token: Option<St
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (app, window, token);
 }
 
@@ -721,13 +831,14 @@ async fn stop_running(app: &AppHandle) {
 }
 
 /// Stop reading, and end the system's session so its "sharing" mark goes:
-/// the desktop's on Linux, Windows' yellow border where it drew one.
+/// the desktop's on Linux, Windows' yellow border where it drew one,
+/// macOS's in the menu bar.
 async fn close(running: Running) {
     #[cfg(target_os = "linux")]
     if let Some(picked) = running.capture.stop() {
         picked.close().await;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         // The capture first, so nothing more goes to the socket; then the
         // socket, closed as a stop, and the computer's sound.
@@ -741,7 +852,7 @@ async fn close(running: Running) {
         })
         .await;
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = running;
 }
 

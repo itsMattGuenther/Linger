@@ -7,9 +7,12 @@
 //! plays rather than for a voice: two channels, the music-and-everything
 //! mode, about 128 kbit/s (PROTOCOL §8, "The computer's sound").
 //!
-//! Windows and Linux capture; elsewhere the sending half is used by its
-//! tests alone.
-#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+//! Windows, Linux and the Mac capture; elsewhere the sending half is used by
+//! its tests alone.
+#![cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 
 use crate::voice::audio::{FRAME_SAMPLES, SAMPLE_RATE};
 
@@ -198,9 +201,63 @@ impl Listener {
     }
 }
 
+/// A sample from -1 to 1 as 16 bits, clipped.
+fn sixteen(sample: f32) -> i16 {
+    // In range by the clamp; NaN becomes 0.
+    #[allow(clippy::cast_possible_truncation)]
+    let scaled = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
+    scaled
+}
+
+/// Two channels given one after the other, as floats from -1 to 1 (how a
+/// Mac's screen capture gives sound, #1062), as interleaved stereo, 16 bits.
+/// The shorter channel decides how long it is.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn stereo_from_planes(left: &[f32], right: &[f32]) -> Vec<i16> {
+    left.iter()
+        .zip(right)
+        .flat_map(|(left, right)| [sixteen(*left), sixteen(*right)])
+        .collect()
+}
+
+/// Interleaved floats with `channels` to a frame, as interleaved stereo, 16
+/// bits: one channel is played on both sides, and past two only the first
+/// two are kept.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn stereo_from_interleaved(samples: &[f32], channels: usize) -> Vec<i16> {
+    if channels == 0 {
+        return Vec::new();
+    }
+    samples
+        .chunks_exact(channels)
+        .flat_map(|frame| {
+            let left = frame[0];
+            let right = frame.get(1).copied().unwrap_or(left);
+            [sixteen(left), sixteen(right)]
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_macs_sound_becomes_interleaved_stereo() {
+        // Two channels one after the other, as a Mac's capture gives them.
+        assert_eq!(
+            stereo_from_planes(&[0.0, 1.0, -1.0], &[0.5, -0.5, 0.0]),
+            [0, 16_384, i16::MAX, -16_384, -i16::MAX, 0]
+        );
+        // Louder than full scale is clipped, not wrapped.
+        assert_eq!(stereo_from_planes(&[2.0], &[-2.0]), [i16::MAX, -i16::MAX]);
+        // Interleaved: stereo as it is, one channel on both sides, more
+        // than two cut to the first two.
+        assert_eq!(stereo_from_interleaved(&[1.0, 0.0], 2), [i16::MAX, 0]);
+        assert_eq!(stereo_from_interleaved(&[1.0], 1), [i16::MAX, i16::MAX]);
+        assert_eq!(stereo_from_interleaved(&[0.0, 1.0, 1.0], 3), [0, i16::MAX]);
+        assert!(stereo_from_interleaved(&[1.0], 0).is_empty());
+    }
 
     /// A second of a tone, left and right at different pitches, as the
     /// capture would hand it over: in pieces of 10 ms.

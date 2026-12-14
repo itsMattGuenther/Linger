@@ -1859,7 +1859,8 @@ computer's sound, off until the sharer turns it on, kept on that computer.
   off, the server stops sending. Deafen silences it with the voices.
 - **Linux shares the picture alone for now.** The desktop's portal gives no sound, and
   leaving Linger's own voice out of a PipeWire capture means finding Linger's streams in
-  the graph and leaving them out (a filter or a null sink). macOS doesn't share yet.
+  the graph and leaving them out (a filter or a null sink). macOS didn't share yet (it
+  does since #1062, below).
 
 **Everybody in voice knows a share started** (Matt, 2026-10-29, #746). With seven in a
 room's voice somebody started sharing and most of the room didn't notice: there was no
@@ -2948,6 +2949,7 @@ Store.
   signing in, voice, notifications and the talk key are checked by a person
   on a real Mac, through TestFlight, before 1.0.
 - **Sharing a screen from a Mac comes after this.** Watching works already.
+  It came in #1062 (below).
 - **How to undo it:** delete `tauri.macos.conf.json`, the two Mac plists and
   `mac.yml`, and remove the macOS platform from the app in App Store Connect
   before anything is submitted for review.
@@ -2997,3 +2999,35 @@ under the voice, through the app's own clean-up (`voice/cleanup.rs`):
 - **How to undo it:** take `nnnoiseless` out of `client/src-tauri/Cargo.toml`
   and RNNoise out of `voice/cleanup.rs`, which then needs no second `sonora`
   and no headroom.
+
+## Decided: sharing a screen from a Mac (#1062)
+
+**Matt, 2026-12-14.** A Mac watched shared screens but couldn't share one.
+
+- **The Mac app needs macOS 14 (Sonoma) or later**, up from 13
+  (`tauri.macos.conf.json`). macOS 14 has the system's own picker for
+  "choose what to share" (`SCContentSharingPicker`), which keeps Linger
+  from ever seeing a list of windows or apps (hard rule 2); on 13 Linger
+  would have had to draw its own picker from such a list. Macs that can't
+  run 14 (from about 2017 and before) can't install Linger. Nobody was
+  using the Mac app yet outside TestFlight, so nobody is left behind.
+- **The shell captures, encodes and sends**, as on Windows (#1030):
+  ScreenCaptureKit for the picture and the sound, the Mac's own H.264
+  encoder (VideoToolbox), and the screen socket from the shell
+  (`screen_shell/macos.rs`, `screen_shell/sender.rs`). WebKit's own
+  screen sharing in the page was not used: nothing showed it working in a
+  Mac app's window in the App Store's sandbox, and it can't carry the
+  computer's sound.
+  There is no page share to fall back to, so a failed share says why and
+  the next Share asks macOS again.
+- **A shared window sends that program's sound alone**, which is what
+  macOS gives for a window; a whole screen sends every program's sound but
+  Linger's own (its voices and chimes, played by the app itself). Sound
+  played inside Linger's window (a video in a chat, a watched share's
+  sound) is WebKit's, from processes of its own, and isn't known to be left
+  out. Core Audio's process taps, which could pick programs by hand, were
+  not used: they'd mean asking for another permission, and the picker
+  already says what goes.
+- **How to undo it:** the page's `sharesFromMac` (`shell.ts`) turned off
+  takes Share away on a Mac again; `minimumSystemVersion` can go back to
+  13.0 only with it.

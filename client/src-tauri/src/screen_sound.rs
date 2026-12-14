@@ -152,6 +152,46 @@ pub async fn screen_sound_start(
     }
 }
 
+/// The computer's sound from a Mac's screen capture (#1062,
+/// `screen_shell/macos.rs`), whose own capture hands it over: cut into 20 ms
+/// Opus packets in the socket's shape, stamped on the system's clock, for
+/// the share's screen socket.
+#[cfg(target_os = "macos")]
+pub struct Packets(pack::Packetizer);
+
+#[cfg(target_os = "macos")]
+impl Packets {
+    /// # Errors
+    ///
+    /// When libopus won't make an encoder.
+    pub fn new() -> Result<Self, String> {
+        pack::Packetizer::new()
+            .map(Self)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Interleaved stereo at 48 kHz whose first sample was captured at
+    /// `micros`: every whole packet it completes, ready to send.
+    pub fn push(&mut self, micros: u64, samples: &[i16]) -> Vec<Vec<u8>> {
+        self.0
+            .push(micros, samples)
+            .into_iter()
+            .map(|made| {
+                let mut wire = ScreenSoundHead {
+                    micros: made.micros,
+                }
+                .write()
+                .to_vec();
+                wire.extend_from_slice(&made.opus);
+                wire
+            })
+            .collect()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use pack::{stereo_from_interleaved, stereo_from_planes};
+
 /// The computer's sound captured for a share the shell sends itself
 /// (#1030, `screen_shell/sender.rs`), not for the page: each packet goes to
 /// the screen socket, which puts it on the frames' clock. Dropping it stops

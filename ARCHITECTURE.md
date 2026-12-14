@@ -181,13 +181,19 @@ Consequences:
    with a fresh token from the page, or the newest it has when the page is held back
    too long to answer) and tells the page what the socket heard, so Stop,
    the box and the details line stay the page's. Where it can't reach the server, the
-   page sends the frames as before.
+   page sends the frames as before. **A Mac's shell captures, encodes and sends the
+   same way** (#1062, `screen_shell/macos.rs`), on macOS 14 or later: macOS's own
+   picker (`SCContentSharingPicker`), ScreenCaptureKit for the picture and the sound,
+   and VideoToolbox's H.264 encoder; the page never shares by itself there, so a share
+   that fails says why and the next Share asks macOS again.
    `docs/decisions.md` has why it isn't a WebRTC track, and why Linux captures in
    the shell. **A share's sound is Rust's at both ends**
    (#736, `screen_sound.rs`): on Windows the shell captures the computer's sound with
    WASAPI's process loopback, leaving Linger's own process tree out so the call never
    goes back in the share, and sends its 20 ms Opus packets on the share's socket
-   itself where it sends the share, or hands them to the page to send otherwise. On
+   itself where it sends the share, or hands them to the page to send otherwise. A
+   Mac's comes from the share's own ScreenCaptureKit capture, leaving out Linger's own
+   process, whose voices and chimes the shell plays. On
    Linux (#1034, `screen_sound/linux.rs`), with PipeWire 1.4 or later handling the
    sound, a recording of its own (`pw-record`, linked to nothing) is linked to every
    program's output whose process is known and isn't Linger or one it started (asked one process at a time, as "is this my child",

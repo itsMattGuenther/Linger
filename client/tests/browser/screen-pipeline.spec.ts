@@ -858,6 +858,58 @@ test.describe("through the Windows app's shell", () => {
   });
 });
 
+// The Mac app (#1062): its shell shares once it has said it can (macOS 14
+// and an encoder that works), and sends the share itself as the Windows
+// app's does. There's no page to share from instead: a share the shell
+// refuses says why, and the next press asks the shell again.
+test.describe("through the Mac app's shell", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)" });
+  test.beforeEach(({ browserName }) => test.skip(browserName !== "webkit", "the Mac app's page is WebKit's (WKWebView)"));
+
+  const starts = (page: Page) => page.evaluate(() => window.loop.shell_asked().filter((command) => command === "screen_share_start").length);
+
+  test("on a Mac the shell shares and sends it on its own socket, with H.264 (#1062)", async ({ page }) => {
+    const { asked, offered } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+    await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+    expect(await starts(page)).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_send");
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#00ff00"));
+    await expect.poll(() => colour(page).then((got) => near(got, [0, 255, 0, 255])), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.loop.share_state())).toMatchObject({ status: "sharing" });
+    expect(offered[0]).toEqual(["avc1"]);
+    // One share socket, the shell's: the page never opened its own.
+    expect(asked.filter((op) => op === "share")).toHaveLength(1);
+    expect(await page.evaluate(() => window.loop.shell_sent())).toBeGreaterThan(0);
+    await page.evaluate(() => window.loop.stop());
+    expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+  });
+
+  for (const refused of ["no-encoder", "no-screen"] as const) {
+    test(`on a Mac a share the shell refuses (${refused}) says why, and the next press asks the shell again (#1062)`, async ({ page }) => {
+      await standIn(page);
+      await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1");
+      await expect.poll(() => page.evaluate(() => window.loop.shell_shares())).toBe(true);
+      // A closed picker isn't a failure: it says nothing.
+      await page.evaluate(() => window.loop.shell("declined"));
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      expect(await page.evaluate(() => window.loop.share_stopped())).toBeNull();
+      await page.evaluate((mode) => window.loop.shell(mode), refused);
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      expect(await page.evaluate(() => window.loop.share_stopped())).toBe(refused);
+      expect(await page.evaluate(() => window.loop.share_state())).toBeNull();
+      expect(await page.evaluate(() => window.loop.shell_shares())).toBe(true);
+      // The next press is the shell's again.
+      await page.evaluate(() => window.loop.shell("ok"));
+      await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 30), SERVER);
+      expect(await starts(page)).toBe(3);
+      await expect.poll(() => page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_send");
+    });
+  }
+});
+
 test.describe("through the Linux app's shell", () => {
   test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15" });
 

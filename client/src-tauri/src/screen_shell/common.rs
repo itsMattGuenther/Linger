@@ -1,5 +1,5 @@
-//! What sharing a screen from the shell is the same for on Linux and on
-//! Windows (#360, #1030): the four options, the sizes of what's sent, of the
+//! What sharing a screen from the shell is the same for on Linux, Windows
+//! and the Mac (#360, #1030, #1062): the four options, the sizes of what's sent, of the
 //! preview and of the look for black, how a frame is packed for the screen
 //! socket, and where a share's output goes.
 
@@ -79,6 +79,8 @@ impl Speed {
 
     /// What AV1 aims for (#1032): two thirds of H.264's rate, about the
     /// same picture from a card's AV1 encoder.
+    // AV1 is made on Linux and Windows only (#1032).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn av1_bits(self) -> u32 {
         self.bits_per_second / 3 * 2
     }
@@ -268,7 +270,7 @@ impl Pacer {
 
 /// The type of each NAL unit in an H.264 frame in Annex B: 5 a key frame's
 /// picture, 7 and 8 its parameter sets (SPS and PPS), 1 any other picture.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn nal_types(annex_b: &[u8]) -> Vec<u8> {
     let mut types = Vec::new();
     let mut at = 0;
@@ -288,7 +290,7 @@ pub fn nal_types(annex_b: &[u8]) -> Vec<u8> {
 /// encoder put them there, else `sets` (the encoder's SPS and PPS, in Annex
 /// B, from its output type) before it. Without them, somebody who started
 /// watching mid-share would see nothing until one that had them.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn with_parameter_sets(frame: &[u8], sets: &[u8]) -> Vec<u8> {
     let types = nal_types(frame);
     if types.contains(&7) && types.contains(&8) {
@@ -298,6 +300,30 @@ pub fn with_parameter_sets(frame: &[u8], sets: &[u8]) -> Vec<u8> {
     out.extend_from_slice(sets);
     out.extend_from_slice(frame);
     out
+}
+
+/// An H.264 frame whose NAL units each come after their length, in
+/// `length_bytes` bytes, big end first (what the Mac's encoder makes,
+/// #1062), in Annex B instead: each after a start code, as the screen
+/// socket sends H.264 (PROTOCOL §8). None when a length runs past the end.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn annex_b_from_lengths(frame: &[u8], length_bytes: usize) -> Option<Vec<u8>> {
+    if !(1..=4).contains(&length_bytes) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(frame.len() + frame.len() / 64);
+    let mut at = 0;
+    while at < frame.len() {
+        let length = frame
+            .get(at..at + length_bytes)?
+            .iter()
+            .fold(0usize, |length, byte| length << 8 | usize::from(*byte));
+        at += length_bytes;
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(frame.get(at..at + length)?);
+        at += length;
+    }
+    Some(out)
 }
 
 /// AV1's sequence header OBU, kept from the encoder's frames so a key frame
@@ -312,6 +338,7 @@ pub struct Av1Headers {
 /// AV1's OBU types this reads: the sequence header, the temporal delimiter
 /// that starts a unit, and a frame's header, alone or with the frame.
 const OBU_SEQUENCE_HEADER: u8 = 1;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const OBU_TEMPORAL_DELIMITER: u8 = 2;
 #[cfg_attr(not(windows), allow(dead_code))]
 const OBU_FRAME_HEADER: u8 = 3;
@@ -344,6 +371,7 @@ impl Av1Headers {
     /// sequence header put in after its temporal delimiter when it's a key
     /// frame without one. One that has one is kept for later. A unit this
     /// can't read goes as it is.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn with_header(&mut self, unit: &[u8], key: bool) -> Vec<u8> {
         let Some(obus) = obus(unit) else {
             return unit.to_vec();
@@ -508,6 +536,29 @@ fn leb128(bytes: &[u8]) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_become_start_codes() {
+        // Two NAL units, a key frame's picture (5) and another's (1), each
+        // after a 4-byte length, as the Mac's encoder makes them.
+        let frame = [0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 3, 0x41, 0xbb, 0xcc];
+        let annex_b = annex_b_from_lengths(&frame, 4).expect("read");
+        assert_eq!(
+            annex_b,
+            [0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x41, 0xbb, 0xcc]
+        );
+        assert_eq!(nal_types(&annex_b), [5, 1]);
+        // Two-byte lengths read the same way.
+        assert_eq!(
+            annex_b_from_lengths(&[0, 1, 0x65], 2).expect("read"),
+            [0, 0, 0, 1, 0x65]
+        );
+        // A length past the end, or a length size no encoder uses, is refused.
+        assert_eq!(annex_b_from_lengths(&[0, 0, 0, 9, 0x65], 4), None);
+        assert_eq!(annex_b_from_lengths(&[0, 0, 0], 4), None);
+        assert_eq!(annex_b_from_lengths(&frame, 0), None);
+        assert_eq!(annex_b_from_lengths(&[], 4), Some(Vec::new()));
+    }
 
     #[test]
     fn the_options_match_the_pages() {
