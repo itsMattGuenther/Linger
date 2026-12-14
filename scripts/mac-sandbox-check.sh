@@ -107,21 +107,21 @@ sleep 5
 
 # Apple's three buttons on the list window (#1060), read through macOS's
 # accessibility, which is also how the red one is pressed. Opening Linger
-# again then sends it what a click on its Dock icon does. First macOS alone
-# says whether this script may use accessibility at all: if not, a note
-# says so and the screenshots show the buttons instead. After that, a
-# question Linger doesn't answer within 10 seconds is a failure.
+# again then sends it what a click on its Dock icon does. GitHub's Mac lets
+# this script use accessibility; a Mac that doesn't fails here, once, with
+# macOS's own words for why (accessibility.txt). Each question gives up
+# after 10 seconds.
 : > "$out/accessibility.txt"
-allowed="$(osascript -e 'with timeout of 60 seconds' \
-  -e 'tell application "System Events" to get UI elements enabled' \
-  -e 'end timeout' 2>>"$out/accessibility.txt" || true)"
 ax() {
   osascript -e 'with timeout of 10 seconds' \
     -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" \
     -e 'end timeout' 2>>"$out/accessibility.txt"
 }
-if [ -n "$pid" ] && [ "$allowed" = true ]; then
-  ax 'count windows' >/dev/null || fail "Linger's window didn't answer macOS's accessibility"
+if [ -z "$pid" ]; then
+  : # It never started, which failed above.
+elif ! ax 'count windows' >/dev/null; then
+  fail "macOS's accessibility couldn't read Linger's window: $(tail -1 "$out/accessibility.txt")"
+else
   subroles="$(ax 'get subrole of buttons of window 1' || true)"
   for wanted in AXCloseButton AXMinimizeButton AXFullScreenButton; do
     [[ "$subroles" == *"$wanted"* ]] && pass "the list window has Apple's $wanted" ||
@@ -139,8 +139,6 @@ if [ -n "$pid" ] && [ "$allowed" = true ]; then
   screencapture -x "$out/4-dock.png" 2>/dev/null || true
   [ "$(ax 'count windows' || echo gone)" = 1 ] && pass "opening it again, as its Dock icon does, brought the list back" ||
     fail "after opening it again: $(ax 'count windows' || echo no) windows showing, not 1"
-else
-  echo "note: this Mac won't let the script use accessibility (${allowed:-no answer}; $(tail -1 "$out/accessibility.txt" 2>/dev/null)); the screenshots show the window's buttons"
 fi
 
 # Whatever the sandbox refused, for the log. A refusal isn't a failure by
