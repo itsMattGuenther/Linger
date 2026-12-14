@@ -43,9 +43,8 @@
 //!
 //! The order is why `sonora` is used twice ([`Cleaner`]): the echo canceller
 //! needs the microphone as it came, and the levelling a voice with the noise
-//! already gone, or it turns the noise up with the voice. Between the two
-//! the voice is carried [`HEADROOM_DB`] down, so nothing clips on its way to
-//! the limiter.
+//! already gone, or it turns the noise up with the voice. The first hands
+//! the voice on [`HEADROOM_DB`] down, so it clips nowhere one `sonora` didn't.
 //!
 //! Three switches choose them ([`Cleanup`]), all on unless the person turned
 //! one off in Settings: somebody whose own hardware levels and gates their
@@ -132,7 +131,8 @@ impl Cleanup {
             // The voice goes down after everything here, not before: the
             // echo canceller tells a microphone clipping on loud speakers
             // by samples at the very top, which a voice taken down first
-            // never reaches.
+            // never reaches. So inside, each part holds what it passes to
+            // full scale, as when the clean-up was one `sonora`.
             capture_level_adjustment: Some(CaptureLevelAdjustment {
                 post_gain_factor: ratio(-HEADROOM_DB),
                 ..CaptureLevelAdjustment::default()
@@ -183,10 +183,10 @@ impl Cleanup {
 /// How far down the voice is carried from the first `sonora` to the
 /// limiter (#1055). `sonora` holds what it hands over to what 16 bits can
 /// say, and the clean-up is two of it with RNNoise between them, so a loud
-/// voice's peaks, which the first `sonora` and RNNoise can each push a
-/// little over the top, would be flattened before the limiter could take
-/// them down. Six decibels down they never reach the top, and the limiter
-/// sees them whole, as it did when the clean-up was one `sonora`.
+/// voice's peaks, which RNNoise can push a little over the top, would be
+/// flattened between the two, where one `sonora` never flattened them.
+/// Six decibels down they never reach the top, and the limiter sees the
+/// voice as it did when the clean-up was one `sonora`.
 const HEADROOM_DB: f32 = 6.0;
 
 /// Decibels as a factor to multiply by.
@@ -329,7 +329,8 @@ impl Cleaner {
     /// left over at the end is passed as it came, as is every sample if the
     /// clean-up fails: a voice sent raw is better than one not sent. With
     /// noise removal on, raw is ten milliseconds out of step with what's
-    /// cleaned, so a failure is heard once as a click.
+    /// cleaned, so each failed piece can be heard as a click or a jump in
+    /// level.
     pub fn clean(&mut self, frame: &mut [i16]) {
         let Some(first) = self.first.as_mut() else {
             return;
@@ -606,7 +607,10 @@ mod tests {
     fn the_echo_canceller_hears_the_microphone_as_it_came() {
         let first = Cleanup::ALL.first();
         assert!(first.echo_canceller.is_some());
-        assert!(first.pre_amplifier.is_none(), "the microphone is turned up or down first");
+        assert!(
+            first.pre_amplifier.is_none(),
+            "the microphone is turned up or down first"
+        );
         let adjustment = first
             .capture_level_adjustment
             .expect("the voice is handed on with headroom");
