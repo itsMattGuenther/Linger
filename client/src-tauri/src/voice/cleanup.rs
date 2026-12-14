@@ -44,7 +44,8 @@
 //! The order is why `sonora` is used twice ([`Cleaner`]): the echo canceller
 //! needs the microphone as it came, and the levelling a voice with the noise
 //! already gone, or it turns the noise up with the voice. The first hands
-//! the voice on [`HEADROOM_DB`] down, so it clips nowhere one `sonora` didn't.
+//! the voice on [`HEADROOM_DB`] down, so that with levelling on it clips
+//! nowhere one `sonora` didn't.
 //!
 //! Three switches choose them ([`Cleanup`]), all on unless the person turned
 //! one off in Settings: somebody whose own hardware levels and gates their
@@ -186,7 +187,9 @@ impl Cleanup {
 /// voice's peaks, which RNNoise can push a little over the top, would be
 /// flattened between the two, where one `sonora` never flattened them.
 /// Six decibels down they never reach the top, and the limiter sees the
-/// voice as it did when the clean-up was one `sonora`.
+/// voice as it did when the clean-up was one `sonora`. With levelling off
+/// there's no limiter: the six decibels go back at the end, and a peak
+/// RNNoise pushed over the top is held to it there.
 const HEADROOM_DB: f32 = 6.0;
 
 /// Decibels as a factor to multiply by.
@@ -326,11 +329,11 @@ impl Cleaner {
 
     /// Clean one frame in place: mono at [`SAMPLE_RATE`], a whole number of
     /// ten-millisecond pieces, as every frame from a microphone is. Anything
-    /// left over at the end is passed as it came, as is every sample if the
-    /// clean-up fails: a voice sent raw is better than one not sent. With
-    /// noise removal on, raw is ten milliseconds out of step with what's
-    /// cleaned, so each failed piece can be heard as a click or a jump in
-    /// level.
+    /// left over at the end is passed as it came, as is every piece the
+    /// clean-up fails on: a voice sent raw is better than one not sent. Such
+    /// a piece can be heard: at the microphone's own level among levelled
+    /// ones, and with noise removal on, out of step with RNNoise's ten
+    /// milliseconds, so the piece before it plays after it.
     pub fn clean(&mut self, frame: &mut [i16]) {
         let Some(first) = self.first.as_mut() else {
             return;
