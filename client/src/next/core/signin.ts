@@ -29,9 +29,14 @@ export function readPasted(raw: string): { link: PastedLink } | { problem: strin
   return link ? { link } : { problem: "That doesn't look like a server address or a link." };
 }
 
-/** A username as the server keeps it: trimmed, lowercase. */
+/**
+ * A username as the server keeps it: trimmed, lowercase, and without the `@`
+ * the app writes it with (#1059). Settings says "sign in as @matt", and a
+ * username never holds an `@` or a space (`USERNAME_PATTERN`), so a typed
+ * `@` and any spaces after it are dropped: "@ matt" is matt.
+ */
 export function usernameOf(typed: string): string {
-  return typed.trim().toLowerCase();
+  return typed.trim().replace(/^@\s*/, "").toLowerCase();
 }
 
 export function loginReady(username: string, password: string): boolean {

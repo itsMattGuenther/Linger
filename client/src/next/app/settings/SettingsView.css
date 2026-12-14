@@ -732,6 +732,17 @@
   font-family: var(--font-mono);
 }
 
+/* A server's address and your username, to type on another device (#1059):
+   metadata, so mono, and selectable, for when the clipboard says no. */
+.nx-set-address {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* A sign-in link the host just made for somebody (#581). */
 .nx-set-signin-link {
   display: flex;
@@ -891,6 +902,33 @@
 .nx-set-server-you[data-unreached] {
   margin-bottom: var(--space-2-5);
   white-space: normal;
+}
+
+/* Where to sign in to this server elsewhere (#1059), under who you are
+   there, on the same edge: the words wrap, and the button follows them.
+   On a server not reached, it holds only notes (where its address works,
+   and a refused copy), and keeps the room a row's padding would give above
+   the foot, as the line above it does. */
+.nx-set-server-elsewhere {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0 0 0 calc(var(--space-1) + var(--space-2-5));
+}
+
+.nx-set-server-elsewhere[data-alone] {
+  margin-bottom: var(--space-2-5);
+}
+
+.nx-set-server-elsewhere-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2-5);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-control);
+  line-height: var(--line-body);
 }
 
 .nx-set-server-foot {

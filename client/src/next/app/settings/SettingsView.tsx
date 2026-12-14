@@ -218,7 +218,7 @@ function Section({ section, ...props }: SettingsViewProps & { section: SettingsK
     case "account":
       return <AccountSection {...props.account} phone={props.phone} />;
     case "servers":
-      return props.servers ? <ServersSection {...props.servers} /> : null;
+      return props.servers ? <ServersSection {...props.servers} phone={props.phone} /> : null;
     case "rooms":
       return props.hosting ? <RoomsSection {...props.hosting.rooms} /> : null;
     case "invites":

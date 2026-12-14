@@ -86,3 +86,47 @@ export function hostOf(baseUrl: string): string {
   const url = toUrl(baseUrl);
   return url ? url.host : baseUrl;
 }
+
+/**
+ * The address to type into the sign-in box on another device (#1059): the
+ * host, with its port, for an `https://` server, and the whole origin for one
+ * on this computer over plain `http://`, the only `http://` the box keeps
+ * (#208). It comes from the address the app signed in with, so it's one
+ * known to work, and pasted back it reads as the same server.
+ */
+export function signInAddress(baseUrl: string): string {
+  const url = toUrl(baseUrl);
+  if (!url) return baseUrl;
+  return url.protocol === "http:" ? url.origin : url.host;
+}
+
+/**
+ * Where else a server's address works, when that's less than everywhere
+ * (#1059): `device` for one on this computer itself, which no other device
+ * can reach, and `home` for one on a home network (a private address, or a
+ * name under a suffix only a local network answers for), which works on the
+ * same Wi-Fi and not on a phone away from home. Null for everything else, as
+ * far as the address can tell. Addresses a VPN hands out (`100.64.0.0/10`,
+ * and Tailscale's `fd7a:115c:a1e0::/48`, inside the private IPv6 range)
+ * aren't home ones: they work wherever the VPN does. Nor are names of one
+ * word, which a VPN's own names can be.
+ */
+export function addressReach(baseUrl: string): "device" | "home" | null {
+  const url = toUrl(baseUrl);
+  if (!url) return null;
+  const host = url.hostname.toLowerCase();
+  if (LOOPBACK.test(host)) return "device";
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    const home = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+    return home ? "home" : null;
+  }
+  if (host.startsWith("[")) {
+    if (host.startsWith("[fd7a:115c:a1e0:")) return null;
+    // Unique local (fc00::/7) and link-local (fe80::/10) addresses: four
+    // digits, since the parser drops leading zeros (`fd::1` is 00fd).
+    return /^\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host) ? "home" : null;
+  }
+  return /\.(?:local|lan|home|home\.arpa)$/.test(host) ? "home" : null;
+}

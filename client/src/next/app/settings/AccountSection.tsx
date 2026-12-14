@@ -9,6 +9,7 @@ import type { User } from "../../../generated/User";
 import { Button, Checkbox, Name, SettingRow, Switch, TextField } from "../../kit";
 import { NewPasswordFields } from "../NewPasswordFields";
 import { Actions, Block, Fields, Note, SaveLine, useSave } from "./parts";
+import { type ElsewhereProps, SignInElsewhere } from "./SignInElsewhere";
 
 export interface AccountProps {
   /** The phone app: "this phone", and no updates or start at sign-in (SPEC §4.15). */
@@ -32,6 +33,12 @@ export interface AccountProps {
    * for doesn't go unnoticed. Left out when there's none.
    */
   signInLink?: string | null;
+  /**
+   * The server's address and your username, to sign in on another computer
+   * or a phone (#1059). With several servers it follows the server picker,
+   * as the password does. Left out until the server has said who you are.
+   */
+  elsewhere?: ElsewhereProps;
   /** Taking everything with you (EXP-1, EXP-2): how it stands, and the two things to do. */
   archive: { phase: ExportPhase; start: () => void; download: (url: string) => void };
   /**
@@ -97,6 +104,7 @@ export function AccountSection({
   version,
   changePassword,
   signInLink,
+  elsewhere,
   archive,
   updates,
   startAtSignIn,
@@ -112,6 +120,7 @@ export function AccountSection({
   return (
     <>
       <Password serverName={serverName} changePassword={changePassword} signInLink={signInLink ?? null} />
+      {elsewhere ? <SignInElsewhere {...elsewhere} phone={phone} /> : null}
       {blocked && blocked.people.length > 0 ? <Blocked serverName={serverName} {...blocked} /> : null}
       <Block
         heading={HEADINGS.archive}

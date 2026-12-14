@@ -756,8 +756,73 @@ test.describe("this app", () => {
     await expect.poll(names).toEqual(["Night Shift", "The Good Company", "Raid Night"]);
     await page.getByRole("button", { name: "Sign out of Raid Night" }).click();
     await page.getByRole("button", { name: "Add a server" }).click();
-    expect(await did(page)).toEqual(expect.arrayContaining(["move-server:work:-1", "signout:raid", "add-server"]));
+    expect(await did(page)).toEqual(expect.arrayContaining(["move-server:https://night-shift.example:8443:-1", "signout:https://192.168.1.20:8420", "add-server"]));
     await expect(page.getByRole("button", { name: "Sign out of everything" })).toHaveCount(0);
+  });
+
+  test("Account & App says where to sign in elsewhere, and copies the address (#1059)", async ({ page }) => {
+    await open(page, "?section=account&member");
+    const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
+    await expect(elsewhere).toContainText("On another computer or your phone, enter good-company.example and sign in as @matt.");
+    // It sits right under the password, where signing in is.
+    await expect(panel(page).locator(".nx-set-heading")).toHaveText(["Password", "Signing in Elsewhere", "Take Everything with You", "Updates", "This Computer", "Delete Your Account"]);
+    // An address that works anywhere says nothing more.
+    await expect(elsewhere.locator(".nx-set-note")).toHaveCount(0);
+    await elsewhere.getByRole("button", { name: "Copy address" }).click();
+    await expect(elsewhere.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await did(page)).toContain("copy-address:good-company.example");
+  });
+
+  test("a clipboard that says no is said, and the address can be selected instead (#1059)", async ({ page }) => {
+    await open(page, "?section=account&member&fail");
+    const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
+    await elsewhere.getByRole("button", { name: "Copy address" }).click();
+    await expect(elsewhere).toContainText("Couldn't reach the clipboard. Select the address and copy it yourself.");
+    await expect(elsewhere.getByRole("button", { name: "Copy address" })).toBeVisible();
+    const selectable = await elsewhere.locator(".nx-set-address").first().evaluate((node) => getComputedStyle(node).userSelect);
+    expect(selectable).toBe("text");
+  });
+
+  test("with several servers, Account & App follows the server picked, and each card says where to sign in elsewhere (#1059)", async ({ page }) => {
+    await open(page, "?section=account&servers");
+    const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
+    await expect(elsewhere).toContainText("enter good-company.example and sign in as @matt.");
+    await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Night Shift" });
+    await expect(elsewhere).toContainText("enter night-shift.example:8443 and sign in as @matt.");
+
+    await open(page, "?section=servers&servers&unreached");
+    const cards = page.getByRole("list", { name: "Your servers, in order" }).getByRole("listitem");
+    await expect(cards).toHaveCount(4);
+    await expect(cards.nth(0)).toContainText("Sign in elsewhere with good-company.example as @matt");
+    await expect(cards.nth(1)).toContainText("Sign in elsewhere with night-shift.example:8443 as @matt");
+    // A home network address says where it works.
+    await expect(cards.nth(2)).toContainText("Sign in elsewhere with 192.168.1.20:8420 as @matt");
+    await expect(cards.nth(2)).toContainText("That's a home network address. It works on the same Wi-Fi, not away from home.");
+    await expect(cards.nth(0).locator(".nx-set-note")).toHaveCount(0);
+    await cards.nth(1).getByRole("button", { name: "Copy address" }).click();
+    await expect(cards.nth(1).getByRole("button", { name: "Copied" })).toBeVisible();
+    // Each card's button is its own.
+    await expect(cards.nth(0).getByRole("button", { name: "Copy address" })).toBeVisible();
+
+    // One Linger can't reach has only its address, which its name already is,
+    // to copy, and where that address works.
+    const gone = cards.nth(3);
+    await expect(gone).toContainText("Can't reach it yet. Linger keeps trying.");
+    await expect(gone).toContainText("That's a home network address. It works on the same Wi-Fi, not away from home.");
+    await expect(gone).not.toContainText("Sign in elsewhere");
+    await gone.getByRole("button", { name: "Copy address" }).click();
+    await expect(gone.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await did(page)).toEqual(expect.arrayContaining(["copy-address:night-shift.example:8443", "copy-address:linger-box.lan:8420"]));
+  });
+
+  test("on a server Linger can't reach, a clipboard that says no gives the address to select (#1059)", async ({ page }) => {
+    await open(page, "?section=servers&servers&unreached&fail");
+    const gone = page.getByRole("list", { name: "Your servers, in order" }).getByRole("listitem").nth(3);
+    await gone.getByRole("button", { name: "Copy address" }).click();
+    await expect(gone).toContainText("Couldn't reach the clipboard. Select the address and copy it yourself: linger-box.lan:8420");
+    const address = gone.locator(".nx-set-note .nx-set-address");
+    await expect(address).toHaveText("linger-box.lan:8420");
+    expect(await address.evaluate((node) => getComputedStyle(node).userSelect)).toBe("text");
   });
 });
 

@@ -811,6 +811,9 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
         signInLink: madeForMe
           ? signInLinkWords(madeForMe, state?.users.find((user) => user.id === madeForMe.made_by)?.display_name ?? "The host", now)
           : null,
+        // Where to sign in to this server elsewhere (#1059), from the address
+        // the app signed in with: nothing new is asked of the server.
+        elsewhere: me ? { server, username: me.username, copy: copyText } : undefined,
         archive: {
           phase: archives[server] ?? { kind: "idle" },
           start: () => {
@@ -866,6 +869,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
       }}
       servers={{
         servers: listed,
+        copyAddress: copyText,
         // Within every server you're on, not just the ones shown: one Settings
         // can't draw yet keeps its place.
         onMove: (id, delta) =>

@@ -310,6 +310,9 @@ test("Account & App says which version this is, under This Phone, and never look
   await expect(thisPhone.getByText("You're on version 0.3.6.", { exact: true })).toBeVisible();
   await expect(settings.getByRole("region", { name: "Updates" })).toHaveCount(0);
   expect(await did(page)).not.toContain("update_check");
+  // Where to sign in elsewhere, said from the phone's side (#1059).
+  await expect(settings.getByRole("region", { name: "Signing in Elsewhere" })).toContainText("On your computer or another phone, enter good-company.example and sign in as @matt.");
+  await expect(settings.getByRole("region", { name: "Signing in Elsewhere" }).getByRole("button", { name: "Copy address" })).toBeVisible();
 });
 
 test("This Phone opens the privacy page and where to report a problem, in the browser (#779)", async ({ page }) => {
