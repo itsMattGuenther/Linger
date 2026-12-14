@@ -166,8 +166,12 @@ jobs:
           keychain_password="$(uuidgen)"
           (umask 077
             printf '%s' "$MAC_APP_P12" | base64 --decode > "$RUNNER_TEMP/app.p12"
-            printf '%s' "$MAC_INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
-            printf '%s' "$MAC_PROFILE" | base64 --decode > "$RUNNER_TEMP/embedded.provisionprofile")
+            printf '%s' "$MAC_INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12")
+          # The profile goes inside the app, where everyone must be able to
+          # read it (Apple refuses a package with a file only its owner can
+          # read, 90255), and it holds no secret: every copy carries it.
+          printf '%s' "$MAC_PROFILE" | base64 --decode > "$RUNNER_TEMP/embedded.provisionprofile"
+          chmod 644 "$RUNNER_TEMP/embedded.provisionprofile"
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
@@ -225,6 +229,15 @@ jobs:
           codesign --verify --deep --strict "$app"
           codesign -d --entitlements - "$app"
           [ -f "$app/Contents/embedded.provisionprofile" ] || { echo "::error::the profile isn't in the app"; exit 1; }
+          # The package installs as root, so what only its owner can read,
+          # open or run is closed to the person using it, and Apple refuses
+          # it. A link is judged by what it points to, which is checked too.
+          closed="$(find "$app" ! -type l \( ! -perm -o=r -o \( -perm -u=x ! -perm -o=x \) \))"
+          if [ -n "$closed" ]; then
+            printf '%s\n' "$closed"
+            echo "::error::files in the app other people can't read, open or run (listed above)"
+            exit 1
+          fi
           echo "APP=$PWD/$app" >> "$GITHUB_ENV"
       - name: the installer package the App Store takes
         run: |
