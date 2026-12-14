@@ -108,6 +108,22 @@ fn framed<'a, R: tauri::Runtime, M: Manager<R>>(
     builder.decorations(desktop_frame)
 }
 
+/// Linger clicked in the Dock, or opened again, on a Mac (#1060): the list
+/// comes back if it isn't showing (in the menu bar, or minimized), as the
+/// menu bar icon's Show Linger brings it, even with a conversation's own
+/// window open. With the list showing, macOS brings Linger's windows
+/// forward itself. Here rather than in `lib.rs` so the Mac check
+/// (`mac.yml`, which runs when this file changes) builds it.
+#[cfg(target_os = "macos")]
+pub fn reopened(app: &AppHandle) {
+    let hidden = app
+        .get_webview_window(OWNER)
+        .is_some_and(|list| !list.is_visible().unwrap_or(true));
+    if hidden {
+        crate::tray::show_list(app);
+    }
+}
+
 /// Who takes a file dropped on a window. The page, everywhere but Linux: Tauri's
 /// own drop handling is off, since on Windows it kept drops from the page
 /// (COMP-11, lib/drops.ts). On Linux WebKitGTK hides dropped files from the

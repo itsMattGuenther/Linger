@@ -527,8 +527,9 @@ one.
   `window.rs`). The page marks itself `data-shell="mac"` (`main.tsx`), and
   the bar then starts after them and draws no window buttons of its own.
   Red asks the window to close, as Linger's close button does, so the list
-  goes to the menu bar; clicking Linger in the Dock with no window showing
-  brings it back (`on_run_event` in `lib.rs`).
+  goes to the menu bar; clicking Linger in the Dock brings it back whenever
+  it isn't showing, even with a conversation's own window open (`reopened`
+  in `window.rs`).
   Windows 11 shadows and resizing on frameless windows need checking early on
   Windows.
 - **Remembering.** Open tabs and their order are remembered on this computer

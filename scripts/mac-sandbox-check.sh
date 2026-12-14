@@ -110,8 +110,14 @@ sleep 5
 # again then sends it what a click on its Dock icon does. A Mac that won't
 # let this script use accessibility says so, and the screenshots show the
 # buttons instead.
-ax() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" 2>>"$out/accessibility.txt"; }
-if [ -n "$pid" ] && windows="$(ax 'count windows')"; then
+# Each question gives up after 10 seconds, so a Mac asking a person for
+# permission doesn't hold the check up.
+ax() {
+  osascript -e 'with timeout of 10 seconds' \
+    -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" \
+    -e 'end timeout' 2>>"$out/accessibility.txt"
+}
+if [ -n "$pid" ] && ax 'count windows' >/dev/null; then
   subroles="$(ax 'get subrole of buttons of window 1' || true)"
   for wanted in AXCloseButton AXMinimizeButton AXFullScreenButton; do
     [[ "$subroles" == *"$wanted"* ]] && pass "the list window has Apple's $wanted" ||

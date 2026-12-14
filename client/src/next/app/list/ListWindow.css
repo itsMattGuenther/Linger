@@ -31,10 +31,10 @@
 }
 
 /* On a Mac, Apple's buttons sit over the list's bar, at the window's left
-   edge, so the conversations' bar beside it starts where the kit's does
-   everywhere else (#1060, kit/TitleBar.css). */
+   edge, so the conversations' bar beside it starts at 0 as it does
+   everywhere else: its tabs meet the list's hairline (#1060, ChatView.css). */
 :root[data-shell="mac"] .nx-app[data-side="beside"] .nx-side .k-titlebar {
-  padding-left: var(--space-3);
+  padding-left: 0;
 }
 
 /* Too narrow for both (a narrow tile, a small screen): the conversation has
