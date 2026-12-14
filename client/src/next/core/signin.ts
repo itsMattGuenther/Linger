@@ -35,7 +35,7 @@ export function readPasted(raw: string): { link: PastedLink } | { problem: strin
  * username never holds an `@` (`USERNAME_PATTERN`), so one typed is dropped.
  */
 export function usernameOf(typed: string): string {
-  return typed.trim().replace(/^@/, "").toLowerCase();
+  return typed.trim().replace(/^@\s*/, "").toLowerCase();
 }
 
 export function loginReady(username: string, password: string): boolean {

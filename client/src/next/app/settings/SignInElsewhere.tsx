@@ -45,7 +45,7 @@ export function SignInElsewhere({ server, username, copy, phone = false }: Elsew
 /**
  * The same on a server's card in Servers, in one line under who you are there.
  * A server Linger hasn't reached has no username to show, so its card carries
- * only the button (`CopyAddressButton`), by its Sign out.
+ * the button (`CopyAddressButton`) by its Sign out, and the notes on their own.
  */
 export function SignInElsewhereLine({ server, username, copy, phone = false }: ElsewhereProps & { phone?: boolean }) {
   const address = signInAddress(server);

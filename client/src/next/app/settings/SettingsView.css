@@ -906,8 +906,9 @@
 
 /* Where to sign in to this server elsewhere (#1059), under who you are
    there, on the same edge: the words wrap, and the button follows them.
-   Alone above the foot (a refused copy on a server not reached), it keeps
-   the room a row's padding would give, as the line above it does. */
+   On a server not reached, it holds only notes (where its address works,
+   and a refused copy), and keeps the room a row's padding would give above
+   the foot, as the line above it does. */
 .nx-set-server-elsewhere {
   display: flex;
   flex-direction: column;

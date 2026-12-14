@@ -126,5 +126,5 @@ export function addressReach(baseUrl: string): "device" | "home" | null {
     // digits, since the parser drops leading zeros (`fd::1` is 00fd).
     return /^\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host) ? "home" : null;
   }
-  return /\.(?:local|lan|home|home\.arpa|internal)$/.test(host) ? "home" : null;
+  return /\.(?:local|lan|home|home\.arpa)$/.test(host) ? "home" : null;
 }

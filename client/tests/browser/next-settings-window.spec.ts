@@ -484,6 +484,8 @@ test.describe("your servers", () => {
     // Its address is all that's known, and it can be copied to sign in elsewhere (#1059).
     await expect(list.getByRole("listitem").first()).toContainText("Sign in elsewhere with good-company.example as @matt");
     await expect(gone).not.toContainText("Sign in elsewhere");
+    // An address that works anywhere, and nothing refused: no notes, and no room kept for them.
+    await expect(gone.locator(".nx-set-server-elsewhere")).toHaveCount(0);
     await gone.getByRole("button", { name: "Copy address" }).click();
     await expect(gone.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(await page.evaluate(() => document.body.dataset.copied)).toBe("linger.gone.example");

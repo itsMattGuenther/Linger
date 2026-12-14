@@ -77,6 +77,7 @@ describe("signing in", () => {
     expect(usernameOf("  Matt ")).toBe("matt");
     // Written as Settings shows it (#1059).
     expect(usernameOf(" @Matt")).toBe("matt");
+    expect(usernameOf("@ matt ")).toBe("matt");
   });
 
   it("only lets a form go once it has what it needs", () => {
