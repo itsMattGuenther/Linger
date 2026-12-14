@@ -1086,8 +1086,10 @@ in front, and never keeps the key from that app.
   join voice with push-to-talk on, Linger asks macOS for it, which puts
   Linger in that list (#1061). Until it's turned on, the key works while a
   Linger window is in front, and Settings → Talk key says where to turn it
-  on. macOS's name for it sounds like more than Linger does: it still asks
-  about the one key only.
+  on. Once it's on after a no in the same run, Settings says to quit and
+  reopen Linger if the key doesn't work yet: macOS offers that itself, and a
+  copy already running may not hear the key until then. macOS's name for it
+  sounds like more than Linger does: it still asks about the one key only.
 - **Elsewhere** (a desktop without the portal, which is most X11 desktops; a
   development build on Linux): the key works while a Linger window is in
   front, as it always has, and switching away lets go of it.

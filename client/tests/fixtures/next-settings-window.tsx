@@ -80,6 +80,7 @@ let rules: NotifyRule[] = [];
 const startup = query.get("autostart");
 let startsAtSignIn = startup === "on";
 let macAllows = query.get("macinput") === "on";
+let macRefused = false;
 
 /**
  * The shell's microphone test stops listening: what it heard, then "done"
@@ -134,7 +135,9 @@ const desktop = fakeDesktop({
     voice_talk_key_reach: () => {
       if (!query.has("macinput")) return null;
       desktop.note("talkreach");
-      return macAllows ? { kind: "anywhere" } : { kind: "permission" };
+      // As the shell does: a no is remembered for the rest of the run.
+      if (!macAllows) macRefused = true;
+      return !macAllows ? { kind: "permission" } : macRefused ? { kind: "reopen" } : { kind: "anywhere" };
     },
     voice_devices: () => ({ inputs: ["Built-in microphone"], outputs: ["Headphones"], default_input: "Built-in microphone", default_output: "Headphones" }),
     // The microphone test (#907). `?mictest` says how it goes: `voice`,

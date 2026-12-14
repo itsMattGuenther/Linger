@@ -736,41 +736,53 @@ test.describe("on a Mac (#1061)", () => {
     await open(page, "?section=sound&macinput");
     await page.getByRole("switch", { name: "Push to talk" }).click();
     const panel = page.getByRole("tabpanel");
-    await expect(panel).toContainText("then turn on Linger in System Settings, under Privacy & Security, Input Monitoring");
+    const waiting = "Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there.";
+    await expect(panel).toContainText(waiting);
     // The person turns it on in System Settings and comes back to Settings.
+    // macOS said no earlier in this run, so this copy may need reopening.
     await page.evaluate(() => {
       window.shell?.allowTalkKey(true);
       window.dispatchEvent(new Event("focus"));
     });
-    await expect(panel).toContainText("Works with a game or any other app in front: Linger listens for this one key");
-    await expect(panel).not.toContainText("Input Monitoring");
-    // And off again.
+    await expect(panel).toContainText("macOS allows it now. If the key doesn't work with a game or another app in front yet, quit Linger and open it again.");
+    // And turns it off again.
     await page.evaluate(() => {
       window.shell?.allowTalkKey(false);
       window.dispatchEvent(new Event("focus"));
     });
-    await expect(panel).toContainText("then turn on Linger in System Settings, under Privacy & Security, Input Monitoring");
+    await expect(panel).toContainText(waiting);
+  });
+
+  test("allowed from the start, Settings says it works anywhere, and still notices it turned off", async ({ page }) => {
+    await open(page, "?section=sound&macinput=on");
+    await page.getByRole("switch", { name: "Push to talk" }).click();
+    const panel = page.getByRole("tabpanel");
+    await expect(panel).toContainText("Works with a game or any other app in front: Linger listens for this one key");
+    await page.evaluate(() => {
+      window.shell?.allowTalkKey(false);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(panel).toContainText("Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there.");
   });
 });
 
-test("on Windows, Settings coming back to the front doesn't ask again how far the talk key reaches: nothing there turns it off (#1061)", async ({ browser }) => {
-  const context = await browser.newContext({
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
+test.describe("on Windows (#1061)", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0" });
+
+  test("Settings coming back to the front doesn't ask again how far the talk key reaches: nothing there turns it off", async ({ page }) => {
+    // The shell answers "anywhere", as Windows' does.
+    await open(page, "?section=sound&macinput=on");
+    await page.getByRole("switch", { name: "Push to talk" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText("Works with a game or any other app in front");
+    const asked = async () => (await did(page)).filter((line) => line === "talkreach").length;
+    // The next question is the one a new key asks, not the window's focus.
+    const before = await asked();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByRole("button", { name: "Change" }).click();
+    await page.keyboard.press("AltRight");
+    await expect.poll(asked).toBeGreaterThan(before);
+    expect(await asked()).toBe(before + 1);
   });
-  const page = await context.newPage();
-  // The shell answers "anywhere", as Windows' does.
-  await open(page, "?section=sound&macinput=on");
-  await page.getByRole("switch", { name: "Push to talk" }).click();
-  await expect(page.getByRole("tabpanel")).toContainText("Works with a game or any other app in front");
-  const asked = async () => (await did(page)).filter((line) => line === "talkreach").length;
-  // The next question is the one a new key asks, not the window's focus.
-  const before = await asked();
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByRole("button", { name: "Change" }).click();
-  await page.keyboard.press("AltRight");
-  await expect.poll(asked).toBeGreaterThan(before);
-  expect(await asked()).toBe(before + 1);
-  await context.close();
 });
 
 test.describe("the server's version, for its host (#314)", () => {

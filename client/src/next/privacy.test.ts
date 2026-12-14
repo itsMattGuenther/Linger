@@ -230,7 +230,7 @@ describe("privacy, from the source", () => {
     expect(uses(RUST, /CG\w*ListenEventAccess\(/)).toEqual([
       expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +fn CGPreflightListenEventAccess\(\) -> bool;$/),
       expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +fn CGRequestListenEventAccess\(\) -> bool;$/),
-      expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +unsafe \{ CGPreflightListenEventAccess\(\) \}$/),
+      expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +let yes = unsafe \{ CGPreflightListenEventAccess\(\) \};$/),
       expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +let _ = unsafe \{ CGRequestListenEventAccess\(\) \};$/),
     ]);
     const crates = readFileSync(join(SHELL, "Cargo.toml"), "utf8");

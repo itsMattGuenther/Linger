@@ -506,9 +506,15 @@ test.describe("this app", () => {
     // already be picked: it reaches past Linger once allowed (#1061).
     await open(page, "?section=sound&reach=permission");
     await expect(panel(page)).toContainText(
-      "Join voice with push to talk on and Linger asks; then turn on Linger in System Settings, under Privacy & Security, Input Monitoring, and let macOS quit and reopen Linger if it offers to.",
+      "Join voice with push to talk on, and Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there.",
     );
     await expect(panel(page)).toContainText("Until then, it works while a Linger window is in front.");
+    await page.getByRole("button", { name: "Change" }).click();
+    await expect(page.getByRole("button", { name: "Press a key or button…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Allowed after a no in this run: a copy running then may need reopening.
+    await open(page, "?section=sound&reach=reopen");
+    await expect(panel(page)).toContainText("macOS allows it now. If the key doesn't work with a game or another app in front yet, quit Linger and open it again.");
     await page.getByRole("button", { name: "Change" }).click();
     await expect(page.getByRole("button", { name: "Press a key or button…" })).toBeVisible();
   });

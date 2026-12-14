@@ -407,7 +407,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   // Settings is where Input Monitoring is turned on, or off again.
   const [talkReach, setTalkReach] = useState<TalkKeyReach | null>(null);
   const [reachAsked, setReachAsked] = useState(0);
-  const onMac = talkReach?.kind === "permission" || (talkReach?.kind === "anywhere" && desktopOf(navigator.userAgent) === "mac");
+  const onMac = desktopOf(navigator.userAgent) === "mac";
   useEffect(() => {
     if (!onMac) return;
     const again = () => setReachAsked((asked) => asked + 1);

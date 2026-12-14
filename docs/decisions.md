@@ -1323,6 +1323,8 @@ the tray.
   without it, and that a Mac App Store app may ask for it. So the first time
   Linger watches, it asks macOS (`CGRequestListenEventAccess`), and Settings
   says where to turn it on until it's on (`CGPreflightListenEventAccess`).
+  A no is remembered for the rest of the run, so once it's allowed Settings
+  says to quit and reopen Linger if the key doesn't work yet.
   Set aside: an event tap, which would see every key. Not yet tried on a real
   Mac (2026-12-14): a friend's TestFlight try settles whether the key works
   before and after it's allowed. If the sandbox blocks it even when it's

@@ -23,7 +23,8 @@
  * - `?reach=…`: how far the talk key reaches (#500): `anywhere` (Windows),
  *   `hyprland` or `hyprland-conf` (the portal, with Hyprland's bind line in
  *   its Lua or older config), `desktop` (the portal elsewhere), `permission`
- *   (a Mac that hasn't allowed it under Input Monitoring yet, #1061), and only
+ *   (a Mac that hasn't allowed it under Input Monitoring yet, #1061),
+ *   `reopen` (a Mac that allowed it after a no in this run), and only
  *   with Linger in front: `mac`, `nodesktop`, `installed`. Unset, nothing is
  *   said.
  * - `?long`: names and topics far too long for their places.
@@ -203,6 +204,7 @@ function Fixture() {
     "hyprland-conf": { kind: "desktop", shortcut: "com.linger.desktop:push-to-talk", hyprland: "conf", bind: "mouse:275" },
     desktop: { kind: "desktop", shortcut: "Linger:push-to-talk", hyprland: null, bind: "Control_R" },
     permission: { kind: "permission" },
+    reopen: { kind: "reopen" },
     mac: { kind: "window", why: "mac" },
     nodesktop: { kind: "window", why: "desktop" },
     installed: { kind: "window", why: "installed" },

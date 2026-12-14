@@ -241,6 +241,8 @@ export const TALK_KEY_EVENT = "next:talkkey";
  * - `anywhere`: whatever app is in front (Windows, and a Mac that allows it).
  * - `permission`: whatever app is in front once the person allows Linger
  *   under macOS's Input Monitoring; until then, with a Linger window in front.
+ * - `reopen`: macOS allows it, but said no earlier in this run, so a copy
+ *   already running then may not hear the key until it's quit and reopened.
  * - `desktop`: once the desktop gives Linger's `shortcut` a key (Linux's
  *   global shortcuts portal); `hyprland` names the config the bind line goes
  *   in on Hyprland, and `bind` the chosen key's name in it.
@@ -252,6 +254,7 @@ export const TALK_KEY_EVENT = "next:talkkey";
 export type TalkKeyReach =
   | { kind: "anywhere" }
   | { kind: "permission" }
+  | { kind: "reopen" }
   | { kind: "desktop"; shortcut: string; hyprland: "lua" | "conf" | null; bind: string | null }
   | { kind: "window"; why: "mac" | "desktop" | "installed" };
 
