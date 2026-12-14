@@ -42,11 +42,12 @@ function minuteText(minutes: number): string {
 export function SoundSection({ sound, onSound, onPreview, voice, onVoice, devices, talkReach = null, micTest, onMicTest, now, phone = false }: SoundProps) {
   // Choosing the push-to-talk key (decision 6): the next key pressed, if it's
   // one that types nothing, or the middle or a side mouse button where the
-  // key is heard with any app in front (#500): there a game's mouse is where
-  // it's held. Escape leaves it as it was.
+  // key is heard with any app in front (#500), or will be once the desktop or
+  // macOS allows it: there a game's mouse is where it's held. Escape leaves
+  // it as it was.
   const [picking, setPicking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const mouse = talkReach?.kind === "anywhere" || talkReach?.kind === "desktop";
+  const mouse = talkReach !== null && ["anywhere", "desktop", "permission", "reopen"].includes(talkReach.kind);
   useEffect(() => {
     if (!picking) return;
     const pick = (code: string) => {
@@ -331,6 +332,27 @@ function TalkReach({ reach }: { reach: TalkKeyReach }) {
       <Note>
         Works with a game or any other app in front: Linger listens for this one key, only while you're in voice, and the game still gets it.
         {onWindows ? " A game run as administrator hides its keys from Linger, as it does from Discord." : null}
+      </Note>
+    );
+  }
+  if (reach.kind === "permission") {
+    // macOS hides keys from an app it hasn't allowed under Input Monitoring
+    // (#1061), whose name sounds like more than Linger does.
+    return (
+      <Note>
+        Works with a game or any other app in front once macOS allows it. Join voice with push to talk on, and Linger appears in System Settings, under
+        Privacy & Security, Input Monitoring: turn it on there, then quit Linger and open it again. It still listens only for this one key, only while
+        you're in voice. Until then, it works while a Linger window is in front.
+      </Note>
+    );
+  }
+  if (reach.kind === "reopen") {
+    // macOS offers to quit and reopen an app it has just allowed, and a copy
+    // that was running before may not hear the key until then.
+    return (
+      <Note>
+        macOS allows it now. If the key doesn't work with a game or another app in front yet, quit Linger and open it again. It still listens only for this
+        one key, only while you're in voice. Until then, it works while a Linger window is in front.
       </Note>
     );
   }

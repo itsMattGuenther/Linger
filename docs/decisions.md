@@ -1315,9 +1315,24 @@ the tray.
   X11 library that would show Linger every key. Tried on Omarchy (Hyprland
   0.56, 2026-10-11): the shortcut registers as `linger:push-to-talk` and a
   press from Hyprland reaches the list window.
-- **macOS: window-only for now (#587).** Asking about one key the Windows way
-  may need macOS's Input Monitoring permission, and nobody building Linger has
-  a Mac to find out.
+- **macOS: one key's state, the Windows way (#587), once Input Monitoring
+  allows it (#1061).** Linger asks `CGEventSourceKeyState` (or
+  `CGEventSourceButtonState`) about the chosen key every 20 ms. Apple's
+  documentation doesn't say whether that needs the Input Monitoring
+  permission; what developers report is that macOS keeps keys from an app
+  without it, and that a Mac App Store app may ask for it. So the first time
+  Linger watches, it asks macOS (`CGRequestListenEventAccess`), and Settings
+  says where to turn it on until it's on (`CGPreflightListenEventAccess`).
+  Settings says to quit and reopen Linger after turning it on, and a "not
+  allowed" is remembered for the rest of the run, so once it's allowed
+  Settings still says to reopen Linger if the key doesn't work yet. Whether
+  macOS's answer changes while Linger runs, and whether the key works before
+  a reopen, is for the real Mac to show.
+  Set aside: an event tap, which would see every key. Not yet tried on a real
+  Mac (2026-12-14): a friend's TestFlight try settles whether the key works
+  before and after it's allowed. If the sandbox blocks it even when it's
+  allowed, the key stays window-only and Matt decides whether that's enough
+  for 1.0.
 - **The window in front still counts, once.** A Linger window hears the key as
   before. The list window counts who holds it (`core/talkHold.ts`): a press
   heard by a window and the watcher opens the microphone once; whoever hears

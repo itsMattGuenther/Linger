@@ -501,6 +501,23 @@ test.describe("this app", () => {
     await page.keyboard.press("Escape");
     await open(page, "?section=sound&reach=mac");
     await expect(panel(page)).toContainText("a Mac has no code for this key, so Linger can't hear it with another app in front.");
+
+    // A Mac that hasn't allowed it yet says where to, and a side button can
+    // already be picked: it reaches past Linger once allowed (#1061).
+    await open(page, "?section=sound&reach=permission");
+    await expect(panel(page)).toContainText(
+      "Join voice with push to talk on, and Linger appears in System Settings, under Privacy & Security, Input Monitoring: turn it on there, then quit Linger and open it again.",
+    );
+    await expect(panel(page)).toContainText("Until then, it works while a Linger window is in front.");
+    await page.getByRole("button", { name: "Change" }).click();
+    await expect(page.getByRole("button", { name: "Press a key or button…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Allowed, but not earlier in this run: a copy running then may need
+    // reopening.
+    await open(page, "?section=sound&reach=reopen");
+    await expect(panel(page)).toContainText("macOS allows it now. If the key doesn't work with a game or another app in front yet, quit Linger and open it again.");
+    await page.getByRole("button", { name: "Change" }).click();
+    await expect(page.getByRole("button", { name: "Press a key or button…" })).toBeVisible();
   });
 
   test("on Windows and on a Mac the talk key reaches past Linger; only Windows hides an administrator's keys (#500, #587)", async ({ browser }) => {

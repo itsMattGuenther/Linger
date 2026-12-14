@@ -41,7 +41,7 @@ import { UPDATE_SAID, type UpdateSaid } from "../../core/updates";
 import { loadArrivalCards, saveArrivalCards } from "../../core/arrivals";
 import { loadDmAlerts, saveDmAlerts } from "../../core/dmAlerts";
 import { refusal, setStartsAtSignIn, START_GUIDE_URL, type StartAtSignIn, startsAtSignIn, unanswered } from "../../core/autostart";
-import { loadCloseList, saveCloseList } from "../../core/closing";
+import { desktopOf, loadCloseList, saveCloseList } from "../../core/closing";
 import { loadMode } from "../../core/conversations";
 import { isSettingsKey } from "../../core/keys";
 import type { Following } from "../../core/mirror";
@@ -402,8 +402,18 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   }, []);
 
   // How far the talk key reaches here (#500), with the chosen key named for
-  // Hyprland's bind line: asked again when another key is picked.
+  // Hyprland's bind line: asked again when another key is picked, and, on a
+  // Mac (#1061), each time Settings comes back to the front, since System
+  // Settings is where Input Monitoring is turned on, or off again.
   const [talkReach, setTalkReach] = useState<TalkKeyReach | null>(null);
+  const [reachAsked, setReachAsked] = useState(0);
+  const onMac = desktopOf(navigator.userAgent) === "mac";
+  useEffect(() => {
+    if (!onMac) return;
+    const again = () => setReachAsked((asked) => asked + 1);
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [onMac]);
   useEffect(() => {
     if (!isTauri()) return;
     let alive = true;
@@ -413,7 +423,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     return () => {
       alive = false;
     };
-  }, [voice.pushToTalkKey]);
+  }, [voice.pushToTalkKey, reachAsked]);
 
   // Each server's own details, for its name and the host's settings, kept
   // under the server they came from (#719): an answer that comes back after

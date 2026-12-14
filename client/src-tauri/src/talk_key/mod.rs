@@ -27,8 +27,13 @@
 //!   `CGEventSourceButtonState`, #587). Asking about one key takes nothing
 //!   from the app in front and never sees another key. A key a Mac has no
 //!   code for (Pause, Scroll Lock, F21 and up) works only while a Linger
-//!   window is in front. Not yet tried on a Mac: whether macOS asks for the
-//!   Input Monitoring permission first.
+//!   window is in front. macOS can keep keys from an app the person hasn't
+//!   allowed under Input Monitoring (System Settings, Privacy & Security), so
+//!   the first time Linger watches it asks macOS for that, which puts Linger
+//!   in the list, and Settings says where to turn it on (#1061). Until then
+//!   the key works while a Linger window is in front. Whether macOS does
+//!   keep this key without it, and how the App Store's sandbox treats it,
+//!   still waits on a real Mac (`docs/decisions.md`).
 //!
 //! Whatever watches, a key it reported down is reported up when it stops, for
 //! any reason, a panic included: the microphone fails closed.
@@ -270,9 +275,20 @@ pub fn mac_key(code: &str) -> Option<MacKey> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Reach {
-    /// Whatever app is in front (Windows, and macOS for a key a Mac has).
+    /// Whatever app is in front (Windows, and macOS for a key a Mac has, once
+    /// macOS allows it).
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     Anywhere,
+    /// Whatever app is in front once the person allows Linger under macOS's
+    /// Input Monitoring, which macOS asks about the first time Linger
+    /// watches (#1061). Until then, only while a Linger window is in front.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Permission,
+    /// Whatever app is in front, but macOS hadn't allowed it earlier in this
+    /// run: a copy already running then may not hear the key until it's quit
+    /// and opened again (#1061).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Reopen,
     /// Whatever app is in front, once the desktop has given Linger's shortcut
     /// a key: `shortcut` is its name there, as Hyprland's `global` takes it.
     /// `hyprland` is the config to put the bind line in, `"lua"` (0.56 and
@@ -382,6 +398,9 @@ fn start(app: &AppHandle, code: String) -> Option<Watching> {
 #[cfg(target_os = "macos")]
 fn start(app: &AppHandle, code: String) -> Option<Watching> {
     let key = mac_key(&code)?;
+    // Without Input Monitoring the key reads as up with another app in
+    // front, so the microphone stays closed while macOS is asked.
+    mac_keys::ask_once();
     let (stop, stopped) = mpsc::channel();
     let tell = tell(app);
     let spawned = std::thread::Builder::new()
@@ -421,10 +440,32 @@ async fn reach(key: &str) -> Reach {
 
 #[cfg(target_os = "macos")]
 async fn reach(key: &str) -> Reach {
-    if mac_key(key).is_some() {
-        Reach::Anywhere
-    } else {
-        Reach::Window { why: "mac" }
+    mac_reach(mac_key(key), mac_keys::allowed)
+}
+
+/// What macOS says about Linger under Input Monitoring (#1061).
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Allowed {
+    No,
+    /// Allowed, and every time this run asked.
+    Yes,
+    /// Allowed now, but not when this run asked earlier.
+    SinceRefused,
+}
+
+/// How far a Mac's talk key reaches: a key a Mac has no code for only while
+/// a Linger window is in front, whatever macOS allows; any other once macOS
+/// allows Linger under Input Monitoring, which `allowed` asks.
+#[cfg(any(target_os = "macos", test))]
+fn mac_reach(key: Option<MacKey>, allowed: impl FnOnce() -> Allowed) -> Reach {
+    match key {
+        None => Reach::Window { why: "mac" },
+        Some(_) => match allowed() {
+            Allowed::No => Reach::Permission,
+            Allowed::Yes => Reach::Anywhere,
+            Allowed::SinceRefused => Reach::Reopen,
+        },
     }
 }
 
@@ -450,7 +491,13 @@ mod windows_key {
 
 #[cfg(target_os = "macos")]
 mod mac_keys {
-    use super::MacKey;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::{Allowed, MacKey};
+
+    /// macOS hadn't allowed Input Monitoring at some point in this run:
+    /// not yet asked, or turned down, which it doesn't tell apart.
+    static REFUSED: AtomicBool = AtomicBool::new(false);
 
     /// CoreGraphics' combined session state: the keys and buttons as the
     /// whole login session sees them, whatever app is in front.
@@ -460,6 +507,57 @@ mod mac_keys {
     unsafe extern "C" {
         fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
         fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+        fn CGPreflightListenEventAccess() -> bool;
+        fn CGRequestListenEventAccess() -> bool;
+    }
+
+    /// Whether macOS lets Linger hear the key with another app in front: the
+    /// person allowed it under Input Monitoring. Asking shows nothing. A
+    /// "not allowed" is remembered for the rest of the run.
+    fn preflight() -> bool {
+        // SAFETY: takes nothing and reads no memory of ours.
+        let yes = unsafe { CGPreflightListenEventAccess() };
+        if !yes {
+            REFUSED.store(true, Ordering::Relaxed);
+        }
+        yes
+    }
+
+    /// What macOS allows now, and whether it hadn't earlier in this run:
+    /// macOS offers to quit and reopen an app it has just allowed, so a copy
+    /// refused when it asked may not hear the key until then, whatever macOS
+    /// says now.
+    pub fn allowed() -> Allowed {
+        if !preflight() {
+            Allowed::No
+        } else if REFUSED.load(Ordering::Relaxed) {
+            Allowed::SinceRefused
+        } else {
+            Allowed::Yes
+        }
+    }
+
+    /// Asks macOS to let Linger hear the key, once a run and only when it
+    /// isn't allowed yet. The first time, macOS asks the person and puts
+    /// Linger in its Input Monitoring list; after that it answers without
+    /// asking. Its own thread, so however long macOS takes, the watcher
+    /// doesn't wait on it.
+    pub fn ask_once() {
+        static ASKED: std::sync::Once = std::sync::Once::new();
+        ASKED.call_once(|| {
+            let asked = std::thread::Builder::new()
+                .name("linger-talk-key-ask".into())
+                .spawn(|| {
+                    if !preflight() {
+                        // SAFETY: takes nothing and reads no memory of ours.
+                        // Its answer is `allowed`'s, read where it's needed.
+                        let _ = unsafe { CGRequestListenEventAccess() };
+                    }
+                });
+            if let Err(error) = asked {
+                eprintln!("linger: couldn't ask macOS for the talk key: {error}");
+            }
+        });
     }
 
     /// Whether the one key or button is down now, whatever app is in front.
@@ -708,5 +806,20 @@ mod tests {
             json(Reach::Window { why: "mac" }),
             r#"{"kind":"window","why":"mac"}"#
         );
+        assert_eq!(json(Reach::Permission), r#"{"kind":"permission"}"#);
+        assert_eq!(json(Reach::Reopen), r#"{"kind":"reopen"}"#);
+    }
+
+    #[test]
+    fn a_mac_key_reaches_past_linger_once_macos_allows_it() {
+        let f5 = mac_key("F5");
+        assert_eq!(mac_reach(f5, || Allowed::Yes), Reach::Anywhere);
+        assert_eq!(mac_reach(f5, || Allowed::No), Reach::Permission);
+        // Allowed only since earlier in this run: it may take reopening Linger.
+        assert_eq!(mac_reach(f5, || Allowed::SinceRefused), Reach::Reopen);
+        // A key a Mac has no code for stays in Linger's window, allowed or
+        // not, and macOS isn't asked about it.
+        let never = || -> Allowed { panic!("asked macOS about a key it has no code for") };
+        assert_eq!(mac_reach(mac_key("Pause"), never), Reach::Window { why: "mac" });
     }
 }

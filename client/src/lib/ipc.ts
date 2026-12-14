@@ -238,16 +238,23 @@ export const TALK_KEY_EVENT = "next:talkkey";
  * `talk_key::Reach` by hand: it never leaves the computer, so it isn't a wire
  * type (AGENTS rule 7), and a Rust test pins the spellings.
  *
- * - `anywhere`: whatever app is in front (Windows).
+ * - `anywhere`: whatever app is in front (Windows, and a Mac that allows it).
+ * - `permission`: whatever app is in front once the person allows Linger
+ *   under macOS's Input Monitoring; until then, with a Linger window in front.
+ * - `reopen`: macOS allows it, but hadn't earlier in this run, so a copy
+ *   already running then may not hear the key until it's quit and reopened.
  * - `desktop`: once the desktop gives Linger's `shortcut` a key (Linux's
  *   global shortcuts portal); `hyprland` names the config the bind line goes
  *   in on Hyprland, and `bind` the chosen key's name in it.
- * - `window`: only with a Linger window in front, because this is a Mac
- *   (`mac`), the desktop has no global shortcuts for apps (`desktop`), or
- *   it can't name this copy, a development build (`installed`).
+ * - `window`: only with a Linger window in front, because a Mac has no code
+ *   for this key (`mac`), the desktop has no global shortcuts for apps
+ *   (`desktop`), or it can't name this copy, a development build
+ *   (`installed`).
  */
 export type TalkKeyReach =
   | { kind: "anywhere" }
+  | { kind: "permission" }
+  | { kind: "reopen" }
   | { kind: "desktop"; shortcut: string; hyprland: "lua" | "conf" | null; bind: string | null }
   | { kind: "window"; why: "mac" | "desktop" | "installed" };
 

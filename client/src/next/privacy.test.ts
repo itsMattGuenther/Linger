@@ -224,6 +224,15 @@ describe("privacy, from the source", () => {
       expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: .*CGEventSourceKeyState\(COMBINED_SESSION_STATE, code\)/),
       expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: .*CGEventSourceButtonState\(COMBINED_SESSION_STATE, button\)/),
     ]);
+    // Whether macOS allows that (Input Monitoring, #1061), and asking it to:
+    // neither shows Linger a key. Named once each where declared and once
+    // where asked, beside the key.
+    expect(uses(RUST, /CG\w*ListenEventAccess\(/)).toEqual([
+      expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +fn CGPreflightListenEventAccess\(\) -> bool;$/),
+      expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +fn CGRequestListenEventAccess\(\) -> bool;$/),
+      expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +let yes = unsafe \{ CGPreflightListenEventAccess\(\) \};$/),
+      expect.stringMatching(/^src-tauri\/src\/talk_key\/mod\.rs:\d+: +let _ = unsafe \{ CGRequestListenEventAccess\(\) \};$/),
+    ]);
     const crates = readFileSync(join(SHELL, "Cargo.toml"), "utf8");
     expect(crates).not.toMatch(/^(rdev|device_query|device-query|inputbot|global-hotkey|tauri-plugin-global-shortcut|livesplit-hotkey|willhook|multiinput|evdev|evdev-rs|input|uinput|keyboard-query|mki)\s*=/m);
     // The desktop's portal for global shortcuts, and for screen casting
