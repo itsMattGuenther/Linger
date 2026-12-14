@@ -25,10 +25,12 @@ on:
       - client/src-tauri/tauri.macos.conf.json
       - client/src-tauri/Info.macos.plist
       - client/src-tauri/Entitlements.macos.plist
-      # The Rust and config the Mac App Store build changed. Other Mac-only
-      # Rust (notifications, the talk key) is built nightly (desktop.yml).
+      # The Rust and config the Mac App Store build changed, and the Mac's
+      # window frame (#1060). Other Mac-only Rust (notifications, the talk
+      # key) is built nightly (desktop.yml).
       - client/src-tauri/src/packaging.rs
       - client/src-tauri/src/updates.rs
+      - client/src-tauri/src/window.rs
       - client/src-tauri/tauri.conf.json
   workflow_dispatch:
     inputs:

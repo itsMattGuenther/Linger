@@ -4,12 +4,17 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 // frameless, so the desktop draws none. On Windows, where every window has a
 // minimize button, each of Linger's has one just before its close button,
 // and it minimizes that window. On Linux there's none: a tiling desktop has
-// no minimizing (core/windowControls.ts).
+// no minimizing (core/windowControls.ts). On a Mac, macOS draws its red,
+// yellow and green buttons over the bar at the window's left edge, so Linger
+// draws none and that bar starts after them (#1060).
 
 /** Windows: WebView2, as the packaged app reports itself. */
 const WEBVIEW2 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0";
 /** Linux: WebKitGTK, as the packaged app reports itself. */
 const WEBKITGTK = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
+
+/** A Mac: WebKit, as the Mac app reports itself. */
+const WKWEBVIEW = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 
 /** Everything the window asked of the shell, in order. */
 async function did(page: Page): Promise<string[]> {
@@ -105,4 +110,42 @@ test.describe("on Linux", () => {
       await expect(page.getByRole("button", { name: "Minimize" })).toHaveCount(0);
     });
   }
+});
+
+test.describe("on a Mac", () => {
+  test.use({ userAgent: WKWEBVIEW });
+
+  /** What `main.tsx` does in the Mac app, which the fixtures don't run. */
+  async function onMac(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      document.documentElement.dataset.shell = "mac";
+    });
+  }
+
+  /** Where a bar's contents start: after Apple's buttons, or at its edge. */
+  async function startsAt(bar: Locator): Promise<string> {
+    return bar.evaluate((header) => getComputedStyle(header).paddingLeft);
+  }
+
+  for (const window of WINDOWS) {
+    test(`${window.name} leaves room for Apple's buttons and draws no window buttons of its own (#1060)`, async ({ page }) => {
+      await window.open(page);
+      await onMac(page);
+      expect(await startsAt(page.locator(".k-titlebar").first())).toBe("80px");
+      await expect(page.getByRole("button", { name: /^(Minimize|Close window)$/ })).toHaveCount(0);
+    });
+  }
+
+  test("beside the list, the conversations' bar starts at its edge; with the window to itself, after Apple's buttons (#1060)", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list-window.html?one");
+    await page.getByRole("list", { name: "Rooms" }).getByRole("button").first().click();
+    await expect(page.locator(".k-titlebar")).toHaveCount(2);
+    await onMac(page);
+    expect(await startsAt(page.locator(".nx-app-list .k-titlebar"))).toBe("80px");
+    expect(await startsAt(page.locator(".nx-side .k-titlebar"))).toBe("0px");
+
+    await page.setViewportSize({ width: 420, height: 800 });
+    await expect(page.locator(".nx-app")).toHaveAttribute("data-side", "over");
+    expect(await startsAt(page.locator(".nx-side .k-titlebar"))).toBe("80px");
+  });
 });

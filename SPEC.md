@@ -174,8 +174,10 @@ a window too.
 
 Every window draws its own title bar and is an ordinary window to the desktop: it
 snaps, tiles and resizes as the desktop does it. On Windows each title bar has a
-minimize button beside its close button (#386). Window sizes and places are
-remembered on this computer.
+minimize button beside its close button (#386). On a Mac each keeps Apple's red,
+yellow and green buttons at its left end instead of Linger's own, and clicking
+Linger in the Dock brings the list back from the menu bar (#1060). Window sizes
+and places are remembered on this computer.
 
 ---
 

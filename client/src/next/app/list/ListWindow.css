@@ -30,6 +30,13 @@
   width: var(--list-width);
 }
 
+/* On a Mac, Apple's buttons sit over the list's bar, at the window's left
+   edge, so the conversations' bar beside it starts at 0 as it does
+   everywhere else: its tabs meet the list's hairline (#1060, ChatView.css). */
+:root[data-shell="mac"] .nx-app[data-side="beside"] .nx-side .k-titlebar {
+  padding-left: 0;
+}
+
 /* Too narrow for both (a narrow tile, a small screen): the conversation has
    the window, and its title bar has the way back to the list. */
 .nx-app[data-side="over"] .nx-app-list {

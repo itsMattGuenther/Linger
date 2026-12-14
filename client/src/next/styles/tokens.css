@@ -326,6 +326,7 @@
 
   /* Chrome. */
   --titlebar: 40px;
+  --mac-window-buttons: 80px; /* Apple's red, yellow and green buttons and the space after them, on a Mac (#1060) */
   --tab: 32px;
   --tab-min: 136px;
   --tab-max: 232px;

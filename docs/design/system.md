@@ -254,7 +254,7 @@ size, face, radius or rule changes with one.
 | Icon boxes | `--icon-sm` 12 · `--icon-md` 16 · `--icon-lg` 20 |
 | Markers | `--marker-slot` 14 (the lead column) · `--marker-gap` 8 · `--marker-md` 8 · `--marker-sm` 6 |
 | Rows | `--row-1` 32 · `--row-2` 48 · `--line-name` 20 · `--line-meta` 16 · `--line-display` 28 |
-| Chrome | `--titlebar` 40 · `--tab` 32 · `--tab-min` 136 · `--tab-max` 232 · switch 36×20 with a 14 thumb · `--swatch` 24 · `--menu-w` 200 · `--menu-w-wide` 264 (a menu whose items say more) · `--picker-w` 280 (the people an `@` offers) · `--rule-strong` 2 (a quote's rule, a tab's server stripe) |
+| Chrome | `--titlebar` 40 · `--mac-window-buttons` 80 (where a Mac's title bar starts, after Apple's three buttons) · `--tab` 32 · `--tab-min` 136 · `--tab-max` 232 · switch 36×20 with a 14 thumb · `--swatch` 24 · `--menu-w` 200 · `--menu-w-wide` 264 (a menu whose items say more) · `--picker-w` 280 (the people an `@` offers) · `--rule-strong` 2 (a quote's rule, a tab's server stripe) |
 | Conversation | `--line-body` 20 (a message line) · `--pane-head` 40 · `--voice-strip` 40 · `--measure` 80ch (a search result's longest line; a message's words have no such limit, #334) · `--message-indent` 16 (a message's words, in from its sender's name) · `--media-max-w` 320 · `--media-max-h` 400 · `--linkcard-w` 360 · `--audio-volume-w` 64 (a shared audio file's volume slider) · `--composer-max` 200 · `--composer-min-w` 96 (the narrowest typing area, #512) · `--composer-thumb` 40 (a picture's preview above the box, #397) · `--poll-w` 420 (a poll's card, #474) · `--poll-length-w` 112 (how long a poll runs, as it's asked) · `--emoji-grid` 8 columns |
 | Settings | `--settings-nav` 196 (the sidebar) · `--settings-label` 104 (the label column beside rows of choices) |
 | Search and media | `--media-tile` 152 (the narrowest a media tile gets; the grid fits as many as it can) |
@@ -648,7 +648,9 @@ The top of every Linger window, drawn by Linger (decided 2026-09-25), 40px.
   minimizing (`core/windowControls.ts`). The list window unfolded has two
   bars side by side, the list's and the conversations', the same height,
   split by the list's hairline; minimize and close are only on the far right
-  one.
+  one. On a Mac neither is drawn (#1060): macOS draws its red, yellow and
+  green buttons over the left end of the bar at the window's left edge, and
+  that bar starts `--mac-window-buttons` (80) in to clear them.
 - **Drag region:** a press anywhere on the bar moves the window: the title,
   the mark, a `TabStrip`'s empty space, a conversation's header. Buttons,
   links, fields and tabs stay theirs. The bar is
