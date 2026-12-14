@@ -333,7 +333,8 @@ impl Cleaner {
     /// clean-up fails on: a voice sent raw is better than one not sent. Such
     /// a piece can be heard: at the microphone's own level among levelled
     /// ones, and with noise removal on, out of step with RNNoise's ten
-    /// milliseconds, so the piece before it plays after it.
+    /// milliseconds, so a piece around it is skipped, repeated or played
+    /// out of order.
     pub fn clean(&mut self, frame: &mut [i16]) {
         let Some(first) = self.first.as_mut() else {
             return;
@@ -695,11 +696,13 @@ mod tests {
 
     /// #1055: a ceiling fan behind a quiet microphone, which the levelling
     /// turns up with the voice. With WebRTC's suppression alone the fan came
-    /// out 5 dB louder than it went in, 24 dB under the voice, there to hear
-    /// between words. With RNNoise after it, it comes out 42 to 45 dB under
+    /// out 5 dB louder than it went in, 24 dB under the voice once the
+    /// talking stopped and 25 in the pauses between words. With RNNoise
+    /// after it, it comes out 42 to 45 dB under once the talking stops
     /// (measured with the fan starting at points through a ten-millisecond
-    /// piece; the test runs one): close to silent, in a voice message and in
-    /// a call, and the voice still at a speaking level.
+    /// piece; the test runs one) and about 36 in the pauses: close to
+    /// silent, in a voice message and in a call, and the voice still at a
+    /// speaking level.
     #[test]
     fn a_fan_is_close_to_silent_between_words() {
         let rate = SAMPLE_RATE as usize;
@@ -719,6 +722,7 @@ mod tests {
             let heard = beside_speakers(&mut Cleaner::new(cleanup), &nothing, &said, 0, 0.0);
             let voice = dbfs(&heard[8 * rate..12 * rate]);
             let left = dbfs(&heard[13 * rate..]);
+            let between = dbfs(&pauses(&talking, &heard));
             assert!(
                 (-30.0..=-18.0).contains(&voice),
                 "in {what}, the voice came out at {voice:.1} dBFS, not a speaking level"
@@ -728,7 +732,36 @@ mod tests {
                 "in {what}, the fan came out {:.1} dB under the voice, at {left:.1} dBFS",
                 voice - left
             );
+            assert!(
+                voice - between >= 30.0,
+                "in {what}, between words the fan came out {:.1} dB under the voice",
+                voice - between
+            );
         }
+    }
+
+    /// What's heard in the pauses between words, from the third second on
+    /// (the clean-up has learned the room by then): wherever `talking` is
+    /// silent for a third of a second or more, from a tenth of a second in,
+    /// past the clean-up's own delays, to the next word.
+    fn pauses(talking: &[i16], heard: &[i16]) -> Vec<i16> {
+        let rate = SAMPLE_RATE as usize;
+        let mut kept = Vec::new();
+        let mut quiet_from = None;
+        for (at, &sample) in talking.iter().enumerate() {
+            match (sample == 0, quiet_from) {
+                (true, None) => quiet_from = Some(at),
+                (false, Some(from)) => {
+                    if at - from >= rate / 3 && from >= 3 * rate {
+                        kept.extend_from_slice(&heard[from + rate / 10..at]);
+                    }
+                    quiet_from = None;
+                }
+                _ => {}
+            }
+        }
+        assert!(kept.len() >= rate, "the voice had no pauses to listen in");
+        kept
     }
 
     /// Both switches off is the microphone as it came, to the sample: for
