@@ -37,7 +37,7 @@ export const PUSH_TO_TALK_KEY = "Control";
 export interface MicrophoneCleanUp {
   /** Bring your voice to a normal speaking level, held under clipping. */
   level: boolean;
-  /** Take out steady background noise: a fan, a hum, hiss. */
+  /** Take out background noise: a fan, a hum, hiss (#1055). */
   noise: boolean;
   /** Take out what Linger plays through your speakers, so nobody hears themselves back (#906). */
   echo: boolean;

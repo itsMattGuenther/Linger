@@ -8,9 +8,9 @@
 //! (`lib/pageVoice.ts`, `MICROPHONE`). People on a computer were too quiet
 //! to hear, and the most a listener could turn them up was twice (#904).
 //!
-//! This is the same clean-up a browser gives a call, from `sonora`, a Rust
-//! port of WebRTC's audio processing, so it needs nothing installed and
-//! builds wherever the app does:
+//! This is the clean-up a browser gives a call, and then some, in pure Rust,
+//! so it needs nothing installed and builds wherever the app does. In this
+//! order:
 //!
 //! - a **high-pass filter**, for rumble under the voice;
 //! - **echo cancelling** (#906): what Linger is playing through the speakers
@@ -18,12 +18,34 @@
 //!   doesn't send everybody's voice back to them. It needs what's played as
 //!   well as the microphone ([`Cleaner::played`]), and leaves a voice alone
 //!   when there's no echo of it, as with headphones;
-//! - **noise suppression**, for what stays the same while nobody talks: a
-//!   fan, a hum, hiss;
+//! - **noise removal**, twice: WebRTC's noise suppression, for what stays
+//!   the same while nobody talks, then RNNoise (#1055), for whatever behind
+//!   the voice isn't a voice: a fan, a hum, hiss, between words and under
+//!   them;
 //! - **automatic levelling**: a gain that follows the voice, slowly, towards
 //!   a normal speaking level, moved only by speech, so a quiet room isn't
 //!   turned up into hiss and digital silence stays silence;
 //! - a **limiter** after it, so a levelled voice can't clip.
+//!
+//! All but RNNoise come from `sonora`, a Rust port of WebRTC's audio
+//! processing. RNNoise is from `nnnoiseless`, its Rust port: a small network
+//! that has learned what a voice sounds like. WebRTC's suppression was all
+//! there was at first, and it takes about 12 dB off steady noise: a ceiling
+//! fan came through it, and levelling a quiet voice turned what was left of
+//! the fan up with the voice (#1055). Measured through this code on recorded
+//! speech, with air conditioners, a washer, a vacuum cleaner and a made fan
+//! each 15 dB under the voice: WebRTC's alone left them 23 to 30 dB under it
+//! between words; with RNNoise after it they're 44 to 62 dB under, close to
+//! silent, and the voice changes a little more than it did, by about half a
+//! decibel. RNNoise alone changed the voice least of all, but now and then
+//! takes plain steady hiss for a voice and leaves it as it was, which
+//! WebRTC's never does: so it's both.
+//!
+//! The order is why `sonora` is used twice ([`Cleaner`]): the echo canceller
+//! needs the microphone as it came, and the levelling a voice with the noise
+//! already gone, or it turns the noise up with the voice. The first hands
+//! the voice on [`HEADROOM_DB`] down, so that with levelling on it clips
+//! nowhere one `sonora` didn't.
 //!
 //! Three switches choose them ([`Cleanup`]), all on unless the person turned
 //! one off in Settings: somebody whose own hardware levels and gates their
@@ -31,14 +53,16 @@
 //! sample.
 //!
 //! It runs where frames are read (`device::Microphone`), not in the audio
-//! callback: twenty milliseconds of microphone take it well under a tenth of
-//! a millisecond.
+//! callback: twenty milliseconds of microphone take it about a seventh of a
+//! millisecond on a recent desktop processor, under one percent of one core.
+//! RNNoise holds the voice back by ten milliseconds.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nnnoiseless::DenoiseState;
 use sonora::config::{
-    AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, NoiseSuppression, Pipeline,
-    TransparentModeType,
+    AdaptiveDigital, CaptureLevelAdjustment, EchoCanceller, FixedDigital, GainController2,
+    HighPassFilter, NoiseSuppression, Pipeline, TransparentModeType,
 };
 use sonora::{AudioProcessing, Config, StreamConfig};
 
@@ -46,6 +70,9 @@ use super::audio::{CHANNELS, SAMPLE_RATE};
 
 /// What the clean-up works in: ten milliseconds, half of one of our frames.
 const PIECE: usize = SAMPLE_RATE as usize / 100;
+
+// The noise remover works in the same ten milliseconds, at the same rate.
+const _: () = assert!(PIECE == DenoiseState::FRAME_SIZE);
 
 /// What's played is told to the echo canceller with its left and its right
 /// (`Cleaner::played`).
@@ -58,7 +85,8 @@ pub const PLAYED_CHANNELS: usize = 2;
 pub struct Cleanup {
     /// Bring the voice to a normal speaking level, with a limiter after it.
     pub level: bool,
-    /// Take out steady background noise.
+    /// Take out background noise: WebRTC's suppression, then RNNoise
+    /// (#1055).
     pub noise: bool,
     /// Take out what Linger is playing through the speakers (#906).
     pub echo: bool,
@@ -94,11 +122,22 @@ impl Cleanup {
         self.level || self.noise || self.echo
     }
 
-    fn config(self) -> Config {
+    /// Everything before RNNoise: the rumble filter, the echo canceller and
+    /// WebRTC's noise suppression, handing the voice on [`HEADROOM_DB`] down.
+    fn first(self) -> Config {
         Config {
-            // Rumble goes whenever anything is cleaned: it's what both of
-            // the others would otherwise work on.
+            // Rumble goes whenever anything is cleaned: it's what the others
+            // would otherwise work on.
             high_pass_filter: Some(HighPassFilter::default()),
+            // The voice goes down after everything here, not before: the
+            // echo canceller tells a microphone clipping on loud speakers
+            // by samples at the very top, which a voice taken down first
+            // never reaches. So inside, each part holds what it passes to
+            // full scale, as when the clean-up was one `sonora`.
+            capture_level_adjustment: Some(CaptureLevelAdjustment {
+                post_gain_factor: ratio(-HEADROOM_DB),
+                ..CaptureLevelAdjustment::default()
+            }),
             echo_canceller: self.echo.then(|| EchoCanceller {
                 transparent_mode: NO_ECHO_BY,
                 ..EchoCanceller::default()
@@ -109,17 +148,53 @@ impl Cleanup {
                 multi_channel_render: true,
                 ..Pipeline::default()
             },
+            // Kept under RNNoise, at its own default strength: plain steady
+            // hiss now and then looks like a voice to RNNoise, which then
+            // leaves it as it was, and this never misses it (#1055).
             noise_suppression: self.noise.then(NoiseSuppression::default),
-            gain_controller2: self.level.then(|| GainController2 {
+            ..Config::default()
+        }
+    }
+
+    /// The levelling and its limiter, last, on a voice [`HEADROOM_DB`] down.
+    /// It's told so: it aims that much under where it would, and is that
+    /// much stricter about how loud it lets noise come out, then a fixed
+    /// gain puts the [`HEADROOM_DB`] back in front of the limiter. So it
+    /// picks the gain it would have picked with the voice as it came.
+    fn level() -> Config {
+        let usual = AdaptiveDigital::default();
+        Config {
+            gain_controller2: Some(GainController2 {
                 adaptive_digital: Some(AdaptiveDigital {
                     initial_gain_db: INITIAL_GAIN_DB,
-                    ..AdaptiveDigital::default()
+                    headroom_db: usual.headroom_db + HEADROOM_DB,
+                    max_output_noise_level_dbfs: usual.max_output_noise_level_dbfs - HEADROOM_DB,
+                    ..usual
                 }),
+                fixed_digital: FixedDigital {
+                    gain_db: HEADROOM_DB,
+                },
                 ..GainController2::default()
             }),
             ..Config::default()
         }
     }
+}
+
+/// How far down the voice is carried from the first `sonora` to the
+/// limiter (#1055). `sonora` holds what it hands over to what 16 bits can
+/// say, and the clean-up is two of it with RNNoise between them, so a loud
+/// voice's peaks, which RNNoise can push a little over the top, would be
+/// flattened between the two, where one `sonora` never flattened them.
+/// Six decibels down they never reach the top, and the limiter sees the
+/// voice as it did when the clean-up was one `sonora`. With levelling off
+/// there's no limiter: the six decibels go back at the end, and a peak
+/// RNNoise pushed over the top is held to it there.
+const HEADROOM_DB: f32 = 6.0;
+
+/// Decibels as a factor to multiply by.
+fn ratio(db: f32) -> f32 {
+    10f32.powf(db / 20.0)
 }
 
 impl Default for Cleanup {
@@ -171,11 +246,19 @@ pub fn chosen() -> Cleanup {
 }
 
 /// One microphone's clean-up: what it has learned about the voice and the
-/// room so far, and the switches it was built for.
+/// room so far, and the switches it was built for. Its parts, in the order
+/// a piece goes through them, are each `None` while off, so a raw
+/// microphone costs nothing.
 pub struct Cleaner {
     cleanup: Cleanup,
-    /// `None` while nothing is on, so a raw microphone costs nothing.
-    processing: Option<AudioProcessing>,
+    /// The rumble filter, the echo canceller and WebRTC's suppression,
+    /// handing the voice on [`HEADROOM_DB`] down: on whenever anything is.
+    first: Option<AudioProcessing>,
+    /// RNNoise (#1055), after WebRTC's suppression in `first`.
+    noise: Option<Box<DenoiseState<'static>>>,
+    /// The levelling and its limiter: a second `sonora`, since the noise
+    /// removal comes between them and the echo canceller.
+    level: Option<AudioProcessing>,
     /// What's been played and not yet told to the echo canceller: less than
     /// one piece, waiting for the rest of it. Left and right, in turn.
     played: Vec<i16>,
@@ -188,7 +271,9 @@ impl Cleaner {
     pub fn new(cleanup: Cleanup) -> Self {
         Self {
             cleanup,
-            processing: cleanup.any().then(|| build(cleanup)),
+            first: cleanup.any().then(|| build(cleanup.first())),
+            noise: cleanup.noise.then(DenoiseState::new),
+            level: cleanup.level.then(|| build(Cleanup::level())),
             played: Vec::with_capacity(PIECE * PLAYED_CHANNELS * 2),
             failed: false,
         }
@@ -225,14 +310,14 @@ impl Cleaner {
         if !self.cleanup.echo {
             return;
         }
-        let Some(processing) = self.processing.as_mut() else {
+        let Some(first) = self.first.as_mut() else {
             return;
         };
         self.played.extend_from_slice(stereo);
         let mut unused = [0i16; BOTH];
         let whole = self.played.len() / BOTH * BOTH;
         for piece in self.played[..whole].as_chunks::<BOTH>().0 {
-            if let Err(error) = processing.process_render_i16(piece, &mut unused) {
+            if let Err(error) = first.process_render_i16(piece, &mut unused) {
                 if !self.failed {
                     eprintln!("voice: echo cancelling: {error}");
                     self.failed = true;
@@ -244,15 +329,39 @@ impl Cleaner {
 
     /// Clean one frame in place: mono at [`SAMPLE_RATE`], a whole number of
     /// ten-millisecond pieces, as every frame from a microphone is. Anything
-    /// left over at the end is passed as it came, as is every sample if the
-    /// clean-up fails: a voice sent raw is better than one not sent.
+    /// left over at the end is passed as it came, as is every piece the
+    /// clean-up fails on: a voice sent raw is better than one not sent. Such
+    /// a piece can be heard: at the microphone's own level among levelled
+    /// ones, and with noise removal on, out of step with RNNoise's ten
+    /// milliseconds, so a piece around it is skipped, repeated or played
+    /// out of order.
     pub fn clean(&mut self, frame: &mut [i16]) {
-        let Some(processing) = self.processing.as_mut() else {
+        let Some(first) = self.first.as_mut() else {
             return;
         };
         for piece in frame.as_chunks_mut::<PIECE>().0 {
             let raw = *piece;
-            if let Err(error) = processing.process_capture_i16(&raw, piece) {
+            let cleaned = first.process_capture_i16(&raw, piece).and_then(|()| {
+                if let Some(noise) = self.noise.as_deref_mut() {
+                    remove_noise(noise, piece);
+                }
+                // The [`HEADROOM_DB`] goes back: by the levelling, in front of
+                // its limiter, or else here.
+                match self.level.as_mut() {
+                    Some(level) => {
+                        let unlevelled = *piece;
+                        level.process_capture_i16(&unlevelled, piece)
+                    }
+                    None => {
+                        let up = ratio(HEADROOM_DB);
+                        for sample in piece.iter_mut() {
+                            *sample = to_i16(f32::from(*sample) * up);
+                        }
+                        Ok(())
+                    }
+                }
+            });
+            if let Err(error) = cleaned {
                 *piece = raw;
                 if !self.failed {
                     eprintln!("voice: microphone clean-up: {error}");
@@ -263,11 +372,32 @@ impl Cleaner {
     }
 }
 
-fn build(cleanup: Cleanup) -> AudioProcessing {
+/// One piece through the noise removal, in place. It takes samples as
+/// floats on the scale of 16-bit ones, and gives back a piece for each piece
+/// it's given, ten milliseconds behind. Digital silence comes back as
+/// silence: it leaves alone what's too quiet to hold anything.
+fn remove_noise(noise: &mut DenoiseState<'static>, piece: &mut [i16; PIECE]) {
+    let heard = piece.map(f32::from);
+    let mut kept = [0.0f32; PIECE];
+    noise.process_frame(&mut kept, &heard);
+    for (sample, kept) in piece.iter_mut().zip(kept) {
+        *sample = to_i16(kept);
+    }
+}
+
+/// A sample worked on as a float, rounded and held to what 16 bits can say,
+/// so the cast can't wrap.
+fn to_i16(sample: f32) -> i16 {
+    #[allow(clippy::cast_possible_truncation)]
+    let rounded = sample.round().clamp(-32768.0, 32767.0) as i16;
+    rounded
+}
+
+fn build(config: Config) -> AudioProcessing {
     #[allow(clippy::cast_possible_truncation)]
     let played = StreamConfig::new(SAMPLE_RATE, PLAYED_CHANNELS as u16);
     AudioProcessing::builder()
-        .config(cleanup.config())
+        .config(config)
         .capture_config(StreamConfig::new(SAMPLE_RATE, CHANNELS))
         .render_config(played)
         .build()
@@ -357,6 +487,44 @@ pub(crate) mod sounds {
         samples
     }
 
+    /// A ceiling fan (#1055), `dbfs` loud: air pushed by the blades, mostly
+    /// low, swelling as each blade passes eight times a second, over the
+    /// motor's hum at twice the mains' 60 Hz, with its overtones. The same
+    /// every run.
+    pub(crate) fn fan(seconds: f32, dbfs: f32) -> Vec<i16> {
+        let rate = SAMPLE_RATE as f32;
+        let tau = std::f32::consts::TAU;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let count = (seconds * rate) as usize;
+        let mut state = 0x9e37_79b9u32;
+        let (mut low, mut lower) = (0.0f32, 0.0f32);
+        let mut out = Vec::with_capacity(count);
+        for n in 0..count {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            #[allow(clippy::cast_precision_loss)]
+            let white = (state >> 8) as f32 / (1u32 << 23) as f32 - 1.0;
+            // Twice through a gentle low-pass: air, not hiss.
+            low += 0.12 * (white - low);
+            lower += 0.12 * (low - lower);
+            #[allow(clippy::cast_precision_loss)]
+            let t = n as f32 / rate;
+            let blades = 1.0 + 0.35 * (tau * 8.0 * t).sin();
+            let hum = 0.06 * (tau * 120.0 * t).sin()
+                + 0.03 * (tau * 240.0 * t).sin()
+                + 0.015 * (tau * 360.0 * t).sin();
+            out.push(lower * blades + hum);
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let rms = (out.iter().map(|s| s * s).sum::<f32>() / count as f32).sqrt();
+        let scale = 10f32.powf(dbfs / 20.0) / rms * f32::from(i16::MAX);
+        #[allow(clippy::cast_possible_truncation)]
+        let samples = out
+            .iter()
+            .map(|s| (s * scale).clamp(-32768.0, 32767.0) as i16)
+            .collect();
+        samples
+    }
+
     /// Steady hiss, as a fan or a noisy input makes: the same every run.
     pub(crate) fn hiss(seconds: f32, dbfs: f32) -> Vec<i16> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -388,7 +556,7 @@ pub(crate) mod sounds {
 
 #[cfg(test)]
 mod tests {
-    use super::sounds::{another_voice, dbfs, hiss, voice};
+    use super::sounds::{another_voice, dbfs, fan, hiss, voice};
     use super::*;
     use crate::voice::audio::FRAME_SAMPLES;
 
@@ -435,6 +603,33 @@ mod tests {
         assert!(moved.abs() <= 3.0, "a normal voice moved by {moved:.1} dB");
     }
 
+    /// The echo canceller hears the microphone at its own level: it tells a
+    /// microphone clipping on loud speakers by samples at the very top,
+    /// which a voice turned down before it never reaches (#1055). So the
+    /// headroom is taken after it.
+    #[test]
+    fn the_echo_canceller_hears_the_microphone_as_it_came() {
+        let first = Cleanup::ALL.first();
+        assert!(first.echo_canceller.is_some());
+        assert!(
+            first.pre_amplifier.is_none(),
+            "the microphone is turned up or down first"
+        );
+        let adjustment = first
+            .capture_level_adjustment
+            .expect("the voice is handed on with headroom");
+        assert!(
+            (adjustment.pre_gain_factor - 1.0).abs() < f32::EPSILON,
+            "the microphone is turned by {} before the echo canceller",
+            adjustment.pre_gain_factor
+        );
+        assert!(adjustment.analog_mic_gain_emulation.is_none());
+        assert!(
+            (adjustment.post_gain_factor - ratio(-HEADROOM_DB)).abs() < f32::EPSILON,
+            "the headroom isn't taken at the end"
+        );
+    }
+
     /// A voice louder than the samples can hold once levelled is held under
     /// the top by the limiter, not flattened against it.
     #[test]
@@ -462,7 +657,10 @@ mod tests {
         );
     }
 
-    /// A quiet room with nobody talking isn't turned up into hiss.
+    /// A quiet room with nobody talking isn't turned up into hiss. This is
+    /// also what fails if WebRTC's suppression is taken out from under
+    /// RNNoise (#1055): this hiss looks like a voice to RNNoise, which
+    /// leaves it, and the levelling's first gain turns it up.
     #[test]
     fn a_quiet_room_is_not_turned_up() {
         let room = hiss(10.0, -60.0);
@@ -494,6 +692,76 @@ mod tests {
             moved.abs() <= 3.0,
             "with levelling off, a voice moved by {moved:.1} dB"
         );
+    }
+
+    /// #1055: a ceiling fan behind a quiet microphone, which the levelling
+    /// turns up with the voice. With WebRTC's suppression alone the fan came
+    /// out 5 dB louder than it went in, 24 dB under the voice once the
+    /// talking stopped and 25 in the pauses between words. With RNNoise
+    /// after it, it comes out 42 to 45 dB under once the talking stops
+    /// (measured with the fan starting at points through a ten-millisecond
+    /// piece; the test runs one) and about 36 in the pauses: close to
+    /// silent, in a voice message and in a call, and the voice still at a
+    /// speaking level.
+    #[test]
+    fn a_fan_is_close_to_silent_between_words() {
+        let rate = SAMPLE_RATE as usize;
+        // Twelve seconds of talking over the fan, 14 dB under the voice,
+        // then four of the fan alone.
+        let talking = voice(12.0, -20.0);
+        let mut said = fan(16.0, -55.0);
+        for (sample, voice) in said.iter_mut().zip(&talking) {
+            *sample = sample.saturating_add(*voice);
+        }
+        let nothing = vec![0i16; said.len()];
+        for (what, cleanup) in [
+            ("a voice message", Cleanup::ALL.with_nothing_played()),
+            ("a call", Cleanup::ALL),
+        ] {
+            // In a call the speakers are open, playing silence here.
+            let heard = beside_speakers(&mut Cleaner::new(cleanup), &nothing, &said, 0, 0.0);
+            let voice = dbfs(&heard[8 * rate..12 * rate]);
+            let left = dbfs(&heard[13 * rate..]);
+            let between = dbfs(&pauses(&talking, &heard));
+            assert!(
+                (-30.0..=-18.0).contains(&voice),
+                "in {what}, the voice came out at {voice:.1} dBFS, not a speaking level"
+            );
+            assert!(
+                voice - left >= 36.0,
+                "in {what}, the fan came out {:.1} dB under the voice, at {left:.1} dBFS",
+                voice - left
+            );
+            assert!(
+                voice - between >= 30.0,
+                "in {what}, between words the fan came out {:.1} dB under the voice",
+                voice - between
+            );
+        }
+    }
+
+    /// What's heard in the pauses between words, from the third second on
+    /// (the clean-up has learned the room by then): wherever `talking` is
+    /// silent for a third of a second or more, from a tenth of a second in,
+    /// past the clean-up's own delays, to the next word.
+    fn pauses(talking: &[i16], heard: &[i16]) -> Vec<i16> {
+        let rate = SAMPLE_RATE as usize;
+        let mut kept = Vec::new();
+        let mut quiet_from = None;
+        for (at, &sample) in talking.iter().enumerate() {
+            match (sample == 0, quiet_from) {
+                (true, None) => quiet_from = Some(at),
+                (false, Some(from)) => {
+                    if at - from >= rate / 3 && from >= 3 * rate {
+                        kept.extend_from_slice(&heard[from + rate / 10..at]);
+                    }
+                    quiet_from = None;
+                }
+                _ => {}
+            }
+        }
+        assert!(kept.len() >= rate, "the voice had no pauses to listen in");
+        kept
     }
 
     /// Both switches off is the microphone as it came, to the sample: for

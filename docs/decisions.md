@@ -2936,3 +2936,49 @@ Store.
 - **How to undo it:** delete `tauri.macos.conf.json`, the two Mac plists and
   `mac.yml`, and remove the macOS platform from the app in App Store Connect
   before anything is submitted for review.
+
+## Decided: a second noise remover, RNNoise, after WebRTC's (#1055)
+
+**2026-12-14, for #1055.** More than one person said **Remove background
+noise** wasn't strong enough on a computer, the latest with a ceiling fan's
+hum coming through to everybody. Measured on recorded speech with air
+conditioners, a washer, a vacuum cleaner and a made fan behind it, each 15 dB
+under the voice, through the app's own clean-up (`voice/cleanup.rs`):
+
+- **What was wrong.** WebRTC's suppression, all there was, takes about 12 dB
+  off steady noise, and left these 23 to 30 dB under the voice between words.
+  The levelling after it turns what's left up with a quiet voice: in the test
+  for this, a fan behind a microphone 20 dB quiet came out 5 dB louder than it
+  went in.
+- **WebRTC's strongest setting** (Very high) only got the fans and air
+  conditioners to 34 to 38 dB under, and changed the voice more than the
+  default did.
+- **RNNoise**, from `nnnoiseless`: a small network that has learned what a
+  voice sounds like, in pure Rust, with its model built in. BSD-3-Clause, as
+  `sonora` is. It adds about 1.2 MB to the app (about half a megabyte to the
+  download) and well under one percent of one processor core.
+- **Both, WebRTC's first.** RNNoise alone changed the voice least, but in a
+  third or more of runs of made steady hiss at -55 to -45 dBFS it took the
+  hiss for a voice and left it, which would have been worse than before.
+  With WebRTC's under it the worst case is what it was. Together they leave
+  the noises 44 to 62 dB under the voice (typing 35 to 40), close to silent,
+  and the voice changes a little more than it did, by about half a decibel.
+- **Between echo cancelling and levelling,** so the echo canceller has the
+  microphone as it came and the levelling has the voice with the noise gone.
+  That makes the clean-up two `sonora`s with RNNoise between, and the voice
+  is carried 6 dB down from the first to the limiter, since `sonora` clips
+  what it hands over at full scale. It's turned down at the end of the
+  first, not the start: the echo canceller tells a microphone clipping on
+  loud speakers by samples at the very top.
+- **DeepFilterNet wasn't taken:** stronger again, but several times the size
+  and the processor, and RNNoise met the bar.
+- **Unchanged:** the switch still means what it says, and off sends the
+  microphone as it came. The phone app keeps its web engine's own noise
+  suppression, which Linger can only turn on or off. Echo cancelling waits
+  for a concrete case.
+- **Not proven by ear on a real fan:** the recordings were made, not caught
+  in a room, and whether friends hear the difference is for after the
+  release.
+- **How to undo it:** take `nnnoiseless` out of `client/src-tauri/Cargo.toml`
+  and RNNoise out of `voice/cleanup.rs`, which then needs no second `sonora`
+  and no headroom.

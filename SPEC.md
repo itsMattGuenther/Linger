@@ -1111,9 +1111,13 @@ microphone as a computer hands it over is often a fraction as loud as a voice sh
 be, with the room's fan under it, and until 0.5.5 the desktop app sent exactly that:
 people had to be turned up to be heard, and twice as loud is as far as that goes. Now
 the desktop app does what a browser does for a call, before anything is encoded: it
-takes out rumble below the voice and steady background noise, brings the voice to a
-normal speaking level, and holds it under clipping. The levelling follows speech only,
-so a quiet room isn't turned up into hiss, and a noise gate's silence stays silence.
+takes out rumble below the voice and background noise, brings the voice to a normal
+speaking level, and holds it under clipping. The levelling follows speech only, so a
+quiet room isn't turned up into hiss, and a noise gate's silence stays silence. Its
+noise removal goes further than a browser's (#1055): a browser's takes about 12
+decibels off steady noise, and a ceiling fan still came through it, turned up with a
+quiet voice. After it comes a second remover that has learned what a voice sounds
+like, so a fan or an air conditioner behind you is close to silent between words.
 In a call it also takes out the echo of your own speakers (#906): what Linger plays
 (the voices, its sounds, a shared screen's sound) is removed from what your microphone
 hears, so somebody on speakers doesn't send everybody back to themselves. With

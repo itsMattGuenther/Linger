@@ -517,6 +517,24 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1067: the fan test promised "between words" and measured after the
+  talking stopped.** In the pauses between words the fan comes out about 36
+  dB under the voice, not the 42 to 45 of the long silence at the end.
+  Caught by Greptile. *Missed because* the silence at the end was the easy
+  place to measure. *Changed:* the test measures the pauses between words
+  too, which main's code fails (25.5 dB).
+
+- **#1067 (4 catches): the noise clean-up's 6 dB of headroom, tested only
+  for what it was for.** Taken before the echo canceller, it hid a
+  microphone clipping on loud speakers from it, since it looks for samples
+  at the very top. Moved after it, the comments still said nothing clipped
+  on the way to the limiter, which held only with levelling on, and that a
+  failed piece was heard once. Caught by the fresh review. *Missed because*
+  the headroom was tested against a loud voice being flattened, not against
+  what else reads the level. *Changed:* it's taken at the end of the first
+  `sonora`, a test checks nothing turns the microphone up or down before
+  the echo canceller, and the comments say where it clips.
+
 - **#1051: a full-screen video on Android, tried in one theme.** In
   Daylight the bars swiped back over the video kept the page's dark icons,
   lost on the black. Caught by Greptile. Checking it showed the video itself
