@@ -1,8 +1,8 @@
 import type { CSSProperties } from "react";
 import type { User } from "../../../generated/User";
-import { signInAddress } from "../../../lib/link";
+import { addressReach, signInAddress } from "../../../lib/link";
 import { Button, Card, IconButton, Name, SettingRow, Switch } from "../../kit";
-import { CopyAddressButton, RefusedNote, SignInElsewhereLine, useCopyAddress } from "./SignInElsewhere";
+import { CopyAddressButton, ReachNote, RefusedNote, SignInElsewhereLine, useCopyAddress } from "./SignInElsewhere";
 
 export interface ServerEntry {
   /** The server's address, which is its identity here. */
@@ -71,7 +71,7 @@ export function ServersSection({ servers, onAddServer, ...card }: ServersProps &
  * One server's card: who you are there, its switches, and where to sign in
  * to it elsewhere (#1059). A server not reached yet (#1040) shows only what's
  * known about it, its address, which its name already is, with a Copy
- * address button by its Sign out.
+ * address button by its Sign out, and where that address works.
  */
 function ServerCard({
   server,
@@ -85,7 +85,8 @@ function ServerCard({
   copyAddress,
   phone,
 }: Omit<ServersProps, "servers" | "onAddServer"> & { server: ServerEntry; first: boolean; last: boolean; phone?: boolean }) {
-  const [said, copy] = useCopyAddress(copyAddress, signInAddress(server.id));
+  const address = signInAddress(server.id);
+  const [said, copy] = useCopyAddress(copyAddress, address);
   return (
     <Card>
       <div className="nx-set-server" style={accentStyle(server.accent)}>
@@ -102,9 +103,10 @@ function ServerCard({
             <p className="nx-set-server-you" data-unreached="">
               Can't reach it yet. Linger keeps trying.
             </p>
-            {said === "refused" ? (
+            {said === "refused" || addressReach(server.id) !== null ? (
               <div className="nx-set-server-elsewhere" data-alone="">
-                <RefusedNote said={said} />
+                <ReachNote server={server.id} phone={phone === true} />
+                <RefusedNote said={said} address={address} />
               </div>
             ) : null}
           </>

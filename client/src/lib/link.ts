@@ -104,10 +104,11 @@ export function signInAddress(baseUrl: string): string {
  * Where else a server's address works, when that's less than everywhere
  * (#1059): `device` for one on this computer itself, which no other device
  * can reach, and `home` for one on a home network (a private address, or a
- * name only the network itself knows), which works on the same Wi-Fi and not
- * on a phone away from home. Null for everything else, as far as the address
- * can tell. Addresses a VPN hands out (`100.64.0.0/10`) aren't home ones: they
- * work wherever the VPN does.
+ * name under a suffix only a local network answers for), which works on the
+ * same Wi-Fi and not on a phone away from home. Null for everything else, as
+ * far as the address can tell. Addresses a VPN hands out (`100.64.0.0/10`)
+ * aren't home ones: they work wherever the VPN does. Nor are names of one
+ * word, which a VPN's own names can be.
  */
 export function addressReach(baseUrl: string): "device" | "home" | null {
   const url = toUrl(baseUrl);
@@ -121,8 +122,9 @@ export function addressReach(baseUrl: string): "device" | "home" | null {
     return home ? "home" : null;
   }
   if (host.startsWith("[")) {
-    // Unique local (fc00::/7) and link-local (fe80::/10) addresses.
-    return /^\[(?:f[cd][0-9a-f]{0,2}|fe[89ab][0-9a-f]?):/.test(host) ? "home" : null;
+    // Unique local (fc00::/7) and link-local (fe80::/10) addresses: four
+    // digits, since the parser drops leading zeros (`fd::1` is 00fd).
+    return /^\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host) ? "home" : null;
   }
-  return !host.includes(".") || /\.(?:local|lan|home\.arpa)$/.test(host) ? "home" : null;
+  return /\.(?:local|lan|home|home\.arpa|internal)$/.test(host) ? "home" : null;
 }

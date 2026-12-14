@@ -81,10 +81,11 @@ describe("the address to sign in with somewhere else (#1059)", () => {
       "https://169.254.3.4",
       "https://[fd00::1]:8420",
       "https://[fe80::1]",
-      "https://linger-box:8420",
       "https://linger_box.lan:8080",
       "https://linger.local",
+      "https://router.home",
       "https://linger.home.arpa",
+      "https://linger.internal:8420",
     ]) {
       expect(addressReach(home), home).toBe("home");
     }
@@ -98,6 +99,11 @@ describe("the address to sign in with somewhere else (#1059)", () => {
       "https://[2001:db8::1]",
       "https://box.tail1234.ts.net",
       "https://localhost.example",
+      // One word could be a VPN's name for it.
+      "https://linger-box:8420",
+      // Leading zeros dropped: 00fd and 0fe8 aren't private.
+      "https://[fd::1]",
+      "https://[fe8::1]",
     ]) {
       expect(addressReach(anywhere), anywhere).toBeNull();
     }

@@ -88,16 +88,27 @@ export function CopyAddressButton({ said, onClick, size }: { said: CopySaid; onC
   );
 }
 
-/** The clipboard said no: the address is on screen to select instead. */
-export function RefusedNote({ said }: { said: CopySaid }) {
-  return said === "refused" ? <Note tone="problem">Couldn't reach the clipboard. Select the address and copy it yourself.</Note> : null;
+/**
+ * The clipboard said no: the address is on screen to select instead. A card
+ * whose address shows nowhere else selectable (a server not reached, whose
+ * name is its address in a heading) gives it here.
+ */
+export function RefusedNote({ said, address }: { said: CopySaid; address?: string }) {
+  if (said !== "refused") return null;
+  return address === undefined ? (
+    <Note tone="problem">Couldn't reach the clipboard. Select the address and copy it yourself.</Note>
+  ) : (
+    <Note tone="problem">
+      Couldn't reach the clipboard. Select the address and copy it yourself: <span className="nx-set-address">{address}</span>
+    </Note>
+  );
 }
 
 /**
  * An address that works in fewer places than everywhere: this device's own,
  * or one on a home network, which a phone away from home can't reach.
  */
-function ReachNote({ server, phone }: { server: string; phone: boolean }) {
+export function ReachNote({ server, phone }: { server: string; phone: boolean }) {
   const reach = addressReach(server);
   if (reach === "device") return <Note>{`That's ${thisDevice(phone)}'s own address. Other devices can't use it.`}</Note>;
   if (reach === "home") return <Note>That's a home network address. It works on the same Wi-Fi, not away from home.</Note>;

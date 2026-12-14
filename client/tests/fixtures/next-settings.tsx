@@ -12,7 +12,7 @@
  * - `?member`: you're not the host, so there's no Hosting.
  * - `?servers`: you're signed in to three servers, so there's Servers. The
  *   third is on a home network (#1059). With `&unreached`, a fourth saved
- *   server Linger hasn't reached yet (#1040).
+ *   server Linger hasn't reached yet (#1040), on a home network too.
  * - `?fail`: every save is refused, in the server's words.
  * - `?away`: you're away already.
  * - `?picture`: your status still has a picture, the way an older server
@@ -108,7 +108,7 @@ const HOUR = 3_600_000;
 /** The other servers under `?servers` (#1059): one with a port, one on a home network, and one not reached. */
 const NIGHT_SHIFT = "https://night-shift.example:8443";
 const RAID_NIGHT = "https://192.168.1.20:8420";
-const UNREACHED = "https://old.example.net";
+const UNREACHED = "https://linger-box.lan:8420";
 
 const did: string[] = [];
 const note = (what: string) => {
@@ -234,7 +234,7 @@ function Fixture() {
         : { id, name: "Raid Night", accent: "violet", me: { ...me, display_name: "Guenther" }, quiet: false, ownWindow: true },
   );
   // A saved server Linger hasn't reached since it started (#1040): its address is all there is.
-  if (query.has("unreached")) serverEntries.push({ id: UNREACHED, name: "old.example.net", accent: null, me: null });
+  if (query.has("unreached")) serverEntries.push({ id: UNREACHED, name: "linger-box.lan:8420", accent: null, me: null });
 
   return (
     <SettingsView

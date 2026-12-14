@@ -737,7 +737,7 @@
 .nx-set-address {
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 0.94em;
+  font-size: var(--text-meta);
   overflow-wrap: anywhere;
   -webkit-user-select: text;
   user-select: text;

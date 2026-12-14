@@ -804,13 +804,25 @@ test.describe("this app", () => {
     // Each card's button is its own.
     await expect(cards.nth(0).getByRole("button", { name: "Copy address" })).toBeVisible();
 
-    // One Linger can't reach has only its address, which its name already is, to copy.
+    // One Linger can't reach has only its address, which its name already is,
+    // to copy, and where that address works.
     const gone = cards.nth(3);
     await expect(gone).toContainText("Can't reach it yet. Linger keeps trying.");
+    await expect(gone).toContainText("That's a home network address. It works on the same Wi-Fi, not away from home.");
     await expect(gone).not.toContainText("Sign in elsewhere");
     await gone.getByRole("button", { name: "Copy address" }).click();
     await expect(gone.getByRole("button", { name: "Copied" })).toBeVisible();
-    expect(await did(page)).toEqual(expect.arrayContaining(["copy-address:night-shift.example:8443", "copy-address:old.example.net"]));
+    expect(await did(page)).toEqual(expect.arrayContaining(["copy-address:night-shift.example:8443", "copy-address:linger-box.lan:8420"]));
+  });
+
+  test("on a server Linger can't reach, a clipboard that says no gives the address to select (#1059)", async ({ page }) => {
+    await open(page, "?section=servers&servers&unreached&fail");
+    const gone = page.getByRole("list", { name: "Your servers, in order" }).getByRole("listitem").nth(3);
+    await gone.getByRole("button", { name: "Copy address" }).click();
+    await expect(gone).toContainText("Couldn't reach the clipboard. Select the address and copy it yourself: linger-box.lan:8420");
+    const address = gone.locator(".nx-set-note .nx-set-address");
+    await expect(address).toHaveText("linger-box.lan:8420");
+    expect(await address.evaluate((node) => getComputedStyle(node).userSelect)).toBe("text");
   });
 });
 
