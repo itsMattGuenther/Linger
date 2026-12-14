@@ -1115,6 +1115,15 @@ on a world that has changed.
   answering, not for answering the way the real server does. *Changed:* it
   answers every request with the server's CORS headers, so an app that
   allowed plain http would get an answer and say something else.
+- **#1066 (2 catches): on a Mac, a conversation's own title bar style
+  outranked the Mac's.** The Mac's room for Apple's buttons was one rule on
+  the kit's title bar, and a conversation's bar has rules of its own that
+  win: in a window of its own its name started under the buttons, and
+  beside the list the reset for its tabs used the kit's inset, not its own
+  0. Caught by the fresh review. *Missed because* GitHub's Mac has no server,
+  so the Mac check's screenshots show only the sign-in window, never a
+  conversation's window or the list unfolded. *Changed:* a conversation's bar
+  has its own Mac rule (`ChatView.css`), and beside the list it starts at 0.
 
 ## A copy in another language, tested where the two agree
 
