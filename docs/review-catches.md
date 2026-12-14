@@ -528,6 +528,17 @@ on a world that has changed.
   answers at once and lets go after macOS's call returns; turning the sound
   off turns macOS's capture of it off; `screen-mac.yml` runs on
   `Cargo.toml` and `Cargo.lock`; and the comments name the Mac.
+- **#1073 (4 catches): the first round's fixes, half tested.** Nothing
+  showed macOS stopped capturing once the sound was off; the Mac's sound
+  test passed on a Mac that couldn't share at all; a safety comment and a
+  doc comment no longer said what the code did; and `screen-mac.yml`
+  didn't run for the screen socket's shapes in `linger-core`. Caught by
+  the review gate's second round. *Missed because* the fixes were tested
+  for what they turned on, not for staying off or for the runner they ran
+  on. *Changed:* the capture test checks no more sound comes once it's off
+  (where any came), the sound test must say yes on GitHub's Mac, both
+  comments say what's true, and the workflow runs on
+  `crates/linger-core/src/screen.rs`.
 
 - **#1067: the fan test promised "between words" and measured after the
   talking stopped.** In the pauses between words the fan comes out about 36
@@ -1293,6 +1304,14 @@ shell for Linux.
 
 Something that's right when it runs alone, and wrong when a second copy of
 it, or another program, runs at the same time.
+
+- **#1073: a Mac share's sound turned on twice, the older let go of, turned
+  both off.** A share has one capture, so letting go of any turning-on of
+  its sound emptied the one place the sound goes and told macOS to stop.
+  Caught by the review gate's second round. *Missed because* a share's
+  sound is turned on once, and the tests turned it on once. *Changed:* each
+  turning-on has its own number, and only the newest one turns it off, with
+  that tried in the Mac capture test.
 
 - **#822: two share sign-ins asked at once could sign the app out.** The
   renewal waited only for the newest ask, so with two out, it could spend

@@ -19,6 +19,8 @@ on:
       - client/src-tauri/src/screen_sound/**
       - client/src-tauri/Cargo.toml
       - client/src-tauri/Cargo.lock
+      # The screen socket's shapes, which the shell builds on.
+      - crates/linger-core/src/screen.rs
       - .github/workflows/screen-mac.yml
   workflow_dispatch:
 

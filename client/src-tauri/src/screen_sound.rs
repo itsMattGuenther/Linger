@@ -305,12 +305,15 @@ mod tests {
 
     /// A Mac offers "Share the computer's sound" wherever it shares a
     /// screen, since the share's own capture carries the sound (#1062).
-    /// GitHub's Mac shares one, so there this is a yes.
+    /// GitHub's Mac shares one, so there (`CI` set) it must be a yes.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_mac_that_shares_a_screen_offers_its_sound() {
         let shares = crate::screen_shell::mac_shares();
         eprintln!("note: this Mac shares a screen: {shares}");
+        if std::env::var_os("CI").is_some() {
+            assert!(shares, "GitHub's Mac shares a screen");
+        }
         assert_eq!(
             tauri::async_runtime::block_on(screen_sound_available()),
             shares
