@@ -80,7 +80,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
 /// shows it (`scripts/mac-sandbox-check.sh`). The bar leaves room for them
 /// (`--mac-window-buttons`, `TitleBar.css`).
 #[cfg(target_os = "macos")]
-const MAC_BUTTONS: (f64, f64) = (14.0, 20.0);
+const MAC_BUTTONS: (f64, f64) = (14.0, 22.0);
 
 /// A window's frame. Linger draws its own title bar on every window
 /// (docs/design/architecture.md, Title bars), so the desktop draws none,
