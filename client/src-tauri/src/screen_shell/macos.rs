@@ -884,6 +884,10 @@ struct Taker {
     shared: Arc<Shared>,
     ending: Arc<Ending>,
     sound: Mutex<Option<(crate::screen_sound::Packets, Heard)>>,
+    /// Stretches of sound macOS handed over while it was on, silent or not:
+    /// for the tests, which have nothing playing.
+    #[cfg(test)]
+    sound_heard: std::sync::atomic::AtomicUsize,
 }
 
 impl Taker {
@@ -925,6 +929,9 @@ impl Taker {
         let Some((packets, heard)) = sound.as_mut() else {
             return;
         };
+        #[cfg(test)]
+        self.sound_heard
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some((micros, samples)) = interleaved(sample) else {
             return;
         };
@@ -1231,6 +1238,8 @@ impl Capture {
             shared: shared.clone(),
             ending: ending.clone(),
             sound: Mutex::new(None),
+            #[cfg(test)]
+            sound_heard: std::sync::atomic::AtomicUsize::new(0),
         });
         let stream =
             Arc::new(open_stream(&picked.0, size, speed, &taker).map_err(StartFailed::Capture)?);
@@ -1698,8 +1707,10 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("a look for black");
         // The sound, turned on partway as a share turns it on: how many
-        // packets came in two seconds, for the log. None proves nothing on
-        // a Mac with no sound device, so it isn't held to a number.
+        // stretches macOS handed over in two seconds, and how many packets
+        // came of them, for the log. Silence makes no packets, and nothing
+        // plays on GitHub's Mac; and none at all may mean no sound device
+        // there, so neither is held to a number.
         let sounder = capture.sounder().expect("a sounder");
         let (packets_in, packets) = mpsc::channel();
         match sounder.start(move |packet| {
@@ -1709,8 +1720,12 @@ mod tests {
                 std::thread::sleep(Duration::from_secs(2));
                 drop(sound);
                 let sent: Vec<Vec<u8>> = packets.try_iter().collect();
+                let heard = capture
+                    .taker
+                    .sound_heard
+                    .load(std::sync::atomic::Ordering::Relaxed);
                 eprintln!(
-                    "note: {} packets of the computer's sound in 2 s",
+                    "note: {heard} stretches of the computer's sound and {} packets in 2 s",
                     sent.len()
                 );
                 if let Some(first) = sent.first() {
