@@ -313,7 +313,10 @@ one copy and hands the open one its `linger://` links, inside the sandbox too,
 whatever the single-instance plugin can do there. `.github/workflows/mac.yml`
 builds it for both kinds of Mac, opens it in the sandbox on GitHub's Mac
 (`scripts/mac-sandbox-check.sh`), and, from `main`, signs it for the App Store
-and sends it to TestFlight (`docs/releasing.md`, "The Mac").
+and sends it to TestFlight (`docs/releasing.md`, "The Mac"). Its windows keep
+Apple's red, yellow and green buttons over Linger's own title bar, and its
+Dock icon brings the list back from the menu bar (#1060, `framed` in
+`window.rs`).
 
 ---
 

@@ -32,6 +32,10 @@ export interface TitleBarProps {
  * `data-tauri-drag-region` counts only for a press on that very element, not
  * on anything inside it, so a bar marked that way is dead wherever its
  * content covers it: the tab row covered all of the chat window's (#225).
+ *
+ * In the Mac app macOS draws its own red, yellow and green buttons over the
+ * bar's left end (#1060), so there the bar leaves room for them and Linger's
+ * minimize and close buttons aren't drawn (`TitleBar.css`).
  */
 export const TitleBar = memo(function TitleBar({ leading, children, actions, focused = true, onMinimize, onClose, closeLabel = "Close window" }: TitleBarProps) {
   return (
@@ -41,8 +45,12 @@ export const TitleBar = memo(function TitleBar({ leading, children, actions, foc
         {typeof children === "string" ? <span className="k-titlebar-text">{children}</span> : children}
       </div>
       {actions ? <span className="k-titlebar-actions">{actions}</span> : null}
-      {onMinimize ? <IconButton icon="minimize" label="Minimize" onClick={onMinimize} /> : null}
-      {onClose ? <IconButton icon="close" label={closeLabel} tone="danger" onClick={onClose} /> : null}
+      {onMinimize || onClose ? (
+        <span className="k-titlebar-window">
+          {onMinimize ? <IconButton icon="minimize" label="Minimize" onClick={onMinimize} /> : null}
+          {onClose ? <IconButton icon="close" label={closeLabel} tone="danger" onClick={onClose} /> : null}
+        </span>
+      ) : null}
     </header>
   );
 });

@@ -16,6 +16,9 @@
 # - it opens, its page starts, and it's still running after a while;
 # - a `linger://` link and a second open reach the running copy, without
 #   starting another one;
+# - its window has Apple's red, yellow and green buttons, red sends the list
+#   to the menu bar, and opening Linger again (what a click on its Dock icon
+#   does) brings it back (#1060);
 # - what the sandbox refused it, printed for whoever reads the log.
 #
 # Signing in, voice, notifications and the talk key need a person and a
@@ -101,6 +104,34 @@ sleep 5
   fail "after a second open: $(running | wc -l | tr -d ' ') copies running"
 [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && pass "the first copy is still the one running" ||
   fail "the first copy stopped"
+
+# Apple's three buttons on the list window (#1060), read through macOS's
+# accessibility, which is also how the red one is pressed. Opening Linger
+# again then sends it what a click on its Dock icon does. A Mac that won't
+# let this script use accessibility says so, and the screenshots show the
+# buttons instead.
+ax() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" 2>>"$out/accessibility.txt"; }
+if [ -n "$pid" ] && windows="$(ax 'count windows')"; then
+  subroles="$(ax 'get subrole of buttons of window 1' || true)"
+  for wanted in AXCloseButton AXMinimizeButton AXFullScreenButton; do
+    [[ "$subroles" == *"$wanted"* ]] && pass "the list window has Apple's $wanted" ||
+      fail "the list window has no $wanted (its buttons: $subroles)"
+  done
+  ax 'click (first button of window 1 whose subrole is "AXCloseButton")' >/dev/null ||
+    fail "pressing the red button failed"
+  sleep 3
+  screencapture -x "$out/3-red.png" 2>/dev/null || true
+  kill -0 "$pid" 2>/dev/null && pass "red didn't quit it" || fail "red quit it"
+  [ "$(ax 'count windows' || echo gone)" = 0 ] && pass "red sent the list to the menu bar" ||
+    fail "after red: $(ax 'count windows' || echo no) windows showing, not 0"
+  open "$app" || fail "open refused it after red"
+  sleep 5
+  screencapture -x "$out/4-dock.png" 2>/dev/null || true
+  [ "$(ax 'count windows' || echo gone)" = 1 ] && pass "opening it again, as its Dock icon does, brought the list back" ||
+    fail "after opening it again: $(ax 'count windows' || echo no) windows showing, not 1"
+else
+  echo "note: this Mac won't let the script use accessibility ($(tail -1 "$out/accessibility.txt" 2>/dev/null)); the screenshots show the window's buttons"
+fi
 
 # Whatever the sandbox refused, for the log. A refusal isn't a failure by
 # itself: what counts is that the app still works, checked above.

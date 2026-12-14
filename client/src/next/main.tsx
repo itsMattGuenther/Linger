@@ -14,6 +14,7 @@ import { followAppearance, loadTextSize, onAppearance } from "./core/appearance"
 import { OWNER } from "./core/bus";
 import { followInputMode } from "./core/inputMode";
 import { followThemeInShell } from "./core/theme";
+import { macButtons } from "./core/windowControls";
 import { closeKeyboardOnTouch, followKeyboard, followTextSize, onIPhone, onPhone, typingIn } from "./core/phone";
 import { refuseStrayDrops } from "../lib/drops";
 import { voiceEndedAwayFrom } from "../lib/gateway";
@@ -72,6 +73,11 @@ if (onPhone()) {
   // it: the shell left it and kept where, and the list says so (#851).
   if (isTauri()) voiceEndedAwayFrom(() => invoke("phone_voice_ended"));
 }
+
+// The Mac app's windows have Apple's red, yellow and green buttons over the
+// title bar's left end (#1060, src-tauri/src/window.rs): the bar leaves room
+// for them and draws no close button of its own (kit/TitleBar.css).
+if (macButtons(navigator.userAgent, isTauri(), onPhone())) document.documentElement.dataset.shell = "mac";
 
 // The focus ring is for the keyboard: it follows how you last used the
 // window, not what WebKitGTK decides when the window comes back (#375).

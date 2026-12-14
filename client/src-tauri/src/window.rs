@@ -35,7 +35,8 @@ fn remembered() -> StateFlags {
 /// them first; changing the frame after the window is on screen would flash
 /// the bar and resize the page underneath it. The one window there is the
 /// list: its own page, tall and narrow, with no system title bar on any
-/// desktop, because every window draws its own (`docs/design/buddy-list.md`).
+/// desktop, because every window draws its own (`docs/design/buddy-list.md`);
+/// a Mac keeps only Apple's three buttons (`framed`).
 pub fn create(app: &App) -> tauri::Result<()> {
     let decorated = !on_hyprland(
         std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").as_deref(),
@@ -59,15 +60,52 @@ pub fn create(app: &App) -> tauri::Result<()> {
         }
         // In The door's navy: Linger opens on it, then its page draws the
         // theme (#965, `theme.rs`), as the phones open on it.
-        WebviewWindowBuilder::from_config(app, &config)?
-            .decorations(config.decorations && decorated)
-            .background_color(crate::theme::window_color())
-            .build()?;
+        framed(
+            WebviewWindowBuilder::from_config(app, &config)?,
+            config.decorations && decorated,
+        )
+        .background_color(crate::theme::window_color())
+        .build()?;
         if hide {
             page_seen(app.handle(), OWNER, false);
         }
     }
     Ok(())
+}
+
+/// Where Apple's red, yellow and green buttons sit on a Mac (#1060): the
+/// close button's left edge, and how far below the window's top edge tao
+/// puts the bottom of the strip they sit in, chosen so the three are in the
+/// middle of Linger's 40-pixel title bar (`--titlebar`), as GitHub's Mac
+/// shows it (`scripts/mac-sandbox-check.sh`). The bar leaves room for them
+/// (`--mac-window-buttons`, `TitleBar.css`).
+#[cfg(target_os = "macos")]
+const MAC_BUTTONS: (f64, f64) = (14.0, 20.0);
+
+/// A window's frame. Linger draws its own title bar on every window
+/// (docs/design/architecture.md, Title bars), so the desktop draws none,
+/// with one exception: a Mac keeps Apple's red, yellow and green buttons
+/// (#1060), the way Mac apps that draw their own title bar do. macOS draws
+/// them over the page's own bar, in its top-left corner, and the title it
+/// would have drawn beside them is hidden. Red asks the window to close,
+/// as Linger's own close button does (`on_event`), so the list goes to the
+/// menu bar. Elsewhere `desktop_frame` says whether the desktop draws its
+/// frame, which no window asks for today (`create`).
+fn framed<'a, R: tauri::Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+    desktop_frame: bool,
+) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = desktop_frame;
+        builder
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(MAC_BUTTONS.0, MAC_BUTTONS.1))
+    }
+    #[cfg(not(target_os = "macos"))]
+    builder.decorations(desktop_frame)
 }
 
 /// Who takes a file dropped on a window. The page, everywhere but Linux: Tauri's
@@ -300,14 +338,16 @@ pub async fn next_open_conversation(
         }
         return Ok(());
     }
-    with_drops(
-        WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into())),
-        true,
+    framed(
+        with_drops(
+            WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into())),
+            true,
+        ),
+        false,
     )
     .title("Linger")
     .inner_size(width, height)
     .min_inner_size(360.0, 360.0)
-    .decorations(false)
     .background_color(crate::theme::window_color())
     .build()
     .map(|_| ())
@@ -342,14 +382,16 @@ pub async fn next_open_settings(
             )
             .map_err(|e| e.to_string());
     }
-    with_drops(
-        WebviewWindowBuilder::new(&app, SETTINGS, WebviewUrl::App(url.into())),
+    framed(
+        with_drops(
+            WebviewWindowBuilder::new(&app, SETTINGS, WebviewUrl::App(url.into())),
+            false,
+        ),
         false,
     )
     .title("Linger Settings")
     .inner_size(720.0, 640.0)
     .min_inner_size(560.0, 480.0)
-    .decorations(false)
     .background_color(crate::theme::window_color())
     .build()
     .map(|_| ())
@@ -377,14 +419,16 @@ pub async fn next_open_tool(
             .map_err(|e| e.to_string());
     }
     let url = format!("next.html?window={label}");
-    with_drops(
-        WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into())),
+    framed(
+        with_drops(
+            WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into())),
+            false,
+        ),
         false,
     )
     .title(title)
     .inner_size(width, height)
     .min_inner_size(360.0, 420.0)
-    .decorations(false)
     .background_color(crate::theme::window_color())
     .build()
     .map(|_| ())
@@ -692,6 +736,35 @@ mod tests {
         assert_eq!(
             colored, built,
             "a window built here isn't in the theme's color"
+        );
+    }
+
+    /// Every window Linger builds, the list from the config included, gets
+    /// its frame from `framed`: Linger's own title bar, and on a Mac Apple's
+    /// three buttons over it (#1060). A window built another way would have
+    /// no red, yellow and green buttons on a Mac.
+    #[test]
+    fn every_window_gets_its_frame_from_framed() {
+        let source = include_str!("window.rs");
+        let tests = source.find("#[cfg(test)]").expect("tests");
+        let source: String = source[..tests].split_whitespace().collect();
+        let built = source.matches("WebviewWindowBuilder::new(").count()
+            + source.matches("WebviewWindowBuilder::from_config(").count();
+        let framed = source
+            .matches("framed(with_drops(WebviewWindowBuilder::new(")
+            .count()
+            + source
+                .matches("framed(WebviewWindowBuilder::from_config(")
+                .count();
+        assert!(built >= 4);
+        assert_eq!(
+            framed, built,
+            "a window built here doesn't get its frame from `framed`"
+        );
+        assert_eq!(
+            source.matches(".decorations(").count(),
+            2,
+            "only `framed` decides a window's frame"
         );
     }
 

@@ -30,6 +30,13 @@
   width: var(--list-width);
 }
 
+/* On a Mac, Apple's buttons sit over the list's bar, at the window's left
+   edge, so the conversations' bar beside it starts where the kit's does
+   everywhere else (#1060, kit/TitleBar.css). */
+:root[data-shell="mac"] .nx-app[data-side="beside"] .nx-side .k-titlebar {
+  padding-left: var(--space-3);
+}
+
 /* Too narrow for both (a narrow tile, a small screen): the conversation has
    the window, and its title bar has the way back to the list. */
 .nx-app[data-side="over"] .nx-app-list {

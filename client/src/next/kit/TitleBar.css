@@ -38,6 +38,24 @@
   color: var(--text-secondary);
 }
 
+.k-titlebar-window {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The Mac app (#1060): macOS draws its red, yellow and green buttons over
+   the bar's left end (src-tauri/src/window.rs), so the bar starts after them
+   and draws no minimize or close button of its own. */
+:root[data-shell="mac"] .k-titlebar {
+  padding-left: var(--mac-window-buttons);
+}
+
+:root[data-shell="mac"] .k-titlebar-window {
+  display: none;
+}
+
 .k-titlebar-actions {
   display: inline-flex;
   flex: none;

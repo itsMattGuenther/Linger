@@ -522,6 +522,13 @@ one.
   bar from the kit, with a drag region and window controls where the desktop
   has none: close everywhere, and minimize on Windows (#386,
   `core/windowControls.ts`), since a tiling Linux desktop has no minimizing.
+  A Mac is the exception (#1060): every window keeps Apple's red, yellow and
+  green buttons, drawn by macOS over the bar's left end (`framed` in
+  `window.rs`). The page marks itself `data-shell="mac"` (`main.tsx`), and
+  the bar then starts after them and draws no window buttons of its own.
+  Red asks the window to close, as Linger's close button does, so the list
+  goes to the menu bar; clicking Linger in the Dock with no window showing
+  brings it back (`on_run_event` in `lib.rs`).
   Windows 11 shadows and resizing on frameless windows need checking early on
   Windows.
 - **Remembering.** Open tabs and their order are remembered on this computer

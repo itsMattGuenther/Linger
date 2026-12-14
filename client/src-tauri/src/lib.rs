@@ -416,14 +416,25 @@ pub fn run() {
 }
 
 /// What the running app does with Tauri's events. A computer says goodbye to
-/// every server as it quits (`say_goodbye`). The iPhone keeps going when iOS
-/// lets go of its window's scene, and opens the window again when the scene
-/// comes back (`phone_scene.rs`, #836).
+/// every server as it quits (`say_goodbye`). On a Mac, clicking Linger in the
+/// Dock (or opening it again) with no window showing brings the list back
+/// from the menu bar (#1060), as the menu bar icon's Show Linger does; with
+/// a window showing, macOS brings that forward itself. The iPhone keeps
+/// going when iOS lets go of its window's scene, and opens the window again
+/// when the scene comes back (`phone_scene.rs`, #836).
 #[allow(clippy::needless_pass_by_value)]
 fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
     #[cfg(desktop)]
     if matches!(event, tauri::RunEvent::Exit) {
         say_goodbye(app);
+    }
+    #[cfg(target_os = "macos")]
+    if let tauri::RunEvent::Reopen {
+        has_visible_windows: false,
+        ..
+    } = &event
+    {
+        tray::show_list(app);
     }
     #[cfg(target_os = "ios")]
     phone_scene::handle(app, event);
