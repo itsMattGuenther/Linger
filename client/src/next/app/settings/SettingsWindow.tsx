@@ -402,8 +402,18 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   }, []);
 
   // How far the talk key reaches here (#500), with the chosen key named for
-  // Hyprland's bind line: asked again when another key is picked.
+  // Hyprland's bind line: asked again when another key is picked, and, while
+  // macOS hasn't allowed it (#1061), each time Settings comes back to the
+  // front, since that's where the person turns it on.
   const [talkReach, setTalkReach] = useState<TalkKeyReach | null>(null);
+  const [reachAsked, setReachAsked] = useState(0);
+  const waitingOnMac = talkReach?.kind === "permission";
+  useEffect(() => {
+    if (!waitingOnMac) return;
+    const again = () => setReachAsked((asked) => asked + 1);
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [waitingOnMac]);
   useEffect(() => {
     if (!isTauri()) return;
     let alive = true;
@@ -413,7 +423,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     return () => {
       alive = false;
     };
-  }, [voice.pushToTalkKey]);
+  }, [voice.pushToTalkKey, reachAsked]);
 
   // Each server's own details, for its name and the host's settings, kept
   // under the server they came from (#719): an answer that comes back after

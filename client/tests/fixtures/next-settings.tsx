@@ -22,8 +22,10 @@
  * - `?devices=none`: outside the desktop app; `?devices=looking`: still asking.
  * - `?reach=…`: how far the talk key reaches (#500): `anywhere` (Windows),
  *   `hyprland` or `hyprland-conf` (the portal, with Hyprland's bind line in
- *   its Lua or older config), `desktop` (the portal elsewhere), and only with
- *   Linger in front: `mac`, `nodesktop`, `installed`. Unset, nothing is said.
+ *   its Lua or older config), `desktop` (the portal elsewhere), `permission`
+ *   (a Mac that hasn't allowed it under Input Monitoring yet, #1061), and only
+ *   with Linger in front: `mac`, `nodesktop`, `installed`. Unset, nothing is
+ *   said.
  * - `?long`: names and topics far too long for their places.
  * - `?nowindows`: nothing to choose in Windows yet, so there's no Windows.
  * - `?nostart`: starting at sign-in isn't offered (a browser, macOS);
@@ -200,6 +202,7 @@ function Fixture() {
     hyprland: { kind: "desktop", shortcut: "linger:push-to-talk", hyprland: "lua", bind: "Control_R" },
     "hyprland-conf": { kind: "desktop", shortcut: "com.linger.desktop:push-to-talk", hyprland: "conf", bind: "mouse:275" },
     desktop: { kind: "desktop", shortcut: "Linger:push-to-talk", hyprland: null, bind: "Control_R" },
+    permission: { kind: "permission" },
     mac: { kind: "window", why: "mac" },
     nodesktop: { kind: "window", why: "desktop" },
     installed: { kind: "window", why: "installed" },

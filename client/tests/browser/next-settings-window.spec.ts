@@ -729,6 +729,29 @@ test("push-to-talk and its key are told to the list window as they change, for t
   expect(await page.evaluate(() => window.localStorage.getItem("linger.voice.pushToTalkKey"))).toBe("AltRight");
 });
 
+test("on a Mac that hasn't allowed the talk key, Settings asks again when it's back in front, and stops once it's allowed (#1061)", async ({ page }) => {
+  await open(page, "?section=sound&macinput");
+  await page.getByRole("switch", { name: "Push to talk" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel).toContainText("turn on Linger in System Settings, under Privacy & Security, Input Monitoring");
+  const asked = async () => (await did(page)).filter((line) => line === "talkreach").length;
+  // The person turns it on in System Settings and comes back to Settings.
+  await page.evaluate(() => {
+    window.shell?.allowTalkKey();
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(panel).toContainText("Works with a game or any other app in front: Linger listens for this one key");
+  await expect(panel).not.toContainText("Input Monitoring");
+  // Allowed, coming back to the front asks nothing: the next question is
+  // the one a new key asks.
+  const before = await asked();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.keyboard.press("AltRight");
+  await expect.poll(asked).toBeGreaterThan(before);
+  expect(await asked()).toBe(before + 1);
+});
+
 test.describe("the server's version, for its host (#314)", () => {
   test("asks the server without the sign-in, says it's behind, and opens the host guide and the release notes", async ({ page }) => {
     await open(page, "?section=server&serverVersion=0.4.3");
