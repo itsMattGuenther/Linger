@@ -135,6 +135,11 @@ if [ -n "$pid" ] && ax 'count windows' >/dev/null; then
   screencapture -x "$out/4-dock.png" 2>/dev/null || true
   [ "$(ax 'count windows' || echo gone)" = 1 ] && pass "opening it again, as its Dock icon does, brought the list back" ||
     fail "after opening it again: $(ax 'count windows' || echo no) windows showing, not 1"
+elif grep -q -- '-1712' "$out/accessibility.txt" 2>/dev/null; then
+  # Asked, and no answer in 10 seconds. GitHub's Mac allows accessibility
+  # (its runs read the buttons), so that's Linger not answering: a failure,
+  # not a Mac that refuses.
+  fail "Linger didn't answer macOS's accessibility in 10 seconds"
 else
   echo "note: this Mac won't let the script use accessibility ($(tail -1 "$out/accessibility.txt" 2>/dev/null)); the screenshots show the window's buttons"
 fi
