@@ -37,11 +37,6 @@ Known work with no issue yet. Starting one begins with an issue, and anything
 from V2, V3 or the anti-goals needs Matt's word first (AGENTS hard rule 10).
 The full text of each is in its archive.
 
-- **A macOS build** (T-705's other half; Windows signing is #372). Developer
-  ID signing, `notarytool` and a stapled ticket, then the two macOS entries in
-  `release.yml` uncommented, in the same pass and never before. Not built on
-  purpose until then (`docs/decisions.md`). Follow Apple's current docs, not
-  memory.
 - **Themes people make themselves** (M14, SPEC §6 "V3 or never"). Six built-in
   themes shipped (#964, #965): only color tokens change, and the contrast test
   checks each. Making your own and sharing it as a file waits on three of

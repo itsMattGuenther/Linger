@@ -134,9 +134,9 @@ jobs:
             | Debian, Ubuntu or Mint | `.deb` |
             | Fedora, RHEL or openSUSE | `.rpm` |
             | Any other Linux | `.AppImage` — make it executable and run it |
-            | macOS | Not built yet — see [decisions.md](https://github.com/${{ github.repository }}/blob/main/docs/decisions.md) |
+            | Mac | Nothing here: the Mac gets Linger from the Mac App Store, from 1.0 |
             | Android phone | `_android-arm64.apk` — download it on the phone |
-            | iPhone | Not yet |
+            | iPhone | Nothing here: [Linger in the App Store](https://apps.apple.com/app/id6824955246) |
 
             The `.msi` is for companies rolling it out to many machines at once.
             If you are not sure, you want the `.exe`.
@@ -187,26 +187,9 @@ jobs:
             os: windows-latest
             rust-target: ""
             args: ""
-          # macOS is deliberately absent (Matt, 2026-08-27 — docs/decisions.md).
-          # Notarization needs an Apple Developer Program membership, and until
-          # there is one, shipping an *unsigned* macOS bundle would be the worst
-          # of the three options: Gatekeeper on recent macOS sends the user into
-          # System Settings to click past "macOS cannot verify this app is free
-          # of malware", and the later move from an ad-hoc signature to a real
-          # Developer ID one is exactly the transition that breaks an app the
-          # updater has replaced in place. Shipping nothing orphans nobody.
-          #
-          # To turn it back on, uncomment these two and do T-705 in the same
-          # pass — an unsigned macOS build is not a step towards a signed one.
-          #
-          # - label: macOS (Apple silicon)
-          #   os: macos-latest
-          #   rust-target: aarch64-apple-darwin
-          #   args: --target aarch64-apple-darwin
-          # - label: macOS (Intel)
-          #   os: macos-latest
-          #   rust-target: x86_64-apple-darwin
-          #   args: --target x86_64-apple-darwin
+          # No Mac here: a Mac gets Linger from the Mac App Store only, never as
+          # a download (Matt, 2026-12-13, docs/decisions.md). mac.yml builds it
+          # and sends it to TestFlight.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
