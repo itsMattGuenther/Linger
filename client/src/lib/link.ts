@@ -86,3 +86,43 @@ export function hostOf(baseUrl: string): string {
   const url = toUrl(baseUrl);
   return url ? url.host : baseUrl;
 }
+
+/**
+ * The address to type into the sign-in box on another device (#1059): the
+ * host, with its port, for an `https://` server, and the whole origin for one
+ * on this computer over plain `http://`, the only `http://` the box keeps
+ * (#208). It comes from the address the app signed in with, so it's one
+ * known to work, and pasted back it reads as the same server.
+ */
+export function signInAddress(baseUrl: string): string {
+  const url = toUrl(baseUrl);
+  if (!url) return baseUrl;
+  return url.protocol === "http:" ? url.origin : url.host;
+}
+
+/**
+ * Where else a server's address works, when that's less than everywhere
+ * (#1059): `device` for one on this computer itself, which no other device
+ * can reach, and `home` for one on a home network (a private address, or a
+ * name only the network itself knows), which works on the same Wi-Fi and not
+ * on a phone away from home. Null for everything else, as far as the address
+ * can tell. Addresses a VPN hands out (`100.64.0.0/10`) aren't home ones: they
+ * work wherever the VPN does.
+ */
+export function addressReach(baseUrl: string): "device" | "home" | null {
+  const url = toUrl(baseUrl);
+  if (!url) return null;
+  const host = url.hostname.toLowerCase();
+  if (LOOPBACK.test(host)) return "device";
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    const home = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+    return home ? "home" : null;
+  }
+  if (host.startsWith("[")) {
+    // Unique local (fc00::/7) and link-local (fe80::/10) addresses.
+    return /^\[(?:f[cd][0-9a-f]{0,2}|fe[89ab][0-9a-f]?):/.test(host) ? "home" : null;
+  }
+  return !host.includes(".") || /\.(?:local|lan|home\.arpa)$/.test(host) ? "home" : null;
+}

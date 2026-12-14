@@ -232,6 +232,13 @@ password. You don't need a new invite: an invite makes a new account.
 Linger always connects securely, so `http://` or `https://` in front of the
 address makes no difference.
 
+Don't know the address? On a computer or phone already signed in, open
+**Settings → Account & App → Signing in Elsewhere**. It shows the address and
+your username, with a **Copy address** button. With several servers, each
+one's card in **Settings → Servers** has them too. A home network address,
+such as `192.168.1.20:8420`, works on another device on the same Wi-Fi, not on
+a phone away from home, and Settings says so under it.
+
 **Making the host account?** Paste the entire private `/setup?token=…` link
 from the server log. Follow [host guide step 4](host-guide.md#4-make-your-host-account).
 Setup links work once and belong only to the host; send friends invites instead.

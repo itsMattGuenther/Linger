@@ -10,7 +10,9 @@
  *
  * - `?section=invites` (any section key): which section shows first.
  * - `?member`: you're not the host, so there's no Hosting.
- * - `?servers`: you're signed in to three servers, so there's Servers.
+ * - `?servers`: you're signed in to three servers, so there's Servers. The
+ *   third is on a home network (#1059). With `&unreached`, a fourth saved
+ *   server Linger hasn't reached yet (#1040).
  * - `?fail`: every save is refused, in the server's words.
  * - `?away`: you're away already.
  * - `?picture`: your status still has a picture, the way an older server
@@ -59,6 +61,7 @@ import { serverVersionLine, type ServerVersion, type UpdateCheck } from "../../s
 import { MIC_TEST_IDLE, type MicTest } from "../../src/next/core/micTest";
 import { type SettingsKey } from "../../src/next/core/settings";
 import type { ThemeId } from "../../src/next/core/theme";
+import type { ServerEntry } from "../../src/next/app/settings/ServersSection";
 import { SettingsView } from "../../src/next/app/settings/SettingsView";
 import type { CloseList, ConversationMode } from "../../src/next/app/settings/WindowsSection";
 import "../../src/next/styles/app.css";
@@ -102,11 +105,22 @@ const OLD_SERVER = query.has("oldserver");
 const LONG = query.has("long");
 const HOUR = 3_600_000;
 
+/** The other servers under `?servers` (#1059): one with a port, one on a home network, and one not reached. */
+const NIGHT_SHIFT = "https://night-shift.example:8443";
+const RAID_NIGHT = "https://192.168.1.20:8420";
+const UNREACHED = "https://old.example.net";
+
 const did: string[] = [];
 const note = (what: string) => {
   did.push(what);
   document.body.dataset.did = did.join("|");
 };
+
+/** The clipboard, which refuses under `?fail` (#1059). */
+async function copyAddress(text: string): Promise<boolean> {
+  note(`copy-address:${text}`);
+  return !FAIL;
+}
 
 /** A save that takes a beat, as the network does, and is refused under `?fail`. */
 function saving(what: string, words = "The server is busy. Try again in a moment."): Promise<string | null> {
@@ -176,9 +190,9 @@ function Fixture() {
   const [members, setMembers] = useState<User[]>([matt, ...cast]);
   const [removed, setRemoved] = useState<User[]>(removedPeople);
   const [server, setServer] = useState({ name: SERVER_NAME, accent: "amber" as string | null });
-  const [order, setOrder] = useState(["home", "work", "raid"]);
+  const [order, setOrder] = useState([SERVER, NIGHT_SHIFT, RAID_NIGHT]);
   // Which server's you the sections show (#719): only the picker changes here.
-  const [picked, setPicked] = useState("home");
+  const [picked, setPicked] = useState(SERVER);
   const [startsAtSignIn, setStartsAtSignIn] = useState(false);
 
   const reaches: Record<string, TalkKeyReach> = {
@@ -212,13 +226,15 @@ function Fixture() {
         : { inputs: ["Built-in microphone", "USB microphone"], outputs: ["Headphones", "Speakers"], default_input: "Built-in microphone", default_output: "Headphones" };
 
   const several = query.has("servers");
-  const serverEntries = order.map((id) =>
-    id === "home"
+  const serverEntries: ServerEntry[] = order.map((id) =>
+    id === SERVER
       ? { id, name: SERVER_NAME, accent: "amber", me, quiet: false, ownWindow: false }
-      : id === "work"
+      : id === NIGHT_SHIFT
         ? { id, name: "Night Shift", accent: "teal", me: { ...me, display_name: "matty" }, quiet: true, ownWindow: false }
         : { id, name: "Raid Night", accent: "violet", me: { ...me, display_name: "Guenther" }, quiet: false, ownWindow: true },
   );
+  // A saved server Linger hasn't reached since it started (#1040): its address is all there is.
+  if (query.has("unreached")) serverEntries.push({ id: UNREACHED, name: "old.example.net", accent: null, me: null });
 
   return (
     <SettingsView
@@ -317,6 +333,8 @@ function Fixture() {
         changePassword: (current, next) => saving(`password:${current.length}:${next.length}`, "That isn't your current password."),
         // `?signinlink`: somebody made you a sign-in link (#581).
         signInLink: query.has("signinlink") ? "Matt made you a sign-in link yesterday. It was used yesterday to set a new password." : null,
+        // Where to sign in elsewhere (#1059): the server picked, as the password is.
+        elsewhere: { server: several ? picked : SERVER, username: me.username, copy: copyAddress },
         archive: {
           phase: archive,
           start: () => {
@@ -393,6 +411,7 @@ function Fixture() {
                 note(`profile:${id}`);
                 setPicked(id);
               },
+              copyAddress,
               onAddServer: () => note("add-server"),
             }
           : undefined

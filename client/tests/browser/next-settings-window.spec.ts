@@ -17,6 +17,20 @@ async function open(page: Page, query = "") {
   await expect.poll(() => did(page)).toContain('intent:{"kind":"window","focused":true,"input":true}');
 }
 
+/** What the window puts on the clipboard, written down on the page. */
+async function clipboardKept(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+}
+
 async function did(page: Page): Promise<string[]> {
   return (await page.evaluate(() => document.body.dataset.did ?? "")).split("|");
 }
@@ -449,13 +463,30 @@ test.describe("your servers", () => {
     await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "addserver" });
   });
 
+  test("Account & App says where to sign in elsewhere, from the address signed in with, and copies it (#1059)", async ({ page }) => {
+    await clipboardKept(page);
+    await open(page, "?section=account");
+    const elsewhere = page.getByRole("tabpanel").getByRole("region", { name: "Signing in Elsewhere" });
+    await expect(elsewhere).toContainText("On another computer or your phone, enter good-company.example and sign in as @matt.");
+    await elsewhere.getByRole("button", { name: "Copy address" }).click();
+    await expect(elsewhere.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await page.evaluate(() => document.body.dataset.copied)).toBe("good-company.example");
+  });
+
   test("a saved server Linger can't reach is in Servers, to sign out of, and goes once the list window lets it go (#1040)", async ({ page }) => {
+    await clipboardKept(page);
     await open(page, "?section=servers&waiting");
     // One server reached and one not is two: Servers is there.
     const list = page.getByRole("list", { name: "Your servers, in order" });
     await expect(list.getByRole("heading")).toHaveText(["The Good Company", "linger.gone.example"]);
     const gone = list.getByRole("listitem").nth(1);
     await expect(gone).toContainText("Can't reach it yet. Linger keeps trying.");
+    // Its address is all that's known, and it can be copied to sign in elsewhere (#1059).
+    await expect(list.getByRole("listitem").first()).toContainText("Sign in elsewhere with good-company.example as @matt");
+    await expect(gone).not.toContainText("Sign in elsewhere");
+    await gone.getByRole("button", { name: "Copy address" }).click();
+    await expect(gone.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await page.evaluate(() => document.body.dataset.copied)).toBe("linger.gone.example");
     // There's no you there to edit or quiet, and nothing to pick between above the sections.
     await expect(gone.getByRole("button", { name: /^Edit your profile/ })).toHaveCount(0);
     await expect(gone.getByRole("switch")).toHaveCount(0);

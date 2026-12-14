@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import type { User } from "../../../generated/User";
+import { signInAddress } from "../../../lib/link";
 import { Button, Card, IconButton, Name, SettingRow, Switch } from "../../kit";
+import { CopyAddressButton, RefusedNote, SignInElsewhereLine, useCopyAddress } from "./SignInElsewhere";
 
 export interface ServerEntry {
   /** The server's address, which is its identity here. */
@@ -30,6 +32,11 @@ export interface ServersProps {
   onSignOut: (id: string) => void;
   /** Profile, for who you are on one server (#719). */
   onProfile?: (id: string) => void;
+  /**
+   * Put a server's address on the clipboard, to sign in to it on another
+   * computer or a phone (#1059): true when it went.
+   */
+  copyAddress: (text: string) => Promise<boolean>;
   onAddServer: () => void;
 }
 
@@ -39,57 +46,13 @@ export function accentStyle(key: string | null): CSSProperties | undefined {
 }
 
 /** Servers, with more than one: each its own account, in your order (MULTI-1, MULTI-4, MULTI-7). */
-export function ServersSection({ servers, onMove, onQuiet, onOwnWindow, onSignOut, onProfile, onAddServer }: ServersProps) {
+export function ServersSection({ servers, onAddServer, ...card }: ServersProps & { phone?: boolean }) {
   return (
     <section className="nx-set-block">
       <ul className="nx-set-servers" aria-label="Your servers, in order">
         {servers.map((server, index) => (
           <li key={server.id}>
-            <Card>
-              <div className="nx-set-server" style={accentStyle(server.accent)}>
-                <div className="nx-set-server-head">
-                  <span className="nx-set-server-mark" aria-hidden="true" />
-                  <h3 className="nx-set-server-name">{server.name}</h3>
-                  <span className="nx-set-server-move">
-                    <IconButton icon="up" label={`Move ${server.name} up`} size="sm" disabled={index === 0} onClick={() => onMove(server.id, -1)} />
-                    <IconButton icon="down" label={`Move ${server.name} down`} size="sm" disabled={index === servers.length - 1} onClick={() => onMove(server.id, 1)} />
-                  </span>
-                </div>
-                {server.me === null ? (
-                  <p className="nx-set-server-you" data-unreached="">
-                    Can't reach it yet. Linger keeps trying.
-                  </p>
-                ) : (
-                  <p className="nx-set-server-you">
-                    You're <Name person={server.me} size="inline" /> here
-                  </p>
-                )}
-                {onQuiet && server.quiet !== undefined ? (
-                  <SettingRow
-                    title="Quiet"
-                    description="No chimes, no bold, no arrival cards. Knocks still reach you."
-                    control={<Switch label={`Quiet, for ${server.name}`} checked={server.quiet} onChange={(on) => onQuiet(server.id, on)} />}
-                  />
-                ) : null}
-                {onOwnWindow && server.ownWindow !== undefined ? (
-                  <SettingRow
-                    title="Own window"
-                    description="A buddy list of its own, for a busy night or a second screen."
-                    control={<Switch label={`Own window, for ${server.name}`} checked={server.ownWindow} onChange={(on) => onOwnWindow(server.id, on)} />}
-                  />
-                ) : null}
-                <div className="nx-set-server-foot">
-                  {onProfile && server.me !== null ? (
-                    <Button size="sm" icon="tag" onClick={() => onProfile(server.id)}>
-                      Edit your profile on {server.name}
-                    </Button>
-                  ) : null}
-                  <Button size="sm" variant="danger" icon="leave" onClick={() => onSignOut(server.id)}>
-                    Sign out of {server.name}
-                  </Button>
-                </div>
-              </div>
-            </Card>
+            <ServerCard server={server} first={index === 0} last={index === servers.length - 1} {...card} />
           </li>
         ))}
       </ul>
@@ -101,5 +64,84 @@ export function ServersSection({ servers, onMove, onQuiet, onOwnWindow, onSignOu
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * One server's card: who you are there, its switches, and where to sign in
+ * to it elsewhere (#1059). A server not reached yet (#1040) shows only what's
+ * known about it, its address, which its name already is, with a Copy
+ * address button by its Sign out.
+ */
+function ServerCard({
+  server,
+  first,
+  last,
+  onMove,
+  onQuiet,
+  onOwnWindow,
+  onSignOut,
+  onProfile,
+  copyAddress,
+  phone,
+}: Omit<ServersProps, "servers" | "onAddServer"> & { server: ServerEntry; first: boolean; last: boolean; phone?: boolean }) {
+  const [said, copy] = useCopyAddress(copyAddress, signInAddress(server.id));
+  return (
+    <Card>
+      <div className="nx-set-server" style={accentStyle(server.accent)}>
+        <div className="nx-set-server-head">
+          <span className="nx-set-server-mark" aria-hidden="true" />
+          <h3 className="nx-set-server-name">{server.name}</h3>
+          <span className="nx-set-server-move">
+            <IconButton icon="up" label={`Move ${server.name} up`} size="sm" disabled={first} onClick={() => onMove(server.id, -1)} />
+            <IconButton icon="down" label={`Move ${server.name} down`} size="sm" disabled={last} onClick={() => onMove(server.id, 1)} />
+          </span>
+        </div>
+        {server.me === null ? (
+          <>
+            <p className="nx-set-server-you" data-unreached="">
+              Can't reach it yet. Linger keeps trying.
+            </p>
+            {said === "refused" ? (
+              <div className="nx-set-server-elsewhere" data-alone="">
+                <RefusedNote said={said} />
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <p className="nx-set-server-you">
+              You're <Name person={server.me} size="inline" /> here
+            </p>
+            <SignInElsewhereLine server={server.id} username={server.me.username} copy={copyAddress} phone={phone} />
+          </>
+        )}
+        {onQuiet && server.quiet !== undefined ? (
+          <SettingRow
+            title="Quiet"
+            description="No chimes, no bold, no arrival cards. Knocks still reach you."
+            control={<Switch label={`Quiet, for ${server.name}`} checked={server.quiet} onChange={(on) => onQuiet(server.id, on)} />}
+          />
+        ) : null}
+        {onOwnWindow && server.ownWindow !== undefined ? (
+          <SettingRow
+            title="Own window"
+            description="A buddy list of its own, for a busy night or a second screen."
+            control={<Switch label={`Own window, for ${server.name}`} checked={server.ownWindow} onChange={(on) => onOwnWindow(server.id, on)} />}
+          />
+        ) : null}
+        <div className="nx-set-server-foot">
+          {onProfile && server.me !== null ? (
+            <Button size="sm" icon="tag" onClick={() => onProfile(server.id)}>
+              Edit your profile on {server.name}
+            </Button>
+          ) : null}
+          {server.me === null ? <CopyAddressButton said={said} onClick={copy} size="sm" /> : null}
+          <Button size="sm" variant="danger" icon="leave" onClick={() => onSignOut(server.id)}>
+            Sign out of {server.name}
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }

@@ -419,15 +419,18 @@ regrouped, plus the new choices this design needs:
   - microphone, speakers, and push to talk with its key.
 - **Notifications:** desktop banners for mentions, plus "always notify me when
   this person posts", everywhere or in chosen rooms.
-- **Account & App:** password, take everything with you (the export), updates,
-  starting Linger when you sign in to the computer (new, #228, off unless
-  turned on), and signing out.
+- **Account & App:** password, signing in elsewhere (the server's address and
+  your username to type on another computer or a phone, with Copy address,
+  #1059), take everything with you (the export), updates, starting Linger
+  when you sign in to the computer (new, #228, off unless turned on), and
+  signing out.
 - **Servers** (with several servers): for each server, who you are there,
-  Quiet, Own window, its place in the order, and signing out of it. Also Add a
-  server. A saved server Linger hasn't reached since it started is listed
-  too, and counts toward several: its address, "Can't reach it yet. Linger
-  keeps trying.", its place, and signing out of it, so one that has shut
-  down doesn't stay at the foot of the list forever (#1040).
+  where to sign in to it elsewhere (#1059), Quiet, Own window, its place in
+  the order, and signing out of it. Also Add a server. A saved server Linger
+  hasn't reached since it started is listed too, and counts toward several:
+  its address, "Can't reach it yet. Linger keeps trying.", Copy address, its
+  place, and signing out of it, so one that has shut down doesn't stay at
+  the foot of the list forever (#1040).
 - **Hosting** (for the host, with the server's name under the label):
   - **Rooms:** make a room, and change the order, names and topics, or archive
     one.

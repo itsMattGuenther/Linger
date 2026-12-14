@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePastedLink } from "./link";
+import { addressReach, parsePastedLink, signInAddress } from "./link";
 
 describe("reading what was pasted into the sign-in box", () => {
   it("understands a server, an invite and a setup link", () => {
@@ -38,5 +38,68 @@ describe("reading what was pasted into the sign-in box", () => {
     // Hosts one parser lets through and another doesn't.
     expect(parsePastedLink("linger!.example")).toBeNull();
     expect(parsePastedLink("https://a$b.example/invite/X")).toBeNull();
+  });
+});
+
+describe("the address to sign in with somewhere else (#1059)", () => {
+  it("is the host, with its port, for an https server, and the whole origin for one on this computer", () => {
+    expect(signInAddress("https://linger.example")).toBe("linger.example");
+    expect(signInAddress("https://linger.example:8443")).toBe("linger.example:8443");
+    expect(signInAddress("https://192.168.1.20:8420")).toBe("192.168.1.20:8420");
+    expect(signInAddress("https://[fd00::1]:8420")).toBe("[fd00::1]:8420");
+    expect(signInAddress("https://xn--bcher-kva.example")).toBe("xn--bcher-kva.example");
+    expect(signInAddress("http://localhost:8080")).toBe("http://localhost:8080");
+    expect(signInAddress("http://127.0.0.1:8420")).toBe("http://127.0.0.1:8420");
+    expect(signInAddress("http://[::1]:8080")).toBe("http://[::1]:8080");
+  });
+
+  it("reads back as the same server when it's typed into the sign-in box", () => {
+    for (const baseUrl of [
+      "https://linger.example",
+      "https://linger.example:8443",
+      "https://192.168.1.20:8420",
+      "https://[fd00::1]:8420",
+      "https://linger_box.lan:8080",
+      "https://xn--bcher-kva.example",
+      "http://localhost:8080",
+      "http://127.0.0.1:8420",
+      "http://[::1]:8080",
+    ]) {
+      expect(parsePastedLink(signInAddress(baseUrl))).toEqual({ kind: "server", baseUrl });
+    }
+  });
+
+  it("says when it works only on this device or on a home network", () => {
+    expect(addressReach("http://localhost:8080")).toBe("device");
+    expect(addressReach("http://127.0.0.1:8420")).toBe("device");
+    expect(addressReach("http://[::1]:8080")).toBe("device");
+    for (const home of [
+      "https://192.168.1.20:8420",
+      "https://10.0.0.5",
+      "https://172.16.0.2",
+      "https://172.31.255.1",
+      "https://169.254.3.4",
+      "https://[fd00::1]:8420",
+      "https://[fe80::1]",
+      "https://linger-box:8420",
+      "https://linger_box.lan:8080",
+      "https://linger.local",
+      "https://linger.home.arpa",
+    ]) {
+      expect(addressReach(home), home).toBe("home");
+    }
+    for (const anywhere of [
+      "https://linger.example",
+      "https://chat.linger.im",
+      "https://172.15.0.1",
+      "https://172.32.0.1",
+      "https://8.8.8.8",
+      "https://100.101.102.103",
+      "https://[2001:db8::1]",
+      "https://box.tail1234.ts.net",
+      "https://localhost.example",
+    ]) {
+      expect(addressReach(anywhere), anywhere).toBeNull();
+    }
   });
 });
