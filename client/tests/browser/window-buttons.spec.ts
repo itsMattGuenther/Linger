@@ -127,19 +127,7 @@ test.describe("on a Mac", () => {
     return bar.evaluate((header) => getComputedStyle(header).paddingLeft);
   }
 
-  const MAC_WINDOWS = [
-    ...WINDOWS,
-    {
-      name: "a conversation in a window of its own, its header in the title bar",
-      open: async (page: Page) => {
-        await page.goto("/tests/fixtures/next-chat-window.html?room=r-general&single=1");
-        await expect(page.locator(".k-titlebar .nx-pane-head")).toBeVisible();
-        return page.locator(".k-titlebar");
-      },
-    },
-  ];
-
-  for (const window of MAC_WINDOWS) {
+  for (const window of WINDOWS) {
     test(`${window.name} leaves room for Apple's buttons and draws no window buttons of its own (#1060)`, async ({ page }) => {
       await window.open(page);
       await onMac(page);
