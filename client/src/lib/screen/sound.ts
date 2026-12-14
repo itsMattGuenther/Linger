@@ -10,9 +10,9 @@ import { readSound } from "./frames";
  * The sound is captured by the desktop shell, never by the web engine: the
  * engine's own capture of the computer's sound would take in Linger's voice
  * call too, and send everybody's voices back to them, late. The shell's
- * leaves out everything Linger plays (`src-tauri/src/screen_sound.rs`). Only
- * the Windows app captures for now; Linux needs Linger's own streams left out
- * of PipeWire's graph first.
+ * leaves out everything Linger plays (`src-tauri/src/screen_sound.rs`): the
+ * Windows app's, the Linux app's through PipeWire (#1034), and a Mac app's
+ * from its share's own capture (#1062).
  */
 
 /** A remembered on/off, with its listeners. */

@@ -93,8 +93,9 @@ impl Speed {
 
     /// The biggest frame sent (PROTOCOL §8): today's 1 MiB at Low and High,
     /// which every server takes, and Best's and Original's own.
-    // Sent by the Windows shell itself (`screen_shell.rs`, #1030).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    // Sent by the Windows and Mac shells themselves (`screen_shell.rs`,
+    // #1030, #1062).
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     pub fn frame_bytes(self) -> usize {
         if self.big() {
             self.quality.ceiling().frame_bytes
@@ -106,8 +107,9 @@ impl Speed {
     /// How much may wait to go on the screen socket before the share skips
     /// to a key frame (`share.ts`'s `mostWaiting`): about two seconds at
     /// High, and room for a few of Best's and Original's bigger key frames.
-    // Sent by the Windows shell itself (`screen_shell.rs`, #1030).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    // Sent by the Windows and Mac shells themselves (`screen_shell.rs`,
+    // #1030, #1062).
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     pub fn most_waiting(self) -> usize {
         if self.big() {
             6_000_000

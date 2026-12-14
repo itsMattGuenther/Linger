@@ -7,8 +7,9 @@ name: screen sharing on a Mac
 # runner's screen without asking anybody, capture it, encode it and hand it
 # over in the socket's shape, as a share does; where it doesn't, that test
 # says so and stops. macOS's own picker can't be pressed by a test: a person
-# on a real Mac tries it (#1062). It runs when the shell's screen code
-# changes, and when asked.
+# on a real Mac tries it (#1062). It runs when the shell's screen code or
+# its packages change (the Mac's frameworks come in through them), and when
+# asked.
 on:
   pull_request:
     paths:
@@ -16,6 +17,8 @@ on:
       - client/src-tauri/src/screen_shell/**
       - client/src-tauri/src/screen_sound.rs
       - client/src-tauri/src/screen_sound/**
+      - client/src-tauri/Cargo.toml
+      - client/src-tauri/Cargo.lock
       - .github/workflows/screen-mac.yml
   workflow_dispatch:
 

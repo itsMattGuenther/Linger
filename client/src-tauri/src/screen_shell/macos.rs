@@ -248,25 +248,23 @@ define_class!(
 
     unsafe impl SCContentSharingPickerObserver for Chooser {
         #[unsafe(method(contentSharingPicker:didCancelForStream:))]
-        fn cancelled(&self, picker: &SCContentSharingPicker, _stream: Option<&SCStream>) {
-            self.answer(picker, Err(Refused::Declined));
+        fn cancelled(&self, _picker: &SCContentSharingPicker, _stream: Option<&SCStream>) {
+            self.answer(Err(Refused::Declined));
         }
 
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
         fn picked(
             &self,
-            picker: &SCContentSharingPicker,
+            _picker: &SCContentSharingPicker,
             filter: &SCContentFilter,
             _stream: Option<&SCStream>,
         ) {
-            self.answer(picker, Ok(Picked(filter.retain())));
+            self.answer(Ok(Picked(filter.retain())));
         }
 
         #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
         fn failed(&self, error: &NSError) {
-            // SAFETY: the shared picker, as `pick` opened it.
-            let picker = unsafe { SCContentSharingPicker::sharedPicker() };
-            self.answer(&picker, Err(Refused::NoScreen(said(error))));
+            self.answer(Err(Refused::NoScreen(said(error))));
         }
     }
 );
@@ -280,22 +278,33 @@ impl Chooser {
         unsafe { msg_send![super(this), init] }
     }
 
-    /// Answer once, and close the picker: it stays out of the menu bar's
-    /// Control Center until the next Share.
-    fn answer(&self, picker: &SCContentSharingPicker, answer: Result<Picked, Refused>) {
+    /// Answer once, then close the picker, so it stays out of the menu
+    /// bar's Control Center until the next Share. Closing waits until
+    /// ScreenCaptureKit's call to this observer has returned: taking an
+    /// observer out of the picker, or letting go of the last hold on it
+    /// (`PICKING`'s: macOS holds it weakly), from inside that call isn't
+    /// safe. A newer Share's picker, opened meanwhile, is left open.
+    fn answer(&self, answer: Result<Picked, Refused>) {
         let waiting = lock(&self.ivars().answer).take();
         if let Some(waiting) = waiting {
             let _ = waiting.send(answer);
         }
-        // SAFETY: this observer, added by `pick`.
-        unsafe {
-            picker.removeObserver(ProtocolObject::from_ref(self));
-            picker.setActive(false);
-        }
-        let mut held = lock(&PICKING);
-        if held.as_ref().is_some_and(|held| ptr::eq(&*held.0, self)) {
-            held.take();
-        }
+        let this = Held(self.retain());
+        DispatchQueue::main().exec_async(move || {
+            // SAFETY: the shared picker, and this observer, added by `pick`.
+            unsafe {
+                let picker = SCContentSharingPicker::sharedPicker();
+                picker.removeObserver(ProtocolObject::from_ref(&*this.0));
+                let mut held = lock(&PICKING);
+                if held
+                    .as_ref()
+                    .is_some_and(|held| ptr::eq(&*held.0, &*this.0))
+                {
+                    held.take();
+                    picker.setActive(false);
+                }
+            }
+        });
     }
 }
 
@@ -1151,6 +1160,16 @@ impl Sounder {
 impl Drop for SoundOn {
     fn drop(&mut self) {
         lock(&self.sounder.taker.sound).take();
+        // And macOS stops capturing it, so nothing is taken that isn't sent.
+        // A stream already stopped turns it down; nothing waits on the answer.
+        // SAFETY: the stream's own settings, changed and handed back.
+        unsafe {
+            let stream = &self.sounder.stream;
+            stream.config.setCapturesAudio(false);
+            stream
+                .stream
+                .updateConfiguration_completionHandler(&stream.config, None);
+        }
     }
 }
 

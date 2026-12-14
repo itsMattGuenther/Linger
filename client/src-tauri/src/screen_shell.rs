@@ -195,6 +195,14 @@ fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
     shares.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether this Mac shares a screen (`macos::available`): asked for the
+/// computer's sound too, which a Mac's share carries (`screen_sound.rs`,
+/// #1062).
+#[cfg(target_os = "macos")]
+pub fn mac_shares() -> bool {
+    macos::available()
+}
+
 /// Whether this app shares a screen from the shell: Linux, with the
 /// desktop's screen-sharing portal and GStreamer's PipeWire and VP8 plugins;
 /// Windows, with Windows Graphics Capture and a graphics card whose H.264
