@@ -340,9 +340,9 @@ function TalkReach({ reach }: { reach: TalkKeyReach }) {
     // (#1061), whose name sounds like more than Linger does.
     return (
       <Note>
-        Works with a game or any other app in front once macOS allows it: turn on Linger in System Settings, under Privacy & Security, Input Monitoring.
-        Linger asks the first time you join voice with push to talk on. It still listens only for this one key, only while you're in voice. Until then, it
-        works while a Linger window is in front.
+        Works with a game or any other app in front once macOS allows it. Join voice with push to talk on and Linger asks; then turn on Linger in System
+        Settings, under Privacy & Security, Input Monitoring, and let macOS quit and reopen Linger if it offers to. It still listens only for this one key,
+        only while you're in voice. Until then, it works while a Linger window is in front.
       </Note>
     );
   }

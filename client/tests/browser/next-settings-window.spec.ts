@@ -729,27 +729,48 @@ test("push-to-talk and its key are told to the list window as they change, for t
   expect(await page.evaluate(() => window.localStorage.getItem("linger.voice.pushToTalkKey"))).toBe("AltRight");
 });
 
-test("on a Mac that hasn't allowed the talk key, Settings asks again when it's back in front, and stops once it's allowed (#1061)", async ({ page }) => {
-  await open(page, "?section=sound&macinput");
-  await page.getByRole("switch", { name: "Push to talk" }).click();
-  const panel = page.getByRole("tabpanel");
-  await expect(panel).toContainText("turn on Linger in System Settings, under Privacy & Security, Input Monitoring");
-  const asked = async () => (await did(page)).filter((line) => line === "talkreach").length;
-  // The person turns it on in System Settings and comes back to Settings.
-  await page.evaluate(() => {
-    window.shell?.allowTalkKey();
-    window.dispatchEvent(new Event("focus"));
+test.describe("on a Mac (#1061)", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko)" });
+
+  test("Settings asks again how far the talk key reaches each time it's back in front, so Input Monitoring turned on or off shows", async ({ page }) => {
+    await open(page, "?section=sound&macinput");
+    await page.getByRole("switch", { name: "Push to talk" }).click();
+    const panel = page.getByRole("tabpanel");
+    await expect(panel).toContainText("then turn on Linger in System Settings, under Privacy & Security, Input Monitoring");
+    // The person turns it on in System Settings and comes back to Settings.
+    await page.evaluate(() => {
+      window.shell?.allowTalkKey(true);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(panel).toContainText("Works with a game or any other app in front: Linger listens for this one key");
+    await expect(panel).not.toContainText("Input Monitoring");
+    // And off again.
+    await page.evaluate(() => {
+      window.shell?.allowTalkKey(false);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(panel).toContainText("then turn on Linger in System Settings, under Privacy & Security, Input Monitoring");
   });
-  await expect(panel).toContainText("Works with a game or any other app in front: Linger listens for this one key");
-  await expect(panel).not.toContainText("Input Monitoring");
-  // Allowed, coming back to the front asks nothing: the next question is
-  // the one a new key asks.
+});
+
+test("on Windows, Settings coming back to the front doesn't ask again how far the talk key reaches: nothing there turns it off (#1061)", async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
+  });
+  const page = await context.newPage();
+  // The shell answers "anywhere", as Windows' does.
+  await open(page, "?section=sound&macinput=on");
+  await page.getByRole("switch", { name: "Push to talk" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Works with a game or any other app in front");
+  const asked = async () => (await did(page)).filter((line) => line === "talkreach").length;
+  // The next question is the one a new key asks, not the window's focus.
   const before = await asked();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "Change" }).click();
   await page.keyboard.press("AltRight");
   await expect.poll(asked).toBeGreaterThan(before);
   expect(await asked()).toBe(before + 1);
+  await context.close();
 });
 
 test.describe("the server's version, for its host (#314)", () => {

@@ -506,7 +506,7 @@ test.describe("this app", () => {
     // already be picked: it reaches past Linger once allowed (#1061).
     await open(page, "?section=sound&reach=permission");
     await expect(panel(page)).toContainText(
-      "Works with a game or any other app in front once macOS allows it: turn on Linger in System Settings, under Privacy & Security, Input Monitoring.",
+      "Join voice with push to talk on and Linger asks; then turn on Linger in System Settings, under Privacy & Security, Input Monitoring, and let macOS quit and reopen Linger if it offers to.",
     );
     await expect(panel(page)).toContainText("Until then, it works while a Linger window is in front.");
     await page.getByRole("button", { name: "Change" }).click();

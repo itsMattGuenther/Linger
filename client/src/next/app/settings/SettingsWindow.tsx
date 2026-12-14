@@ -41,7 +41,7 @@ import { UPDATE_SAID, type UpdateSaid } from "../../core/updates";
 import { loadArrivalCards, saveArrivalCards } from "../../core/arrivals";
 import { loadDmAlerts, saveDmAlerts } from "../../core/dmAlerts";
 import { refusal, setStartsAtSignIn, START_GUIDE_URL, type StartAtSignIn, startsAtSignIn, unanswered } from "../../core/autostart";
-import { loadCloseList, saveCloseList } from "../../core/closing";
+import { desktopOf, loadCloseList, saveCloseList } from "../../core/closing";
 import { loadMode } from "../../core/conversations";
 import { isSettingsKey } from "../../core/keys";
 import type { Following } from "../../core/mirror";
@@ -402,18 +402,18 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   }, []);
 
   // How far the talk key reaches here (#500), with the chosen key named for
-  // Hyprland's bind line: asked again when another key is picked, and, while
-  // macOS hasn't allowed it (#1061), each time Settings comes back to the
-  // front, since that's where the person turns it on.
+  // Hyprland's bind line: asked again when another key is picked, and, on a
+  // Mac (#1061), each time Settings comes back to the front, since System
+  // Settings is where Input Monitoring is turned on, or off again.
   const [talkReach, setTalkReach] = useState<TalkKeyReach | null>(null);
   const [reachAsked, setReachAsked] = useState(0);
-  const waitingOnMac = talkReach?.kind === "permission";
+  const onMac = talkReach?.kind === "permission" || (talkReach?.kind === "anywhere" && desktopOf(navigator.userAgent) === "mac");
   useEffect(() => {
-    if (!waitingOnMac) return;
+    if (!onMac) return;
     const again = () => setReachAsked((asked) => asked + 1);
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
-  }, [waitingOnMac]);
+  }, [onMac]);
   useEffect(() => {
     if (!isTauri()) return;
     let alive = true;

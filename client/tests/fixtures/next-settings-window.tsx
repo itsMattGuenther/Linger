@@ -19,9 +19,9 @@
  * `?autostart=none` is a computer where it isn't offered, and
  * `?autostart=hyprland` is a desktop that won't start it by itself.
  * `?macinput` is a Mac where macOS hasn't allowed the talk key under Input
- * Monitoring yet (#1061), and `window.shell.allowTalkKey()` is the person
- * turning it on in System Settings. Elsewhere the shell says nothing about
- * the talk key's reach.
+ * Monitoring yet (#1061), and `window.shell.allowTalkKey(on)` is the person
+ * turning it on or off in System Settings; `?macinput=on` starts allowed.
+ * Without it the shell says nothing about the talk key's reach.
  * The server runs 0.4.4 and so does the newest release; `?serverVersion=0.4.3`
  * has the server answer an older one (#314).
  * `window.shell.prefs(prefs)` is the list window saying your servers'
@@ -79,7 +79,7 @@ let rules: NotifyRule[] = [];
 // What the computer has for starting at sign-in: the only record there is.
 const startup = query.get("autostart");
 let startsAtSignIn = startup === "on";
-let macAllows = false;
+let macAllows = query.get("macinput") === "on";
 
 /**
  * The shell's microphone test stops listening: what it heard, then "done"
@@ -238,8 +238,8 @@ declare global {
       updateSaid: (said: { problem: string | null; waiting: boolean }) => void;
       /** The list window says which saved servers it hasn't reached yet, the `n`th time that changed (#1040). */
       waiting: (servers: string[], n: number) => void;
-      /** The person allows Linger under macOS's Input Monitoring, in System Settings (#1061). */
-      allowTalkKey: () => void;
+      /** The person turns Linger on or off under macOS's Input Monitoring, in System Settings (#1061). */
+      allowTalkKey: (on: boolean) => void;
     };
   }
 }
@@ -249,8 +249,8 @@ window.shell = {
   prefs: (prefs) => desktop.deliver("next:serverprefs", { v: 1, prefs }),
   updateSaid: (said) => desktop.deliver("next:update-said", { v: 1, ...said }),
   waiting: (servers, n) => desktop.deliver("next:waiting", { v: 1, owner: "main", n, servers }),
-  allowTalkKey: () => {
-    macAllows = true;
+  allowTalkKey: (on) => {
+    macAllows = on;
   },
 };
 
