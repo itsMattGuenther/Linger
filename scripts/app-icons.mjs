@@ -81,10 +81,14 @@ const ART = {
   dusk: { ground: "#2b3a67", door: line("#dbe2f5") },
   original: { ground: NIGHT, porch: true },
 };
-// On a phone's own icon the door fills a little over half; Android shows
-// only the middle two-thirds of its layers, so its door is drawn smaller.
-const FULL_BOX = 573.4;
-const LAYER_BOX = 341;
+// On a phone's own icon the door is about 72% of the tile's height (#1065,
+// Matt's pick from a side-by-side, 2026-12-14). Android shows only the middle
+// two-thirds of its layers (72 of 108 dp), so its door is drawn at two-thirds
+// the size to fill the same share. The step's ends then stay inside Android's
+// safe zone, the middle 66 dp circle that no launcher's mask or motion cuts
+// into, which they would leave at a LAYER_BOX of about 546.
+const FULL_BOX = 802.8;
+const LAYER_BOX = FULL_BOX * (72 / 108);
 
 // The door's four shapes, read from the logo so the icons can't drift from it.
 const LOGO = readFileSync(join(ROOT, "assets/logo/linger-door.svg"), "utf8");
