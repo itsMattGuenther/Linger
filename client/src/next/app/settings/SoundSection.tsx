@@ -213,7 +213,7 @@ export function SoundSection({ sound, onSound, onPreview, voice, onVoice, device
           />
           <SettingRow
             title="Remove background noise"
-            description="Takes out steady sounds behind your voice, like a fan or a hum. Turn it off to send music or an instrument as it is."
+            description="Takes out the sounds behind your voice, like a fan or a hum. Turn it off to send music or an instrument as it is."
             control={
               <Switch label="Remove background noise" checked={voice.cleanUp.noise} onChange={(noise) => onVoice({ ...voice, cleanUp: { ...voice.cleanUp, noise } })} />
             }

@@ -106,7 +106,9 @@ Consequences:
    microphone as a browser would (#904, #906, `voice/cleanup.rs`): rumble filter,
    echo cancelling, noise suppression, automatic levelling and a limiter, from
    `sonora`, a Rust port of WebRTC's audio processing, on each frame between the
-   device and the encoder. The echo canceller is told what the speakers play by a
+   device and the encoder. Between its noise suppression and its levelling,
+   RNNoise (`nnnoiseless`, pure Rust) takes out what's left behind the voice,
+   such as a fan (#1055). The echo canceller is told what the speakers play by a
    tap on the output mix (`Played` in `voice/device.rs`), shared by a call's
    microphone and speakers, which are opened together.
    Mute and deafen are enforced here too: the outgoing encoder receives silence

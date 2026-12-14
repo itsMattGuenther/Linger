@@ -26,6 +26,10 @@ empties the list (`docs/releasing.md`).
   (`docs/releasing.md`, "The Microsoft Store"), public from the start. Once
   the listing is live, the README and the user guide point Windows users to
   it, and the notes say how somebody on the download moves over.
+- **Remove background noise is much stronger on a computer** (#1055). A fan,
+  an air conditioner or a washer behind you is close to silent between your
+  words now, where it used to come through, turned up with a quiet voice. The
+  phone app is unchanged.
 
 ## Written down, not planned
 

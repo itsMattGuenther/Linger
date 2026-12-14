@@ -50,6 +50,13 @@ strip = true
 [profile.dev.package.pulseaudio]
 opt-level = 3
 
+# The noise remover (#1055, `voice::cleanup`) takes a millisecond of every ten
+# built unoptimized, against a thirtieth of that optimized: a tenth of a
+# processor core for every open microphone in `pnpm tauri dev` and the tests.
+# Optimized here too, it's the same as in the app people download.
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+
 [lib]
 name = "linger_client_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -265,10 +272,17 @@ webrtc = "0.14"
 cpal = "0.18"
 opus = "0.4"
 # The microphone cleaned up before it's sent, as a browser cleans a call's
-# (#904, `voice::cleanup`): rumble filter, noise suppression, automatic
-# levelling and a limiter. A Rust port of WebRTC's audio processing, so, like
-# `webrtc`, it needs nothing installed and builds wherever the app does.
+# (#904, `voice::cleanup`): rumble filter, echo cancelling, noise
+# suppression, automatic levelling and a limiter. A Rust port of WebRTC's
+# audio processing, so, like `webrtc`, it needs nothing installed and builds
+# wherever the app does.
 sonora = "0.3"
+# The second noise remover in that clean-up (#1055): RNNoise, which has
+# learned what a voice sounds like, in pure Rust. WebRTC's suppression alone
+# let a ceiling fan through. Its model is built in; with the FFT it brings,
+# it adds about 1.2 MB to the app. Without its defaults, which are a
+# command-line tool's.
+nnnoiseless = { version = "0.5", default-features = false }
 async-trait = "0.1"
 bytes = "1"
 thiserror = "2"

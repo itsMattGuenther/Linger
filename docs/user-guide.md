@@ -883,8 +883,9 @@ on to begin with:
 - **Even out my volume** brings your voice to a normal speaking level, so
   nobody has to turn you up. Turn it off if your own audio gear already
   does this.
-- **Remove background noise** takes out steady sounds behind your voice,
-  like a fan. Turn it off to send music or an instrument as it is.
+- **Remove background noise** takes out the sounds behind your voice, like
+  a fan or an air conditioner, so they're close to silent between your
+  words. Turn it off to send music or an instrument as it is.
 - **Remove echo** stops what comes out of your speakers going back in
   through your microphone. With headphones there's nothing to remove.
 
