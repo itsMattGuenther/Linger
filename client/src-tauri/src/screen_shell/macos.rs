@@ -890,10 +890,8 @@ impl Ending {
 /// The computer's sound, while the share sends it.
 type Heard = Box<dyn FnMut(Vec<u8>) + Send>;
 
-/// Where the computer's sound goes while it's on, and which turning-on it
-/// is: only that one's `SoundOn` turns it off.
+/// Where the computer's sound goes while it's on.
 struct SoundTo {
-    turn: u64,
     packets: crate::screen_sound::Packets,
     heard: Heard,
 }
@@ -902,9 +900,12 @@ struct SoundTo {
 struct Taker {
     shared: Arc<Shared>,
     ending: Arc<Ending>,
+    /// Where the sound goes while it's on. A share has one capture, so its
+    /// sound has one owner (`SoundOn`) at a time.
     sound: Mutex<Option<SoundTo>>,
-    /// The last turning-on of the sound (`SoundTo::turn`).
-    turns: std::sync::atomic::AtomicU64,
+    /// Held while the sound is turned on or off, so where it goes and
+    /// macOS's setting for it change together.
+    sound_switch: Mutex<()>,
     /// Stretches of sound macOS handed over while it was on, silent or not:
     /// for the tests, which have nothing playing.
     #[cfg(test)]
@@ -1141,11 +1142,10 @@ pub struct Sounder {
     taker: Arc<Taker>,
 }
 
-/// The computer's sound going with the share; dropping it stops it, unless
-/// it was turned on again since.
+/// The computer's sound going with the share, its one owner; dropping it
+/// stops it.
 pub struct SoundOn {
     sounder: Sounder,
-    turn: u64,
 }
 
 impl Sounder {
@@ -1154,19 +1154,22 @@ impl Sounder {
     ///
     /// # Errors
     ///
-    /// Why it couldn't start: no Opus encoder, or macOS refused the sound.
+    /// Why it couldn't start: it's on already (a share's sound has one
+    /// owner, so a second "send it" for the share goes without), no Opus
+    /// encoder, or macOS refused the sound.
     pub fn start(&self, heard: impl FnMut(Vec<u8>) + Send + 'static) -> Result<SoundOn, String> {
+        let _switch = lock(&self.taker.sound_switch);
         let packets = crate::screen_sound::Packets::new()?;
-        let turn = self
-            .taker
-            .turns
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            + 1;
-        *lock(&self.taker.sound) = Some(SoundTo {
-            turn,
-            packets,
-            heard: Box::new(heard),
-        });
+        {
+            let mut sound = lock(&self.taker.sound);
+            if sound.is_some() {
+                return Err("the sound is on for this share already".into());
+            }
+            *sound = Some(SoundTo {
+                packets,
+                heard: Box::new(heard),
+            });
+        }
         // SAFETY: the stream's own settings, changed and handed back.
         let updated = unsafe {
             self.stream.config.setCapturesAudio(true);
@@ -1177,44 +1180,34 @@ impl Sounder {
             })
         };
         if let Err(why) = updated {
-            self.taker.sound_off(turn);
+            lock(&self.taker.sound).take();
+            self.capture_off();
             return Err(why);
         }
         Ok(SoundOn {
             sounder: self.clone(),
-            turn,
         })
     }
-}
 
-impl Taker {
-    /// Stop sending the sound `turn` turned on, if it's still that one's.
-    fn sound_off(&self, turn: u64) -> bool {
-        let mut sound = lock(&self.sound);
-        let mine = sound.as_ref().is_some_and(|to| to.turn == turn);
-        if mine {
-            sound.take();
+    /// Tell macOS to stop capturing the sound, so nothing is taken that
+    /// isn't sent. A stream already stopped turns it down; nothing waits on
+    /// the answer. Called with `sound_switch` held.
+    fn capture_off(&self) {
+        // SAFETY: the stream's own settings, changed and handed back.
+        unsafe {
+            self.stream.config.setCapturesAudio(false);
+            self.stream
+                .stream
+                .updateConfiguration_completionHandler(&self.stream.config, None);
         }
-        mine
     }
 }
 
 impl Drop for SoundOn {
     fn drop(&mut self) {
-        // Turned on again since: that one is going, and stays on.
-        if !self.sounder.taker.sound_off(self.turn) {
-            return;
-        }
-        // And macOS stops capturing it, so nothing is taken that isn't sent.
-        // A stream already stopped turns it down; nothing waits on the answer.
-        // SAFETY: the stream's own settings, changed and handed back.
-        unsafe {
-            let stream = &self.sounder.stream;
-            stream.config.setCapturesAudio(false);
-            stream
-                .stream
-                .updateConfiguration_completionHandler(&stream.config, None);
-        }
+        let _switch = lock(&self.sounder.taker.sound_switch);
+        lock(&self.sounder.taker.sound).take();
+        self.sounder.capture_off();
     }
 }
 
@@ -1302,7 +1295,7 @@ impl Capture {
             shared: shared.clone(),
             ending: ending.clone(),
             sound: Mutex::new(None),
-            turns: std::sync::atomic::AtomicU64::new(0),
+            sound_switch: Mutex::new(()),
             #[cfg(test)]
             sound_heard: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -1798,32 +1791,35 @@ mod tests {
                     let head = linger_core::screen::ScreenSoundHead::read(first);
                     assert!(head.is_some(), "a sound packet in the socket's shape");
                 }
-                // Turned on again, the older one let go of doesn't turn the
-                // newer off; the newer let go of does.
-                let again = sounder.start(|_packet| {}).expect("on again");
+                // One owner: turning it on again while it's on is refused,
+                // and the first still goes.
+                assert!(sounder.start(|_packet| {}).is_err(), "on twice");
+                assert!(lock(&capture.taker.sound).is_some(), "the first still on");
                 drop(sound);
-                assert!(
-                    lock(&capture.taker.sound).is_some(),
-                    "the newer is still on"
-                );
-                drop(again);
-                assert!(lock(&capture.taker.sound).is_none(), "off with the newer");
-                // And macOS stops handing it over, where it handed any over.
-                std::thread::sleep(Duration::from_millis(500));
+                assert!(lock(&capture.taker.sound).is_none(), "off with its owner");
+                // And macOS stops handing it over, where it handed any over:
+                // a quiet second, within a few.
                 let given = || {
                     capture
                         .taker
                         .sound_given
                         .load(std::sync::atomic::Ordering::Relaxed)
                 };
-                let before = given();
-                std::thread::sleep(Duration::from_secs(1));
                 if heard > 0 {
-                    assert_eq!(
-                        given(),
-                        before,
-                        "macOS still captures the sound once it's off"
-                    );
+                    let deadline = Instant::now() + Duration::from_secs(6);
+                    let mut last = given();
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                        let now = given();
+                        if now == last {
+                            break;
+                        }
+                        assert!(
+                            Instant::now() < deadline,
+                            "macOS still captures the sound 6 s after it's off"
+                        );
+                        last = now;
+                    }
                 } else {
                     eprintln!("note: no sound came here, so its stopping can't be seen");
                 }

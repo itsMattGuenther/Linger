@@ -55,7 +55,10 @@ jobs:
           mkdir -p client/dist
           cargo clippy --manifest-path client/src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: the screen tests (shell, on a Mac)
-        # One test at a time, as there's one screen.
+        # One test at a time, as there's one screen. GitHub's Mac shares a
+        # screen, so the tests may insist on it here.
+        env:
+          LINGER_MAC_SHARES: "1"
         run: |
           mkdir -p client/dist
           cargo test --manifest-path client/src-tauri/Cargo.toml --lib screen_ -- --nocapture --test-threads=1

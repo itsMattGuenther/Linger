@@ -535,8 +535,9 @@ on a world that has changed.
   didn't run for the screen socket's shapes in `linger-core`. Caught by
   the review gate's second round. *Missed because* the fixes were tested
   for what they turned on, not for staying off or for the runner they ran
-  on. *Changed:* the capture test checks no more sound comes once it's off
-  (where any came), the sound test must say yes on GitHub's Mac, both
+  on. *Changed:* the capture test checks the sound goes quiet within a few
+  seconds of being off (where any came), the sound test must say yes on
+  GitHub's Mac (`screen-mac.yml` says it's that Mac), both
   comments say what's true, and the workflow runs on
   `crates/linger-core/src/screen.rs`.
 
@@ -1305,13 +1306,17 @@ shell for Linux.
 Something that's right when it runs alone, and wrong when a second copy of
 it, or another program, runs at the same time.
 
-- **#1073: a Mac share's sound turned on twice, the older let go of, turned
-  both off.** A share has one capture, so letting go of any turning-on of
-  its sound emptied the one place the sound goes and told macOS to stop.
-  Caught by the review gate's second round. *Missed because* a share's
-  sound is turned on once, and the tests turned it on once. *Changed:* each
-  turning-on has its own number, and only the newest one turns it off, with
-  that tried in the Mac capture test.
+- **#1073 (2 catches): a Mac share's sound turned on twice, then let go of
+  once, turned both off.** A share has one capture, so letting go of any
+  turning-on of its sound emptied the one place the sound goes and told
+  macOS to stop. Caught by the review gate's second round. The first fix
+  numbered each turning-on so only the newest turned it off, and the third
+  round found that wrong too: the newest can be the one refused, and a
+  turning-off could land between another's two steps. *Missed because* a
+  share's sound is turned on once, and the tests turned it on once.
+  *Changed:* the sound has one owner, a second turning-on while it's on is
+  refused, and one lock covers each turning on or off, tried in the Mac
+  capture test.
 
 - **#822: two share sign-ins asked at once could sign the app out.** The
   renewal waited only for the newest ask, so with two out, it could spend
