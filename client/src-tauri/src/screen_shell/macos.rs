@@ -1697,10 +1697,27 @@ mod tests {
         looks
             .recv_timeout(Duration::from_secs(5))
             .expect("a look for black");
-        // The sound, where this Mac has any to give: turned on, it starts.
+        // The sound, turned on partway as a share turns it on: how many
+        // packets came in two seconds, for the log. None proves nothing on
+        // a Mac with no sound device, so it isn't held to a number.
         let sounder = capture.sounder().expect("a sounder");
-        match sounder.start(|_packet| {}) {
-            Ok(sound) => drop(sound),
+        let (packets_in, packets) = mpsc::channel();
+        match sounder.start(move |packet| {
+            let _ = packets_in.send(packet);
+        }) {
+            Ok(sound) => {
+                std::thread::sleep(Duration::from_secs(2));
+                drop(sound);
+                let sent: Vec<Vec<u8>> = packets.try_iter().collect();
+                eprintln!(
+                    "note: {} packets of the computer's sound in 2 s",
+                    sent.len()
+                );
+                if let Some(first) = sent.first() {
+                    let head = linger_core::screen::ScreenSoundHead::read(first);
+                    assert!(head.is_some(), "a sound packet in the socket's shape");
+                }
+            }
             Err(why) => eprintln!("note: the computer's sound didn't start here: {why}"),
         }
         capture.stop();
