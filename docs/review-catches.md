@@ -220,6 +220,14 @@ to be right for every shape that window takes.
 
 ## A fallback wider than the case it's for
 
+- **#1068: every private IPv6 address was called a home one.** Settings'
+  note that an address works only on the same Wi-Fi (#1059) covered all of
+  `fc00::/7`, Tailscale's `fd7a:115c:a1e0::/48` with it, though the same
+  function already let Tailscale's IPv4 range through. Caught by Greptile.
+  *Missed because* the VPN case was thought of for IPv4 alone. *Changed:*
+  `addressReach` lets Tailscale's IPv6 range through too, with tests in
+  `link.test.ts`.
+
 - **#372: any error asking Windows for the app's package counted as being
   the Store's copy.** `in_store_package` treated every answer but "no
   package" as packaged, so an error it didn't expect would have stopped

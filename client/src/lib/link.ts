@@ -106,7 +106,8 @@ export function signInAddress(baseUrl: string): string {
  * can reach, and `home` for one on a home network (a private address, or a
  * name under a suffix only a local network answers for), which works on the
  * same Wi-Fi and not on a phone away from home. Null for everything else, as
- * far as the address can tell. Addresses a VPN hands out (`100.64.0.0/10`)
+ * far as the address can tell. Addresses a VPN hands out (`100.64.0.0/10`,
+ * and Tailscale's `fd7a:115c:a1e0::/48`, inside the private IPv6 range)
  * aren't home ones: they work wherever the VPN does. Nor are names of one
  * word, which a VPN's own names can be.
  */
@@ -122,6 +123,7 @@ export function addressReach(baseUrl: string): "device" | "home" | null {
     return home ? "home" : null;
   }
   if (host.startsWith("[")) {
+    if (host.startsWith("[fd7a:115c:a1e0:")) return null;
     // Unique local (fc00::/7) and link-local (fe80::/10) addresses: four
     // digits, since the parser drops leading zeros (`fd::1` is 00fd).
     return /^\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host) ? "home" : null;

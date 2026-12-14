@@ -95,6 +95,9 @@ describe("the address to sign in with somewhere else (#1059)", () => {
       "https://172.32.0.1",
       "https://8.8.8.8",
       "https://100.101.102.103",
+      // Tailscale's IPv6 addresses, inside the private range, work wherever the VPN does.
+      "https://[fd7a:115c:a1e0::1234]:8420",
+      "https://[fd7a:115c:a1e0:ab12:4843:cd96:6258:b240]",
       "https://[2001:db8::1]",
       "https://box.tail1234.ts.net",
       "https://localhost.example",
