@@ -435,6 +435,19 @@ async fn hung_up(ws: &mut Ws) -> bool {
     }
 }
 
+/// Waits for the server to hang up on this socket, and answers whether it
+/// did. A socket on its way out writes to the database first, and on a busy
+/// computer that alone can outlast the quiet `hung_up` goes by.
+async fn hangs_up(ws: &mut Ws) -> bool {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until {
+        if hung_up(ws).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// #451. After a half-open blip the app has given up on its socket and
 /// resumed on a new one, while the server still has the old one open (it
 /// would notice after 75 seconds of silence). The resume takes the session
@@ -468,7 +481,10 @@ async fn resuming_while_the_old_socket_is_still_open_keeps_the_new_one() {
     .await;
     wait_for(&mut new, "resumed").await;
 
-    assert!(hung_up(&mut old).await, "the replaced socket was left open");
+    assert!(
+        hangs_up(&mut old).await,
+        "the replaced socket was left open"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         !hung_up(&mut new).await,
@@ -1650,7 +1666,10 @@ async fn a_quiet_socket_replaced_by_a_resume_tells_nobody_anything() {
 
     let replaced_at = Instant::now();
     let mut new = resume(&server, &member.access_token, &session_id, s).await;
-    assert!(hung_up(&mut old).await, "the replaced socket was left open");
+    assert!(
+        hangs_up(&mut old).await,
+        "the replaced socket was left open"
+    );
     send_json(
         &mut new,
         json!({ "op": "room.focus", "d": { "room_id": room_id } }),

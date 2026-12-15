@@ -134,12 +134,9 @@ mod tests {
     #[test]
     fn a_start_whose_window_closed_before_it_began_is_handed_back_too() {
         let held = Held::default();
-        held.forget("next:chat", of("next:chat"));
-        let page = held.asking("next:chat");
-        assert_eq!(
-            held.keep(&page, false, ("next:chat", 1)),
-            Err(("next:chat", 1))
-        );
+        held.forget("chat-1", of("chat-1"));
+        let page = held.asking("chat-1");
+        assert_eq!(held.keep(&page, false, ("chat-1", 1)), Err(("chat-1", 1)));
         assert_eq!(running(&held), None);
     }
 
