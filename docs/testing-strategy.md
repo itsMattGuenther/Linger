@@ -500,6 +500,19 @@ rules that came out of them:
   `scripts/playwright-image.test.mjs` checks it, so bump both together. It
   also checks those jobs say `shell: bash`: in a container GitHub runs steps
   with `sh` unless told otherwise, and their steps are bash.
+  GitHub downloads the image before the job's first step, with no time limit
+  and no second try, and the job's limit counts it. It usually takes about
+  25 s, but Microsoft's registry can crawl: on 2026-12-14 it took 2 to 20
+  minutes in 14 of 260 jobs, and six were cancelled at the job's 20-minute
+  limit, two of them in the middle of their tests (#1069). So each job's test
+  step has a limit of its own, just over Playwright's (so Playwright stops
+  first and names the tests still running), and the job has at least 20
+  minutes more: a slow download makes the job late instead of cancelling it.
+  The same test checks every job in the image is set up that way. The
+  download can't be tried again from inside the job, and the tests are never
+  tried again (L-31). Keeping a copy of the image on ghcr.io, or pulling it in
+  a step of its own that tries again, were weighed and left: in the three
+  weeks before, a slow download came twice and never cancelled a job.
 - **The jobs that install Ubuntu packages** (ffmpeg for the server's tests,
   WebKitGTK for the shell, the Linux build tools for the packages and the
   release) install them through `.github/actions/apt-install`. GitHub's

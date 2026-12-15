@@ -42,6 +42,29 @@ test("a job in Playwright's image runs its steps with bash", () => {
   }
 });
 
+test("a job in Playwright's image gives its tests a limit of their own, and the image's download room above it", () => {
+  // GitHub downloads the image before the first step, with no limit or second
+  // try, and the job's limit counts it. On 2026-12-14 it crawled for up to 20
+  // minutes and six jobs were cancelled at their 20-minute limit, two of them
+  // in their tests (#1069). The tests' own limit stops them; the job's leaves
+  // a slow download at least 20 minutes more.
+  for (const { name, text } of workflows) {
+    for (const job of text.split(/\n(?=  [\w-]+:\n)/)) {
+      if (!job.includes("mcr.microsoft.com/playwright:")) continue;
+      const id = job.trim().split(":")[0];
+      const jobLimit = Number(/^ {4}timeout-minutes: (\d+)\b/m.exec(job)?.[1] ?? 0);
+      const tests = job.split(/\n {6}- /).filter((step) => step.includes("pnpm test:browser"));
+      assert.ok(tests.length > 0, `${name}'s ${id} is in Playwright's image and runs no browser tests`);
+      for (const step of tests) {
+        const what = step.split("\n")[0];
+        const stepLimit = Number(/^ {8}timeout-minutes: (\d+)\b/m.exec(step)?.[1] ?? 0);
+        assert.ok(stepLimit > 0, `${name}'s ${id}: "${what}" has no timeout-minutes of its own`);
+        assert.ok(jobLimit - stepLimit >= 20, `${name}'s ${id} has ${jobLimit} minutes and "${what}" ${stepLimit}: the image's download needs 20 more`);
+      }
+    }
+  }
+});
+
 test("every Playwright image is the client's Playwright version", () => {
   for (const { name, version } of images) {
     assert.equal(version, playwright, `${name} runs the v${version} image, and the client has Playwright ${playwright}`);

@@ -63,11 +63,13 @@ jobs:
           - { engine: webkit, shard: 4, shards: 4 }
     runs-on: ubuntu-latest
     # Playwright's image, as ci.yml's web-browser: nothing to install from
-    # Ubuntu's mirror, which could take the job's whole limit.
+    # Ubuntu's mirror, which could take the job's whole limit. Its download
+    # can crawl too, for up to 20 minutes (#1069), and the job's limit counts
+    # it, so the tests have a limit of their own and the job has room above it.
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: client
@@ -84,6 +86,9 @@ jobs:
       - name: install
         run: pnpm install --frozen-lockfile
       - name: every browser test three times, with no retries
+        # Over the run's own 30 minutes (--global-timeout below), so that one
+        # stops first and says which tests were still running.
+        timeout-minutes: 35
         run: >
           pnpm test:browser --project=${{ matrix.engine }} --retries=0 --repeat-each=3
           --shard=${{ matrix.shard }}/${{ matrix.shards }} --global-timeout=1800000
