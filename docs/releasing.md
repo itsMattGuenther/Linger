@@ -623,17 +623,15 @@ iPhone's already. Once a tester has tried the tag's build on a real Mac:
 
 1. Open the waiting version, or add one, and set its number to the build's
    (1.0.0; App Store Connect called the first one 1.0 by itself).
-2. What's new, from the release notes' first lines. Apple doesn't ask for it
-   on an app's first version, and whether the Mac's first counts as one shows
-   on the page.
+2. What's new, from the release notes' first lines. The Mac's first version
+   isn't asked for it.
 3. Pick the build, choose how it's released once Apple approves, and submit
    it for review. Matt says yes to the first one before it goes.
 
-**Before the first one**, the Mac page also needs its own screenshots,
-promotional text and description, which Apple doesn't copy from the iPhone's
-page. It says it copies the rest (keywords, the support and marketing
-addresses, the copyright, the sign-in and notes for App Review), so check
-each, and put the Mac's own notes in. Matt keeps the text, the review notes and
+**The first one's page is filled in** (a saved draft, 2026-12-15): the Mac's
+own screenshots, description and review notes, and the rest as Apple copied
+it from the iPhone's page. Left before submitting it: the build, and the
+second review account's password in the notes, which Matt types in. Matt keeps the text, the review notes and
 the script that takes the screenshots with the iPhone's, outside the
 repository. Take the screenshots again from the release's own code, and read
 the text against what the tester found: it says a Mac shares its screen
