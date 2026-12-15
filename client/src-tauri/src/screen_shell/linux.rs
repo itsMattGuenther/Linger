@@ -223,8 +223,8 @@ static H264_FAILED: AtomicBool = AtomicBool::new(false);
 /// (#1033).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scaler {
-    /// On the processor, from a copy of each picture in ordinary memory:
-    /// what every share did before, and what one falls back to.
+    /// On the processor, each picture read where the portal put it: what
+    /// every share did before, and what one falls back to.
     Processor,
     /// On an NVIDIA card: the portal's pictures, left on the card
     /// (DMA-BUF), through OpenGL into CUDA, for NVIDIA's encoders.
@@ -742,25 +742,34 @@ const FURTHEST_BEHIND: u64 = 1_000_000_000;
 /// pictures: the least there has been, which is the picture that reached us
 /// quickest. Going by when each came instead would put this computer's busy
 /// moments into the times watchers play them at.
+///
+/// Both count on the computer's own steady clock, from different moments
+/// (PipeWire's source gives the share no clock of its own, `AS_THEY_COME`),
+/// so they stay as far apart as they start, however long the share.
 #[derive(Default)]
 struct Times {
     apart: Option<i128>,
+    last: u64,
 }
 
 impl Times {
     /// The time, on the share's clock, of a picture stamped `taken` that came
     /// at `now`, both in nanoseconds: never later than `now`, and never
-    /// earlier than the picture's before it.
+    /// earlier than the picture's before it, which the portal's own stamps
+    /// don't promise. A still screen's repeat goes by how late the picture it
+    /// repeats was, so a change right after it can be stamped before it.
     fn at(&mut self, taken: u64, now: u64) -> u64 {
         let apart = i128::from(now) - i128::from(taken);
         let least = self.apart.map_or(apart, |least| least.min(apart));
         self.apart = Some(least);
-        let at = u64::try_from(i128::from(taken) + least).unwrap_or(0);
-        if now.saturating_sub(at) > FURTHEST_BEHIND {
+        let at = u64::try_from(i128::from(taken) + least).unwrap_or(now);
+        let at = if now.saturating_sub(at) > FURTHEST_BEHIND {
             now
         } else {
             at
-        }
+        };
+        self.last = self.last.max(at);
+        self.last
     }
 }
 
@@ -1153,14 +1162,19 @@ impl Asker {
     }
 
     /// GStreamer's own "force key unit" event, as gst-video builds it, sent
-    /// up from the end of a format's branch to its encoder.
+    /// up from the end of a format's branch to its encoder. From the sink's
+    /// pad, never through the sink itself: that waits for the sink's state
+    /// lock, which Stop holds while it waits for the frame being handed over,
+    /// and handing a frame over is where a line that's behind asks from.
     fn ask_key(frames: &gst_app::AppSink) {
         let ask = gst::Structure::builder("GstForceKeyUnit")
             .field("running-time", u64::MAX)
             .field("all-headers", true)
             .field("count", 0u32)
             .build();
-        frames.send_event(gst::event::CustomUpstream::new(ask));
+        if let Some(pad) = frames.static_pad("sink") {
+            pad.push_event(gst::event::CustomUpstream::new(ask));
+        }
     }
 }
 
@@ -3071,6 +3085,57 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_stamped_before_the_one_ahead_of_it_never_goes_back() {
+        const MS: u64 = 1_000_000;
+        let mut times = Times::default();
+        let start = 56_000_000 * MS;
+        assert_eq!(times.at(start, 10 * MS), 10 * MS);
+        // A still screen's repeat, half a second on by the share's clock, and
+        // then a change taken 4 ms before it that took longer to come.
+        assert_eq!(times.at(start + 500 * MS, 510 * MS), 510 * MS);
+        assert_eq!(times.at(start + 496 * MS, 512 * MS), 510 * MS);
+        assert_eq!(times.at(start + 520 * MS, 531 * MS), 530 * MS);
+        // And one from before the share began goes by when it came.
+        assert_eq!(times.at(0, 540 * MS), 540 * MS);
+    }
+
+    #[test]
+    fn a_key_frame_asked_for_while_a_frame_is_handed_over_never_holds_up_a_stop() {
+        gst::init().expect("GStreamer");
+        let pipeline = gst::parse_launch("videotestsrc is-live=true ! appsink name=frames")
+            .expect("a pipeline")
+            .downcast::<gst::Pipeline>()
+            .expect("a pipeline");
+        let frames = pipeline
+            .by_name("frames")
+            .and_then(|frames| frames.downcast::<gst_app::AppSink>().ok())
+            .expect("the sink");
+        let (handing, handed) = std::sync::mpsc::channel();
+        frames.set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let _ = sink.pull_sample();
+                    // The stop is under way by the time this asks, as a line
+                    // that's behind does (`sender.rs`).
+                    let _ = handing.send(());
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    Asker::ask_key(sink);
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+        pipeline.set_state(gst::State::Playing).expect("playing");
+        let soon = std::time::Duration::from_secs(10);
+        handed.recv_timeout(soon).expect("a frame handed over");
+        let (stopped, stop) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            take_down(&pipeline);
+            let _ = stopped.send(());
+        });
+        assert!(stop.recv_timeout(soon).is_ok(), "the stop never came back");
+    }
+
+    #[test]
     fn a_window_made_another_shape_keeps_its_own() {
         gst::init().expect("GStreamer");
         // As PipeWire's source offers a portal's pictures: the pixels' shape
@@ -3732,7 +3797,7 @@ mod tests {
                 gst::PadProbeReturn::Ok
             });
             counts.push((element.name().to_string(), count));
-            if element.name().starts_with("pipewiresrc") {
+            if element.name() == SCREEN {
                 println!(
                     "from the portal: {:?}",
                     pad.current_caps().map(|caps| caps.to_string())
