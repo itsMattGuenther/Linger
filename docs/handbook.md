@@ -172,9 +172,9 @@ files are shared by everyone working on it.
   one-click "commit suggestion": it makes the bot a co-author (hard rule 1).
 - **Merge when every check that applies is green.** The admin override that
   merges a pull request skips `all green` too, so wait for it, and for the
-  iPhone, share-window and package runs when they ran. A check that didn't
-  run because the change can't reach it isn't waited for. A check that
-  failed on something the change can't reach (GitHub's machinery, a
+  iPhone, share-window, Mac app and package runs when they ran. A check
+  that didn't run because the change can't reach it isn't waited for. A
+  check that failed on something the change can't reach (GitHub's machinery, a
   download, a part it didn't touch) gets one re-run; if it fails again, it
   doesn't hold up the merge, and the pull request says why.
 - A check that fails on GitHub's machinery (a runner, the simulator, a

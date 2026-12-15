@@ -29,7 +29,8 @@ test("the iPhone and Mac runs on a Mac wait while a pull request is a draft, and
     assert.deepEqual(types, ["converted_to_draft", "opened", "ready_for_review", "reopened", "synchronize"],
       `${file}: marking a draft ready starts it, and going back to draft stops it`);
     // mac.yml's TestFlight build is asked for by hand, never by a pull request.
-    const jobs = Object.entries(jobsOf(text)).filter(([, job]) => !/^ {4}if: \$\{\{ inputs\.testflight && /m.test(job));
+    const byHand = /^ {4}if: \$\{\{ inputs\.testflight && github\.ref [!=]= 'refs\/heads\/main' \}\}$/m;
+    const jobs = Object.entries(jobsOf(text)).filter(([, job]) => !byHand.test(job));
     // Any job not plainly on Linux or Windows counts as a Mac's, so a runner
     // from a matrix or a list has to wait too.
     const onMac = jobs.filter(([, job]) => !/^ {4}runs-on: (?:ubuntu|windows)-[\w.-]+\s*$/m.test(job));
