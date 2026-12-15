@@ -2950,6 +2950,12 @@ Store.
   on a real Mac, through TestFlight, before 1.0.
 - **Sharing a screen from a Mac comes after this.** Watching works already.
   It came in #1062 (below).
+- **Changed by Matt, 2026-12-15: not at 1.0 but now, as 0.5.6.** Each platform
+  has a version of its own on Apple's page, so the Mac doesn't have to wait.
+  The people using it are friends who don't mind a rough edge, and what they
+  find can be fixed while Google Play's test runs, so 1.0 goes out with it
+  done. The Microsoft Store still waits for 1.0. A friend tries the build on
+  a real Mac before it's submitted.
 - **How to undo it:** delete `tauri.macos.conf.json`, the two Mac plists and
   `mac.yml`, and remove the macOS platform from the app in App Store Connect
   before anything is submitted for review.

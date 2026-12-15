@@ -26,11 +26,14 @@ empties the list (`docs/releasing.md`).
   (`docs/releasing.md`, "The Microsoft Store"), public from the start. Once
   the listing is live, the README and the user guide point Windows users to
   it, and the notes say how somebody on the download moves over.
-- **1.0 is also Linger's first version in the Mac App Store** (#1063, Matt,
-  2026-12-13), on the iPhone app's page, for macOS 14 and later. Submitting
-  it is in `docs/releasing.md`, "The Mac", and waits for Matt's yes. Once
-  it's live, the README and the user guide say a Mac gets Linger there, in
-  place of "macOS builds from source" and "There are no macOS installers".
+- **The Mac App Store doesn't wait for 1.0** (#1063, Matt, 2026-12-15): the
+  Mac's first version there is 0.5.6, on the iPhone app's page, for macOS 14
+  and later, and what people find is fixed in updates before 1.0. It's built
+  from `main`, since the 0.5.6 tag is older than the Mac app. Submitting it
+  is in `docs/releasing.md`, "The Mac", and waits for a friend's try on a
+  real Mac and Matt's yes. Once it's live, the README and the user guide say a
+  Mac gets Linger there, in place of "macOS builds from source" and "There are
+  no macOS installers".
 - **Remove background noise is much stronger on a computer** (#1055). A fan,
   an air conditioner or a washer behind you is close to silent between your
   words now, where it used to come through, turned up with a quiet voice. The

@@ -219,8 +219,9 @@ artifact in Partner Center the same day (*The Microsoft Store*, below). It's
 where Windows users are sent, so every release goes, unless its run has no
 package; below says what then.
 
-**And the Mac App Store** (from 1.0): send the tag's Mac build to TestFlight,
-then submit it (*The Mac*, below), beside the iPhone's.
+**And the Mac App Store**, once the Mac's first version is live there: send
+the tag's Mac build to TestFlight, then submit it (*The Mac*, below), beside
+the iPhone's.
 
 **5. The website.** The site ([linger.im](https://linger.im),
 built from the private `itsMattGuenther/linger-site` repo) shows the version,
@@ -613,29 +614,31 @@ gh run list --workflow mac.yml --limit 1                   # wait for it to go g
 
 App Store Connect takes a few minutes to process the build; it then shows
 under TestFlight (macOS) and, once the Mac version is submitted, on the app's
-page. Until 1.0 it goes to testers only.
+page.
 
-**Submitting it** (from 1.0, #1063). The Mac is a platform of its own on the
-iPhone app's page, "macOS App" in App Store Connect's sidebar, with a
-version, a build and a review of its own. What belongs to the app rather than
-to a version (its name, age rating and the rest of App Information) is the
-iPhone's already. Once a tester has tried the tag's build on a real Mac:
+**Submitting it** (#1063). The Mac is a platform of its own on the iPhone
+app's page, "macOS App" in App Store Connect's sidebar, with a version, a
+build and a review of its own. What belongs to the app rather than to a
+version (its name, age rating and the rest of App Information) is the iPhone's
+already. Once a tester has tried the build on a real Mac (the tag's, or
+`main`'s for the first one, 0.5.6, whose tag is older than the Mac app):
 
 1. Open the waiting version, or add one, and set its number to the build's
-   (1.0.0; App Store Connect called the first one 1.0 by itself).
+   (App Store Connect called the first one 1.0 by itself; it's 0.5.6).
 2. What's new, from the release notes' first lines. The Mac's first version
    isn't asked for it.
 3. Pick the build, choose how it's released once Apple approves, and submit
    it for review. Matt says yes to the first one before it goes.
 
 **The first one's page is filled in** (a saved draft, 2026-12-15): the Mac's
-own screenshots, description and review notes, and the rest as Apple copied
-it from the iPhone's page. Left before submitting it: the build, and the
-second review account's password in the notes, which Matt types in. Matt keeps the text, the review notes and
-the script that takes the screenshots with the iPhone's, outside the
-repository. Take the screenshots again from the release's own code, and read
-the text against what the tester found: it says a Mac shares its screen
-(#1062) and that the talk key works with another app in front (#1061).
+own screenshots, description and review notes, and the rest as Apple copied it
+from the iPhone's page. Left before submitting it: the build, and a friend's
+try of it. Matt types the review accounts' passwords in, and keeps the text,
+the review notes and the script that takes the screenshots with the iPhone's,
+outside the repository. Take the screenshots again from the release's own
+code, and read the text against what the tester found: it says a Mac shares
+its screen (#1062) and that the talk key works with another app in front
+(#1061).
 
 - **The screenshots** are 2880 x 1800, one to ten of them, with no
   transparency. Apple also takes 2560 x 1600, 1440 x 900 and 1280 x 800 for
