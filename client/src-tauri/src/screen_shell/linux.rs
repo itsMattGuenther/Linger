@@ -697,8 +697,52 @@ fn made(text: &str, sink: &str, parser: &str, encoder: &str) -> bool {
 /// How many buffers PipeWire is asked to pass pictures in. With its default
 /// of two, a portal that fills one while this holds the other (the last
 /// picture, kept to send again while the screen is still) had none free and
-/// sent one picture in all (sway's portal, 2026-10-25).
+/// sent one picture in all (sway's portal, 2026-10-25). Two are ever held
+/// here at once, the last picture and the one being shrunk.
 const BUFFERS: u32 = 8;
+
+/// The pipeline's own name for its PipeWire source.
+const SCREEN: &str = "screen";
+
+/// What has PipeWire's source hand each picture on as it comes. As it is by
+/// itself, it works out how late the first picture was, which waits for the
+/// whole pipeline to start, and holds every later one back as long. Those
+/// wait in the portal's own buffers, a fifth of a second of them at a time,
+/// so the portal kept running out and skipped pictures until some came back:
+/// 36 to 50 a second arrived of 60, with gaps of 140 ms (#1056).
+const AS_THEY_COME: &str = r#"stream-properties="props,stream.is-live=false""#;
+
+/// The most a picture's own time is believed to be behind, in nanoseconds.
+/// One further back than this has a stamp that means nothing (a portal that
+/// never moves its on), and goes by when it came.
+const FURTHEST_BEHIND: u64 = 1_000_000_000;
+
+/// When each picture was taken, on the share's clock. The portal stamps each
+/// by a clock of its own, so how far apart the two are is read off the
+/// pictures: the least there has been, which is the picture that reached us
+/// quickest. Going by when each came instead would put this computer's busy
+/// moments into the times watchers play them at.
+#[derive(Default)]
+struct Times {
+    apart: Option<i128>,
+}
+
+impl Times {
+    /// The time, on the share's clock, of a picture stamped `taken` that came
+    /// at `now`, both in nanoseconds: never later than `now`, and never
+    /// earlier than the picture's before it.
+    fn at(&mut self, taken: u64, now: u64) -> u64 {
+        let apart = i128::from(now) - i128::from(taken);
+        let least = self.apart.map_or(apart, |least| least.min(apart));
+        self.apart = Some(least);
+        let at = u64::try_from(i128::from(taken) + least).unwrap_or(0);
+        if now.saturating_sub(at) > FURTHEST_BEHIND {
+            now
+        } else {
+            at
+        }
+    }
+}
 
 /// The size a share is sent at, from how big the portal says the stream is
 /// and the share's speed. A portal that doesn't say gets the speed's
@@ -710,12 +754,20 @@ pub fn sent_size(stream: Option<(u32, u32)>, speed: Speed) -> (u32, u32) {
     }
 }
 
+/// A screen's pixels are square, and no portal says so. Left unsaid, the
+/// shape came out as the thinnest there is (1 to 2147483647), from which
+/// GStreamer can't work out the borders a picture of another shape needs: a
+/// window made wider or narrower while it was shared was stretched for
+/// everybody watching, not fitted (#1056).
+const SQUARE: &str = "pixel-aspect-ratio=1/1";
+
 /// What PipeWire is asked for: the size it's sent at, which a portal that
 /// can scale (a whole monitor, on Hyprland's) makes itself, or else the
 /// stream as it is. Asked for as a range, a portal that can scale gave the
 /// smallest it could, two pixels by two (2026-10-25), so the size is named.
 pub fn source_caps(size: (u32, u32)) -> String {
-    format!("video/x-raw,width={},height={};video/x-raw", size.0, size.1)
+    let (width, height) = size;
+    format!("video/x-raw,width={width},height={height},{SQUARE};video/x-raw,{SQUARE}")
 }
 
 /// What PipeWire is asked for when the card shrinks the picture (#1033):
@@ -724,7 +776,7 @@ pub fn source_caps(size: (u32, u32)) -> String {
 /// sends, where the portal takes that (`max-framerate`, which Hyprland's
 /// does), and as many as it sends where it doesn't.
 pub fn card_source_caps(size: (u32, u32), fps: u32) -> String {
-    let dmabuf = "video/x-raw(memory:DMABuf),format=DMA_DRM";
+    let dmabuf = format!("video/x-raw(memory:DMABuf),format=DMA_DRM,{SQUARE}");
     let (width, height) = size;
     format!(
         "{dmabuf},width={width},height={height},max-framerate={fps}/1;\
@@ -734,9 +786,78 @@ pub fn card_source_caps(size: (u32, u32), fps: u32) -> String {
     )
 }
 
+/// The formats a screen comes in, as DRM names them: eight bits a colour,
+/// with or without see-through, in either order, and ten bits for a screen
+/// set to more colours.
+const SCREEN_FORMATS: [&str; 8] = [
+    "XR24", "AR24", "XB24", "AB24", "XR30", "AR30", "XB30", "AB30",
+];
+
+/// The layouts of a screen's formats that the card's scaling takes from the
+/// portal, as `drm-format` names them ("XR24:0x0300000000606014"): asked of
+/// the pipeline's own first card element, which knows once it has the card
+/// open.
+fn card_layouts(pipeline: &gst::Pipeline, scaler: Scaler) -> Vec<String> {
+    let name = match scaler {
+        Scaler::Processor => return Vec::new(),
+        Scaler::Cuda => "card-gl",
+        Scaler::Va => "card-scale",
+    };
+    let Some(taker) = pipeline.by_name(name) else {
+        return Vec::new();
+    };
+    if taker.set_state(gst::State::Paused).is_err() {
+        return Vec::new();
+    }
+    let Some(pad) = taker.static_pad("sink") else {
+        return Vec::new();
+    };
+    let mut layouts = Vec::new();
+    for structure in pad.query_caps(None).iter() {
+        let Ok(value) = structure.value("drm-format") else {
+            continue;
+        };
+        let named: Vec<String> = match value.get::<gst::List>() {
+            Ok(list) => list
+                .iter()
+                .filter_map(|one| one.get::<String>().ok())
+                .collect(),
+            Err(_) => value.get::<String>().into_iter().collect(),
+        };
+        for layout in named {
+            let format = layout.split(':').next().unwrap_or_default();
+            if SCREEN_FORMATS.contains(&format) && !layouts.contains(&layout) {
+                layouts.push(layout);
+            }
+        }
+    }
+    layouts
+}
+
+/// `caps` with the pictures left on the card asked for only in `layouts`.
+/// Left open, the request named every format and layout the card's driver
+/// knows: NVIDIA's gave 43 to 56 formats in 12 layouts each, in 24 versions
+/// of the request, and `PipeWire` turned the whole message down, so every
+/// share there was shrunk on the processor (#1056).
+fn with_screen_layouts(caps: &gst::Caps, layouts: &[String]) -> gst::Caps {
+    let mut caps = caps.clone();
+    if layouts.is_empty() {
+        return caps;
+    }
+    for structure in caps.make_mut().iter_mut() {
+        if structure.get::<&str>("format") == Ok("DMA_DRM") {
+            structure.set("drm-format", gst::List::new(layouts));
+        }
+    }
+    caps
+}
+
 /// The pipeline, as GStreamer's launch syntax: `remote` and `node` are the
 /// portal's, `size` the size it's sent at, and the preview is there when
-/// `preview`. The look for whether it's black is always there. The preview is switched where its branch starts (`Capture`'s
+/// `preview`. The look for whether it's black is always there. Each picture
+/// is read where the portal put it, not copied first: a copy of a 4K
+/// picture took 15 ms, most of the 17 there are at 60 frames a second
+/// (#1056). The preview is switched where its branch starts (`Capture`'s
 /// `preview`), not with GStreamer's `valve`: closing a valve there stopped
 /// the whole share, and opening it again gave one picture (2026-10-25). Its
 /// sink doesn't hold the pipeline up for a first picture (`async=false`):
@@ -767,13 +888,8 @@ pub fn pipeline_text<'a>(
     card: impl Into<Card<'a>>,
     scaler: Scaler,
 ) -> String {
-    let copy = if scaler == Scaler::Processor {
-        " always-copy=true"
-    } else {
-        ""
-    };
     let source = format!(
-        "pipewiresrc fd={remote} path={node} do-timestamp=true keepalive-time={STILL_EVERY_MS}{copy} min-buffers={BUFFERS}"
+        "pipewiresrc fd={remote} path={node} name={SCREEN} {AS_THEY_COME} do-timestamp=true keepalive-time={STILL_EVERY_MS} min-buffers={BUFFERS}"
     );
     pipeline_on(&source, speed, threads, size, preview, card, scaler)
 }
@@ -1325,9 +1441,12 @@ impl Capture {
             .map_err(|error| error.to_string())?
             .downcast::<gst::Pipeline>()
             .map_err(|_| "not a pipeline".to_string())?;
-        let caps = caps
+        let mut caps = caps
             .parse::<gst::Caps>()
             .map_err(|error| error.to_string())?;
+        if scaler != Scaler::Processor {
+            caps = with_screen_layouts(&caps, &card_layouts(&pipeline, scaler));
+        }
         pipeline
             .by_name("source")
             .ok_or("no source element")?
@@ -1471,6 +1590,27 @@ impl Capture {
                 });
                 shown
             });
+        if let Some(pad) = pipeline
+            .by_name(SCREEN)
+            .and_then(|screen| screen.static_pad("src"))
+        {
+            let times = Mutex::new(Times::default());
+            pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                let now = pad
+                    .parent_element()
+                    .and_then(|screen| screen.current_running_time())
+                    .unwrap_or_default();
+                if let Some(buffer) = info.buffer_mut() {
+                    let taken = buffer.pts().unwrap_or(now);
+                    let at = lock(&times).at(taken.nseconds(), now.nseconds());
+                    let at = gst::ClockTime::from_nseconds(at);
+                    let buffer = buffer.make_mut();
+                    buffer.set_pts(at);
+                    buffer.set_dts(at);
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
         let bus = pipeline.bus().ok_or("no bus")?;
         if let Err(error) = pipeline.set_state(gst::State::Playing) {
             let _ = pipeline.set_state(gst::State::Null);
@@ -2489,7 +2629,6 @@ mod tests {
             av1: None,
         };
         let on = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Cuda);
-        assert!(!on.contains("always-copy"));
         assert!(
             !on.contains("videoscale")
                 && !on.contains(" ! videoconvert ! video/x-raw,format=I420 ! tee")
@@ -2502,12 +2641,13 @@ mod tests {
             .next()
             .is_some_and(|branch| !branch.contains("videoconvert")));
         let processor = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Processor);
-        assert!(processor.contains("always-copy=true"));
+        // Neither copies a picture before it's shrunk.
+        assert!(!on.contains("always-copy") && !processor.contains("always-copy"));
         let caps = card_source_caps((1920, 1080), 60);
         assert!(caps.starts_with(
-            "video/x-raw(memory:DMABuf),format=DMA_DRM,width=1920,height=1080,max-framerate=60/1;"
+            "video/x-raw(memory:DMABuf),format=DMA_DRM,pixel-aspect-ratio=1/1,width=1920,height=1080,max-framerate=60/1;"
         ));
-        assert!(caps.ends_with(";video/x-raw(memory:DMABuf),format=DMA_DRM"));
+        assert!(caps.ends_with(";video/x-raw(memory:DMABuf),format=DMA_DRM,pixel-aspect-ratio=1/1"));
         assert!(caps.parse::<gst::Caps>().is_ok());
     }
 
@@ -2519,7 +2659,6 @@ mod tests {
             av1: Some("vaav1enc"),
         };
         let on = pipeline_text(5, 6, speed, 4, (1920, 1080), true, card, Scaler::Va);
-        assert!(!on.contains("always-copy"));
         assert!(!on.contains("cuda") && !on.contains("glupload"));
         assert!(on.contains(
             "! vapostproc name=card-scale add-borders=true \
@@ -2665,6 +2804,151 @@ mod tests {
         }
     }
 
+    /// Both ways a share is shrunk, as their pipelines read the portal.
+    fn both_ways() -> [String; 2] {
+        [Scaler::Processor, Scaler::Cuda].map(|scaler| {
+            let speed = speed(ScreenQuality::High, true);
+            pipeline_text(5, 6, speed, 4, (1920, 1080), true, None, scaler)
+        })
+    }
+
+    #[test]
+    fn no_picture_waits_for_as_long_as_the_first_was_late() {
+        for text in both_ways() {
+            let source = text.split('!').next().unwrap_or_default();
+            assert!(source.contains(r#"stream-properties="props,stream.is-live=false""#));
+            assert!(source.contains(" name=screen "));
+        }
+        // The source itself agrees, where there's one to ask.
+        gst::init().expect("GStreamer");
+        if have(&["pipewiresrc"]) {
+            let text = format!("pipewiresrc name={SCREEN} {AS_THEY_COME}");
+            let source = gst::parse_launch(&text).expect("a source");
+            let said = source.property::<Option<gst::Structure>>("stream-properties");
+            assert_eq!(
+                said.and_then(|said| said
+                    .value("stream.is-live")
+                    .map(|live| live.get::<bool>())
+                    .ok()
+                    .and_then(Result::ok)),
+                Some(false)
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_keeps_the_time_it_was_taken_at() {
+        const MS: u64 = 1_000_000;
+        let mut times = Times::default();
+        // The portal's clock is far ahead of the share's. The first picture
+        // waited 200 ms for the pipeline to start, the second 190 and the
+        // third came at once: each goes by when it came, until one shows how
+        // far apart the clocks really are.
+        let start = 56_000_000 * MS;
+        assert_eq!(times.at(start, 200 * MS), 200 * MS);
+        assert_eq!(times.at(start + 12 * MS, 202 * MS), 202 * MS);
+        assert_eq!(times.at(start + 204 * MS, 205 * MS), 205 * MS);
+        // From there, one that's 9 ms late on a busy computer is put back
+        // where it was taken, and the next isn't moved.
+        assert_eq!(times.at(start + 216 * MS, 226 * MS), 217 * MS);
+        assert_eq!(times.at(start + 228 * MS, 229 * MS), 229 * MS);
+    }
+
+    #[test]
+    fn a_picture_with_a_time_that_means_nothing_goes_by_when_it_came() {
+        const MS: u64 = 1_000_000;
+        // A portal that stamps every picture the same, or with nothing.
+        let mut times = Times::default();
+        for second in 2..6 {
+            let now = second * 1_000 * MS;
+            times.at(0, now - 1_000 * MS);
+            assert_eq!(times.at(0, now + MS), now + MS);
+        }
+        // And a share's times never run backwards while the portal's don't.
+        let mut times = Times::default();
+        let mut last = 0;
+        for (taken, now) in [
+            (50, 90),
+            (62, 91),
+            (74, 120),
+            (86, 121),
+            (99, 99),
+            (110, 160),
+        ] {
+            let at = times.at(taken * MS, now.max(last / MS) * MS);
+            assert!(at >= last, "{at} after {last}");
+            last = at;
+        }
+    }
+
+    #[test]
+    fn a_window_made_another_shape_keeps_its_own() {
+        gst::init().expect("GStreamer");
+        // As PipeWire's source offers a portal's pictures: the pixels' shape
+        // left open.
+        let offered: gst::Caps =
+            "video/x-raw,format=BGRA,width=800,height=600,pixel-aspect-ratio=[1/2147483647,2147483647/1]"
+                .parse()
+                .expect("caps");
+        let asked: gst::Caps = source_caps((1920, 1080)).parse().expect("caps");
+        let mut settled = offered.intersect(&asked);
+        settled.fixate();
+        assert_eq!(
+            settled
+                .structure(0)
+                .and_then(|one| one.get::<gst::Fraction>("pixel-aspect-ratio").ok()),
+            Some(gst::Fraction::new(1, 1))
+        );
+        let card = card_source_caps((1920, 1080), 60);
+        assert_eq!(card.matches("pixel-aspect-ratio=1/1").count(), 4, "{card}");
+    }
+
+    #[test]
+    fn the_card_is_offered_only_a_screens_formats() {
+        gst::init().expect("GStreamer");
+        let asked: gst::Caps = card_source_caps((1920, 1080), 60).parse().expect("caps");
+        let layouts = ["XR24:0x0300000000606014".to_string(), "AR24".to_string()];
+        let named = with_screen_layouts(&asked, &layouts);
+        assert_eq!(named.size(), asked.size());
+        for structure in named.iter() {
+            let formats: Vec<String> = structure
+                .get::<gst::List>("drm-format")
+                .expect("named formats")
+                .iter()
+                .filter_map(|one| one.get().ok())
+                .collect();
+            assert_eq!(formats, layouts);
+        }
+        // None to name leaves the request as it was.
+        assert_eq!(with_screen_layouts(&asked, &[]), asked);
+    }
+
+    #[test]
+    fn the_cards_own_layouts_are_few_enough_to_ask_for() {
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() {
+            return;
+        }
+        let speed = speed(ScreenQuality::High, true);
+        let text = pipeline_text(5, 6, speed, 4, (1920, 1080), false, None, Scaler::Cuda);
+        let pipeline = gst::parse_launch(&text)
+            .expect("a pipeline")
+            .downcast::<gst::Pipeline>()
+            .expect("a pipeline");
+        let layouts = card_layouts(&pipeline, Scaler::Cuda);
+        let _ = pipeline.set_state(gst::State::Null);
+        assert!(
+            layouts.iter().any(|layout| layout.starts_with("XR24")),
+            "{layouts:?}"
+        );
+        // PipeWire turned down the whole list, of 43 formats and more.
+        assert!(
+            layouts.len() <= SCREEN_FORMATS.len() * 13,
+            "{}",
+            layouts.len()
+        );
+    }
+
     #[test]
     fn a_still_screen_keeps_sending_and_key_frames_come_often_enough() {
         let text = pipeline_text(
@@ -2705,7 +2989,7 @@ mod tests {
     fn the_size_is_asked_for_by_name_never_as_a_range() {
         // A range gave two pixels by two from a portal that scales (2026-10-25).
         let caps = source_caps((1920, 1080));
-        assert_eq!(caps, "video/x-raw,width=1920,height=1080;video/x-raw");
+        assert_eq!(caps, "video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1;video/x-raw,pixel-aspect-ratio=1/1");
         assert!(!caps.contains('['));
     }
 
@@ -3132,5 +3416,93 @@ mod tests {
         // And opening it again gave one picture, then none.
         assert!(back.0 > 10 && back.1 >= 2, "shown again: {back:?}");
         let _ = pipeline.set_state(gst::State::Null);
+    }
+
+    /// A measurement, not a check (#1056): a share picked from this
+    /// session's own portal, as the app runs one, for ten seconds, with what
+    /// each step passed on a second.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "opens the desktop's screen picker"]
+    async fn measure_a_share_from_the_portal() {
+        use std::sync::atomic::AtomicU64;
+        let speed = speed(ScreenQuality::High, true);
+        // LAB_PROCESSOR measures the share shrunk on the processor.
+        if std::env::var_os("LAB_PROCESSOR").is_some() {
+            CARD_SCALING_FAILED.store(true, Ordering::Relaxed);
+        }
+        let spare = tokio::task::spawn_blocking(may_scale_on_card)
+            .await
+            .unwrap();
+        println!("card would be tried: {spare}");
+        let picked = pick(spare).await.unwrap();
+        println!("stream says it is {:?}", picked.size);
+        let stamps = Arc::new(Mutex::new(Vec::<(std::time::Instant, u64, usize)>::new()));
+        let kept = stamps.clone();
+        let outlets = Outlets {
+            frame: move |bytes: Vec<u8>| {
+                let micros = u64::from_be_bytes(bytes[4..12].try_into().unwrap());
+                lock(&kept).push((std::time::Instant::now(), micros, bytes.len()));
+            },
+            picture: |_| {},
+            looked: |_| {},
+            ended: |why| println!("ended: {why:?}"),
+        };
+        let capture = match tokio::task::spawn_blocking(move || {
+            Capture::start(picked, speed, false, outlets)
+        })
+        .await
+        .unwrap()
+        {
+            Ok(capture) => capture,
+            Err(failed) => panic!("{}", failed.why),
+        };
+        println!("shrinks on: {:?}", capture.scaler());
+        let mut counts = Vec::new();
+        for element in capture.pipeline.iterate_elements().into_iter().flatten() {
+            let Some(pad) = element.static_pad("src") else {
+                continue;
+            };
+            let count = Arc::new(AtomicU64::new(0));
+            let seen = count.clone();
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                seen.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            });
+            counts.push((element.name().to_string(), count));
+            if element.name().starts_with("pipewiresrc") {
+                println!(
+                    "from the portal: {:?}",
+                    pad.current_caps().map(|caps| caps.to_string())
+                );
+            }
+        }
+        counts.reverse();
+        capture.want(&[ScreenCodec::Avc1]);
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        counts
+            .iter()
+            .for_each(|(_, count)| count.store(0, Ordering::Relaxed));
+        lock(&stamps).clear();
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        for (name, count) in &counts {
+            println!(
+                "{name}: {:.1} a second",
+                count.load(Ordering::Relaxed) as f64 / 10.0
+            );
+        }
+        let stamps = std::mem::take(&mut *lock(&stamps));
+        let mut gaps: Vec<f64> = stamps
+            .windows(2)
+            .map(|two| (two[1].1 as f64 - two[0].1 as f64) / 1000.0)
+            .collect();
+        gaps.sort_by(f64::total_cmp);
+        let at = |part: f64| gaps[((gaps.len() - 1) as f64 * part) as usize];
+        println!(
+            "frames made: {:.1} a second; gaps ms: least {:.1}, middle {:.1}, 95% {:.1}, 99% {:.1}, most {:.1}",
+            stamps.len() as f64 / 10.0, at(0.0), at(0.5), at(0.95), at(0.99), at(1.0)
+        );
+        if let Some(picked) = capture.stop() {
+            picked.close().await;
+        }
     }
 }

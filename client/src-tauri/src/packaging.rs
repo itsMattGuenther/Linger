@@ -55,7 +55,8 @@ pub fn package_manager() -> Option<String> {
 /// installs is.
 #[cfg(target_os = "macos")]
 pub fn package_manager() -> Option<String> {
-    sandboxed(std::env::var_os("APP_SANDBOX_CONTAINER_ID").as_deref()).then(|| MAC_APP_STORE.to_string())
+    sandboxed(std::env::var_os("APP_SANDBOX_CONTAINER_ID").as_deref())
+        .then(|| MAC_APP_STORE.to_string())
 }
 
 /// Whether a program is in Apple's sandbox: macOS names its container in
@@ -148,7 +149,9 @@ mod tests {
     #[test]
     fn only_apples_sandbox_means_the_mac_app_store() {
         use std::ffi::OsStr;
-        assert!(sandboxed(Some(OsStr::new("io.github.itsmattguenther.linger"))));
+        assert!(sandboxed(Some(OsStr::new(
+            "io.github.itsmattguenther.linger"
+        ))));
         // A copy outside the sandbox (`pnpm tauri dev`, a build by hand)
         // isn't the store's.
         assert!(!sandboxed(None));
