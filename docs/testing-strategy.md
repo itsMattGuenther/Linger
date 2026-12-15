@@ -502,12 +502,14 @@ rules that came out of them:
   with `sh` unless told otherwise, and their steps are bash.
   GitHub downloads the image before the job's first step, with no time limit
   and no second try, and the job's limit counts it. It usually takes about
-  25 s, but Microsoft's registry can crawl: on 2026-12-14 it took 2 to 20
-  minutes in 14 of 260 jobs, and six were cancelled at the job's 20-minute
-  limit, two of them in the middle of their tests (#1069). So each job's test
-  step has a limit of its own, just over Playwright's (so Playwright stops
-  first and names the tests still running), and the job has at least 20
-  minutes more: a slow download makes the job late instead of cancelling it.
+  25 s, but Microsoft's registry can crawl: on 2026-12-14 it took from 2
+  minutes to over 20 in 14 of 260 jobs (two were still downloading when cut
+  off), and six were cancelled at the job's 20-minute limit, two of them in
+  the middle of their tests (#1069). So each job's test step has a limit of
+  its own, just over Playwright's (so Playwright stops first and names the
+  tests still running), and the job has at least 20 minutes more: a slow
+  download makes the job late instead of cancelling it. One slower than any
+  seen so far still would.
   The same test checks every job in the image is set up that way. The
   download can't be tried again from inside the job, and the tests are never
   tried again (L-31). Keeping a copy of the image on ghcr.io, or pulling it in

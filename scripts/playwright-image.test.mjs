@@ -44,7 +44,7 @@ test("a job in Playwright's image runs its steps with bash", () => {
 
 test("a job in Playwright's image gives its tests a limit of their own, and the image's download room above it", () => {
   // GitHub downloads the image before the first step, with no limit or second
-  // try, and the job's limit counts it. On 2026-12-14 it crawled for up to 20
+  // try, and the job's limit counts it. On 2026-12-14 it crawled for over 20
   // minutes and six jobs were cancelled at their 20-minute limit, two of them
   // in their tests (#1069). The tests' own limit stops them; the job's leaves
   // a slow download at least 20 minutes more.

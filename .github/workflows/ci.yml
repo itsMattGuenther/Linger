@@ -259,11 +259,12 @@ jobs:
     # GitHub downloads the image before the first step, with no time limit and
     # nothing to try again, and the job's limit counts it. It takes about 25 s,
     # but from Microsoft's registry it can crawl: on 2026-12-14, 14 of 260
-    # browser jobs took 2 to 20 minutes, and six were cancelled at the old
-    # 20-minute limit, two of them a few minutes into their tests (#1069). So
-    # the tests have their own 20-minute limit and the job twice that: a slow
-    # download makes the job late, not cancelled. It can't be tried again
-    # from here, and testing is never tried again (L-31).
+    # browser jobs took from 2 minutes to over 20 (two were still downloading
+    # when cut off), and six were cancelled at the old 20-minute limit, two of
+    # them a few minutes into their tests (#1069). So the tests have their own
+    # 20-minute limit and the job twice that: a slow download makes the job
+    # late, and only one slower than any seen yet still cancels it. It can't
+    # be tried again from here, and testing is never tried again (L-31).
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001

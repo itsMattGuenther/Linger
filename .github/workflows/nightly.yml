@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     # Playwright's image, as ci.yml's web-browser: nothing to install from
     # Ubuntu's mirror, which could take the job's whole limit. Its download
-    # can crawl too, for up to 20 minutes (#1069), and the job's limit counts
+    # can crawl too, for over 20 minutes (#1069), and the job's limit counts
     # it, so the tests have a limit of their own and the job has room above it.
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
