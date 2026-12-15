@@ -398,6 +398,9 @@ test("your share's details line says what it sends, once the meter is pressed, a
   await expect(meter).toHaveAttribute("aria-pressed", "false");
   await page.waitForTimeout(1_500);
   await expect(box.getByText(/ fps in, /)).toHaveCount(0);
+  // The watched picture first: it grows the page's canvas above the box, and
+  // a click while the box moves down under it misses the button (#1069).
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
   await meter.click();
   await expect(meter).toHaveAttribute("aria-pressed", "true");
   // The size, the format the server asked for, frames a second in and sent, and where any were dropped.
