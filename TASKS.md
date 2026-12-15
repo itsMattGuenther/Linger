@@ -35,6 +35,12 @@ empties the list (`docs/releasing.md`).
   about 72% of the tile's height now, up from about half, so it fills its
   tile the way other apps' pictures do. Every look with the door changes.
   The original stays as it was.
+- **A screen shared from Linux is smooth** (#1056). It skipped pictures
+  before, most of all on a 4K screen: 46 of 60 a second got through on one
+  computer, and some of those were lost on the way to the server. It keeps
+  to its speed now, and on an NVIDIA card the picture is shrunk on the card,
+  as 0.5.6 meant it to be. A window you resize while you share it is no
+  longer stretched for the people watching.
 
 ## Written down, not planned
 

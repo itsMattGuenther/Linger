@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The desktop shell's own screen socket against a real server (#1030): the
-// sender the Windows app sends a share with (client/src-tauri/src/screen_shell/
+// sender the desktop apps send a share with (client/src-tauri/src/screen_shell/
 // sender.rs), run from its tests with stand-in frames and sound, to a
 // throwaway linger-server built from this checkout, through a line this
 // script can cut. A watcher with no page counts what reaches it.

@@ -7,7 +7,7 @@ import { isScreenCodec, packFrame, readFrame, readSound } from "./frames";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { encoderConfig, EVERY_CODEC, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, shellCardMakes, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
-import { captureInShell, mayShareThroughShell, sharesFromMac, sharesThroughShell, shellFailed, shellFailedPartway, shellSendsShare, shellShares, type ShellCapture } from "./shell";
+import { captureInShell, mayShareThroughShell, sharesFromMac, sharesThroughShell, shellFailed, shellFailedPartway, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, type ScreenClosing } from "./socket";
 
@@ -23,16 +23,16 @@ import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, 
  * Where the pictures come from depends on the app: the page's own track,
  * encoded here with WebCodecs (Windows without a card that encodes, and a
  * browser), or the desktop shell, which picks, reads and encodes the screen
- * itself and hands over finished frames (Linux, `shell.ts`). The socket, the
- * watchers and the endings are the same.
+ * itself (Linux, a Mac, and Windows where its card encodes, `shell.ts`). The
+ * socket, the watchers and the endings are the same.
  *
- * The Windows app's shell, where it shares on the graphics card (#1030),
- * sends its frames to the server on a screen socket of its own, with the
- * computer's sound: a game in front of Linger makes Windows hold the page
- * back, and frames that went through it waited too. The page hands it the
- * server and a token, and hears what the socket hears; the words, Stop and
- * the box stay here. Where the shell can't reach the server, the page sends
- * as on Linux.
+ * The shell sends its frames to the server on a screen socket of its own,
+ * with the computer's sound (#1030, #1062, #1056): a game in front of Linger
+ * makes Windows hold the page back, and frames that went through it waited
+ * too. The page hands it the server and a token, and hears what the socket
+ * hears; the words, Stop and the box stay here. Where the shell can't reach
+ * the server, the shell hands over its finished frames and the page sends
+ * them.
  *
  * The computer's sound, when the share carries it (#736), always comes from
  * the shell, which leaves Linger's own out (`sound.ts`); it goes out on the
@@ -299,22 +299,14 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
     } else stopped(options.server, capture);
     return;
   }
-  // The Windows app's shell and the Mac app's send the share themselves, and
-  // capture the sound for it then (#1030, #1062): asked for here, it's
-  // started when the shell has the server.
-  const shellSends = shellSendsShare();
-  const sound = options.sound === true && !shellSends ? await captureSound() : null;
-  if (picking !== ask) {
-    capture.stop();
-    sound?.stop();
-    return;
-  }
   picking = null;
   const hardware = shellCardMakes(capture.codecs);
-  const source: Source = { kind: "shell", capture, sends: shellSends ? "asking" : "never" };
-  const sharing = new Sharing(options.server, options.api, options.sessionId, speed, source, capture.codecs, hardware, sound, shellSends && options.sound === true);
+  // The shell sends the share itself, and captures the sound for it then
+  // (#1030): asked for here, it's started when the shell has the server.
+  const source: Source = { kind: "shell", capture, sends: "asking" };
+  const sharing = new Sharing(options.server, options.api, options.sessionId, speed, source, capture.codecs, hardware, null, options.sound === true);
   running = sharing;
-  publish({ server: options.server, fps: speed.fps, status: "starting", preview: null, pictures: true, wentBlack: false, ...(shellSends ? {} : soundState(options, sound)) });
+  publish({ server: options.server, fps: speed.fps, status: "starting", preview: null, pictures: true, wentBlack: false });
   sharing.start();
 }
 
@@ -379,12 +371,11 @@ function trackProcessor(): TrackProcessorClass | null {
 
 /**
  * Where a share's pictures come from: the page's own track, encoded here,
- * or the desktop shell's frames, encoded there. The shell's are sent by the
- * page (`never`, Linux), or by the shell itself once it has the server
- * (Windows, #1030): `asking` until it answers, then `shell`, or `page` when
- * it couldn't reach the server.
+ * or the desktop shell's frames, encoded there. The shell sends its own once
+ * it has the server (#1030): `asking` until it answers, then `shell`, or
+ * `page` when it couldn't reach the server.
  */
-type Source = { kind: "track"; stream: MediaStream; track: MediaStreamTrack } | { kind: "shell"; capture: ShellCapture; sends: "never" | "asking" | "shell" | "page" };
+type Source = { kind: "track"; stream: MediaStream; track: MediaStreamTrack } | { kind: "shell"; capture: ShellCapture; sends: "asking" | "shell" | "page" };
 
 class Sharing {
   #socket: WebSocket | null = null;
@@ -502,9 +493,8 @@ class Sharing {
       return;
     }
     if (this.#done) return;
-    // The Windows app's shell and the Mac app's send it themselves, once:
-    // from then on, the shell's socket comes back from drops by itself
-    // (#1030, #1062).
+    // The shell sends it itself, once: from then on, its socket comes back
+    // from drops by itself (#1030).
     if (this.source.kind === "shell" && this.source.sends === "asking") {
       const source = this.source;
       const sent = await source.capture.send({ baseUrl: this.api.baseUrl, token, sessionId: this.sessionId, sound: this.soundForShell });

@@ -19,6 +19,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     shell.calls.push({ command, args, options });
     if (command === "screen_sound_available") return Promise.resolve(shell.captures);
     if (command === "screen_watch_available") return Promise.resolve(true);
+    // Its own socket can't reach the server, so the page sends the share.
+    if (command === "screen_share_send") return Promise.reject("refused");
     if (command === "screen_sound_start") {
       if (!shell.captures) return Promise.reject("no-sound");
       const given = args as Partial<Record<string, { onmessage: (message: unknown) => void }>>;
@@ -159,7 +161,7 @@ function sounds(): { onmessage: (message: unknown) => void } {
   return channel;
 }
 
-describe("a share's sound, sent", () => {
+describe("a share's sound, sent by the page where the shell can't reach the server", () => {
   it("says it carries sound, and sends it only once the server says somebody wants it", async () => {
     const { api, frames, share } = await load();
     await share.startSharing({ server: SERVER, api, sessionId: "s", quality: "low", newer: false, sound: true });

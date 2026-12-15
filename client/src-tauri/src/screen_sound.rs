@@ -3,11 +3,11 @@
 //!
 //! **Sharing.** This captures the computer's sound, less everything Linger
 //! plays, as 20 ms Opus packets already in the socket's shape. Where the
-//! page runs the share's screen socket (`client/src/lib/screen/share.ts`) it
-//! hands the page each one on a channel of raw bytes, for it to stamp on the
-//! share's own clock and send; where the Windows shell sends the share
-//! itself (#1030, `screen_shell/sender.rs`), `for_share` hands each one to
-//! the shell's line, which stamps and sends it. Windows captures through its
+//! shell sends the share itself (`screen_shell/sender.rs`), `for_share`
+//! hands each one to the shell's line, which stamps it on the share's own
+//! clock and sends it; where the page runs the share's screen socket
+//! (`client/src/lib/screen/share.ts`), it gets each one on a channel of raw
+//! bytes, and does the same. Windows captures through its
 //! process loopback (`screen_sound/windows.rs`), and Linux through PipeWire,
 //! every program's output linked to a capture of Linger's but Linger's own
 //! (#1034, `screen_sound/linux.rs`). One capture at a time, for the window
@@ -203,8 +203,8 @@ pub use pack::{stereo_from_interleaved, stereo_from_planes};
 /// (#1030, `screen_shell/sender.rs`), not for the page: each packet goes to
 /// the screen socket, which puts it on the frames' clock. Dropping it stops
 /// the capture.
-#[cfg(windows)]
-pub struct ForShare(#[allow(dead_code)] windows::Capture);
+#[cfg(any(windows, target_os = "linux"))]
+pub struct ForShare(#[allow(dead_code)] platform::Capture);
 
 /// Start capturing the computer's sound for a share the shell sends: each
 /// packet, wire-shaped and stamped on the system's clock, goes to `packet`,
@@ -212,16 +212,18 @@ pub struct ForShare(#[allow(dead_code)] windows::Capture);
 ///
 /// # Errors
 ///
-/// Why it couldn't start: an older Windows, or no loopback.
-#[cfg(windows)]
+/// Why it couldn't start: an older Windows, or no loopback; PipeWire or its
+/// tools on Linux.
+#[cfg(any(windows, target_os = "linux"))]
 pub fn for_share(
     packet: impl FnMut(Vec<u8>) + Send + 'static,
     ended: impl FnOnce(String) + Send + 'static,
 ) -> Result<ForShare, String> {
+    #[cfg(windows)]
     if !windows::available() {
         return Err("this Windows has no process loopback".into());
     }
-    windows::Capture::start(packet, ended).map(ForShare)
+    platform::Capture::start(packet, ended).map(ForShare)
 }
 
 /// Stop capturing the sound `window` started.

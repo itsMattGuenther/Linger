@@ -125,7 +125,7 @@ export class ShareMeter {
   readonly #inside: Partial<Record<ScreenCodec, number[]>> = {};
   /**
    * Who sends the frames to the server: this page, or the desktop shell on
-   * its own socket (Windows, #1030), which counts them itself (`fromShell`).
+   * its own socket (#1030), which counts them itself (`fromShell`).
    */
   sentBy: "page" | "shell" = "page";
 

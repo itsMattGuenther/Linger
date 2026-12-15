@@ -152,16 +152,22 @@ Consequences:
    canvas. That works the same in WebView2, WebKitGTK (which has WebCodecs but no
    WebRTC), Android's web view and the iPhone's, and keeps video off voice's
    forwarding thread. `client/src/lib/screen/` holds it. The Rust side has the
-   tray's Stop and, on Linux only, the capture itself (`screen_shell.rs`):
-   WebKitGTK can't turn a shared screen into pictures on many computers, so the
-   shell asks the desktop's ScreenCast portal, encodes the PipeWire stream with
-   GStreamer, and hands the page finished frames on a Tauri channel, which the
-   page sends like its own: VP8, and the card's H.264 and AV1 where it makes them
-   (#733, #1032), each only while somebody watching wants it. With NVIDIA's encoder or
+   tray's Stop and, on a computer, the capture itself (`screen_shell.rs`). On
+   Linux WebKitGTK can't turn a shared screen into pictures on many computers, so the
+   shell asks the desktop's ScreenCast portal and encodes the PipeWire stream with
+   GStreamer: VP8, and the card's H.264 and AV1 where it makes them
+   (#733, #1032), each only while somebody watching wants it. Each picture is taken as
+   it comes, and put on the share's clock by when the portal says it was made: left to
+   itself, PipeWire's source held every picture back by as long as the first one was
+   late, and the portal ran out of buffers and skipped some (#1056). With NVIDIA's encoder or
    VA-API's, the shell shrinks the picture on the card too (#1033): the portal's
    DMA-BUF buffers through CUDA's or VA-API's scaling, on a second connection the
    portal hands out, asking only for the share's frame rate, where the card's encoders
-   took the card's pictures in a trial once a run. A start that way that
+   took the card's pictures in a trial once a run. It asks only for a screen's own
+   formats, in the layouts the card takes, since PipeWire turns down a longer list, and
+   on NVIDIA's OpenGL draws each picture into a few textures used again and again before
+   CUDA has it, since handing CUDA each of the portal's own made a new buffer for every
+   picture, up to 24 ms each (#1056). A start that way that
    brings no picture but black ones within 3 seconds is taken down unheard and the
    share starts on the processor from the first connection, as before; the rest of
    the run shrinks there, as it does after a share on the card fails partway. The
@@ -173,15 +179,16 @@ Consequences:
    never leaves the card until it's encoded; and its AV1 encoder too where it has
    one whose first key frame a watcher can start from (#1032), offered first. The shell asks once a run whether its card's encoder makes frames; where
    it doesn't, or a share from the shell fails, the page shares by itself as above.
-   Once the page hands it the server and a token, the Windows shell sends that share
-   on a screen socket of its own (`screen_shell/sender.rs`), with the computer's sound,
+   **The shell sends what it makes**, on Windows, Linux (#1056) and a Mac: once the page
+   hands it the server and a token, the share goes
+   on a screen socket of the shell's own (`screen_shell/sender.rs`), with the computer's sound,
    so a game in front, which makes Windows hold the web view back, doesn't hold the
    share back. It follows the page's rules (the hello, waiting for what the server
    wants, skipping to a key frame when its line is behind, coming back after a drop
    with a fresh token from the page, or the newest it has when the page is held back
    too long to answer) and tells the page what the socket heard, so Stop,
    the box and the details line stay the page's. Where it can't reach the server, the
-   page sends the frames as before. **A Mac's shell captures, encodes and sends the
+   shell hands the page its finished frames on a Tauri channel, and the page sends them. **A Mac's shell captures and encodes the
    same way** (#1062, `screen_shell/macos.rs`), on macOS 14 or later: macOS's own
    picker (`SCContentSharingPicker`), ScreenCaptureKit for the picture and the sound,
    and VideoToolbox's H.264 encoder; the page never shares by itself there, so a share
@@ -199,8 +206,8 @@ Consequences:
    program's output whose process is known and isn't Linger or one it started (asked one process at a time, as "is this my child",
    never by listing what runs), and that doesn't play another output's sound on (a filter,
    an effects program), with PipeWire's own `pw-dump` and `pw-link` run each second,
-   so nothing of PipeWire's is linked into the app; the page sends those packets as
-   it sends Windows' when it runs the share; a watching computer's page hands each packet back to the shell, which plays
+   so nothing of PipeWire's is linked into the app; those packets go out as Windows' do,
+   from the shell or the page, whichever sends the share. A watching computer's page hands each packet back to the shell, which plays
    it in the call's own speaker (`voice/device.rs`). A phone plays it in the page.
 3. Avoid CSS features newer than ~2023 without checking WebKitGTK support. `oklch()` is
    supported and is required by §4.5 of the spec; verify it in the target WebKitGTK

@@ -7,13 +7,14 @@
  *
  * `?shell` plays the Linux app's shell (`src-tauri/src/screen_shell.rs`),
  * which captures and encodes the screen itself: Tauri's calls are answered
- * here, and the "shell" sends VP8 frames of the canvas on its channel, as
- * GStreamer would. `loop.shell` says how the next share through it goes.
+ * here, and the "shell" makes VP8 frames of the canvas, as GStreamer would.
+ * `loop.shell` says how the next share through it goes.
  * Under a Windows user agent it plays the Windows app's shell (#1030), which
  * the page uses once it has said it can (`loop.shell_shares`), and not after
  * a share through it failed; under a Mac's, the Mac app's (#1062), which
- * the page uses once it has said it can, and always after. Either sends its frames, and the computer's
- * "sound", on a screen socket of its own once the page hands it the server
+ * the page uses once it has said it can, and always after. Each sends its
+ * frames, and the computer's "sound", on a screen socket of its own once the
+ * page hands it the server
  * (`screen_share_send`, as `src-tauri/src/screen_shell/sender.rs` does), and
  * tells the page what the socket heard; `loop.shell("unreachable")` makes the
  * next one unable to reach the server, so the page sends. `loop.shell_says`
@@ -253,7 +254,7 @@ type Told = { id: number; sent: number };
 
 /** The share's `says`, for the stand-in shell's own socket to tell the page what it heard. */
 let shellSays: Told | null = null;
-/** The stand-in shell sending a share itself, on its own socket (the Windows app, #1030). */
+/** The stand-in shell sending a share itself, on its own socket (#1030). */
 let shellSending: { frame: (frame: ArrayBuffer, key: boolean) => void; stop: () => void; wanted: () => boolean } | null = null;
 /** The page passed on a want with a format in it (`screen_share_want`). */
 let shellWanted = false;
