@@ -219,6 +219,9 @@ artifact in Partner Center the same day (*The Microsoft Store*, below). It's
 where Windows users are sent, so every release goes, unless its run has no
 package; below says what then.
 
+**And the Mac App Store** (from 1.0): send the tag's Mac build to TestFlight,
+then submit it (*The Mac*, below), beside the iPhone's.
+
 **5. The website.** The site ([linger.im](https://linger.im),
 built from the private `itsMattGuenther/linger-site` repo) shows the version,
 the downloads and pictures of the app, and keeps those current itself: once a
@@ -611,6 +614,42 @@ gh run list --workflow mac.yml --limit 1                   # wait for it to go g
 App Store Connect takes a few minutes to process the build; it then shows
 under TestFlight (macOS) and, once the Mac version is submitted, on the app's
 page. Until 1.0 it goes to testers only.
+
+**Submitting it** (from 1.0, #1063). The Mac is a platform of its own on the
+iPhone app's page, "macOS App" in App Store Connect's sidebar, with a
+version, a build and a review of its own. The name, subtitle, category, age
+rating, privacy answers and privacy policy are the iPhone's and aren't asked
+again. Once a tester has tried the tag's build on a real Mac:
+
+1. Open the waiting version, or add one, and set its number to the build's
+   (1.0.0; App Store Connect called the first one 1.0 by itself).
+2. What's new, from the release notes' first lines. The first version isn't
+   asked for it.
+3. Pick the build, choose how it's released once Apple approves, and submit
+   it for review. Matt says yes to the first one before it goes.
+
+**Before the first one**, the Mac page also needs what the iPhone's has of
+its own: the screenshots, the promotional text, the description, the
+keywords, the support and marketing addresses, the copyright, and the
+sign-in and notes for App Review. Matt keeps the text, the review notes and
+the script that takes the screenshots with the iPhone's, outside the
+repository. Take the screenshots again from the release's own code, and read
+the text against what the tester found: it says a Mac shares its screen
+(#1062) and that the talk key works with another app in front (#1061).
+
+- **The screenshots** are 2880 x 1800, one to ten of them, with no
+  transparency. App Store Connect also takes 2560 x 1600, 1440 x 900 and
+  1280 x 800, and nothing else.
+- **The review notes** say why the app asks for each thing macOS asks about:
+  the microphone (voice rooms and voice messages), the local network (a
+  server at home), screen recording (Share your screen, through macOS's own
+  picker) and Input Monitoring (the talk key, that one key and only in
+  voice). A permission added later gets its reason there too.
+- **The review account is the server's host**, who has nobody to report to
+  and can't delete the account, so the notes also give a second, ordinary
+  account for Report and for deleting one.
+- **The review server** runs the release before the app is submitted, as for
+  the iPhone.
 
 The same workflow's `sandbox` job needs no secrets: it builds the app signed
 for testing and opens it inside Apple's sandbox on GitHub's Mac

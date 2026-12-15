@@ -26,6 +26,11 @@ empties the list (`docs/releasing.md`).
   (`docs/releasing.md`, "The Microsoft Store"), public from the start. Once
   the listing is live, the README and the user guide point Windows users to
   it, and the notes say how somebody on the download moves over.
+- **1.0 is also Linger's first version in the Mac App Store** (#1063, Matt,
+  2026-12-13), on the iPhone app's page, for macOS 14 and later. Submitting
+  it is in `docs/releasing.md`, "The Mac", and waits for Matt's yes. Once
+  it's live, the README and the user guide say a Mac gets Linger there, in
+  place of "macOS builds from source" and "There are no macOS installers".
 - **Remove background noise is much stronger on a computer** (#1055). A fan,
   an air conditioner or a washer behind you is close to silent between your
   words now, where it used to come through, turned up with a quiet voice. The
@@ -66,10 +71,6 @@ The full text of each is in its archive.
 - **Evening warmth** (SPEC §5, LOOK-2 in `docs/design/parity.md`): colors that
   warm after local sunset wait for an evening version of the palette. Porch
   light (#964) is the warm look, chosen by hand.
-- **Screen sharing, later** (`docs/tasks/m16.md`): sharing from macOS
-  (T-1907). The computer's sound from Linux, the portal's frame rate, a 4K
-  picture shrunk on the graphics card and streaming a game shipped in 0.5.6
-  (#1027).
 - **Measuring on Windows, a long session, four-person voice and how history
   grows** (T-910). Linux is measured in `docs/performance.md`.
 - **Link previews are fetched by the server**, so the server's address shows

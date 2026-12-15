@@ -840,8 +840,11 @@ your computer:
   in front. On X11, most desktops don't offer this, and it works with a
   Linger window in front.
 - **macOS:** as on Windows, Linger asks macOS about that one key, or a
-  mouse's middle or side button. Pause, Scroll Lock and F21 and up aren't on a
-  Mac keyboard, so those work only with a Linger window in front.
+  mouse's middle or side button, once you allow it: join voice with push to
+  talk on, then turn Linger on in **System Settings → Privacy & Security →
+  Input Monitoring**, and quit and reopen Linger. Pause, Scroll Lock and F21
+  and up aren't on a Mac keyboard, so those work only with a Linger window in
+  front.
 
 Where it can't reach, the key works while a Linger window is in front, and
 switching away from Linger lets go of it; press it again to speak.
@@ -980,8 +983,8 @@ name, and **Stop**. The eye beside Stop hides the copy and keeps it hidden next
 time; hidden, your computer doesn't make it at all. Share from a conversation
 you've popped out into a window of its own, and that window shows all of this
 too, just under its voice line. Stop is in the tray menu too, for when a slide
-show covers everything. Sharing works from the Windows and Linux apps; macOS comes later.
-A phone watches but doesn't share.
+show covers everything. Sharing works from the Windows and Linux apps, and from
+a Mac on macOS 14 or later. A phone watches but doesn't share.
 
 Everybody in the call hears two soft chords when your share starts, and so do
 you, once it's really going: it tells you everybody else heard it too. When
@@ -1098,7 +1101,9 @@ included, so nobody hears themselves come back. A small speaker after
 "Sharing your screen" says the sound is going; if it couldn't be shared, the
 box says so and the picture goes on without it. Talk through your microphone
 as usual. The Windows app shares the sound on Windows 10 version 2004 or
-later. The Linux app shares it through PipeWire 1.4 or later, where PipeWire
+later. On a Mac, sharing one window sends only that program's sound, and
+sharing the whole screen sends every program's, without the call or Linger's
+chimes. The Linux app shares it through PipeWire 1.4 or later, where PipeWire
 handles the computer's sound (Ubuntu 24.04 and Debian 12 have older ones,
 and a desktop whose sound goes through PulseAudio doesn't offer it); it
 needs PipeWire's command-line tools (`pw-record`, `pw-dump` and `pw-link`:
