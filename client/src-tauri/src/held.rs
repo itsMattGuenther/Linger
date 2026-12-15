@@ -59,10 +59,12 @@ impl<T> Held<T> {
 
     /// Keep what a start made, and hand back what it replaces, to be
     /// stopped; or hand it straight back when the page that asked has gone,
-    /// since nothing else would stop it.
-    pub fn keep(&self, page: &Page, made: T) -> Result<Option<T>, T> {
+    /// since nothing else would stop it. `there` is whether its window is
+    /// still there, looked up now: one that closed before the start was first
+    /// run had already gone when it asked.
+    pub fn keep(&self, page: &Page, there: bool, made: T) -> Result<Option<T>, T> {
         let mut books = self.lock();
-        if books.gone_from(&page.window) == page.gone_before {
+        if there && books.gone_from(&page.window) == page.gone_before {
             Ok(books.running.replace(made))
         } else {
             Err(made)
@@ -121,12 +123,24 @@ mod tests {
         let page = held.asking("main");
         // The picker is open; the page loads again, with nothing to stop yet.
         assert_eq!(held.forget("main", of("main")), None);
-        assert_eq!(held.keep(&page, ("main", 1)), Err(("main", 1)));
+        assert_eq!(held.keep(&page, true, ("main", 1)), Err(("main", 1)));
         assert_eq!(running(&held), None);
         // The page there now can share.
         let page = held.asking("main");
-        assert_eq!(held.keep(&page, ("main", 2)), Ok(None));
+        assert_eq!(held.keep(&page, true, ("main", 2)), Ok(None));
         assert_eq!(running(&held), Some(("main", 2)));
+    }
+
+    #[test]
+    fn a_start_whose_window_closed_before_it_began_is_handed_back_too() {
+        let held = Held::default();
+        held.forget("next:chat", of("next:chat"));
+        let page = held.asking("next:chat");
+        assert_eq!(
+            held.keep(&page, false, ("next:chat", 1)),
+            Err(("next:chat", 1))
+        );
+        assert_eq!(running(&held), None);
     }
 
     #[test]
@@ -135,8 +149,8 @@ mod tests {
         let old = held.asking("main");
         held.forget("main", of("main"));
         let new = held.asking("main");
-        assert_eq!(held.keep(&new, ("main", 2)), Ok(None));
-        assert_eq!(held.keep(&old, ("main", 1)), Err(("main", 1)));
+        assert_eq!(held.keep(&new, true, ("main", 2)), Ok(None));
+        assert_eq!(held.keep(&old, true, ("main", 1)), Err(("main", 1)));
         assert_eq!(running(&held), Some(("main", 2)));
     }
 
@@ -145,7 +159,7 @@ mod tests {
         let held = Held::default();
         let page = held.asking("main");
         held.forget("conversation", of("conversation"));
-        assert_eq!(held.keep(&page, ("main", 1)), Ok(None));
+        assert_eq!(held.keep(&page, true, ("main", 1)), Ok(None));
         assert_eq!(held.forget("conversation", of("conversation")), None);
         assert_eq!(held.take_if(of("conversation")), None);
         assert_eq!(running(&held), Some(("main", 1)));
@@ -155,9 +169,9 @@ mod tests {
     fn a_page_that_goes_takes_what_it_started_and_a_later_start_replaces_an_earlier() {
         let held = Held::default();
         let (first, second) = (held.asking("main"), held.asking("conversation"));
-        assert_eq!(held.keep(&first, ("main", 1)), Ok(None));
+        assert_eq!(held.keep(&first, true, ("main", 1)), Ok(None));
         assert_eq!(
-            held.keep(&second, ("conversation", 2)),
+            held.keep(&second, true, ("conversation", 2)),
             Ok(Some(("main", 1)))
         );
         assert_eq!(

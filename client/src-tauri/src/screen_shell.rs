@@ -550,12 +550,8 @@ pub async fn screen_share_start(
 /// (#1074). Its `forget` has been, so nothing else would stop this one.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 async fn keep(app: &AppHandle, page: &Page, running: Running) -> Result<(), String> {
-    // A window already closed when the start was first run has no page left to
-    // go, so whether it's there is asked too.
-    let kept = match app.get_webview_window(page.window()) {
-        Some(_) => app.state::<ScreenShares>().0.keep(page, running),
-        None => Err(running),
-    };
+    let there = app.get_webview_window(page.window()).is_some();
+    let kept = app.state::<ScreenShares>().0.keep(page, there, running);
     match kept {
         Ok(Some(before)) => close(before).await,
         Ok(None) => {}
