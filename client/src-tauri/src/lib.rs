@@ -28,6 +28,8 @@ mod dropped;
 pub mod gateway;
 pub mod graphics;
 #[cfg(desktop)]
+mod held;
+#[cfg(desktop)]
 mod notifications;
 pub mod packaging;
 // The store's age range, where a law makes it share one (#953). Tests read
@@ -529,7 +531,8 @@ fn desktop_app() -> tauri::Builder<tauri::Wry> {
         .on_window_event(window::on_event)
         // A page loaded again (Reload, on the screen a window shows when it
         // can't draw) has no share of its own: one its last page started
-        // would run on with nothing to stop it (#360).
+        // would run on with nothing to stop it (#360), as would one still
+        // starting (#1074).
         .on_page_load(|webview, payload| {
             use tauri::Manager as _;
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {

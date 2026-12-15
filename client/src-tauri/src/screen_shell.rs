@@ -17,8 +17,9 @@
 //! in the socket's shape, and sends them. Either way the preview's small
 //! pictures come to the page on a channel of their own, and this does what
 //! the page asks: start (which opens the desktop's picker), a key frame, the
-//! preview shown or hidden, stop. One share at a time, in the window that started it;
-//! closing that window, or loading its page again, stops it (`forget`).
+//! preview shown or hidden, stop. One share at a time, in the window that
+//! started it; closing that window, or loading its page again, stops it
+//! (`forget`), and one still starting too (`keep`, #1074).
 //!
 //! On a Windows whose card has no encoder that works, the page shares by
 //! itself; elsewhere (the phones) these say there's nothing here.
@@ -34,6 +35,8 @@ use linger_core::screen::{ScreenCodec, ScreenQuality};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
+
+use crate::held::{Held, Page};
 
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod common;
@@ -143,7 +146,7 @@ fn lock_route<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The share running, if there is one.
 #[derive(Default)]
-pub struct ScreenShares(Mutex<Option<Running>>);
+pub struct ScreenShares(Held<Running>);
 
 struct Running {
     /// The window that started it, and the only one it answers.
@@ -188,8 +191,18 @@ type HeldSound = macos::SoundOn;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 static NEXT_SHARE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-fn lock(shares: &ScreenShares) -> MutexGuard<'_, Option<Running>> {
-    shares.0.lock().unwrap_or_else(PoisonError::into_inner)
+/// Do `what` with the share `window` started, if that's the one running.
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+fn with_share<R>(
+    app: &AppHandle,
+    window: &Window,
+    what: impl FnOnce(&mut Running) -> R,
+) -> Option<R> {
+    app.state::<ScreenShares>().0.with(|running| {
+        running
+            .filter(|running| running.window == window.label())
+            .map(what)
+    })
 }
 
 /// Whether this Mac shares a screen (`macos::available`): asked for the
@@ -347,6 +360,9 @@ pub async fn screen_share_start(
     pictures: Channel<InvokeResponseBody>,
     says: Channel<ShareSays>,
 ) -> Result<Vec<ScreenCodec>, String> {
+    // Before anything is waited for: the picker can be open for minutes.
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+    let page = app.state::<ScreenShares>().0.asking(window.label());
     #[cfg(target_os = "linux")]
     {
         let biggest = if quality > ScreenQuality::High {
@@ -388,28 +404,17 @@ pub async fn screen_share_start(
                 return Err("no-encoder".into());
             }
         };
-        // The window that asked closed while the picker was open: its
-        // `forget` has been and gone, so nothing would stop this one.
-        if app.get_webview_window(window.label()).is_none() {
-            if let Some(picked) = capture.stop() {
-                picked.close().await;
-            }
-            return Err("no-screen".into());
-        }
         let formats = offered(capture.formats(), speed);
-        // Another start finished while the picker was open: that one goes.
-        let before = lock(&app.state::<ScreenShares>()).replace(Running {
-            window: window.label().to_string(),
+        let running = Running {
+            window: page.window().to_string(),
             capture,
             id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             speed,
             says,
             route,
             sending: None,
-        });
-        if let Some(before) = before {
-            close(before).await;
-        }
+        };
+        keep(&app, &page, running).await?;
         Ok(formats)
     }
     #[cfg(windows)]
@@ -459,24 +464,17 @@ pub async fn screen_share_start(
                 return Err("no-encoder".into());
             }
         };
-        // The window that asked closed while the picker was open.
-        if app.get_webview_window(window.label()).is_none() {
-            let _ = tokio::task::spawn_blocking(move || capture.stop()).await;
-            return Err("no-screen".into());
-        }
         let formats = capture.formats();
-        let before = lock(&app.state::<ScreenShares>()).replace(Running {
-            window: window.label().to_string(),
+        let running = Running {
+            window: page.window().to_string(),
             capture,
             id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             speed,
             says,
             route,
             sending: None,
-        });
-        if let Some(before) = before {
-            close(before).await;
-        }
+        };
+        keep(&app, &page, running).await?;
         Ok(formats)
     }
     #[cfg(target_os = "macos")]
@@ -526,24 +524,17 @@ pub async fn screen_share_start(
                 .into());
             }
         };
-        // The window that asked closed while the picker was open.
-        if app.get_webview_window(window.label()).is_none() {
-            let _ = tokio::task::spawn_blocking(move || capture.stop()).await;
-            return Err("no-screen".into());
-        }
         let formats = capture.formats();
-        let before = lock(&app.state::<ScreenShares>()).replace(Running {
-            window: window.label().to_string(),
+        let running = Running {
+            window: page.window().to_string(),
             capture,
             id: NEXT_SHARE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             speed,
             says,
             route,
             sending: None,
-        });
-        if let Some(before) = before {
-            close(before).await;
-        }
+        };
+        keep(&app, &page, running).await?;
         Ok(formats)
     }
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
@@ -551,6 +542,24 @@ pub async fn screen_share_start(
         let _ = (app, window, quality, newer, shown, frames, pictures, says);
         Err("no-screen".into())
     }
+}
+
+/// Keep a share that has started, in place of one another start finished
+/// while this one's picker was open. Stopped and refused instead when the page
+/// that asked has gone meanwhile: its window closed, or loaded its page again
+/// (#1074). Its `forget` has been, so nothing else would stop this one.
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+async fn keep(app: &AppHandle, page: &Page, running: Running) -> Result<(), String> {
+    let kept = app.state::<ScreenShares>().0.keep(page, running);
+    match kept {
+        Ok(Some(before)) => close(before).await,
+        Ok(None) => {}
+        Err(unkept) => {
+            close(unkept).await;
+            return Err("no-screen".into());
+        }
+    }
+    Ok(())
 }
 
 /// Where a share's output goes: its frames to the page, or to the shell's
@@ -604,11 +613,7 @@ fn outlets(
 #[tauri::command]
 pub async fn screen_share_keyframe(app: AppHandle, window: Window, codec: Option<ScreenCodec>) {
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-    if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
-        if running.window == window.label() {
-            running.capture.keyframe(codec);
-        }
-    }
+    with_share(&app, &window, |running| running.capture.keyframe(codec));
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, codec);
 }
@@ -618,11 +623,7 @@ pub async fn screen_share_keyframe(app: AppHandle, window: Window, codec: Option
 #[tauri::command]
 pub async fn screen_share_want(app: AppHandle, window: Window, codecs: Vec<ScreenCodec>) {
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-    if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
-        if running.window == window.label() {
-            running.capture.want(&codecs);
-        }
-    }
+    with_share(&app, &window, |running| running.capture.want(&codecs));
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, codecs);
 }
@@ -632,11 +633,7 @@ pub async fn screen_share_want(app: AppHandle, window: Window, codecs: Vec<Scree
 #[tauri::command]
 pub async fn screen_share_preview(app: AppHandle, window: Window, shown: bool) {
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-    if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
-        if running.window == window.label() {
-            running.capture.show_preview(shown);
-        }
-    }
+    with_share(&app, &window, |running| running.capture.show_preview(shown));
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, shown);
 }
@@ -666,30 +663,26 @@ pub async fn screen_share_send(
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     {
         use std::sync::OnceLock;
-        let (id, speed, encode, asker, says) = {
-            let shares = app.state::<ScreenShares>();
-            let held = lock(&shares);
-            let running = held
-                .as_ref()
-                .filter(|running| running.window == window.label() && running.sending.is_none())
-                .ok_or("refused")?;
-            (
-                running.id,
-                running.speed,
-                offered(running.capture.formats(), running.speed),
-                running.capture.asker(),
-                running.says.clone(),
-            )
-        };
+        let (id, speed, encode, asker, says) = with_share(&app, &window, |running| {
+            running.sending.is_none().then(|| {
+                (
+                    running.id,
+                    running.speed,
+                    offered(running.capture.formats(), running.speed),
+                    running.capture.asker(),
+                    running.says.clone(),
+                )
+            })
+        })
+        .flatten()
+        .ok_or("refused")?;
         // A Mac's sound comes from the share's own capture (`macos.rs`).
         #[cfg(target_os = "macos")]
-        let sounder = {
-            let shares = app.state::<ScreenShares>();
-            let held = lock(&shares);
-            held.as_ref()
+        let sounder = app.state::<ScreenShares>().0.with(|running| {
+            running
                 .filter(|running| running.id == id)
                 .and_then(|running| running.capture.sounder())
-        };
+        });
         // The computer's sound first, so the hello can say whether it goes.
         let line: Arc<OnceLock<Arc<sender::Line>>> = Arc::default();
         let heard = if sound {
@@ -763,13 +756,8 @@ pub async fn screen_share_send(
         // Only for the share it was asked for, and only once: one stopped or
         // replaced while this connected isn't sent, nor one another call
         // started sending meanwhile, and this socket closes unopened.
-        let refused = {
-            let shares = app.state::<ScreenShares>();
-            let mut held = lock(&shares);
-            match held
-                .as_mut()
-                .filter(|running| running.id == id && running.sending.is_none())
-            {
+        let refused = app.state::<ScreenShares>().0.with(|running| {
+            match running.filter(|running| running.id == id && running.sending.is_none()) {
                 Some(running) => {
                     running.route.send_to(Some(sending.line()));
                     running.sending = Some(Sending {
@@ -780,7 +768,7 @@ pub async fn screen_share_send(
                 }
                 None => Some((sending, heard)),
             }
-        };
+        });
         if let Some(refused) = refused {
             let _ = tokio::task::spawn_blocking(move || drop(refused)).await;
             return Err("refused".into());
@@ -802,13 +790,11 @@ pub async fn screen_share_send(
 #[tauri::command]
 pub async fn screen_share_token(app: AppHandle, window: Window, token: Option<String>) {
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-    if let Some(running) = lock(&app.state::<ScreenShares>()).as_ref() {
-        if running.window == window.label() {
-            if let Some(sending) = &running.sending {
-                sending.sender.token(token);
-            }
+    with_share(&app, &window, |running| {
+        if let Some(sending) = &running.sending {
+            sending.sender.token(token);
         }
-    }
+    });
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = (app, window, token);
 }
@@ -816,32 +802,29 @@ pub async fn screen_share_token(app: AppHandle, window: Window, token: Option<St
 /// Stop the share `window` started.
 #[tauri::command]
 pub async fn screen_share_stop(app: AppHandle, window: Window) {
-    let running = taken_from(&app, window.label());
+    let running = app
+        .state::<ScreenShares>()
+        .0
+        .take_if(|running| running.window == window.label());
     if let Some(running) = running {
         close(running).await;
     }
 }
 
-/// A window has gone: a share it started stops with it.
+/// A window has gone, or loads its page again: a share it started stops, and
+/// one it's still starting stops as soon as it has (`keep`).
 pub fn forget(app: &AppHandle, label: &str) {
-    if let Some(running) = taken_from(app, label) {
+    let running = app
+        .state::<ScreenShares>()
+        .0
+        .forget(label, |running| running.window == label);
+    if let Some(running) = running {
         tauri::async_runtime::spawn(close(running));
     }
 }
 
-/// The share `label`'s window started, taken out, if that's the one running.
-fn taken_from(app: &AppHandle, label: &str) -> Option<Running> {
-    let shares = app.state::<ScreenShares>();
-    let mut held = lock(&shares);
-    if held.as_ref().is_some_and(|running| running.window == label) {
-        held.take()
-    } else {
-        None
-    }
-}
-
 async fn stop_running(app: &AppHandle) {
-    let running = lock(&app.state::<ScreenShares>()).take();
+    let running = app.state::<ScreenShares>().0.take_if(|_| true);
     if let Some(running) = running {
         close(running).await;
     }
