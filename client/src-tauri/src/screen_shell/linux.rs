@@ -789,70 +789,31 @@ fn share_clock(screen: &gst::Element) -> gst::ClockTime {
         .unwrap_or_default()
 }
 
-/// How much of a still stretch a moving screen may make up for afterwards,
-/// in nanoseconds (`Pace`).
-const MADE_UP_FOR: u64 = 500_000_000;
-
-/// When the next picture may go, so a share keeps to its speed after the
-/// screen was still (#1056).
-///
-/// `videorate` counts a place for each picture from the share's start, and
-/// lets every one through until the places are full. A still screen leaves
-/// 58 of 60 empty each second, so a minute of one was followed by minutes of
-/// all the pictures the portal had, 165 a second from some, with the sharer's
-/// upload and processor paying for each. This forgets places older than
-/// `MADE_UP_FOR`. It keeps those, since a short scroll or a word typed is
-/// shown whole that way: the last picture before the screen is still again,
-/// let go for coming too soon, would only show with its repeat half a second
-/// later.
-#[derive(Default)]
-struct Pace {
-    due: u64,
-}
-
-impl Pace {
-    /// Whether the picture at `at` goes, where they go `step` apart, both in
-    /// nanoseconds.
-    fn goes(&mut self, at: u64, step: u64) -> bool {
-        let due = self.due.max(at.saturating_sub(MADE_UP_FOR));
-        if at < due {
-            return false;
+/// Put each picture of `pipeline`'s source on the share's clock as it comes
+/// (`Times`).
+fn time_pictures(pipeline: &gst::Pipeline) {
+    let Some(pad) = pipeline
+        .by_name(SCREEN)
+        .and_then(|screen| screen.static_pad("src"))
+    else {
+        return;
+    };
+    let times = Mutex::new(Times::default());
+    pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+        let now = pad
+            .parent_element()
+            .map(|screen| share_clock(&screen))
+            .unwrap_or_default();
+        if let Some(buffer) = info.buffer_mut() {
+            let taken = buffer.pts().unwrap_or(now);
+            let at = lock(&times).at(taken.nseconds(), now.nseconds());
+            let at = gst::ClockTime::from_nseconds(at);
+            let buffer = buffer.make_mut();
+            buffer.set_pts(at);
+            buffer.set_dts(at);
         }
-        self.due = due + step;
-        true
-    }
-}
-
-/// Hold each `videorate` in `pipeline` to the rate it's set to, however long
-/// the screen was still (`Pace`).
-fn keep_to_speed(pipeline: &gst::Pipeline) {
-    for rate in pipeline.iterate_recurse().into_iter().flatten() {
-        if rate.factory().is_none_or(|kind| kind.name() != "videorate") {
-            continue;
-        }
-        let (Some(sink), Some(src)) = (rate.static_pad("sink"), rate.static_pad("src")) else {
-            continue;
-        };
-        let pace = Mutex::new(Pace::default());
-        sink.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-            let step = src
-                .current_caps()
-                .and_then(|caps| caps.structure(0)?.get::<gst::Fraction>("framerate").ok())
-                .and_then(|fps| {
-                    gst::ClockTime::SECOND.mul_div_floor(
-                        u64::try_from(fps.denom()).ok()?,
-                        u64::try_from(fps.numer()).ok()?,
-                    )
-                });
-            let at = info.buffer().and_then(|picture| picture.pts());
-            match (at, step) {
-                (Some(at), Some(step)) if !lock(&pace).goes(at.nseconds(), step.nseconds()) => {
-                    gst::PadProbeReturn::Drop
-                }
-                _ => gst::PadProbeReturn::Ok,
-            }
-        });
-    }
+        gst::PadProbeReturn::Ok
+    });
 }
 
 /// The size a share is sent at, from how big the portal says the stream is
@@ -1748,28 +1709,7 @@ impl Capture {
                 });
                 shown
             });
-        if let Some(pad) = pipeline
-            .by_name(SCREEN)
-            .and_then(|screen| screen.static_pad("src"))
-        {
-            let times = Mutex::new(Times::default());
-            pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
-                let now = pad
-                    .parent_element()
-                    .map(|screen| share_clock(&screen))
-                    .unwrap_or_default();
-                if let Some(buffer) = info.buffer_mut() {
-                    let taken = buffer.pts().unwrap_or(now);
-                    let at = lock(&times).at(taken.nseconds(), now.nseconds());
-                    let at = gst::ClockTime::from_nseconds(at);
-                    let buffer = buffer.make_mut();
-                    buffer.set_pts(at);
-                    buffer.set_dts(at);
-                }
-                gst::PadProbeReturn::Ok
-            });
-        }
-        keep_to_speed(&pipeline);
+        time_pictures(&pipeline);
         let bus = pipeline.bus().ok_or("no bus")?;
         if let Err(error) = pipeline.set_state(gst::State::Playing) {
             let _ = pipeline.set_state(gst::State::Null);
@@ -3185,93 +3125,58 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_before_the_share_runs_never_gets_the_clocks_own_reading() {
+    fn a_picture_that_comes_before_the_share_runs_spoils_no_time_after_it() {
         use gst::prelude::ClockExt;
+        use std::time::{Duration, Instant};
         gst::init().expect("GStreamer");
-        let screen = gst::ElementFactory::make("fakesrc")
-            .build()
-            .expect("an element");
-        assert_eq!(share_clock(&screen), gst::ClockTime::ZERO);
-        // Given its clock, and not yet when the share began.
-        let clock = gst::SystemClock::obtain();
-        screen.set_clock(Some(&clock)).expect("a clock");
-        assert_eq!(share_clock(&screen), gst::ClockTime::ZERO);
-        let second = gst::ClockTime::SECOND;
-        let now = clock.time().expect("the time");
-        screen.set_base_time(now.saturating_sub(second));
-        let ran = share_clock(&screen);
-        assert!(ran >= second && ran < second * 10, "{ran}");
-    }
-
-    /// The times of the pictures that go on, of those at `times` in
-    /// milliseconds, through a share's own rate step at 60 a second.
-    fn kept_of(times: &[u64]) -> Vec<u64> {
-        gst::init().expect("GStreamer");
-        let pipeline = gst::parse_launch(
-            "appsrc name=from format=time caps=video/x-raw,format=GRAY8,width=16,height=16,framerate=0/1 \
-             ! videorate drop-only=true ! video/x-raw,framerate=60/1 ! appsink name=frames sync=false",
-        )
-        .expect("a pipeline")
-        .downcast::<gst::Pipeline>()
-        .expect("a pipeline");
-        keep_to_speed(&pipeline);
-        let from = pipeline
-            .by_name("from")
-            .and_then(|from| from.downcast::<gst_app::AppSrc>().ok())
+        let text = format!("appsrc name={SCREEN} format=time ! fakesink async=false");
+        let pipeline = gst::parse_launch(&text)
+            .expect("a pipeline")
+            .downcast::<gst::Pipeline>()
+            .expect("a pipeline");
+        time_pictures(&pipeline);
+        let screen = pipeline
+            .by_name(SCREEN)
+            .and_then(|screen| screen.downcast::<gst_app::AppSrc>().ok())
             .expect("the source");
-        let frames = pipeline
-            .by_name("frames")
-            .and_then(|frames| frames.downcast::<gst_app::AppSink>().ok())
-            .expect("the sink");
-        pipeline.set_state(gst::State::Playing).expect("playing");
-        for time in times {
-            let mut picture = gst::Buffer::with_size(16 * 16).expect("a buffer");
-            picture
-                .make_mut()
-                .set_pts(gst::ClockTime::from_mseconds(*time));
-            from.push_buffer(picture).expect("a picture taken");
-        }
-        from.end_of_stream().expect("the end");
-        let mut kept = Vec::new();
-        while let Ok(sample) = frames.pull_sample() {
-            let at = sample.buffer().and_then(gst::BufferRef::pts);
-            kept.push(at.expect("a time").mseconds());
-        }
-        pipeline.set_state(gst::State::Null).expect("stopped");
-        kept
-    }
-
-    #[test]
-    fn a_share_keeps_its_speed_after_a_still_minute() {
-        // A minute of a still screen's repeats, then one at 165 Hz moving.
-        let still = (0..120).map(|half| 300 + half * 500);
-        let moving = 60_300;
-        let times: Vec<u64> = still
-            .chain((0..165 * 4).map(|picture| moving + picture * 1_000 / 165))
-            .collect();
-        let kept = kept_of(&times);
-        assert!(times[..120].iter().all(|time| kept.contains(time)));
-        // Half a second's worth made up for, and 60 a second from there.
-        let second = |from: u64| {
-            kept.iter()
-                .filter(|time| (from..from + 1_000).contains(*time))
-                .count()
+        let (timed, times) = std::sync::mpsc::channel();
+        screen.static_pad("src").expect("a pad").add_probe(
+            gst::PadProbeType::BUFFER,
+            move |_, info| {
+                let _ = timed.send(info.buffer().and_then(|picture| picture.pts()));
+                gst::PadProbeReturn::Ok
+            },
+        );
+        let clock = gst::SystemClock::obtain();
+        // A picture as the portal stamps it, and the time the share gives it.
+        let comes = || {
+            let mut picture = gst::Buffer::new();
+            let now = clock.time().expect("the time");
+            picture.make_mut().set_pts(now);
+            screen.push_buffer(picture).expect("a picture taken");
+            times
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a picture")
+                .expect("a time")
         };
-        assert!(second(moving) <= 92, "{} at once", second(moving));
-        for from in [moving + 1_000, moving + 2_000, moving + 3_000] {
-            assert!((59..=61).contains(&second(from)), "{}", second(from));
-        }
-    }
-
-    #[test]
-    fn a_short_scroll_after_a_still_moment_is_shown_whole() {
-        // A fifth of a second at 165 Hz, then still again: every picture
-        // goes, the last one too, not half a second later as its repeat.
-        let times: Vec<u64> = (0..4)
-            .map(|half| 300 + half * 500)
-            .chain((0..33).map(|picture| 2_100 + picture * 1_000 / 165))
-            .collect();
-        assert_eq!(kept_of(&times), times);
+        // Started, the source has its clock a moment before it's told when
+        // the share began. A picture comes just then.
+        pipeline.set_state(gst::State::Paused).expect("paused");
+        screen.set_clock(Some(&clock)).expect("a clock");
+        let second = gst::ClockTime::SECOND;
+        assert!(comes() < second);
+        pipeline.set_state(gst::State::Playing).expect("playing");
+        let began = Instant::now();
+        let first = comes();
+        std::thread::sleep(Duration::from_millis(300));
+        let later = comes();
+        let passed = began.elapsed();
+        pipeline.set_state(gst::State::Null).expect("stopped");
+        let apart = Duration::from(later.saturating_sub(first));
+        assert!(
+            apart >= Duration::from_millis(250) && apart <= passed + Duration::from_millis(50),
+            "{apart:?} apart, {passed:?} later"
+        );
     }
 
     #[test]
@@ -3701,6 +3606,60 @@ mod tests {
         assert!(
             looks.load(Ordering::Relaxed) >= 1,
             "no look with nobody watching"
+        );
+    }
+
+    /// The portal's stamps are by a clock of its own (`Times`). Here they
+    /// run far ahead of the share's, which makes pictures as fast as it can,
+    /// 500 of them to the second.
+    #[test]
+    fn a_shares_frames_go_by_its_own_clock_not_the_portals() {
+        use std::time::{Duration, Instant};
+        if gst::init().is_err() || !have(&ELEMENTS[1..]) || !have(&["videotestsrc"]) {
+            eprintln!("skipped: this GStreamer can't run a share's pipeline");
+            return;
+        }
+        let source = format!(
+            "videotestsrc name={SCREEN} ! video/x-raw,width=320,height=180,framerate=500/1"
+        );
+        let text = pipeline_from(
+            &source,
+            speed(ScreenQuality::Low, false),
+            2,
+            (320, 180),
+            false,
+            None,
+        );
+        let came = Arc::new(Mutex::new(Vec::<(Instant, u64)>::new()));
+        let kept = came.clone();
+        let Ran {
+            pipeline, formats, ..
+        } = Capture::run(
+            &text,
+            (320, 180),
+            Outlets {
+                frame: move |bytes: Vec<u8>| {
+                    let micros = u64::from_be_bytes(bytes[4..12].try_into().unwrap());
+                    lock(&kept).push((Instant::now(), micros));
+                },
+                picture: |_| {},
+                looked: |_| {},
+                ended: |_| {},
+            },
+        )
+        .expect("the pipeline runs");
+        Asker(formats.into()).want(&[ScreenCodec::Vp8]);
+        std::thread::sleep(Duration::from_secs(2));
+        take_down(&pipeline);
+        let came = std::mem::take(&mut *lock(&came));
+        assert!(came.len() > 5, "{} frames", came.len());
+        let ((began, first), (ended, last)) = (came[0], came[came.len() - 1]);
+        assert!(last < 60_000_000, "{last} microseconds into the share");
+        let passed = u64::try_from((ended - began).as_micros()).unwrap();
+        assert!(
+            (passed / 2..passed * 2).contains(&(last - first)),
+            "{} of {passed} microseconds",
+            last - first
         );
     }
 
