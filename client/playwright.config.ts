@@ -10,11 +10,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  // Stop well inside the CI job's own limit, so a hung run fails here — naming
-  // the test still running and uploading evidence — rather than being killed
-  // with its log. CI runs each engine in a job of its own, limited to 20
-  // minutes; WebKit, the slower one, took about 12 by 2026-09-28, so CI now
-  // runs it as two halves at once (`--shard`, ci.yml), each about 6.
+  // Stop inside the CI test step's own limit (20 minutes, ci.yml), so a hung
+  // run fails here, naming the test still running and uploading evidence,
+  // rather than being killed with its log. CI runs each engine in parts at
+  // once (`--shard`), and the longest took 14 minutes (2026-12-14). The
+  // nightly run sets its own with --global-timeout.
+  // `scripts/playwright-image.test.mjs` holds each step's limit above this.
   globalTimeout: process.env.CI ? 16 * 60_000 : undefined,
   workers: process.env.CI ? 2 : undefined,
   reporter: "list",

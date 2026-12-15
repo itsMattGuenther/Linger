@@ -121,7 +121,11 @@ jobs:
 
   report:
     needs: [tests, packages, desktop, iphone, share-window, repeat, upstream]
-    if: ${{ failure() }}
+    # A browser part cut off at its time limit comes back as cancelled, not
+    # failed (#1069). Only those are added: a Mac job GitHub never found a Mac
+    # for is cancelled too, and that isn't worth an issue. A run cancelled by
+    # hand opens none.
+    if: ${{ failure() || (!cancelled() && needs.repeat.result == 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

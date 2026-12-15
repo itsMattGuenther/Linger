@@ -47,7 +47,10 @@ test("a job in Playwright's image gives its tests a limit of their own, and the 
   // try, and the job's limit counts it. On 2026-12-14 it crawled for over 20
   // minutes and six jobs were cancelled at their 20-minute limit, two of them
   // in their tests (#1069). The tests' own limit stops them; the job's leaves
-  // a slow download at least 20 minutes more.
+  // a slow download at least 20 minutes more. Playwright's limit is lower
+  // still, so a hung run says which tests were running.
+  const config = readFileSync(new URL("client/playwright.config.ts", root), "utf8");
+  const usual = Number(/globalTimeout: process\.env\.CI \? (\d+) \* 60_000 /.exec(config)?.[1] ?? 0);
   for (const { name, text } of workflows) {
     for (const job of text.split(/\n(?=  [\w-]+:\n)/)) {
       if (!job.includes("mcr.microsoft.com/playwright:")) continue;
@@ -59,10 +62,21 @@ test("a job in Playwright's image gives its tests a limit of their own, and the 
         const what = step.split("\n")[0];
         const stepLimit = Number(/^ {8}timeout-minutes: (\d+)\b/m.exec(step)?.[1] ?? 0);
         assert.ok(stepLimit > 0, `${name}'s ${id}: "${what}" has no timeout-minutes of its own`);
+        // A limit that can't be read is NaN or 0, and fails.
+        const playwrights = step.includes("--global-timeout") ? Number(/--global-timeout=(\d+)\b/.exec(step)?.[1]) / 60_000 : usual;
+        assert.ok(playwrights > 0 && stepLimit > playwrights, `${name}'s ${id}: "${what}" has ${stepLimit} minutes, not over Playwright's own ${playwrights}`);
         assert.ok(jobLimit - stepLimit >= 20, `${name}'s ${id} has ${jobLimit} minutes and "${what}" ${stepLimit}: the image's download needs 20 more`);
       }
     }
   }
+});
+
+test("a nightly browser part cut off at its limit opens the nightly issue", () => {
+  // GitHub calls a job stopped at its limit cancelled, which failure() misses.
+  const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
+  const report = nightly.split(/\n(?=  [\w-]+:\n)/).find((job) => job.startsWith("  report:")) ?? "";
+  const when = /^ {4}if: (.*)$/m.exec(report)?.[1] ?? "";
+  assert.match(when, /needs\.repeat\.result == 'cancelled'/, `nightly.yml's report runs on: ${when}`);
 });
 
 test("every Playwright image is the client's Playwright version", () => {
