@@ -3944,7 +3944,10 @@ mod tests {
             }
         }
         counts.reverse();
-        capture.want(&[ScreenCodec::Avc1]);
+        // What the server would take first: the card's, or VP8 without one.
+        let sent = capture.formats().first().copied().expect("a format");
+        println!("sent as: {sent:?}");
+        capture.want(&[sent]);
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         counts
             .iter()
@@ -3963,6 +3966,7 @@ mod tests {
             .map(|two| (two[1].1 as f64 - two[0].1 as f64) / 1000.0)
             .collect();
         gaps.sort_by(f64::total_cmp);
+        assert!(!gaps.is_empty(), "no frames in 10 seconds");
         let at = |part: f64| gaps[((gaps.len() - 1) as f64 * part) as usize];
         println!(
             "frames made: {:.1} a second; gaps ms: least {:.1}, middle {:.1}, 95% {:.1}, 99% {:.1}, most {:.1}",
