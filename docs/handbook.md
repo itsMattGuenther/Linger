@@ -118,8 +118,8 @@ files are shared by everyone working on it.
   on merge, so finish their acceptance checks before merging.
 - **Open a pull request as a draft** (`gh pr create --draft`), and mark it
   ready (`gh pr ready`) once the work is done and `ci` is green (about 10
-  minutes). The iPhone runs on GitHub's Mac start only when it's marked
-  ready, aren't part of `all green`, and still have to pass before it
+  minutes). The iPhone and Mac app runs on GitHub's Mac start only when it's
+  marked ready, aren't part of `all green`, and still have to pass before it
   merges, so wait for them: a Mac job skipped while it was a draft isn't one
   that doesn't apply. Push your fixes together: after it's ready,
   every push runs them again (#933). Which iPhone runs a pull request gets

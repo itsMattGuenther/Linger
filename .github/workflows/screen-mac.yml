@@ -11,7 +11,10 @@ name: screen sharing on a Mac
 # its packages change (the Mac's frameworks come in through them), and when
 # asked.
 on:
+  # Like the iPhone's runs, it waits while a pull request is a draft and
+  # starts when it's marked ready (#933, #1069).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - client/src-tauri/src/screen_shell.rs
       - client/src-tauri/src/screen_shell/**
@@ -34,6 +37,7 @@ concurrency:
 jobs:
   test:
     name: the shell's screen sharing, on a Mac
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

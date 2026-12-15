@@ -100,8 +100,8 @@ commits that carry them (`scripts/lint-rules.sh`).
   check the link took:
   `gh pr view <n> --json closingIssuesReferences`.
 - Open the pull request as a draft (`gh pr create --draft`) and mark it
-  ready (`gh pr ready`) when it's done and `ci` is green: the iPhone runs on
-  a Mac wait until then. They still have to pass before it merges, and `all
+  ready (`gh pr ready`) when it's done and `ci` is green: the iPhone and
+  Mac app runs on a Mac wait until then. They still have to pass before it merges, and `all
   green` doesn't include them, so wait for them even if they showed as
   skipped while it was a draft. The simulator run happens only when the
   flows, the code only a phone builds, or the run's own workflow or scripts

@@ -50,7 +50,7 @@ test("a job in Playwright's image gives its tests a limit of their own, and the 
   // a slow download at least 20 minutes more. Playwright's limit is lower
   // still, so a hung run says which tests were running.
   const config = readFileSync(new URL("client/playwright.config.ts", root), "utf8");
-  const usual = Number(/globalTimeout: process\.env\.CI \? (\d+) \* 60_000 /.exec(config)?.[1] ?? 0);
+  const usual = Number(/globalTimeout: process\.env\.CI \? (\d+) \* 60_000 : undefined,\n/.exec(config)?.[1] ?? 0);
   for (const { name, text } of workflows) {
     for (const job of text.split(/\n(?=  [\w-]+:\n)/)) {
       if (!job.includes("mcr.microsoft.com/playwright:")) continue;
