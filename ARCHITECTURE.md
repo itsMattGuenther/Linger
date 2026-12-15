@@ -163,8 +163,11 @@ Consequences:
    VA-API's, the shell shrinks the picture on the card too (#1033): the portal's
    DMA-BUF buffers through CUDA's or VA-API's scaling, on a second connection the
    portal hands out, asking only for the share's frame rate, where the card's encoders
-   took the card's pictures in a trial once a run; it's asked only for a screen's own
-   formats, in the layouts the card takes, since PipeWire turns down a longer list. A start that way that
+   took the card's pictures in a trial once a run. It asks only for a screen's own
+   formats, in the layouts the card takes, since PipeWire turns down a longer list, and
+   on NVIDIA's OpenGL draws each picture into a few textures used again and again before
+   CUDA has it, since handing CUDA each of the portal's own made a new buffer for every
+   picture, up to 24 ms each (#1056). A start that way that
    brings no picture but black ones within 3 seconds is taken down unheard and the
    share starts on the processor from the first connection, as before; the rest of
    the run shrinks there, as it does after a share on the card fails partway. The

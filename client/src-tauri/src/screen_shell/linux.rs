@@ -236,8 +236,11 @@ pub enum Scaler {
 
 /// The elements each card's scaling needs (`gst-plugins-bad`'s nvcodec and
 /// OpenGL from `gst-plugins-base`, or `gst-plugin-va`).
-const CUDA_ELEMENTS: [&str; 5] = [
+const CUDA_ELEMENTS: [&str; 8] = [
     "glupload",
+    "glcolorconvert",
+    "glcolorscale",
+    "gleffects_identity",
     "cudaupload",
     "cudaconvertscale",
     "cudaconvert",
@@ -325,7 +328,7 @@ fn card_takes(scaler: Scaler, codec: ScreenCodec, encoder: &str) -> bool {
             } else {
                 (h264_branch_on(encoder, speed, scaler), "frames-avc1", "h264parse")
             };
-            let (memory, shrink) = card_shrink(scaler);
+            let (memory, shrink) = card_shrink(scaler, size);
             let text = format!(
                 "videotestsrc num-buffers=10 ! video/x-raw,format=I420,width={w},height={h},framerate={fps}/1 \
                  ! {shrink} ! video/x-raw({memory}),format=NV12,width={w},height={h} ! tee name=split{branch}",
@@ -341,18 +344,35 @@ fn card_takes(scaler: Scaler, codec: ScreenCodec, encoder: &str) -> bool {
         })
 }
 
-/// What a card's pictures are kept in, and what shrinks them there and
-/// makes them NV12 (#1033).
-fn card_shrink(scaler: Scaler) -> (&'static str, &'static str) {
+/// What a card's pictures are kept in, and what shrinks them there to
+/// `size` and makes them NV12 (#1033).
+///
+/// On NVIDIA's, OpenGL draws each picture into one of a few textures it uses
+/// again and again, no bigger than the share, before CUDA has it (#1056).
+/// `cudaupload` gives each texture it hasn't seen a buffer of the texture's
+/// size and registers that with CUDA, and `glupload` wraps every picture of
+/// the portal's in a new one: straight from one to the other took 6 ms for a
+/// 4K picture, and at some point in some shares 24 from then on, while the
+/// portal ran out of buffers. Drawn first it takes half of one.
+/// `gleffects_identity` changes nothing: it's there because `glcolorscale`
+/// hands on a picture already small enough as it is, and this never does.
+/// `glcolorscale` keeps a picture's shape inside the size it's given, and
+/// `cudaconvertscale` then puts the borders on.
+fn card_shrink(scaler: Scaler, size: (u32, u32)) -> (&'static str, String) {
+    let (width, height) = size;
     match scaler {
         Scaler::Va => (
             "memory:VAMemory",
-            "vapostproc name=card-scale add-borders=true",
+            "vapostproc name=card-scale add-borders=true".into(),
         ),
         Scaler::Cuda | Scaler::Processor => (
             "memory:CUDAMemory",
-            "glupload name=card-gl ! cudaupload name=card-cuda \
-             ! cudaconvertscale name=card-scale add-borders=true",
+            format!(
+                "glupload name=card-gl ! glcolorconvert ! glcolorscale \
+                 ! video/x-raw(memory:GLMemory),format=RGBA,width=[1,{width}],height=[1,{height}],pixel-aspect-ratio=1/1 \
+                 ! gleffects_identity name=card-drawn \
+                 ! cudaupload name=card-cuda ! cudaconvertscale name=card-scale add-borders=true"
+            ),
         ),
     }
 }
@@ -1010,7 +1030,7 @@ fn on_card(
     scaler: Scaler,
 ) -> String {
     let (width, height) = size;
-    let (memory, shrink) = card_shrink(scaler);
+    let (memory, shrink) = card_shrink(scaler, size);
     let mut text = format!(
         "{source} \
          ! capsfilter name=source \
@@ -2476,7 +2496,7 @@ mod tests {
         };
         // Drawn on the card, as the portal's pictures are there: the card's
         // scaling takes those as they are.
-        let source = "gltestsrc is-live=true pattern=smpte ! video/x-raw(memory:GLMemory),width=3840,height=2160,framerate=60/1";
+        let source = "gltestsrc is-live=true pattern=smpte ! video/x-raw(memory:GLMemory),width=3840,height=2160,framerate=60/1,pixel-aspect-ratio=1/1";
         let speed = speed(ScreenQuality::High, true);
         let text = on_card(source, speed, (1920, 1080), true, card, Scaler::Cuda);
         let started = start_either(
@@ -2800,6 +2820,9 @@ mod tests {
                 && !on.contains(" ! videoconvert ! video/x-raw,format=I420 ! tee")
         );
         assert!(on.contains("cudaconvertscale name=card-scale"));
+        // CUDA has each picture from a texture drawn into again and again,
+        // never from the portal's own, whatever the share's size (#1056).
+        assert!(on.contains("glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width=[1,1920],height=[1,1080],pixel-aspect-ratio=1/1 ! gleffects_identity name=card-drawn ! cudaupload "));
         // H.264 takes the card's NV12 as it is.
         let avc1 = &on[on.find("queue name=avc1").expect("H.264")..];
         assert!(avc1
@@ -3087,6 +3110,80 @@ mod tests {
         }
         // None to name leaves the request as it was.
         assert_eq!(with_screen_layouts(&asked, &[]), asked);
+    }
+
+    #[test]
+    fn cuda_has_each_picture_from_a_few_textures_drawn_into_again_and_again() {
+        use std::collections::HashSet;
+        let _gl = lock(&ONE_GL_AT_A_TIME);
+        if !cuda_here() {
+            return;
+        }
+        let share = (1920, 1080);
+        // The share's own size, which nothing shrinks; a 4K screen; and a
+        // window of another shape, drawn at its own.
+        for (picture, drawn) in [
+            (share, share),
+            ((3840, 2160), share),
+            ((3000, 2000), (1620, 1080)),
+        ] {
+            let (memory, shrink) = card_shrink(Scaler::Cuda, share);
+            let text = format!(
+                "gltestsrc num-buffers=40 ! video/x-raw(memory:GLMemory),width={},height={},framerate=60/1,pixel-aspect-ratio=1/1 \
+                 ! {shrink} ! video/x-raw({memory}),format=NV12,width={},height={},pixel-aspect-ratio=1/1 \
+                 ! fakesink name=end sync=false",
+                picture.0, picture.1, share.0, share.1
+            );
+            let pipeline = gst::parse_launch(&text)
+                .expect("a pipeline")
+                .downcast::<gst::Pipeline>()
+                .expect("a pipeline");
+            let textures = |name: &str| {
+                let seen = Arc::new(Mutex::new((HashSet::new(), None::<(u32, u32)>)));
+                let sees = seen.clone();
+                let pad = pipeline
+                    .by_name(name)
+                    .and_then(|element| element.static_pad("sink"))
+                    .expect("its pad");
+                pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                    if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data {
+                        let mut sees = lock(&sees);
+                        sees.0.insert(buffer.peek_memory(0).as_ptr() as usize);
+                        sees.1 = pad.current_caps().and_then(|caps| {
+                            let caps = caps.structure(0)?;
+                            let side = |name| caps.get::<i32>(name).ok()?.try_into().ok();
+                            Some((side("width")?, side("height")?))
+                        });
+                    }
+                    gst::PadProbeReturn::Ok
+                });
+                seen
+            };
+            let (given, taken) = (textures("card-gl"), textures("card-cuda"));
+            pipeline
+                .set_state(gst::State::Playing)
+                .expect("the card's pipeline");
+            let ended = pipeline.bus().expect("a bus").timed_pop_filtered(
+                gst::ClockTime::from_seconds(20),
+                &[gst::MessageType::Eos, gst::MessageType::Error],
+            );
+            let _ = pipeline.set_state(gst::State::Null);
+            assert!(
+                ended.is_some_and(|message| message.type_() == gst::MessageType::Eos),
+                "{picture:?} didn't get through"
+            );
+            let (given, taken) = (lock(&given), lock(&taken));
+            assert!(
+                given.0.is_disjoint(&taken.0),
+                "{picture:?}: CUDA had a texture as it came"
+            );
+            assert!(
+                (1..=8).contains(&taken.0.len()),
+                "{picture:?}: {} textures for 40 pictures",
+                taken.0.len()
+            );
+            assert_eq!(taken.1, Some(drawn), "{picture:?} drawn out of shape");
+        }
     }
 
     #[test]
@@ -3592,8 +3689,8 @@ mod tests {
     async fn measure_a_share_from_the_portal() {
         use std::sync::atomic::AtomicU64;
         let speed = speed(ScreenQuality::High, true);
-        // LAB_PROCESSOR measures the share shrunk on the processor.
-        if std::env::var_os("LAB_PROCESSOR").is_some() {
+        // LINGER_MEASURE_PROCESSOR measures the share shrunk on the processor.
+        if std::env::var_os("LINGER_MEASURE_PROCESSOR").is_some() {
             CARD_SCALING_FAILED.store(true, Ordering::Relaxed);
         }
         let spare = tokio::task::spawn_blocking(may_scale_on_card)
