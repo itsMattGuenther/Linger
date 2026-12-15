@@ -1343,10 +1343,14 @@ impl Capture {
         vec![ScreenCodec::Avc1]
     }
 
+    /// Encode while somebody watching wants H.264, as the page says while it
+    /// sends the share itself; started again, it begins with a key frame.
     pub fn want(&self, codecs: &[ScreenCodec]) {
         self.asker().want(codecs);
     }
 
+    /// Make the next frame a key frame, when the page's watchers ask for one
+    /// while it sends the share itself.
     pub fn keyframe(&self, codec: Option<ScreenCodec>) {
         self.asker().keyframe(codec);
     }
