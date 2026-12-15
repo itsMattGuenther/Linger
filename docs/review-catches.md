@@ -467,6 +467,16 @@ on a world that has changed.
 
 ## A rule nothing checks
 
+- **#1075 (4 catches): a rule about time limits, half checked.** The testing
+  doc said each test step's limit sits over Playwright's own and that a test
+  checks it, and the test didn't look at Playwright's. And
+  `playwright.config.ts` still called 20 minutes the job's limit. Caught by
+  the review gate. *Missed because* the search for the old limit covered the
+  docs, scripts and workflows, not `client/`. *Changed:* the test reads
+  Playwright's limit too, and the comment says what's true. The nightly
+  report's fix then did the same: its comment said a run cancelled by hand
+  opens no issue, which a failed job could still do, and its test read half
+  the condition. The condition now covers both, and the test reads it whole.
 - **#912: stopping a microphone test could hold up whoever asked.**
   Calling a test off closed the sounds' speaker there and then, from a
   window's own events and from a command on the runtime. Closing waits for
@@ -517,6 +527,18 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1036: a test pressed a button that was about to move.** Three tests
+  press "Show the details" on a page whose picture, when it comes, pushes the
+  button down; one failed at random on CI for it (#1069). The review gate
+  found the third, behind a fixed 1.5 s wait. *Missed because* the search for
+  more of them looked at presses right after the page was drawn. *Changed:*
+  each waits for the picture, and each failed 8 of 8 with the race forced
+  before that.
+- **#327: a nightly browser part stopped at its time limit opened no issue.**
+  GitHub calls that cancelled, and the report ran only on a failure. Caught
+  by the review gate. *Missed because* the report was written for tests that
+  fail, not for a job that never finishes. *Changed:* the report runs for a
+  cancelled browser part too, and `playwright-image.test.mjs` checks it.
 - **#1073 (4 catches): macOS's picker answered, then let go of its listener
   inside macOS's own call to it.** Taking the listener out of the picker,
   and dropping the last hold on it, from inside that call could crash.

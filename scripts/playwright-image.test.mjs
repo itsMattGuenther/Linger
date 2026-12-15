@@ -42,6 +42,45 @@ test("a job in Playwright's image runs its steps with bash", () => {
   }
 });
 
+test("a job in Playwright's image gives its tests a limit of their own, and the image's download room above it", () => {
+  // GitHub downloads the image before the first step, with no limit or second
+  // try, and the job's limit counts it. On 2026-12-14 it crawled for over 20
+  // minutes and six jobs were cancelled at their 20-minute limit, two of them
+  // in their tests (#1069). The tests' own limit stops them; the job's leaves
+  // a slow download at least 20 minutes more. Playwright's limit is lower
+  // still, so a hung run says which tests were running.
+  const config = readFileSync(new URL("client/playwright.config.ts", root), "utf8");
+  const usual = Number(/globalTimeout: process\.env\.CI \? (\d+) \* 60_000 : undefined,\n/.exec(config)?.[1] ?? 0);
+  for (const { name, text } of workflows) {
+    for (const job of text.split(/\n(?=  [\w-]+:\n)/)) {
+      if (!job.includes("mcr.microsoft.com/playwright:")) continue;
+      const id = job.trim().split(":")[0];
+      const jobLimit = Number(/^ {4}timeout-minutes: (\d+)\b/m.exec(job)?.[1] ?? 0);
+      const tests = job.split(/\n {6}- /).filter((step) => step.includes("pnpm test:browser"));
+      assert.ok(tests.length > 0, `${name}'s ${id} is in Playwright's image and runs no browser tests`);
+      for (const step of tests) {
+        const what = step.split("\n")[0];
+        const stepLimit = Number(/^ {8}timeout-minutes: (\d+)\b/m.exec(step)?.[1] ?? 0);
+        assert.ok(stepLimit > 0, `${name}'s ${id}: "${what}" has no timeout-minutes of its own`);
+        // A limit that can't be read is NaN or 0, and fails.
+        const playwrights = step.includes("--global-timeout") ? Number(/--global-timeout=(\d+)\b/.exec(step)?.[1]) / 60_000 : usual;
+        assert.ok(playwrights > 0 && stepLimit > playwrights, `${name}'s ${id}: "${what}" has ${stepLimit} minutes, not over Playwright's own ${playwrights}`);
+        assert.ok(jobLimit - stepLimit >= 20, `${name}'s ${id} has ${jobLimit} minutes and "${what}" ${stepLimit}: the image's download needs 20 more`);
+      }
+    }
+  }
+});
+
+test("a nightly browser part cut off at its limit opens the nightly issue", () => {
+  // GitHub calls a job stopped at its limit cancelled, which failure() misses.
+  const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
+  const report = nightly.split(/\n(?=  [\w-]+:\n)/).find((job) => job.startsWith("  report:")) ?? "";
+  const when = /^ {4}if: (.*)$/m.exec(report)?.[1] ?? "";
+  // The whole condition: without a status check like failure() GitHub adds
+  // success(), and the report never runs.
+  assert.equal(when, "${{ !cancelled() && (failure() || needs.repeat.result == 'cancelled') }}");
+});
+
 test("every Playwright image is the client's Playwright version", () => {
   for (const { name, version } of images) {
     assert.equal(version, playwright, `${name} runs the v${version} image, and the client has Playwright ${playwright}`);

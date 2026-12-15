@@ -231,10 +231,9 @@ jobs:
 
   # The browser checks, in both engines: Chromium is WebView2 (Windows) and
   # WebKit is under WebKitGTK (Linux). Each engine runs in parts at once
-  # (`--shard`), so no part takes much over four minutes: in one job each,
-  # Chromium took about 6 minutes and WebKit, 1.6 times slower on nearly
-  # every test, about 12 (2026-09-28). Only `all green` is a required check,
-  # so these names can change freely.
+  # (`--shard`): a Chromium part's tests take about 10 minutes and a
+  # WebKit part's about 7, and none took over 15 (2026-11-25 to 12-14).
+  # Only `all green` is a required check, so these names can change freely.
   web-browser:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' }}
@@ -256,10 +255,20 @@ jobs:
     # the nightly run, 2026-09-30. User 1001 is the runner's own, so the files
     # the job writes are the runner's. `scripts/version-check.sh` holds the
     # tag to the client's @playwright/test.
+    #
+    # GitHub downloads the image before the first step, with no time limit and
+    # nothing to try again, and the job's limit counts it. It takes about 25 s,
+    # but from Microsoft's registry it can crawl: on 2026-12-14, 14 of 260
+    # browser jobs took from 2 minutes to over 20 (two were still downloading
+    # when cut off), and six were cancelled at the old 20-minute limit, two of
+    # them a few minutes into their tests (#1069). So the tests have their own
+    # 20-minute limit and the job twice that: a slow download makes the job
+    # late, and only one slower than any seen yet still cancels it. It can't
+    # be tried again from here, and testing is never tried again (L-31).
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: client
@@ -276,6 +285,9 @@ jobs:
       - name: install
         run: pnpm install --frozen-lockfile
       - name: browser layout and keyboard checks (${{ matrix.engine }}, part ${{ matrix.shard }} of ${{ matrix.shards }})
+        # Over Playwright's own 18 minutes (playwright.config.ts), so that one
+        # stops first and says which tests were still running.
+        timeout-minutes: 20
         run: pnpm test:browser --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
       - name: browser failure evidence
         if: failure()
@@ -301,11 +313,12 @@ jobs:
       matrix:
         engine: [chromium, webkit]
     runs-on: ubuntu-latest
-    # Playwright's image, as web-browser above.
+    # Playwright's image, with web-browser's limits and for its reasons
+    # (#1069): 20 minutes for the tests, and room for a slow download.
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: client
@@ -338,6 +351,7 @@ jobs:
           echo "repeat=$repeat" >> "$GITHUB_OUTPUT"
       - name: the new and edited tests, repeated, with no retries
         if: steps.pick.outputs.repeat != '0'
+        timeout-minutes: 20
         run: |
           mapfile -t tests < "$RUNNER_TEMP/tests.txt"
           pnpm test:browser --project=${{ matrix.engine }} --retries=0 \

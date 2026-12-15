@@ -398,6 +398,9 @@ test("your share's details line says what it sends, once the meter is pressed, a
   await expect(meter).toHaveAttribute("aria-pressed", "false");
   await page.waitForTimeout(1_500);
   await expect(box.getByText(/ fps in, /)).toHaveCount(0);
+  // The watched picture first: it grows the page's canvas above the box, and
+  // a click while the box moves down under it misses the button (#1069).
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
   await meter.click();
   await expect(meter).toHaveAttribute("aria-pressed", "true");
   // The size, the format the server asked for, frames a second in and sent, and where any were dropped.
@@ -440,6 +443,9 @@ test("a watched screen's details line says what arrives and what's shown, and th
   await meter.click();
   await expect(otherMeter).toHaveAttribute("aria-pressed", "false");
   await expect(line).toHaveCount(0);
+  // Its picture first: it grows that page's canvas above the stage, and a
+  // click while the stage moves down under it misses the button (#1069).
+  await expect.poll(() => other.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
   await otherMeter.click();
   await expect(meter).toHaveAttribute("aria-pressed", "true");
   await expect(line).toHaveCount(1, { timeout: 10_000 });
@@ -461,7 +467,12 @@ test("a watched screen's details line keeps naming the format when the server mo
   await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
   await page.evaluate(() => window.loop.stage());
   const stage = page.getByRole("region", { name: "Somebody's screen" });
-  await stage.getByRole("button", { name: "Show the details" }).click();
+  // The picture first: it grows the page's canvas above the stage, and a
+  // click while the stage moves down under it misses the button (#1069).
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
+  const meter = stage.getByRole("button", { name: "Show the details" });
+  await meter.click();
+  await expect(meter).toHaveAttribute("aria-pressed", "true");
   const named = stage.getByText(/^640×360 · VP8 · \d+ fps in, /);
   await expect(named).toHaveCount(1, { timeout: 15_000 });
   // Moved to another share in VP8: the decoder stays, and the new count still names its format.

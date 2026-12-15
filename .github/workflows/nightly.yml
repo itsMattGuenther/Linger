@@ -63,11 +63,13 @@ jobs:
           - { engine: webkit, shard: 4, shards: 4 }
     runs-on: ubuntu-latest
     # Playwright's image, as ci.yml's web-browser: nothing to install from
-    # Ubuntu's mirror, which could take the job's whole limit.
+    # Ubuntu's mirror, which could take the job's whole limit. Its download
+    # can crawl too, for over 20 minutes (#1069), and the job's limit counts
+    # it, so the tests have a limit of their own and the job has room above it.
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: client
@@ -84,6 +86,9 @@ jobs:
       - name: install
         run: pnpm install --frozen-lockfile
       - name: every browser test three times, with no retries
+        # Over the run's own 30 minutes (--global-timeout below), so that one
+        # stops first and says which tests were still running.
+        timeout-minutes: 35
         run: >
           pnpm test:browser --project=${{ matrix.engine }} --retries=0 --repeat-each=3
           --shard=${{ matrix.shard }}/${{ matrix.shards }} --global-timeout=1800000
@@ -116,7 +121,11 @@ jobs:
 
   report:
     needs: [tests, packages, desktop, iphone, share-window, repeat, upstream]
-    if: ${{ failure() }}
+    # A browser part cut off at its time limit comes back as cancelled, not
+    # failed (#1069). Only those are added: a Mac job GitHub never found a Mac
+    # for is cancelled too, and that isn't worth an issue. A run cancelled by
+    # hand opens none, though cancelling fails ci.yml's `all green`.
+    if: ${{ !cancelled() && (failure() || needs.repeat.result == 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -142,7 +151,7 @@ jobs:
           | Every browser test, three times | ${{ needs.repeat.result }} |
           | Pinned fixes, asked upstream | ${{ needs.upstream.result }} |
 
-          Only the repeated browser tests failing usually means a test that fails at random. The failed job names it, and [the testing strategy](https://github.com/${{ github.repository }}/blob/main/docs/testing-strategy.md#a-test-that-fails-at-random) says what to do. Close this once the nightly run is green again.
+          Only the repeated browser tests failing usually means a test that fails at random. The failed job names it, and [the testing strategy](https://github.com/${{ github.repository }}/blob/main/docs/testing-strategy.md#a-test-that-fails-at-random) says what to do. If they say \`cancelled\`, a part ran out of time: look at how long its \`Initialize containers\` step took, since a slow image download is the usual cause (#1069). Close this once the nightly run is green again.
           EOF
           )
           existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \

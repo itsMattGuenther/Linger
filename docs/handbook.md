@@ -118,8 +118,8 @@ files are shared by everyone working on it.
   on merge, so finish their acceptance checks before merging.
 - **Open a pull request as a draft** (`gh pr create --draft`), and mark it
   ready (`gh pr ready`) once the work is done and `ci` is green (about 10
-  minutes). The iPhone runs on GitHub's Mac start only when it's marked
-  ready, aren't part of `all green`, and still have to pass before it
+  minutes). The iPhone and Mac app runs on GitHub's Mac start only when it's
+  marked ready, aren't part of `all green`, and still have to pass before it
   merges, so wait for them: a Mac job skipped while it was a draft isn't one
   that doesn't apply. Push your fixes together: after it's ready,
   every push runs them again (#933). Which iPhone runs a pull request gets
@@ -172,9 +172,9 @@ files are shared by everyone working on it.
   one-click "commit suggestion": it makes the bot a co-author (hard rule 1).
 - **Merge when every check that applies is green.** The admin override that
   merges a pull request skips `all green` too, so wait for it, and for the
-  iPhone, share-window and package runs when they ran. A check that didn't
-  run because the change can't reach it isn't waited for. A check that
-  failed on something the change can't reach (GitHub's machinery, a
+  iPhone, share-window, Mac app and package runs when they ran. A check
+  that didn't run because the change can't reach it isn't waited for. A
+  check that failed on something the change can't reach (GitHub's machinery, a
   download, a part it didn't touch) gets one re-run; if it fails again, it
   doesn't hold up the merge, and the pull request says why.
 - A check that fails on GitHub's machinery (a runner, the simulator, a

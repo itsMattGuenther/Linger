@@ -615,7 +615,7 @@ page. Until 1.0 it goes to testers only.
 The same workflow's `sandbox` job needs no secrets: it builds the app signed
 for testing and opens it inside Apple's sandbox on GitHub's Mac
 (`scripts/mac-sandbox-check.sh`). It runs on a pull request that changes the
-Mac's own files, and `gh workflow run mac.yml --ref <branch>` runs it on any
+Mac's own files, once it's out of draft, and `gh workflow run mac.yml --ref <branch>` runs it on any
 branch.
 
 **What it signs with**, in the `release` environment:

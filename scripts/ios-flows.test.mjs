@@ -22,13 +22,15 @@ const jobsOf = (text) => {
   return Object.fromEntries(names.map((match, i) => [match[1], jobs.slice(match.index, names[i + 1]?.index ?? jobs.length)]));
 };
 
-test("the iPhone runs on a Mac wait while a pull request is a draft, and only those (#933)", () => {
-  for (const file of ["ios-simulator.yml", "share-window.yml"]) {
+test("the iPhone and Mac runs on a Mac wait while a pull request is a draft, and only those (#933, #1069)", () => {
+  for (const file of ["ios-simulator.yml", "share-window.yml", "mac.yml", "screen-mac.yml"]) {
     const text = readFileSync(fileURLToPath(new URL(`../.github/workflows/${file}`, import.meta.url)), "utf8");
     const types = /^ {2}pull_request:\n(?: {4}#.*\n)*(?: {4}.*\n)*? {4}types: \[([^\]]*)\]/m.exec(text)?.[1].split(",").map((type) => type.trim()).sort();
     assert.deepEqual(types, ["converted_to_draft", "opened", "ready_for_review", "reopened", "synchronize"],
       `${file}: marking a draft ready starts it, and going back to draft stops it`);
-    const jobs = Object.entries(jobsOf(text));
+    // mac.yml's TestFlight build is asked for by hand, never by a pull request.
+    const byHand = /^ {4}if: \$\{\{ inputs\.testflight && github\.ref [!=]= 'refs\/heads\/main' \}\}$/m;
+    const jobs = Object.entries(jobsOf(text)).filter(([, job]) => !byHand.test(job));
     // Any job not plainly on Linux or Windows counts as a Mac's, so a runner
     // from a matrix or a list has to wait too.
     const onMac = jobs.filter(([, job]) => !/^ {4}runs-on: (?:ubuntu|windows)-[\w.-]+\s*$/m.test(job));
@@ -37,7 +39,7 @@ test("the iPhone runs on a Mac wait while a pull request is a draft, and only th
       const gate = /^ {4}if: (.*)$/m.exec(job)?.[1] ?? "";
       // The draft check is the last of the conditions, all of them joined by
       // &&: one joined by || or wrapped in always() wouldn't wait.
-      const waits = /^\$\{\{ [^|]*&& !github\.event\.pull_request\.draft \}\}$/.test(gate) && !/always\(\)/.test(gate);
+      const waits = /^\$\{\{ (?:[^|]*&& )?!github\.event\.pull_request\.draft \}\}$/.test(gate) && !/always\(\)/.test(gate);
       if (onMac.some(([mac]) => mac === name)) assert.ok(waits, `${file}: ${name}, on a Mac, waits while the pull request is a draft: ${gate}`);
       else assert.ok(!gate.includes("pull_request.draft"), `${file}: ${name} isn't on a Mac and doesn't wait`);
     }
