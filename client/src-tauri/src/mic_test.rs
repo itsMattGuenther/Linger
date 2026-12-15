@@ -439,8 +439,8 @@ pub fn mic_test_stop(app: AppHandle) {
     app.state::<MicTests>().stop();
 }
 
-/// A window has gone: a test it started goes with it, and what it was
-/// playing stops. Called from the window's own events, so the stopping is
+/// A window has gone, or loads its page again: a test it started goes with
+/// it, and what it was playing stops. Called from the window's own events, so the stopping is
 /// left to get on with itself ([`stop_playing`]).
 pub fn forget(app: &AppHandle, label: &str) {
     if app.state::<MicTests>().call_off(Some(label)).is_some() {

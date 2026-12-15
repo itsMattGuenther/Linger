@@ -20,6 +20,8 @@ on:
       - client/src-tauri/src/screen_shell/**
       - client/src-tauri/src/screen_sound.rs
       - client/src-tauri/src/screen_sound/**
+      # What keeps the share running, and the sound (#1074).
+      - client/src-tauri/src/held.rs
       - client/src-tauri/Cargo.toml
       - client/src-tauri/Cargo.lock
       # The screen socket's shapes, which the shell builds on.

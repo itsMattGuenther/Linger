@@ -39,6 +39,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{AppHandle, Manager, Window};
 
+use crate::held::Held;
 use crate::voice_commands;
 
 /// The header a played packet names its server in: the server whose call
@@ -59,7 +60,7 @@ pub enum SoundSays {
 /// The sound being captured, and each server's being played.
 #[derive(Default)]
 pub struct ScreenSounds {
-    capturing: Mutex<Option<Capturing>>,
+    capturing: Held<Capturing>,
     /// The watched share's sound, by server: what turns its packets back
     /// into sound.
     listening: Mutex<HashMap<String, pack::Listener>>,
@@ -118,8 +119,9 @@ pub async fn screen_sound_start(
 ) -> Result<(), String> {
     #[cfg(any(windows, target_os = "linux"))]
     {
-        let label = window.label().to_string();
-        let before = lock(&app.state::<ScreenSounds>().capturing).take();
+        let state = app.state::<ScreenSounds>();
+        let page = state.capturing.asking(window.label());
+        let before = state.capturing.take_if(|_| true);
         let started = tokio::task::spawn_blocking(move || {
             drop(before);
             platform::Capture::start(
@@ -138,19 +140,21 @@ pub async fn screen_sound_start(
             eprintln!("linger: the computer's sound couldn't be shared: {why}");
             "no-sound".to_string()
         })?;
-        // The window that asked closed meanwhile: its `forget` has been.
-        if app.get_webview_window(&label).is_none() {
-            let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
-            return Err("no-sound".into());
-        }
-        let before = lock(&app.state::<ScreenSounds>().capturing).replace(Capturing {
-            window: label,
+        let capturing = Capturing {
+            window: page.window().to_string(),
             _capture: capture,
-        });
-        if let Some(before) = before {
-            let _ = tokio::task::spawn_blocking(move || drop(before)).await;
+        };
+        // What's left over is stopped: the capture this one replaces, or this
+        // one, when the page that asked has gone meanwhile (#1074).
+        let there = app.get_webview_window(page.window()).is_some();
+        let (over, answer) = match state.capturing.keep(&page, there, capturing) {
+            Ok(before) => (before, Ok(())),
+            Err(unkept) => (Some(unkept), Err("no-sound".into())),
+        };
+        if let Some(over) = over {
+            let _ = tokio::task::spawn_blocking(move || drop(over)).await;
         }
-        Ok(())
+        answer
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -229,27 +233,26 @@ pub fn for_share(
 /// Stop capturing the sound `window` started.
 #[tauri::command]
 pub async fn screen_sound_stop(app: AppHandle, window: Window) {
-    if let Some(capturing) = taken_from(&app, window.label()) {
+    let capturing = app
+        .state::<ScreenSounds>()
+        .capturing
+        .take_if(|capturing| capturing.window == window.label());
+    if let Some(capturing) = capturing {
         let _ = tokio::task::spawn_blocking(move || drop(capturing)).await;
     }
 }
 
-/// A window has gone, or loaded again: a capture it started stops.
+/// A window has gone, or loaded again: a capture it started stops, and one
+/// it's still starting stops as soon as it has (#1074).
 pub fn forget(app: &AppHandle, label: &str) {
-    if let Some(capturing) = taken_from(app, label) {
+    let capturing = app
+        .state::<ScreenSounds>()
+        .capturing
+        .forget(label, |capturing| capturing.window == label);
+    if let Some(capturing) = capturing {
         // Stopping waits for the capture's threads: on Windows up to a tenth
         // of a second, on Linux for a look at the graph under way.
         std::thread::spawn(move || drop(capturing));
-    }
-}
-
-fn taken_from(app: &AppHandle, label: &str) -> Option<Capturing> {
-    let sounds = app.state::<ScreenSounds>();
-    let mut held = lock(&sounds.capturing);
-    if held.as_ref().is_some_and(|running| running.window == label) {
-        held.take()
-    } else {
-        None
     }
 }
 

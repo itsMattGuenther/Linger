@@ -3165,18 +3165,19 @@ mod tests {
         screen.set_clock(Some(&clock)).expect("a clock");
         let second = gst::ClockTime::SECOND;
         assert!(comes() < second);
-        pipeline.set_state(gst::State::Playing).expect("playing");
         let began = Instant::now();
+        pipeline.set_state(gst::State::Playing).expect("playing");
         let first = comes();
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(500));
         let later = comes();
-        let passed = began.elapsed();
+        // No further into the share than it has run.
+        let ran = began.elapsed() + Duration::from_millis(1);
+        assert!(Duration::from(later) <= ran, "{later} after {ran:?}");
         pipeline.set_state(gst::State::Null).expect("stopped");
+        // Half a second, less what a busy computer held the first one up.
+        // Put after a time that's hours on, it would be a microsecond.
         let apart = Duration::from(later.saturating_sub(first));
-        assert!(
-            apart >= Duration::from_millis(250) && apart <= passed + Duration::from_millis(50),
-            "{apart:?} apart, {passed:?} later"
-        );
+        assert!(apart > Duration::from_millis(50), "{apart:?} apart");
     }
 
     #[test]
@@ -3609,18 +3610,18 @@ mod tests {
         );
     }
 
-    /// The portal's stamps are by a clock of its own (`Times`). Here they
-    /// run far ahead of the share's, which makes pictures as fast as it can,
-    /// 500 of them to the second.
+    /// The portal's stamps are by a clock of its own (`Times`): here an hour
+    /// ahead of the share's. What's sent goes by the share's.
     #[test]
     fn a_shares_frames_go_by_its_own_clock_not_the_portals() {
         use std::time::{Duration, Instant};
-        if gst::init().is_err() || !have(&ELEMENTS[1..]) || !have(&["videotestsrc"]) {
+        const HOUR: Duration = Duration::from_secs(3_600);
+        if gst::init().is_err() || !have(&ELEMENTS[1..]) {
             eprintln!("skipped: this GStreamer can't run a share's pipeline");
             return;
         }
         let source = format!(
-            "videotestsrc name={SCREEN} ! video/x-raw,width=320,height=180,framerate=500/1"
+            "appsrc name={SCREEN} format=time is-live=true caps=video/x-raw,format=I420,width=320,height=180,framerate=30/1,pixel-aspect-ratio=1/1"
         );
         let text = pipeline_from(
             &source,
@@ -3630,8 +3631,9 @@ mod tests {
             false,
             None,
         );
-        let came = Arc::new(Mutex::new(Vec::<(Instant, u64)>::new()));
+        let came = Arc::new(Mutex::new(Vec::<Duration>::new()));
         let kept = came.clone();
+        let started = Instant::now();
         let Ran {
             pipeline, formats, ..
         } = Capture::run(
@@ -3640,7 +3642,7 @@ mod tests {
             Outlets {
                 frame: move |bytes: Vec<u8>| {
                     let micros = u64::from_be_bytes(bytes[4..12].try_into().unwrap());
-                    lock(&kept).push((Instant::now(), micros));
+                    lock(&kept).push(Duration::from_micros(micros));
                 },
                 picture: |_| {},
                 looked: |_| {},
@@ -3649,18 +3651,32 @@ mod tests {
         )
         .expect("the pipeline runs");
         Asker(formats.into()).want(&[ScreenCodec::Vp8]);
-        std::thread::sleep(Duration::from_secs(2));
+        let screen = pipeline
+            .by_name(SCREEN)
+            .and_then(|screen| screen.downcast::<gst_app::AppSrc>().ok())
+            .expect("the source");
+        // Pictures for a second, and on until ten frames have come of them.
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(1)
+            || (lock(&came).len() < 10 && began.elapsed() < Duration::from_secs(20))
+        {
+            let mut picture = gst::Buffer::with_size(320 * 180 * 3 / 2).expect("a buffer");
+            let taken = gst::ClockTime::try_from(HOUR + began.elapsed()).expect("a time");
+            picture.make_mut().set_pts(taken);
+            screen.push_buffer(picture).expect("a picture taken");
+            std::thread::sleep(Duration::from_millis(33));
+        }
         take_down(&pipeline);
         let came = std::mem::take(&mut *lock(&came));
-        assert!(came.len() > 5, "{} frames", came.len());
-        let ((began, first), (ended, last)) = (came[0], came[came.len() - 1]);
-        assert!(last < 60_000_000, "{last} microseconds into the share");
-        let passed = u64::try_from((ended - began).as_micros()).unwrap();
-        assert!(
-            (passed / 2..passed * 2).contains(&(last - first)),
-            "{} of {passed} microseconds",
-            last - first
-        );
+        assert!(came.len() >= 10, "{} frames", came.len());
+        let (first, last) = (came[0], came[came.len() - 1]);
+        // No further into the share than it has run.
+        let ran = started.elapsed() + Duration::from_millis(1);
+        assert!(last <= ran, "{last:?} into the share, {ran:?} after it");
+        // Ten frames 33 ms apart or more. Held at one moment, they'd be a
+        // microsecond apart.
+        let apart = last - first;
+        assert!(apart > Duration::from_millis(50), "{apart:?} apart");
     }
 
     /// Original size and Best quality on this computer's card (#1031): 60
@@ -3944,7 +3960,15 @@ mod tests {
             }
         }
         counts.reverse();
-        capture.want(&[ScreenCodec::Avc1]);
+        // H.264, as measured before, or what there is without it.
+        let formats = capture.formats();
+        let sent = if formats.contains(&ScreenCodec::Avc1) {
+            ScreenCodec::Avc1
+        } else {
+            *formats.first().expect("a format")
+        };
+        println!("sent as: {sent:?}");
+        capture.want(&[sent]);
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         counts
             .iter()
@@ -3963,6 +3987,7 @@ mod tests {
             .map(|two| (two[1].1 as f64 - two[0].1 as f64) / 1000.0)
             .collect();
         gaps.sort_by(f64::total_cmp);
+        assert!(!gaps.is_empty(), "no frames in 10 seconds");
         let at = |part: f64| gaps[((gaps.len() - 1) as f64 * part) as usize];
         println!(
             "frames made: {:.1} a second; gaps ms: least {:.1}, middle {:.1}, 95% {:.1}, 99% {:.1}, most {:.1}",
