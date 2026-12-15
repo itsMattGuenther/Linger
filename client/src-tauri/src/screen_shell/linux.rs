@@ -1102,10 +1102,52 @@ struct Ran {
     watching: std::thread::JoinHandle<()>,
 }
 
+/// Asks a running share for formats and key frames: the page's way
+/// (`Capture`) and the way of the socket the shell sends it on, which holds
+/// this (`sender.rs`). One kept past the share asks nobody.
+#[derive(Clone)]
+pub struct Asker(Arc<[Format]>);
+
+impl Asker {
+    /// Encode the formats somebody watching wants, and no others. One
+    /// started again begins with a key frame.
+    pub fn want(&self, codecs: &[ScreenCodec]) {
+        for format in &*self.0 {
+            let wanted = codecs.contains(&format.codec);
+            if wanted && !format.wanted.swap(true, Ordering::Relaxed) {
+                Self::ask_key(&format.frames);
+            } else if !wanted {
+                format.wanted.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Make the next frame of `codec` a key frame, or of every format when
+    /// it's None: somebody new is watching, or a watcher fell behind.
+    pub fn keyframe(&self, codec: Option<ScreenCodec>) {
+        for format in &*self.0 {
+            if codec.is_none_or(|codec| codec == format.codec) {
+                Self::ask_key(&format.frames);
+            }
+        }
+    }
+
+    /// GStreamer's own "force key unit" event, as gst-video builds it, sent
+    /// up from the end of a format's branch to its encoder.
+    fn ask_key(frames: &gst_app::AppSink) {
+        let ask = gst::Structure::builder("GstForceKeyUnit")
+            .field("running-time", u64::MAX)
+            .field("all-headers", true)
+            .field("count", 0u32)
+            .build();
+        frames.send_event(gst::event::CustomUpstream::new(ask));
+    }
+}
+
 /// A share running: the picked screen through GStreamer.
 pub struct Capture {
     pipeline: gst::Pipeline,
-    formats: Vec<Format>,
+    asker: Asker,
     /// Whether the preview is shown, where there is one: its branch takes
     /// no frames while it isn't.
     preview: Option<Arc<AtomicBool>>,
@@ -1350,7 +1392,7 @@ impl Capture {
         drop(watching);
         let capture = Self {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: Some(picked),
             on_card,
@@ -1694,20 +1736,17 @@ impl Capture {
 
     /// The formats this share makes, best first, as its hello says them.
     pub fn formats(&self) -> Vec<ScreenCodec> {
-        self.formats.iter().map(|format| format.codec).collect()
+        self.asker.0.iter().map(|format| format.codec).collect()
     }
 
-    /// Encode the formats somebody watching wants, and no others. One
-    /// started again begins with a key frame.
+    /// `Asker::want`, from the page.
     pub fn want(&self, codecs: &[ScreenCodec]) {
-        for format in &self.formats {
-            let wanted = codecs.contains(&format.codec);
-            if wanted && !format.wanted.swap(true, Ordering::Relaxed) {
-                Self::ask_key(&format.frames);
-            } else if !wanted {
-                format.wanted.store(false, Ordering::Relaxed);
-            }
-        }
+        self.asker.want(codecs);
+    }
+
+    /// What the socket the shell sends this share on asks of it.
+    pub fn asker(&self) -> Asker {
+        self.asker.clone()
     }
 
     /// Show the preview or hide it. Hidden, its pictures are dropped before
@@ -1718,25 +1757,9 @@ impl Capture {
         }
     }
 
-    /// Make the next frame of `codec` a key frame, or of every format when
-    /// it's None: somebody new is watching, or a watcher fell behind.
+    /// `Asker::keyframe`, from the page.
     pub fn keyframe(&self, codec: Option<ScreenCodec>) {
-        for format in &self.formats {
-            if codec.is_none_or(|codec| codec == format.codec) {
-                Self::ask_key(&format.frames);
-            }
-        }
-    }
-
-    /// GStreamer's own "force key unit" event, as gst-video builds it, sent
-    /// up from the end of a format's branch to its encoder.
-    fn ask_key(frames: &gst_app::AppSink) {
-        let ask = gst::Structure::builder("GstForceKeyUnit")
-            .field("running-time", u64::MAX)
-            .field("all-headers", true)
-            .field("count", 0u32)
-            .build();
-        frames.send_event(gst::event::CustomUpstream::new(ask));
+        self.asker.keyframe(codec);
     }
 
     /// Stop reading and let the portal's session go. Returns the session to
@@ -1938,7 +1961,7 @@ mod tests {
         .expect("the pipeline runs");
         let capture = Capture {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: None,
             on_card: None,
@@ -2016,7 +2039,7 @@ mod tests {
         .expect("the pipeline runs");
         let capture = Capture {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: None,
             on_card: None,
@@ -2105,7 +2128,7 @@ mod tests {
         .expect("the pipeline runs");
         let capture = Capture {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: None,
             on_card: None,
@@ -2264,7 +2287,7 @@ mod tests {
         drop(watching);
         let capture = Capture {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: None,
             on_card: None,
@@ -2283,6 +2306,149 @@ mod tests {
     /// share at a time, and OpenGL's state from one test's pipeline isn't
     /// another's business.
     static ONE_GL_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// A Linux share goes to the server from here (#1056): from a capture,
+    /// over the shell's own socket, only in what the server wants, from a key
+    /// frame on, with another when it's asked for, and it closes as a stop.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_share_goes_to_the_server_from_the_shell() {
+        use crate::screen_shell::sender;
+        use futures_util::{SinkExt, StreamExt};
+        use std::sync::OnceLock;
+        use std::time::Duration;
+        use tokio_tungstenite::tungstenite::protocol::Message;
+        if !can_encode() {
+            eprintln!("skipped: no VP8 here");
+            return;
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("an address").port();
+        let line: Arc<OnceLock<Arc<sender::Line>>> = Arc::default();
+        let source = "videotestsrc is-live=true pattern=ball ! video/x-raw,width=640,height=360,framerate=30/1";
+        let speed = speed(ScreenQuality::Low, false);
+        let text = pipeline_from(source, speed, 2, (640, 360), false, None);
+        let sent = line.clone();
+        let Ran {
+            pipeline,
+            formats,
+            switch,
+            ..
+        } = Capture::run(
+            &text,
+            (640, 360),
+            Outlets {
+                frame: move |frame| {
+                    if let Some(line) = sent.get() {
+                        line.frame(frame);
+                    }
+                },
+                picture: |_| {},
+                looked: |_| {},
+                ended: |_| {},
+            },
+        )
+        .expect("the pipeline runs");
+        let capture = Capture {
+            pipeline,
+            asker: Asker(formats.into()),
+            preview: switch,
+            picked: None,
+            on_card: None,
+        };
+        let asker = capture.asker();
+        let dial = sender::Dial {
+            base_url: format!("http://127.0.0.1:{port}"),
+            session_id: "s-1".into(),
+            fps: 30,
+            encode: capture.formats(),
+            sound: false,
+            frame_bytes: speed.frame_bytes(),
+            most_waiting: speed.most_waiting(),
+        };
+        let opening = sender::open(
+            dial,
+            "token-1".into(),
+            move |ask| match ask {
+                sender::Ask::Want(codecs) => asker.want(&codecs),
+                sender::Ask::Keyframe(codec) => asker.keyframe(Some(codec)),
+            },
+            |_| {},
+            sender::Timing::default(),
+        );
+        let accepting = async {
+            let (stream, _) = listener.accept().await.expect("accept");
+            tokio_tungstenite::accept_async(stream)
+                .await
+                .expect("upgrade")
+        };
+        let (opened, mut served) = tokio::join!(opening, accepting);
+        let (sending, run) = opened.expect("connected");
+        let _ = line.set(sending.line());
+        tokio::spawn(run);
+        let Some(Ok(Message::Text(hello))) = served.next().await else {
+            panic!("the hello first");
+        };
+        let hello: serde_json::Value = serde_json::from_str(&hello).expect("json");
+        assert_eq!(hello["op"], "share");
+        assert_eq!(hello["encode"], serde_json::json!(["vp8"]));
+        // Nobody watching yet: nothing comes.
+        let quiet = tokio::time::timeout(Duration::from_millis(400), served.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        // The next frame there is, as its header reads.
+        async fn frame(
+            served: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+                      + Unpin),
+        ) -> linger_core::screen::ScreenFrameHead {
+            loop {
+                let next = tokio::time::timeout(Duration::from_secs(10), served.next())
+                    .await
+                    .expect("a frame in time");
+                if let Some(Ok(Message::Binary(data))) = next {
+                    return linger_core::screen::ScreenFrameHead::read(&data).expect("a header");
+                }
+            }
+        }
+        served
+            .send(Message::Text(
+                r#"{"op":"want","codecs":["vp8"],"sound":false}"#.into(),
+            ))
+            .await
+            .expect("want");
+        let first = frame(&mut served).await;
+        assert!(first.key && first.codec == ScreenCodec::Vp8);
+        for _ in 0..10 {
+            assert!(
+                !frame(&mut served).await.key,
+                "a key frame nobody asked for"
+            );
+        }
+        served
+            .send(Message::Text(r#"{"op":"keyframe","codec":"vp8"}"#.into()))
+            .await
+            .expect("keyframe");
+        let mut came = 0;
+        while !frame(&mut served).await.key {
+            came += 1;
+            assert!(came < 30, "no key frame within a second of asking");
+        }
+        // Stop: the socket closes as a stop.
+        assert!(capture.stop().is_none());
+        sending.stop();
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match served.next().await {
+                    Some(Ok(Message::Close(why))) => return why.map(|why| u16::from(why.code)),
+                    Some(Ok(_)) => {}
+                    _ => return None,
+                }
+            }
+        })
+        .await
+        .expect("closed in time");
+        assert_eq!(closed, Some(1000));
+    }
 
     /// Whether this computer can try the card's scaling: NVIDIA's encoder
     /// and CUDA, and a test picture.
@@ -3174,7 +3340,7 @@ mod tests {
         // Stopped as the app's Stop does, so the bus thread ends too.
         let capture = Capture {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: None,
             on_card: None,
@@ -3315,7 +3481,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         let capture = Capture {
             pipeline,
-            formats,
+            asker: Asker(formats.into()),
             preview: switch,
             picked: None,
             on_card: None,

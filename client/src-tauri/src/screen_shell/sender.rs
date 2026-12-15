@@ -1,7 +1,7 @@
 //! The screen socket, run by the shell (#1030, PROTOCOL §8 "Screen
-//! sharing"): a Windows share made on the graphics card, and a Mac's share
-//! (#1062), go to the server from here, with the computer's sound, and never
-//! pass through the page.
+//! sharing"): a Windows share made on the graphics card, a Mac's share
+//! (#1062) and a Linux one (#1056) go to the server from here, with the
+//! computer's sound, and never pass through the page.
 //!
 //! **Why here.** A game in front of Linger takes the computer, and the page
 //! is the first thing Windows lets wait: WebView2 slows the timers and the
@@ -9,7 +9,8 @@
 //! through the page waited with it. From here a frame goes from the card's
 //! encoder to the socket on the shell's own threads, whatever the page is
 //! doing. A Mac's Linger window is often covered by what it shares, and
-//! WebKit holds a covered page back too.
+//! WebKit holds a covered page back too. On Linux the page's socket fell
+//! behind too: a share of a 4K screen lost 2 to 5 frames a second there.
 //!
 //! **What the page keeps.** Share, Stop, the box and its preview, and what
 //! the person is told. It hands over the server, a token and the session
@@ -46,10 +47,6 @@
 //!
 //! Like `gateway.rs`, this knows nothing of Tauri: what it says and asks
 //! goes through two functions, so the tests drive it over a real socket.
-//!
-//! Windows and the Mac send from the shell; on Linux the page still sends
-//! what the shell makes, and this runs in the tests alone.
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::future::Future;

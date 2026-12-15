@@ -15,14 +15,15 @@ import { isScreenCodec } from "./frames";
  * has an H.264 encoder that works, so the picture stays on the card until
  * it's encoded; elsewhere the page shares by itself. On a Mac (#1062) the
  * shell opens macOS's own picker, captures with ScreenCaptureKit and encodes
- * with the Mac's own H.264 encoder, and the page never shares by itself. On
- * Linux this gives
- * `share.ts` the shell's frames, already in the screen socket's shape
- * (`frames.ts`), and passes on what the share asks of the shell: the formats
- * somebody watching wants, a key frame, and stop. On Windows and a Mac the
- * shell sends the frames on the screen socket itself, with the computer's sound, once
- * it's handed the server (`send`), and says what the socket heard: what the
- * server wants, why it closed, what was sent, and when it needs a fresh token.
+ * with the Mac's own H.264 encoder, and the page never shares by itself.
+ *
+ * The shell sends the frames on the screen socket itself, with the
+ * computer's sound, once it's handed the server (`send`), and says what the
+ * socket heard: what the server wants, why it closed, what was sent, and
+ * when it needs a fresh token. Where it can't reach the server, this gives
+ * `share.ts` its frames, already in the socket's shape (`frames.ts`), and
+ * passes on what the share asks of the shell: the formats somebody watching
+ * wants, a key frame, and stop.
  */
 
 /** Why the shell gave no screen: the picker closed, none given, or none it can encode. */
@@ -60,7 +61,7 @@ export interface ShellCapture {
   onEnded: (why: "gone" | "failed") => void;
   /** About once a second: whether the share is black (`black.ts`). */
   onLooked: (black: boolean) => void;
-  /** The shell sends it (Windows, a Mac): the server wants these, and the sound or not. */
+  /** The shell sends it: the server wants these, and the sound or not. */
   onWant: (codecs: ScreenCodec[], sound: boolean) => void;
   /** The shell sends it: its socket ended for good, with the server's code, on a try after a drop or not. */
   onClosed: (code: number, afterDrop: boolean) => void;
@@ -79,9 +80,9 @@ export interface ShellCapture {
   /** Show the preview or hide it; hidden, the shell stops making it. */
   preview(shown: boolean): void;
   /**
-   * Send it from the shell, on its own screen socket (Windows, #1030; a Mac, #1062):
-   * answers whether the computer's sound goes with it, or "refused" when the
-   * shell can't reach the server, and the page sends it instead.
+   * Send it from the shell, on its own screen socket (#1030): answers
+   * whether the computer's sound goes with it, or "refused" when the shell
+   * can't reach the server, and the page sends it instead.
    */
   send(to: ShellSendTo): Promise<{ sound: boolean } | "refused">;
   /** The token the shell asked for, or null when there's none to give. */
@@ -99,11 +100,6 @@ export interface ShellCapture {
 export function sharesFromMac(): boolean {
   if (!isTauri() || typeof navigator === "undefined") return false;
   return /\bMacintosh\b/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1);
-}
-
-/** Whether this app's shell sends a share on its own screen socket: the Windows app's and the Mac app's. */
-export function shellSendsShare(): boolean {
-  return mayShareThroughShell() || sharesFromMac();
 }
 
 /** Whether this is the Linux app, which shares through its shell and only so. */

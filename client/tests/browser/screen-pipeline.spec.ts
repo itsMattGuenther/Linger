@@ -632,6 +632,9 @@ test("without the shell, a watcher plays a share's sound with the page's own dec
   await page.evaluate(() => window.loop.watch_sound(true));
 });
 
+/** Which end sends the share: the shell, or the page where the shell can't reach the server. */
+const sentBy = (page: Page) => page.evaluate(() => (window.loop.measure() as { share: { sentBy: string } | null }).share?.sentBy ?? null);
+
 // The Linux app shares through its shell (T-1907, src-tauri/src/screen_shell.rs),
 // played here by the test page (`?shell`): the shell's frames go out on the
 // same screen socket, and a watcher plays them. Each engine says it's the
@@ -684,8 +687,6 @@ test.describe("through the Windows app's shell", () => {
       expect(await starts(page)).toBe(2);
     });
   }
-
-  const sentBy = (page: Page) => page.evaluate(() => (window.loop.measure() as { share: { sentBy: string } | null }).share?.sentBy ?? null);
 
   test("on Windows the shell sends the share on its own socket, and the page says it's sharing once the server wants it (#1030)", async ({ page }) => {
     const { asked } = await standIn(page);
@@ -935,13 +936,30 @@ test.describe("through the Linux app's shell", () => {
     await expect.poll(() => colour(page).then((got) => near(got, [0, 0, 255, 255])), { timeout: 15_000 }).toBe(true);
     expect(asked).toEqual(["share", "watch"]);
     // The page never asked its engine for the screen; the shell was asked,
-    // and for a key frame when somebody started watching.
+    // and sends it on its own socket, the only one there is (#1056).
     const told = await page.evaluate(() => window.loop.shell_asked());
     expect(told.slice(0, 1)).toEqual(["screen_share_start"]);
-    expect(told).toContain("screen_share_keyframe");
+    expect(told).toContain("screen_share_send");
+    expect(await page.evaluate(() => window.loop.shell_sent())).toBeGreaterThan(0);
+    expect(await sentBy(page)).toBe("shell");
     await page.evaluate(() => window.loop.stop());
     expect(await page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_stop");
     expect(await page.evaluate(() => window.loop.share_state())).toBeNull();
+  });
+
+  test("on Linux a shell that can't reach the server hands the share to the page, which sends it and passes on what's asked (#1056)", async ({ page }) => {
+    const { asked } = await standIn(page);
+    await page.goto("/tests/fixtures/screen-loop.html?shell");
+    await page.evaluate(() => window.loop.shell("unreachable"));
+    await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 60), SERVER);
+    await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
+    await page.evaluate(() => window.loop.paint("#ff0000"));
+    await expect.poll(() => colour(page).then((got) => near(got, [255, 0, 0, 255])), { timeout: 15_000 }).toBe(true);
+    expect(asked.filter((op) => op === "share")).toHaveLength(1);
+    expect(await page.evaluate(() => window.loop.shell_sent())).toBe(0);
+    expect(await sentBy(page)).toBe("page");
+    // A key frame when somebody started watching, asked of the shell.
+    expect(await page.evaluate(() => window.loop.shell_asked())).toContain("screen_share_keyframe");
   });
 
   test("on Linux a share nobody watches yet keeps going, though the shell encodes nothing until somebody does (#733)", async ({ page }) => {
@@ -1008,9 +1026,10 @@ test.describe("through the Linux app's shell", () => {
     expect(asked).toEqual(["share"]);
   });
 
-  test("through the shell, the hello offers what the shell makes, H.264 first, and the watchers' want reaches it (#733)", async ({ page }) => {
+  test("through the shell with the page sending, the hello offers what the shell makes, H.264 first, and the watchers' want reaches it (#733)", async ({ page }) => {
     const { offered } = await standIn(page);
     await page.goto("/tests/fixtures/screen-loop.html?shell&formats=avc1,vp8");
+    await page.evaluate(() => window.loop.shell("unreachable"));
     await page.evaluate((server) => window.loop.share(server, "token", "s-sharer", 60), SERVER);
     await expect.poll(() => offered.length).toBe(1);
     expect(offered).toEqual([["avc1", "vp8"]]);
@@ -1141,7 +1160,7 @@ test.describe("through the Linux app's shell", () => {
   });
 
   // The computer's sound in a share (#736). The stand-in shell captures it as
-  // the Windows app's does; which desktop it is makes no difference to the page.
+  // a desktop's does; which one it is makes no difference to the page.
   test("with the switch off, a share sends no sound, says none, and the shell captures none", async ({ page }) => {
     const { hellos, sound } = await standIn(page);
     await page.goto("/tests/fixtures/screen-loop.html?shell");
@@ -1160,9 +1179,10 @@ test.describe("through the Linux app's shell", () => {
     expect(await page.evaluate(() => window.loop.watch_state())).not.toHaveProperty("sound");
   });
 
-  test("with the switch on, the computer's sound reaches the watcher's shell, and the watcher's sound button stops it", async ({ page }) => {
+  test("with the switch on and the page sending, the computer's sound reaches the watcher's shell, and the watcher's sound button stops it", async ({ page }) => {
     const { asked, hellos, sound } = await standIn(page);
     await page.goto("/tests/fixtures/screen-loop.html?shell");
+    await page.evaluate(() => window.loop.shell("unreachable"));
     await page.evaluate((server) => window.loop.share(server, "token", "s-jules", 30, true), SERVER);
     await expect.poll(() => hellos[0]).toMatchObject({ op: "share", sound: true });
     expect(await page.evaluate(() => window.loop.share_state())).toMatchObject({ sound: "on" });

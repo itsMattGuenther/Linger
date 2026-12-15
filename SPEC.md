@@ -1602,7 +1602,10 @@ server sends it only when everybody watching plays AV1 on their graphics card, a
 otherwise what it sends today, H.264 most often. The Linux app's watchers never ask for AV1, since they play on the
 processor, nor do the iPhone's and a Mac's, whose engine can't be held to the card. A card
 that won't make AV1 at a share's size shares that size in H.264, and one whose AV1 fails
-partway ends that share and makes the next in H.264. The Windows
+partway ends that share and makes the next in H.264. The app sends the share to the
+server itself, with the computer's sound, and the window keeps Share, Stop, the box and
+its preview (#1056). A window made another shape while it's shared is fitted into the
+share's size with black borders, never stretched. The Windows
 app shares the same way where it can (#1030): Windows Graphics Capture, shrunk and turned
 into the encoder's format on the graphics card, and encoded by the card's own H.264
 encoder (NVIDIA's, AMD's or Intel's, through Media Foundation), so the picture stays on

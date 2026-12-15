@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, mayShareThroughShell, sharesFromMac, sharesThroughShell, shellBiggest, shellFailed, shellFailedPartway, shellPlays, shellSendsShare, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesFromMac, sharesThroughShell, shellBiggest, shellFailed, shellFailedPartway, shellPlays, shellShares } = await import("./shell");
 const { screenSpeed } = await import("./presets");
 const HIGH = screenSpeed("high", false);
 const LOW = screenSpeed("low", false);
@@ -178,10 +178,9 @@ describe("sharing through the shell", () => {
 });
 
 describe("sharing through the Mac app's shell (#1062)", () => {
-  it("is the Mac app's way, whose shell sends it: not a browser on a Mac, an iPad, Windows or Linux", () => {
+  it("is the Mac app's way: not a browser on a Mac, an iPad, Windows or Linux", () => {
     vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 0 });
     expect(sharesFromMac()).toBe(true);
-    expect(shellSendsShare()).toBe(true);
     // Not the Linux app's way: its GStreamer checks aren't a Mac's.
     expect(sharesThroughShell()).toBe(false);
     expect(mayShareThroughShell()).toBe(false);
@@ -191,14 +190,11 @@ describe("sharing through the Mac app's shell (#1062)", () => {
     shell.tauri = false;
     vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 0 });
     expect(sharesFromMac()).toBe(false);
-    expect(shellSendsShare()).toBe(false);
     shell.tauri = true;
     vi.stubGlobal("navigator", { userAgent: WINDOWS });
     expect(sharesFromMac()).toBe(false);
-    expect(shellSendsShare()).toBe(true);
     vi.stubGlobal("navigator", { userAgent: LINUX });
     expect(sharesFromMac()).toBe(false);
-    expect(shellSendsShare()).toBe(false);
   });
 
   it("asks the Mac app's shell once whether it can, and a failure doesn't hand sharing to a page that can't", async () => {
