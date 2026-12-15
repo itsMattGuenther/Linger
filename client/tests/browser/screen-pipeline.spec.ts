@@ -461,7 +461,12 @@ test("a watched screen's details line keeps naming the format when the server mo
   await page.evaluate((server) => window.loop.watch(server, "token", "s-watcher", "s-sharer"), SERVER);
   await page.evaluate(() => window.loop.stage());
   const stage = page.getByRole("region", { name: "Somebody's screen" });
-  await stage.getByRole("button", { name: "Show the details" }).click();
+  // The picture first: it grows the page's canvas above the stage, and a
+  // click while the stage moves down under it misses the button (#1069).
+  await expect.poll(() => page.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
+  const meter = stage.getByRole("button", { name: "Show the details" });
+  await meter.click();
+  await expect(meter).toHaveAttribute("aria-pressed", "true");
   const named = stage.getByText(/^640×360 · VP8 · \d+ fps in, /);
   await expect(named).toHaveCount(1, { timeout: 15_000 });
   // Moved to another share in VP8: the decoder stays, and the new count still names its format.
