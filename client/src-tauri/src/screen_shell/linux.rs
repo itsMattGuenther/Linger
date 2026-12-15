@@ -754,10 +754,13 @@ struct Times {
 
 impl Times {
     /// The time, on the share's clock, of a picture stamped `taken` that came
-    /// at `now`, both in nanoseconds: never later than `now`, and never
-    /// earlier than the picture's before it, which the portal's own stamps
+    /// at `now`, both in nanoseconds: never later than `now`, but always
+    /// later than the picture's before it, which the portal's own stamps
     /// don't promise. A still screen's repeat goes by how late the picture it
-    /// repeats was, so a change right after it can be stamped before it.
+    /// repeats was, so a change right after it can be stamped before it. By a
+    /// microsecond at least, what a frame's stamp is sent in: somebody
+    /// watching takes two with one stamp for the same picture, and shows the
+    /// first.
     fn at(&mut self, taken: u64, now: u64) -> u64 {
         let apart = i128::from(now) - i128::from(taken);
         let least = self.apart.map_or(apart, |least| least.min(apart));
@@ -768,7 +771,7 @@ impl Times {
         } else {
             at
         };
-        self.last = self.last.max(at);
+        self.last = at.max(self.last + 1_000);
         self.last
     }
 }
@@ -3067,7 +3070,7 @@ mod tests {
             times.at(0, now - 1_000 * MS);
             assert_eq!(times.at(0, now + MS), now + MS);
         }
-        // And a share's times never run backwards while the portal's don't.
+        // And a share's times always move on while the portal's do.
         let mut times = Times::default();
         let mut last = 0;
         for (taken, now) in [
@@ -3079,21 +3082,23 @@ mod tests {
             (110, 160),
         ] {
             let at = times.at(taken * MS, now.max(last / MS) * MS);
-            assert!(at >= last, "{at} after {last}");
+            assert!(at > last, "{at} after {last}");
             last = at;
         }
     }
 
     #[test]
-    fn a_picture_stamped_before_the_one_ahead_of_it_never_goes_back() {
+    fn a_picture_stamped_before_the_one_ahead_of_it_still_comes_after_it() {
         const MS: u64 = 1_000_000;
+        const MICRO: u64 = 1_000;
         let mut times = Times::default();
         let start = 56_000_000 * MS;
         assert_eq!(times.at(start, 10 * MS), 10 * MS);
         // A still screen's repeat, half a second on by the share's clock, and
         // then a change taken 4 ms before it that took longer to come.
         assert_eq!(times.at(start + 500 * MS, 510 * MS), 510 * MS);
-        assert_eq!(times.at(start + 496 * MS, 512 * MS), 510 * MS);
+        assert_eq!(times.at(start + 496 * MS, 512 * MS), 510 * MS + MICRO);
+        assert_eq!(times.at(start + 497 * MS, 512 * MS), 510 * MS + 2 * MICRO);
         assert_eq!(times.at(start + 520 * MS, 531 * MS), 530 * MS);
         // And one from before the share began goes by when it came.
         assert_eq!(times.at(0, 540 * MS), 540 * MS);
@@ -3110,14 +3115,18 @@ mod tests {
             .by_name("frames")
             .and_then(|frames| frames.downcast::<gst_app::AppSink>().ok())
             .expect("the sink");
+        let soon = std::time::Duration::from_secs(10);
         let (handing, handed) = std::sync::mpsc::channel();
+        let (stopping, under_way) = std::sync::mpsc::channel();
         frames.set_callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
                     let _ = sink.pull_sample();
-                    // The stop is under way by the time this asks, as a line
+                    // A frame held until the stop is under way, and a moment
+                    // for it to reach the sink. Then it asks, as a line
                     // that's behind does (`sender.rs`).
                     let _ = handing.send(());
+                    let _ = under_way.recv_timeout(soon);
                     std::thread::sleep(std::time::Duration::from_millis(300));
                     Asker::ask_key(sink);
                     Ok(gst::FlowSuccess::Ok)
@@ -3125,10 +3134,10 @@ mod tests {
                 .build(),
         );
         pipeline.set_state(gst::State::Playing).expect("playing");
-        let soon = std::time::Duration::from_secs(10);
         handed.recv_timeout(soon).expect("a frame handed over");
         let (stopped, stop) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            let _ = stopping.send(());
             take_down(&pipeline);
             let _ = stopped.send(());
         });
