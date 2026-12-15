@@ -11,7 +11,8 @@
  * GStreamer would. `loop.shell` says how the next share through it goes.
  * Under a Windows user agent it plays the Windows app's shell (#1030), which
  * the page uses once it has said it can (`loop.shell_shares`), and not after
- * a share through it failed. That shell sends its frames, and the computer's
+ * a share through it failed; under a Mac's, the Mac app's (#1062), which
+ * the page uses once it has said it can, and always after. Either sends its frames, and the computer's
  * "sound", on a screen socket of its own once the page hands it the server
  * (`screen_share_send`, as `src-tauri/src/screen_shell/sender.rs` does), and
  * tells the page what the socket heard; `loop.shell("unreachable")` makes the

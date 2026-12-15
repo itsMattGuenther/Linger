@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ScreenCodec } from "../../generated/ScreenCodec";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { CODEC_STRING, decoderConfig, encoderConfig, isBig, screenSpeed, type ScreenSpeed } from "./presets";
-import { mayShareThroughShell, onShellAnswer, shellBiggest, sharesThroughShell, shellPlays, shellShares } from "./shell";
+import { mayShareThroughShell, onShellAnswer, shellBiggest, sharesFromMac, sharesThroughShell, shellPlays, shellShares } from "./shell";
 
 /**
  * What this app can make and play (PROTOCOL §8, "The server picks the
@@ -36,10 +36,11 @@ async function supported(test: () => Promise<{ supported?: boolean }>): Promise<
 /**
  * Whether this app shares from here (SPEC §4.20): the Windows app, through
  * its shell where the graphics card encodes (#1030) and with its engine's
- * picker and WebCodecs otherwise; and the Linux app once its shell has said
- * it can (the desktop's screen-sharing portal and GStreamer's PipeWire and
- * VP8 plugins, `shell.ts`, T-1907). A Mac isn't offered it yet: nobody has
- * tried its picker. Elsewhere Share isn't offered; watching is.
+ * picker and WebCodecs otherwise; the Linux app once its shell has said it
+ * can (the desktop's screen-sharing portal and GStreamer's PipeWire and VP8
+ * plugins, `shell.ts`, T-1907); and the Mac app once its shell has said it
+ * can (macOS's own picker and encoder, #1062). Elsewhere (the phones) Share
+ * isn't offered; watching is.
  */
 export function sharesFromHere(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -48,7 +49,7 @@ export function sharesFromHere(): boolean {
     const shell = mayShareThroughShell() && shellShares() === true;
     return shell || (canPickScreen() && hasWebCodecs());
   }
-  return sharesThroughShell() && shellShares() === true;
+  return (sharesThroughShell() || sharesFromMac()) && shellShares() === true;
 }
 
 /**
@@ -165,11 +166,12 @@ export function biggestHere(): ScreenQuality | null {
 
 /**
  * Whether a share pressed now goes through the shell, by the rule
- * `startSharing` (share.ts) goes by: the Linux app's always, the Windows
- * app's once its shell has said it can, and until it fails.
+ * `startSharing` (share.ts) goes by: the Linux app's and the Mac app's
+ * always, the Windows app's once its shell has said it can, and until it
+ * fails.
  */
 function throughShell(): boolean {
-  return sharesThroughShell() || (mayShareThroughShell() && shellShares() === true);
+  return sharesThroughShell() || sharesFromMac() || (mayShareThroughShell() && shellShares() === true);
 }
 
 async function findBiggest(fromShell: boolean): Promise<ScreenQuality> {

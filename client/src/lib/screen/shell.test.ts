@@ -19,13 +19,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { captureInShell, forgetShell, mayShareThroughShell, sharesThroughShell, shellBiggest, shellFailed, shellFailedPartway, shellPlays, shellShares } = await import("./shell");
+const { captureInShell, forgetShell, mayShareThroughShell, sharesFromMac, sharesThroughShell, shellBiggest, shellFailed, shellFailedPartway, shellPlays, shellSendsShare, shellShares } = await import("./shell");
 const { screenSpeed } = await import("./presets");
 const HIGH = screenSpeed("high", false);
 const LOW = screenSpeed("low", false);
 
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0";
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 
 beforeEach(() => {
   shell.tauri = true;
@@ -173,6 +174,49 @@ describe("sharing through the shell", () => {
       shell.answer = () => Promise.reject(answer);
       expect(await captureInShell(LOW, true)).toBe(refused);
     }
+  });
+});
+
+describe("sharing through the Mac app's shell (#1062)", () => {
+  it("is the Mac app's way, whose shell sends it: not a browser on a Mac, an iPad, Windows or Linux", () => {
+    vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 0 });
+    expect(sharesFromMac()).toBe(true);
+    expect(shellSendsShare()).toBe(true);
+    // Not the Linux app's way: its GStreamer checks aren't a Mac's.
+    expect(sharesThroughShell()).toBe(false);
+    expect(mayShareThroughShell()).toBe(false);
+    // An iPad asking for a computer's page names a Mac too, and has a touch screen.
+    vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 5 });
+    expect(sharesFromMac()).toBe(false);
+    shell.tauri = false;
+    vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 0 });
+    expect(sharesFromMac()).toBe(false);
+    expect(shellSendsShare()).toBe(false);
+    shell.tauri = true;
+    vi.stubGlobal("navigator", { userAgent: WINDOWS });
+    expect(sharesFromMac()).toBe(false);
+    expect(shellSendsShare()).toBe(true);
+    vi.stubGlobal("navigator", { userAgent: LINUX });
+    expect(sharesFromMac()).toBe(false);
+    expect(shellSendsShare()).toBe(false);
+  });
+
+  it("asks the Mac app's shell once whether it can, and a failure doesn't hand sharing to a page that can't", async () => {
+    vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 0 });
+    shell.answer = () => Promise.resolve(true);
+    expect(shellShares()).toBeNull();
+    await vi.waitFor(() => expect(shellShares()).toBe(true));
+    expect(shell.calls.filter((call) => call.command === "screen_share_available")).toHaveLength(1);
+    shellFailed();
+    shellFailedPartway();
+    expect(shellShares()).toBe(true);
+    expect(shell.calls.filter((call) => call.command === "screen_share_available")).toHaveLength(1);
+  });
+
+  it("plays a shared screen without asking the shell, as everywhere but Linux", async () => {
+    vi.stubGlobal("navigator", { userAgent: MAC, maxTouchPoints: 0 });
+    await expect(shellPlays()).resolves.toBe(true);
+    expect(shell.calls).toHaveLength(0);
   });
 });
 

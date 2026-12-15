@@ -7,7 +7,7 @@ import { isScreenCodec, packFrame, readFrame, readSound } from "./frames";
 import type { ScreenQuality } from "../../generated/ScreenQuality";
 import { encoderConfig, EVERY_CODEC, fitWithin, KEYFRAME_EVERY_MS, screenSpeed, shellCardMakes, type ScreenFps, type ScreenSpeed } from "./presets";
 import { canPickScreen, makeable } from "./probe";
-import { captureInShell, mayShareThroughShell, sharesThroughShell, shellFailed, shellFailedPartway, shellShares, type ShellCapture } from "./shell";
+import { captureInShell, mayShareThroughShell, sharesFromMac, sharesThroughShell, shellFailed, shellFailedPartway, shellSendsShare, shellShares, type ShellCapture } from "./shell";
 import { captureSound, type SoundCapture } from "./sound";
 import { closingOf, onSilence, openScreenSocket, readSaid, RETRIES, retryAfter, type ScreenClosing } from "./socket";
 
@@ -208,10 +208,10 @@ export async function startSharing(options: ShareOptions): Promise<void> {
   lastStop = null;
   const ask = {};
   picking = ask;
-  // The Linux app always, and the Windows app once its shell has said it
-  // can (#1030): decided now, inside the press, as the page's own picker
-  // below can only be asked from it.
-  if (sharesThroughShell() || (mayShareThroughShell() && shellShares() === true)) {
+  // The Linux app and the Mac app always (#1062), and the Windows app once
+  // its shell has said it can (#1030): decided now, inside the press, as the
+  // page's own picker below can only be asked from it.
+  if (sharesThroughShell() || sharesFromMac() || (mayShareThroughShell() && shellShares() === true)) {
     await startInShell(options, ask);
     return;
   }
@@ -271,11 +271,12 @@ function soundState(options: ShareOptions, sound: SoundCapture | null): Pick<Scr
 }
 
 /**
- * Share through the desktop shell (Linux, and Windows where its card
- * encodes, #1030): its picker is the system's own too, opened by the shell,
- * so nothing here waits on the press. It sends the formats the shell makes:
- * H.264 first where the graphics card makes it, then VP8, as the page does
- * (#733); on Windows, H.264 from the card alone.
+ * Share through the desktop shell (Linux, Windows where its card encodes,
+ * #1030, and a Mac, #1062): its picker is the system's own too, opened by
+ * the shell, so nothing here waits on the press. It sends the formats the
+ * shell makes: H.264 first where the graphics card makes it, then VP8, as
+ * the page does (#733); on Windows, H.264 from the card alone, and on a Mac
+ * H.264 from its own encoder.
  */
 async function startInShell(options: ShareOptions, ask: object): Promise<void> {
   const speed = screenSpeed(options.quality, options.newer);
@@ -298,9 +299,10 @@ async function startInShell(options: ShareOptions, ask: object): Promise<void> {
     } else stopped(options.server, capture);
     return;
   }
-  // The Windows app's shell sends the share itself, and captures the sound
-  // for it then (#1030): asked for here, it's started when the shell has the server.
-  const shellSends = mayShareThroughShell();
+  // The Windows app's shell and the Mac app's send the share themselves, and
+  // capture the sound for it then (#1030, #1062): asked for here, it's
+  // started when the shell has the server.
+  const shellSends = shellSendsShare();
   const sound = options.sound === true && !shellSends ? await captureSound() : null;
   if (picking !== ask) {
     capture.stop();
@@ -500,8 +502,9 @@ class Sharing {
       return;
     }
     if (this.#done) return;
-    // The Windows app's shell sends it itself, once: from then on, the
-    // shell's socket comes back from drops by itself (#1030).
+    // The Windows app's shell and the Mac app's send it themselves, once:
+    // from then on, the shell's socket comes back from drops by itself
+    // (#1030, #1062).
     if (this.source.kind === "shell" && this.source.sends === "asking") {
       const source = this.source;
       const sent = await source.capture.send({ baseUrl: this.api.baseUrl, token, sessionId: this.sessionId, sound: this.soundForShell });

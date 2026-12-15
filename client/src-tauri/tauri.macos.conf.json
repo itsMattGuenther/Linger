@@ -6,7 +6,7 @@
     "createUpdaterArtifacts": false,
     "category": "SocialNetworking",
     "macOS": {
-      "minimumSystemVersion": "13.0",
+      "minimumSystemVersion": "14.0",
       "infoPlist": "Info.macos.plist",
       "entitlements": "Entitlements.macos.plist"
     }

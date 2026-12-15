@@ -517,6 +517,30 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1073 (4 catches): macOS's picker answered, then let go of its listener
+  inside macOS's own call to it.** Taking the listener out of the picker,
+  and dropping the last hold on it, from inside that call could crash.
+  Turning the sound off left macOS capturing it, the Mac test workflow
+  didn't run for a change to the Mac's packages, and two comments still
+  said only Windows sends from the shell. Caught by the review gate.
+  *Missed because* no test can press macOS's picker, and the code was
+  written in the order Apple's docs list the steps. *Changed:* the listener
+  answers at once and lets go after macOS's call returns; turning the sound
+  off turns macOS's capture of it off; `screen-mac.yml` runs on
+  `Cargo.toml` and `Cargo.lock`; and the comments name the Mac.
+- **#1073 (4 catches): the first round's fixes, half tested.** Nothing
+  showed macOS stopped capturing once the sound was off; the Mac's sound
+  test passed on a Mac that couldn't share at all; a safety comment and a
+  doc comment no longer said what the code did; and `screen-mac.yml`
+  didn't run for the screen socket's shapes in `linger-core`. Caught by
+  the review gate's second round. *Missed because* the fixes were tested
+  for what they turned on, not for staying off or for the runner they ran
+  on. *Changed:* the capture test checks the sound goes quiet within a few
+  seconds of being off (where any came), the sound test must say yes on
+  GitHub's Mac (`screen-mac.yml` says it's that Mac), both
+  comments say what's true, and the workflow runs on
+  `crates/linger-core/src/screen.rs`.
+
 - **#1067: the fan test promised "between words" and measured after the
   talking stopped.** In the pauses between words the fan comes out about 36
   dB under the voice, not the 42 to 45 of the long silence at the end.
@@ -1223,6 +1247,14 @@ on a world that has changed.
   tested in Chromium and WebKit, which draw no such button. *Changed:*
   `TextField.css` hides Edge's (`::-ms-reveal`). Only Edge draws it, so no
   test here can see it; it rests on reading.
+- **#1073: a Mac was never offered the share's sound.** The Mac's sound was
+  wired where a share sends it (`screen_share_send`), but the page offers
+  "Share the computer's sound" only where `screen_sound_available` says
+  yes, and that answered for Windows and Linux alone. Caught by the review
+  gate. *Missed because* the sound question was written when Windows and
+  Linux were the only apps that share, and the Mac's tests turned the sound
+  on in the shell directly. *Changed:* a Mac answers with whether it shares
+  a screen, with a Mac-only test that the two agree (`screen_sound.rs`).
 
 - **#1020 (2 catches): fitting your name, written from the desktop browser
   it was tried in.** The question that hears the screen's scale change
@@ -1273,6 +1305,18 @@ shell for Linux.
 
 Something that's right when it runs alone, and wrong when a second copy of
 it, or another program, runs at the same time.
+
+- **#1073 (2 catches): a Mac share's sound turned on twice, then let go of
+  once, turned both off.** A share has one capture, so letting go of any
+  turning-on of its sound emptied the one place the sound goes and told
+  macOS to stop. Caught by the review gate's second round. The first fix
+  numbered each turning-on so only the newest turned it off, and the third
+  round found that wrong too: the newest can be the one refused, and a
+  turning-off could land between another's two steps. *Missed because* a
+  share's sound is turned on once, and the tests turned it on once.
+  *Changed:* the sound has one owner, a second turning-on while it's on is
+  refused, and one lock covers each turning on or off, tried in the Mac
+  capture test.
 
 - **#822: two share sign-ins asked at once could sign the app out.** The
   renewal waited only for the newest ask, so with two out, it could spend

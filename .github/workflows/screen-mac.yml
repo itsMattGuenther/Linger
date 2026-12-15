@@ -1,0 +1,64 @@
+name: screen sharing on a Mac
+
+# Sharing a screen from the Mac app (#1062, `screen_shell/macos.rs`): the
+# shell linted for the Mac, and its screen tests run on GitHub's Mac, the
+# only place they're built for one. They encode plain pictures with
+# VideoToolbox, look for black, and, where macOS lets the test capture the
+# runner's screen without asking anybody, capture it, encode it and hand it
+# over in the socket's shape, as a share does; where it doesn't, that test
+# says so and stops. macOS's own picker can't be pressed by a test: a person
+# on a real Mac tries it (#1062). It runs when the shell's screen code or
+# its packages change (the Mac's frameworks come in through them), and when
+# asked.
+on:
+  pull_request:
+    paths:
+      - client/src-tauri/src/screen_shell.rs
+      - client/src-tauri/src/screen_shell/**
+      - client/src-tauri/src/screen_sound.rs
+      - client/src-tauri/src/screen_sound/**
+      - client/src-tauri/Cargo.toml
+      - client/src-tauri/Cargo.lock
+      # The screen socket's shapes, which the shell builds on.
+      - crates/linger-core/src/screen.rs
+      - .github/workflows/screen-mac.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screen-mac-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: the shell's screen sharing, on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master, 2026-10-09
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client/src-tauri
+          key: screen-mac
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: what this Mac is
+        run: sw_vers
+      - name: clippy (shell, on a Mac)
+        # The Mac's own code is only built here and nightly (desktop.yml).
+        run: |
+          mkdir -p client/dist
+          cargo clippy --manifest-path client/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: the screen tests (shell, on a Mac)
+        # One test at a time, as there's one screen. GitHub's Mac shares a
+        # screen, so the tests may insist on it here.
+        env:
+          LINGER_MAC_SHARES: "1"
+        run: |
+          mkdir -p client/dist
+          cargo test --manifest-path client/src-tauri/Cargo.toml --lib screen_ -- --nocapture --test-threads=1

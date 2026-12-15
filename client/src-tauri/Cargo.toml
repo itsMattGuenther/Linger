@@ -154,6 +154,23 @@ cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+# Sharing a screen from a Mac (#1062, `screen_shell/macos.rs`): macOS's own
+# picker and capture (ScreenCaptureKit), H.264 on the Mac's own encoder
+# (VideoToolbox), and the preview's small JPEG pictures (ImageIO). Apple's
+# frameworks, part of macOS, so they add nothing to the app's size; the same
+# objc2 releases Tauri's window and web view already build on.
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDictionary", "NSError", "NSObject", "NSProcessInfo", "NSString", "NSValue"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGImage"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2-core-audio-types", "objc2-core-video", "CMAttachment", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "objc2-core-media", "objc2-core-video", "VTBase", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTPixelTransferProperties", "VTPixelTransferSession", "VTSession", "VTUtilities", "VTVideoEncoderList"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CGImageDestination", "CGImageProperties"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media", "SCContentSharingPicker", "SCError", "SCShareableContent", "SCStream"] }
 
 # Android's version of the OS keyring (T-1602, `secrets.rs`): the same entries,
 # kept in the app's private SharedPreferences encrypted with a key that never

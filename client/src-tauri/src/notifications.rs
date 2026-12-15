@@ -4,7 +4,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use tauri::Emitter;
 
 /// Where a banner leads when it's clicked (decision 20): a conversation, at a
 /// message. Opaque here; the list window checks it and opens the chat.

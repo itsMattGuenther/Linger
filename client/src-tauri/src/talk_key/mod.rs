@@ -307,7 +307,8 @@ pub enum Reach {
     Window { why: &'static str },
 }
 
-/// The shortcut Linger asks the desktop for.
+/// The shortcut Linger asks the desktop for (Linux's portal, `portal.rs`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const SHORTCUT_ID: &str = "push-to-talk";
 
 /// The watcher running now, if any. Dropping it stops it.
@@ -820,6 +821,9 @@ mod tests {
         // A key a Mac has no code for stays in Linger's window, allowed or
         // not, and macOS isn't asked about it.
         let never = || -> Allowed { panic!("asked macOS about a key it has no code for") };
-        assert_eq!(mac_reach(mac_key("Pause"), never), Reach::Window { why: "mac" });
+        assert_eq!(
+            mac_reach(mac_key("Pause"), never),
+            Reach::Window { why: "mac" }
+        );
     }
 }

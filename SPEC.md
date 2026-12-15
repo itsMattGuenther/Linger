@@ -1583,7 +1583,7 @@ anti-goals that day. Cameras didn't: there is no video of people.
 **From Windows and Linux first; every app watches.** The first version shares from the
 Windows app, where the friends who asked for it are, and from the Linux app, through
 the desktop's own screen-sharing portal (GNOME, KDE Plasma, Hyprland and sway each have
-one). macOS shares later. Phones watch and never share. Watching works everywhere Linger
+one). The Mac app shares too, on macOS 14 or later (#1062). Phones watch and never share. Watching works everywhere Linger
 runs: Windows, Linux, macOS, Android and iPhone. The one exception is a Linux computer where
 Linger draws without the graphics card (NVIDIA's legacy driver, #229): WebKit's video
 player there needs the card, and building one would crash the window, so its screen says
@@ -1617,7 +1617,13 @@ and an old install updated from inside the app may not have it), whose screen sa
 can't play the share. The pointer is in the picture, and Windows 11 leaves off its yellow border. Where
 the card has no H.264 encoder that works, or a share made that way fails, the Windows app
 shares from the page as before (WebCodecs, H.264 or VP8), and says "Sharing didn't start.
-Press Share to try again." when the failure was at the start.
+Press Share to try again." when the failure was at the start. The Mac app shares the way
+the Windows app does (#1062): macOS's own picker, ScreenCaptureKit for the picture, and the
+Mac's own H.264 encoder (VideoToolbox), and it sends the share to the server itself, so a
+Linger window covered by what it shares doesn't hold the share back. That picker is
+macOS 14's, so the Mac app needs macOS 14 or later (Matt, 2026-12-14). Where it can't reach
+the server that way, the window sends the frames, without the sound. A Mac has no page to
+share from instead: a share that fails says why, and the next Share asks macOS again.
 
 **The system's own picker, never Linger's.** Share opens the operating system's own
 "choose what to share" window, which the system draws, not Linger. Linger receives only
@@ -1726,7 +1732,9 @@ later), since Windows can capture every program's sound but one: Linger's. The L
 shares it through PipeWire (#1034): every program's sound but Linger's and the programs it
 started, and none from a program that doesn't say which it is; where PipeWire 1.4 or later
 doesn't handle the computer's sound, or its tools aren't there, the picture goes alone, as
-before. Every app plays it: the computer apps in the call, through the Speakers
+before. The Mac app shares it from the share's own capture (#1062): for a whole screen,
+every program's sound but Linger's own (the voices and chimes); for one window, that
+program's sound alone, which is what macOS gives (Matt, 2026-12-14). Every app plays it: the computer apps in the call, through the Speakers
 picked in Settings; a phone where its web engine can decode it, and where it can't, its
 screen says so. A watched screen with sound has a speaker that turns it off and on, and
 on a computer a slider for how loud it is, both kept on that device and nobody else's

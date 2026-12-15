@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // What the Linux app's shell says (`shell.ts`), stood in for.
-const shell = vi.hoisted(() => ({ through: false, may: false, shares: null as boolean | null, plays: true, biggest: "high", bigAnswer: null as Promise<string> | null }));
+const shell = vi.hoisted(() => ({ through: false, may: false, mac: false, shares: null as boolean | null, plays: true, biggest: "high", bigAnswer: null as Promise<string> | null }));
 vi.mock("./shell", () => ({
   sharesThroughShell: () => shell.through,
   mayShareThroughShell: () => shell.may,
+  sharesFromMac: () => shell.mac,
   shellShares: () => shell.shares,
   shellPlays: () => Promise.resolve(shell.plays),
   shellBiggest: () => shell.bigAnswer ?? Promise.resolve(shell.biggest),
@@ -33,6 +34,7 @@ afterEach(() => {
   forgetProbes();
   shell.through = false;
   shell.may = false;
+  shell.mac = false;
   shell.shares = null;
   shell.plays = true;
   shell.biggest = "high";
@@ -73,8 +75,20 @@ describe("where Share is offered (SPEC §4.20, #360)", () => {
     expect(sharesFromHere()).toBe(false);
   });
 
-  it("isn't a Mac or an Android phone yet", () => {
-    engine("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+  it("is the Mac app once its shell says it can: macOS 14 and an encoder that works (#1062)", () => {
+    engine(MAC);
+    shell.mac = true;
+    // Not until the shell has answered, and never where it says no.
+    expect(sharesFromHere()).toBe(false);
+    shell.shares = false;
+    expect(sharesFromHere()).toBe(false);
+    shell.shares = true;
+    expect(sharesFromHere()).toBe(true);
+  });
+
+  it("isn't a browser on a Mac, which has no shell, or an Android phone", () => {
+    engine(MAC);
+    shell.shares = true;
     expect(sharesFromHere()).toBe(false);
     engine("Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Mobile Safari/537.36");
     expect(sharesFromHere()).toBe(false);
