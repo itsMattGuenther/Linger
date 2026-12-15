@@ -440,6 +440,9 @@ test("a watched screen's details line says what arrives and what's shown, and th
   await meter.click();
   await expect(otherMeter).toHaveAttribute("aria-pressed", "false");
   await expect(line).toHaveCount(0);
+  // Its picture first: it grows that page's canvas above the stage, and a
+  // click while the stage moves down under it misses the button (#1069).
+  await expect.poll(() => other.evaluate(() => (window.loop.watch_state() as { status?: string } | null)?.status), { timeout: 15_000 }).toBe("showing");
   await otherMeter.click();
   await expect(meter).toHaveAttribute("aria-pressed", "true");
   await expect(line).toHaveCount(1, { timeout: 10_000 });
