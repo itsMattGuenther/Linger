@@ -76,7 +76,9 @@ test("a nightly browser part cut off at its limit opens the nightly issue", () =
   const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
   const report = nightly.split(/\n(?=  [\w-]+:\n)/).find((job) => job.startsWith("  report:")) ?? "";
   const when = /^ {4}if: (.*)$/m.exec(report)?.[1] ?? "";
-  assert.match(when, /needs\.repeat\.result == 'cancelled'/, `nightly.yml's report runs on: ${when}`);
+  // The whole condition: without a status check like failure() GitHub adds
+  // success(), and the report never runs.
+  assert.equal(when, "${{ !cancelled() && (failure() || needs.repeat.result == 'cancelled') }}");
 });
 
 test("every Playwright image is the client's Playwright version", () => {

@@ -285,7 +285,7 @@ jobs:
       - name: install
         run: pnpm install --frozen-lockfile
       - name: browser layout and keyboard checks (${{ matrix.engine }}, part ${{ matrix.shard }} of ${{ matrix.shards }})
-        # Over Playwright's own 16 minutes (playwright.config.ts), so that one
+        # Over Playwright's own 18 minutes (playwright.config.ts), so that one
         # stops first and says which tests were still running.
         timeout-minutes: 20
         run: pnpm test:browser --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/${{ matrix.shards }}

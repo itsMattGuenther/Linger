@@ -467,13 +467,16 @@ on a world that has changed.
 
 ## A rule nothing checks
 
-- **#1075 (2 catches): a rule about time limits, half checked.** The testing
+- **#1075 (4 catches): a rule about time limits, half checked.** The testing
   doc said each test step's limit sits over Playwright's own and that a test
   checks it, and the test didn't look at Playwright's. And
   `playwright.config.ts` still called 20 minutes the job's limit. Caught by
   the review gate. *Missed because* the search for the old limit covered the
   docs, scripts and workflows, not `client/`. *Changed:* the test reads
-  Playwright's limit too, and the comment says what's true.
+  Playwright's limit too, and the comment says what's true. The nightly
+  report's fix then did the same: its comment said a run cancelled by hand
+  opens no issue, which a failed job could still do, and its test read half
+  the condition. The condition now covers both, and the test reads it whole.
 - **#912: stopping a microphone test could hold up whoever asked.**
   Calling a test off closed the sounds' speaker there and then, from a
   window's own events and from a command on the runtime. Closing waits for

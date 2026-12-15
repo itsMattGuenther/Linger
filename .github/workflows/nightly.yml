@@ -124,8 +124,8 @@ jobs:
     # A browser part cut off at its time limit comes back as cancelled, not
     # failed (#1069). Only those are added: a Mac job GitHub never found a Mac
     # for is cancelled too, and that isn't worth an issue. A run cancelled by
-    # hand opens none.
-    if: ${{ failure() || (!cancelled() && needs.repeat.result == 'cancelled') }}
+    # hand opens none, though cancelling fails ci.yml's `all green`.
+    if: ${{ !cancelled() && (failure() || needs.repeat.result == 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -151,7 +151,7 @@ jobs:
           | Every browser test, three times | ${{ needs.repeat.result }} |
           | Pinned fixes, asked upstream | ${{ needs.upstream.result }} |
 
-          Only the repeated browser tests failing usually means a test that fails at random. The failed job names it, and [the testing strategy](https://github.com/${{ github.repository }}/blob/main/docs/testing-strategy.md#a-test-that-fails-at-random) says what to do. Close this once the nightly run is green again.
+          Only the repeated browser tests failing usually means a test that fails at random. The failed job names it, and [the testing strategy](https://github.com/${{ github.repository }}/blob/main/docs/testing-strategy.md#a-test-that-fails-at-random) says what to do. If they say \`cancelled\`, a part ran out of time: look at how long its \`Initialize containers\` step took, since a slow image download is the usual cause (#1069). Close this once the nightly run is green again.
           EOF
           )
           existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \

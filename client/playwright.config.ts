@@ -13,10 +13,10 @@ export default defineConfig({
   // Stop inside the CI test step's own limit (20 minutes, ci.yml), so a hung
   // run fails here, naming the test still running and uploading evidence,
   // rather than being killed with its log. CI runs each engine in parts at
-  // once (`--shard`), and the longest took 14 minutes (2026-12-14). The
-  // nightly run sets its own with --global-timeout.
+  // once (`--shard`), and the longest took 14 minutes (2026-12-15), up from
+  // 11 three weeks before. The nightly run sets its own with --global-timeout.
   // `scripts/playwright-image.test.mjs` holds each step's limit above this.
-  globalTimeout: process.env.CI ? 16 * 60_000 : undefined,
+  globalTimeout: process.env.CI ? 18 * 60_000 : undefined,
   workers: process.env.CI ? 2 : undefined,
   reporter: "list",
   use: {
