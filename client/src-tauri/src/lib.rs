@@ -540,6 +540,8 @@ fn desktop_app() -> tauri::Builder<tauri::Wry> {
                 screen_sound::forget(webview.app_handle(), webview.label());
                 // And a voice message, with every start the last page sent (#920).
                 clip::forget(webview.app_handle(), webview.label());
+                // And a microphone test, which nothing on the new page shows.
+                mic_test::forget(webview.app_handle(), webview.label());
             }
         })
         .invoke_handler(tauri::generate_handler![

@@ -3127,7 +3127,7 @@ mod tests {
     #[test]
     fn a_picture_that_comes_before_the_share_runs_spoils_no_time_after_it() {
         use gst::prelude::ClockExt;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
         gst::init().expect("GStreamer");
         let text = format!("appsrc name={SCREEN} format=time ! fakesink async=false");
         let pipeline = gst::parse_launch(&text)
@@ -3165,10 +3165,14 @@ mod tests {
         screen.set_clock(Some(&clock)).expect("a clock");
         let second = gst::ClockTime::SECOND;
         assert!(comes() < second);
+        let began = Instant::now();
         pipeline.set_state(gst::State::Playing).expect("playing");
         let first = comes();
         std::thread::sleep(Duration::from_millis(500));
         let later = comes();
+        // No further into the share than it has run.
+        let ran = began.elapsed() + Duration::from_millis(1);
+        assert!(Duration::from(later) <= ran, "{later} after {ran:?}");
         pipeline.set_state(gst::State::Null).expect("stopped");
         // Half a second, less what a busy computer held the first one up.
         // Put after a time that's hours on, it would be a microsecond.
@@ -3629,6 +3633,7 @@ mod tests {
         );
         let came = Arc::new(Mutex::new(Vec::<Duration>::new()));
         let kept = came.clone();
+        let started = Instant::now();
         let Ran {
             pipeline, formats, ..
         } = Capture::run(
@@ -3665,7 +3670,9 @@ mod tests {
         let came = std::mem::take(&mut *lock(&came));
         assert!(came.len() >= 10, "{} frames", came.len());
         let (first, last) = (came[0], came[came.len() - 1]);
-        assert!(last < HOUR, "{last:?} into the share");
+        // No further into the share than it has run.
+        let ran = started.elapsed() + Duration::from_millis(1);
+        assert!(last <= ran, "{last:?} into the share, {ran:?} after it");
         // Ten frames 33 ms apart or more. Held at one moment, they'd be a
         // microsecond apart.
         let apart = last - first;
@@ -3953,8 +3960,13 @@ mod tests {
             }
         }
         counts.reverse();
-        // What the server would take first: the card's, or VP8 without one.
-        let sent = capture.formats().first().copied().expect("a format");
+        // H.264, as measured before, or what there is without it.
+        let formats = capture.formats();
+        let sent = if formats.contains(&ScreenCodec::Avc1) {
+            ScreenCodec::Avc1
+        } else {
+            *formats.first().expect("a format")
+        };
         println!("sent as: {sent:?}");
         capture.want(&[sent]);
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;

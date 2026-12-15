@@ -145,8 +145,13 @@ pub async fn screen_sound_start(
             _capture: capture,
         };
         // What's left over is stopped: the capture this one replaces, or this
-        // one, when the page that asked has gone meanwhile (#1074).
-        let (over, answer) = match state.capturing.keep(&page, capturing) {
+        // one, when the page that asked has gone meanwhile (#1074), or its
+        // window had before this began.
+        let kept = match app.get_webview_window(page.window()) {
+            Some(_) => state.capturing.keep(&page, capturing),
+            None => Err(capturing),
+        };
+        let (over, answer) = match kept {
             Ok(before) => (before, Ok(())),
             Err(unkept) => (Some(unkept), Err("no-sound".into())),
         };
