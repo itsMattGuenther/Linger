@@ -155,25 +155,25 @@ mod tests {
     fn another_windows_page_reloading_changes_nothing() {
         let held = Held::default();
         let page = held.asking("main");
-        held.forget("conversation", of("conversation"));
+        held.forget("chat-1", of("chat-1"));
         assert_eq!(held.keep(&page, true, ("main", 1)), Ok(None));
-        assert_eq!(held.forget("conversation", of("conversation")), None);
-        assert_eq!(held.take_if(of("conversation")), None);
+        assert_eq!(held.forget("chat-1", of("chat-1")), None);
+        assert_eq!(held.take_if(of("chat-1")), None);
         assert_eq!(running(&held), Some(("main", 1)));
     }
 
     #[test]
     fn a_page_that_goes_takes_what_it_started_and_a_later_start_replaces_an_earlier() {
         let held = Held::default();
-        let (first, second) = (held.asking("main"), held.asking("conversation"));
+        let (first, second) = (held.asking("main"), held.asking("chat-1"));
         assert_eq!(held.keep(&first, true, ("main", 1)), Ok(None));
         assert_eq!(
-            held.keep(&second, true, ("conversation", 2)),
+            held.keep(&second, true, ("chat-1", 2)),
             Ok(Some(("main", 1)))
         );
         assert_eq!(
-            held.forget("conversation", of("conversation")),
-            Some(("conversation", 2))
+            held.forget("chat-1", of("chat-1")),
+            Some(("chat-1", 2))
         );
         assert_eq!(running(&held), None);
     }

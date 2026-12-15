@@ -1664,19 +1664,20 @@ async fn a_quiet_socket_replaced_by_a_resume_tells_nobody_anything() {
         both_in_the_room(&server, &host.access_token, &member, &room_id).await;
     let s = last_seq(&mut old).await;
 
-    let replaced_at = Instant::now();
     let mut new = resume(&server, &member.access_token, &session_id, s).await;
-    assert!(
-        hangs_up(&mut old).await,
-        "the replaced socket was left open"
-    );
+    // The app says where it is as soon as it's back.
     send_json(
         &mut new,
         json!({ "op": "room.focus", "d": { "room_id": room_id } }),
     )
     .await;
     handled(&mut new).await;
-    sleep_past(replaced_at, RESUME_IN + Duration::from_millis(500)).await;
+    assert!(
+        hangs_up(&mut old).await,
+        "the replaced socket was left open"
+    );
+    // From when it closed, however long that took.
+    sleep_past(Instant::now(), RESUME_IN + Duration::from_millis(500)).await;
 
     let before = told_so_far(&server, &host.access_token, &room_id, &mut watcher).await;
     let told = where_told(&before);
