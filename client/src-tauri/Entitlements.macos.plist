@@ -2,12 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   What the Mac app may do inside the App Store's sandbox (#1053), and nothing
-  more: reach servers, take voice in (a voice room's sound comes back to the
-  socket the app opened, which the sandbox counts as taking connections), use
-  the microphone, and read and write the files a person picks or saves to
-  Downloads. The App Store's build adds the app's and the team's identifiers,
-  which only Apple's profile can vouch for, so a build signed for testing
-  leaves them out (`.github/workflows/mac.yml`).
+  more: reach servers, take voice in, use the microphone, and read and write
+  the files a person picks or saves to Downloads. The App Store's build adds
+  the app's and the team's identifiers, which only Apple's profile can vouch
+  for, so a build signed for testing leaves them out
+  (`.github/workflows/mac.yml`).
+
+  network.server is for voice, and voice doesn't work without it: the sandbox
+  refuses to open any UDP socket, the kind a call uses, with network.client
+  alone (tried on macOS 15.8.3, #1082). Apple's automatic check can't see
+  that, and rejected 0.5.6 over it, so the review notes say what it's for.
 -->
 <plist version="1.0">
 <dict>
