@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressReach, parsePastedLink, signInAddress } from "./link";
+import { addDeviceLink, addDeviceWords, addressReach, parsePastedLink, type PastedLink, signInAddress } from "./link";
 
 describe("reading what was pasted into the sign-in box", () => {
   it("understands a server, an invite and a setup link", () => {
@@ -38,6 +38,50 @@ describe("reading what was pasted into the sign-in box", () => {
     // Hosts one parser lets through and another doesn't.
     expect(parsePastedLink("linger!.example")).toBeNull();
     expect(parsePastedLink("https://a$b.example/invite/X")).toBeNull();
+  });
+});
+
+describe("a link that adds one of your devices (#1086)", () => {
+  const code = "k7qfm2xd";
+  const read: PastedLink = { kind: "add", baseUrl: "https://treehouse.example", code };
+
+  it("is read however it was typed: dash, capitals, spaces and https:// or none", () => {
+    for (const typed of [
+      "https://treehouse.example/add/k7qfm2xd",
+      "treehouse.example/add/k7qf-m2xd",
+      "Treehouse.example/Add/K7QF-M2XD",
+      " treehouse.example/add/k7qf m2xd ",
+      "treehouse.example/add/k7qf-m2xd/",
+      "https://treehouse.example/add?code=k7qf-m2xd",
+    ]) {
+      expect(parsePastedLink(typed), typed).toEqual(read);
+    }
+  });
+
+  it("without its code is just the server, and what isn't a link still isn't", () => {
+    expect(parsePastedLink("treehouse.example/add")).toEqual({ kind: "server", baseUrl: "https://treehouse.example" });
+    expect(parsePastedLink("treehouse.example/add/-")).toEqual({ kind: "server", baseUrl: "https://treehouse.example" });
+    expect(parsePastedLink("add k7qf m2xd")).toBeNull();
+  });
+
+  it("shows and copies as a link that reads back the same", () => {
+    for (const baseUrl of ["https://treehouse.example", "https://treehouse.example:8443", "https://192.168.1.20:8420", "https://[fd00::1]:8420"]) {
+      const shown = addDeviceWords(baseUrl, code);
+      expect(shown.code).toBe("k7qf-m2xd");
+      expect(parsePastedLink(shown.start + shown.code)).toEqual({ kind: "add", baseUrl, code });
+      expect(parsePastedLink(addDeviceLink(baseUrl, code))).toEqual({ kind: "add", baseUrl, code });
+    }
+  });
+
+  it("goes to signing in on an app from before it, with the code unused", () => {
+    // How 0.5.6 and everything before it reads a link once it has the address
+    // (`git show v0.5.6:client/src/lib/link.ts`): three first words it knows,
+    // and the server for anything else.
+    const before = (raw: string): PastedLink["kind"] => {
+      const [first] = new URL(raw).pathname.split("/").filter((part) => part.length > 0);
+      return first === "setup" ? "setup" : first === "invite" ? "invite" : first === "sign-in" ? "signin" : "server";
+    };
+    expect(before(addDeviceLink("https://treehouse.example", code))).toBe("server");
   });
 });
 

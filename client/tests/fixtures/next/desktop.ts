@@ -38,7 +38,7 @@ export interface DesktopOptions {
    */
   asks?: Record<string, (question: Record<string, unknown>) => unknown>;
   /** Server routes tried before the shared ones; null to fall through. */
-  routes?: (method: string, path: string, url: URL, body: Record<string, unknown>) => Response | null;
+  routes?: (method: string, path: string, url: URL, body: Record<string, unknown>) => Response | Promise<Response> | null;
   /** Shell commands beyond events, gateway sends and window closing. */
   commands?: Record<string, (args: Record<string, unknown>) => unknown>;
 }

@@ -311,8 +311,8 @@ test("Account & App says which version this is, under This Phone, and never look
   await expect(settings.getByRole("region", { name: "Updates" })).toHaveCount(0);
   expect(await did(page)).not.toContain("update_check");
   // Where to sign in elsewhere, said from the phone's side (#1059).
-  await expect(settings.getByRole("region", { name: "Signing in Elsewhere" })).toContainText("On your computer or another phone, enter good-company.example and sign in as @matt.");
-  await expect(settings.getByRole("region", { name: "Signing in Elsewhere" }).getByRole("button", { name: "Copy address" })).toBeVisible();
+  await expect(settings.getByRole("region", { name: "Add Another Device" })).toContainText("Get Linger onto your computer or another phone");
+  await expect(settings.getByRole("region", { name: "Add Another Device" }).getByRole("button", { name: "Copy address" })).toBeVisible();
   // And where you're signed in, this phone first (#1085).
   const signedIn = settings.getByRole("region", { name: "Where You're Signed In" });
   await expect(signedIn.getByRole("group").first()).toContainText("This phoneiPhone, since");

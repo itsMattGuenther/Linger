@@ -34,6 +34,9 @@
  * Where you're signed in (#1085): this Windows computer and four more, and
  * signing one out is written down; `?oldserver` is a server from before it
  * could say, `?lost` has the server not answer.
+ * A code that adds another device (#1086) is the spec's to move along
+ * (`next/deviceLinks.ts`), and the list window is asked to let one in;
+ * `?refuse` has it refuse that too.
  * A display name that is somebody else's here in other capitals is refused
  * the way the server refuses a look-alike (#574).
  * What the window asked for is written to `body[data-did]`, `|`-separated.
@@ -50,6 +53,7 @@ import "../../src/next/styles/app.css";
 import { fakeDesktop, json } from "./next/desktop";
 import { NOW, SERVER, SERVER_NAME, evening, messages, people } from "./next/evening";
 import { GUILD, guild, LISBON, lisbon, serverInfo } from "./next/servers";
+import { fakeDeviceLinks } from "./next/deviceLinks";
 import { signInsOn } from "./next/signIns";
 
 const query = new URLSearchParams(location.search);
@@ -98,6 +102,15 @@ const micTestOver = (how: string) => {
   window.setTimeout(() => desktop.deliver("mictest:done", null), heard === "nothing" ? 10 : query.has("long") ? 2500 : 400);
 };
 
+/** A code that adds another device (#1086): the fake server's, at every address here. */
+const deviceLinks = fakeDeviceLinks({ note: (what) => desktop.note(what), serverName: SERVER_NAME, outdated: query.has("oldserver") });
+const letIn = (asked: Record<string, unknown>) => {
+  desktop.note(`let-in:${String(asked.server)}:${String(asked.code)}:${String(asked.allow)}`);
+  if (query.has("refuse")) return { problem: "Couldn't reach the server." };
+  deviceLinks.answer(asked.allow === true);
+  return { problem: null };
+};
+
 const desktop = fakeDesktop({
   label: "settings",
   query,
@@ -114,6 +127,7 @@ const desktop = fakeDesktop({
       window.setTimeout(() => desktop.deliver("next:shared", { v: 1, server: SERVER, shared: { myVoice: null, read: night.read, readLoaded: true, notifyRules: rules } }), 10);
       return { problem: null };
     },
+    "next:letin": letIn,
     "next:password": (asked) => ({ problem: asked.current === "old-secret" ? null : "That isn't your current password." }),
   },
   commands: {
@@ -194,6 +208,8 @@ const desktop = fakeDesktop({
     },
   },
   routes: (method, path, url, body) => {
+    const aboutCode = deviceLinks.routes(method, path, body);
+    if (aboutCode) return aboutCode;
     // The other servers answer from the shared fake: their names, and where you're signed in (#1085).
     if (url.origin !== SERVER) return path === "/me/sign-ins" ? json({ sign_ins: signIns }) : null;
     if (path === "/health" && method === "GET") return json({ ok: true, version: query.get("serverVersion") ?? "0.4.4" });

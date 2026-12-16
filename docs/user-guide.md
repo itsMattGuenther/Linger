@@ -226,14 +226,34 @@ For a **new member**:
    out; the eye at the end of the box shows what you typed. These are new
    credentials for this server, not your Windows, Linux or GitHub password.
 
-**Already have an account?** Enter the server address, such as
+**Already have Linger on another computer or phone?** You don't need your address,
+username or password:
+
+1. On the device that's signed in, open **Settings → Account & App → Add Another
+   Device** and press **Show a code**.
+2. On a new phone, point its camera at the square and open the link. If the phone
+   doesn't have Linger yet, the page says where to get it. Install it, come back to the
+   page, and press **Open in Linger**, then **Continue**. On a new computer, or if
+   that does nothing, type or paste the link where Linger asks for a server. It looks like
+   `linger.example.com/add/k7qf-m2xd`.
+3. The new device shows a two-digit number. Look at the first one: if it shows the
+   same number, press **Let it in**. If it doesn't, press **Don't allow**.
+
+A code works once, for 15 minutes, and lets nobody in until you say yes. The server
+and both devices need an up-to-date Linger: an older one asks for your password
+instead.
+
+**Told another device has already used that code?** Somebody else got there first. Press
+**Don't allow** on the device that shows the question, then make a new code.
+
+**Signing in with your password instead?** Enter the server address, such as
 `linger.example.com`, then sign in with that server's existing username and
 password. You don't need a new invite: an invite makes a new account.
 Linger always connects securely, so `http://` or `https://` in front of the
 address makes no difference.
 
 Don't know the address? On a computer or phone already signed in, open
-**Settings → Account & App → Signing in Elsewhere**. It shows the address and
+**Settings → Account & App → Add Another Device**. It shows the address and
 your username, with a **Copy address** button. With several servers, each
 one's card in **Settings → Servers** has them too. A home network address,
 such as `192.168.1.20:8420`, works on another device on the same Wi-Fi, not on
@@ -473,7 +493,7 @@ Settings opens in its own window:
   quiet hours; microphone and speakers, a microphone test, what's tidied
   before your voice is sent, push to talk
 - **Notifications**: desktop banners, and whose messages you want them for
-- **Account & App**: password, where you're signed in, export, updates,
+- **Account & App**: password, adding another device, where you're signed in, export, updates,
   starting Linger when you sign in to the computer, the privacy page, reporting a problem, adding a server,
   signing out, and deleting your account
 - **Servers** (with more than one): their order, Quiet, and signing out of one

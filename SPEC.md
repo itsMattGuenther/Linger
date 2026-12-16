@@ -1936,6 +1936,46 @@ your password signs it out too, but takes every other device with it.
 - **An app from before this** has no kind until it's updated, and is **Another device**. A
   server from before it can't say, and the block says the server needs an update.
 
+### 4.23 Adding another device
+
+**A device that's signed in lets the next one in** (#1083, #1086). Getting Linger onto a
+second computer or a phone used to take the server's address, a username and a password,
+and most people had only ever typed the address inside an invite. Now the first device
+shows a code, the new one uses it, and the first is asked.
+
+- **Where:** Settings → Account & App, **Add Another Device**, for the server picked, in the
+  computer app and the phone app alike. **Show a code** makes one. It's never made just by
+  looking at Settings.
+- **The code is a link, shown two ways.** A square for a phone's camera, and the same link
+  to type, like `treehouse.example/add/k7qf-m2xd`. A computer shows the square first. A
+  phone shows the words first, with the code big enough to read across a desk, and the
+  square a press away. **Copy link** copies it, and **Stop** ends it.
+- **The device that's signed in always shows the code, and the new one always reads it.** The
+  other way round, where a new device shows a code and a signed-in person is asked to enter
+  it, is how people get talked into letting a stranger in. Linger never asks for that.
+- **The code lets nobody in by itself.** Once something uses it, the device showing it asks:
+  "Let an iPhone in as @maya?", with a two-digit number. The new device shows the same
+  number. **Let it in** and **Don't allow** are the only answers. Neither has the focus, so
+  Enter alone does nothing, though Tab reaches both. For its first moment the question
+  can't be answered at all, so a press meant for something else can't say yes.
+- **It works once, for 15 minutes, for the first to use it.** Somebody who comes second is
+  told so, and told to press Don't allow on their other device, because the first may have
+  been a stranger who read it off a shared screen. What they'd get is that question,
+  never an account.
+- **Changing your password, being removed, or signing out the device that made the code**
+  stops anything waiting on it.
+- **Every other way it can end has words and a way on:** a no, a code that ran out or was
+  stopped, a made-up one, a server that restarted. A signal lost while waiting isn't an
+  ending. It says it can't reach the server, and carries on when it can.
+- **The page a camera opens** offers **Open in Linger**, where to get the app, and the link to
+  copy. It's the same for every code, so it can't say whose one is, or whether it's good.
+- **The address and your username are still there**, to sign in with your password (#1059).
+  An address only this computer has gets no code, since nothing else could use it, and a
+  home network's says it works on the same Wi-Fi. A server from before this needs an
+  update, and the block says so.
+- **The new device is in its own right.** It's in **Where You're Signed In** (§4.22) like any
+  other, and stays signed in when the one that let it in signs out.
+
 ---
 
 ## 5. Design system
@@ -2148,6 +2188,7 @@ says what replaced it: a status somebody typed.
   (§4.20, #360, #736, #1027)
 - Boards: a kind of room for keeping things, with posts and flat replies (§4.21, #987)
 - Seeing where you're signed in, and signing one device out (§4.22, #1085)
+- Adding another of your own devices with a code, and no password to type (§4.23, #1086)
 
 **Ambient voice used to be on this list and is gone** (Matt, 2026-10-11 —
 `docs/decisions.md`). It was "a room you leave running, not a call you join",

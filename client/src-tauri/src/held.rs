@@ -171,10 +171,7 @@ mod tests {
             held.keep(&second, true, ("chat-1", 2)),
             Ok(Some(("main", 1)))
         );
-        assert_eq!(
-            held.forget("chat-1", of("chat-1")),
-            Some(("chat-1", 2))
-        );
+        assert_eq!(held.forget("chat-1", of("chat-1")), Some(("chat-1", 2)));
         assert_eq!(running(&held), None);
     }
 }

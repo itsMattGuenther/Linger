@@ -8,8 +8,9 @@ import { HEADINGS } from "../../core/settings";
 import type { User } from "../../../generated/User";
 import { Button, Checkbox, Name, SettingRow, Switch, TextField } from "../../kit";
 import { NewPasswordFields } from "../NewPasswordFields";
+import { AddDevice, type DeviceCodes } from "./AddDevice";
 import { Actions, Block, Fields, Note, SaveLine, useSave } from "./parts";
-import { type ElsewhereProps, SignInElsewhere } from "./SignInElsewhere";
+import type { ElsewhereProps } from "./SignInElsewhere";
 import { type SignInsProps, WhereSignedIn } from "./WhereSignedIn";
 
 export interface AccountProps {
@@ -37,11 +38,12 @@ export interface AccountProps {
    */
   signInLink?: string | null;
   /**
-   * The server's address and your username, to sign in on another computer
-   * or a phone (#1059). With several servers it follows the server picker,
-   * as the password does. Left out until the server has said who you are.
+   * Adding another of your devices (#1086): the server's address and your
+   * username (#1059), and the codes that need no password. With several
+   * servers it follows the server picker, as the password does. Left out until
+   * the server has said who you are.
    */
-  elsewhere?: ElsewhereProps;
+  addDevice?: ElsewhereProps & { codes: DeviceCodes };
   /** Where you're signed in on this server, and signing one place out (#1085). Follows the server picker too. */
   signIns: SignInsProps;
   /** Taking everything with you (EXP-1, EXP-2): how it stands, and the two things to do. */
@@ -109,7 +111,7 @@ export function AccountSection({
   version,
   changePassword,
   signInLink,
-  elsewhere,
+  addDevice,
   signIns,
   archive,
   updates,
@@ -126,6 +128,7 @@ export function AccountSection({
   const device = thisDevice(phone);
   // A password changed here ends every other sign-in, so the list is asked for again.
   const [changes, setChanges] = useState(0);
+  const [added, setAdded] = useState(0);
   const change = async (current: string, next: string) => {
     const problem = await changePassword(current, next);
     if (problem === null) setChanges((count) => count + 1);
@@ -134,8 +137,10 @@ export function AccountSection({
   return (
     <>
       <Password serverName={serverName} changePassword={change} signInLink={signInLink ?? null} />
-      {elsewhere ? <SignInElsewhere {...elsewhere} phone={phone} /> : null}
-      <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} onScreen={onScreen} />
+      {addDevice ? (
+        <AddDevice {...addDevice} serverName={serverName} phone={phone} onScreen={onScreen} onAdded={() => setAdded((count) => count + 1)} />
+      ) : null}
+      <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} onScreen={onScreen} added={added} />
       {blocked && blocked.people.length > 0 ? <Blocked serverName={serverName} {...blocked} /> : null}
       <Block
         heading={HEADINGS.archive}

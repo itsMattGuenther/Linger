@@ -3069,3 +3069,50 @@ list anybody can read, each line has to say what it is.
   with it is sign your devices out, which signing in undoes.
 - **No iPad.** The app has no iPad version, and one running the iPhone's
   can't be told apart reliably. It's an iPhone here.
+
+---
+
+## Decided: one of your devices lets the next one in (#1083, #1086)
+
+**2026-12-16, for #1086.** Getting Linger onto a second device took an address, a
+username and a password, and most people had only ever seen the address inside
+an invite. Copying it from Settings (#1059) helped, and still left three things
+to type. Now a device that's signed in shows a code, the new one uses it, and
+the first asks before it lets the second in.
+
+- **The signed-in device shows the code, and the new one reads it. Never the
+  other way round.** Many sign-ins work backwards: the new device shows a code,
+  and you type it, or point your camera at it, on the one that's signed in. A
+  stranger can send you *their* code with a good story, and you've let them in.
+  Here there's nothing to enter on a signed-in device, so there's nothing to be
+  talked into entering.
+- **The code isn't the key. The yes is.** A square code gets photographed and
+  shown on shared screens. So using one only brings up a question on the device
+  that made it. A stranger who is quicker than you gets that question asked
+  about them, and you're told to say no.
+- **Two digits, on both screens.** They tie the question to the device in front
+  of you. Two are enough to notice a wrong one, since a stranger can't choose
+  theirs or try again, and more would only be harder to read.
+- **Only the sign-in that made the code can answer.** Not your other computer in
+  the next room: nobody there is looking at the new device.
+- **Nothing is easy to press by accident.** The question takes the place of the
+  code the moment somebody uses it, so a click already on its way to Copy link
+  could land on Let it in. It can't be answered for its first seven tenths of a
+  second, and neither button has the focus, so Enter alone does nothing. Tab
+  still reaches both, for anybody with no mouse.
+- **Eight letters and digits, 15 minutes, once.** Short enough to type from a
+  phone held in the other hand, long enough to go and install the app first.
+  That's about 40 bits. With ten tries a minute from an address, and a yes still
+  needed, guessing one is hopeless.
+- **Kept in the server's memory, not its database.** A restart forgets every
+  code, and making another is one press. Nothing about them reaches a backup.
+- **The page the camera opens says nothing about whose code it is.** The first
+  drawing had "Add this phone to The Treehouse, as @maya". But anybody who sees the
+  square can open that page, so it's the same for every code, and the app names
+  the server and the account once the code has been used.
+- **The square is drawn by the app**, with `uqr` (MIT, no dependencies of its
+  own, about 4 KB of the download). Dark squares on white in every theme, because
+  plenty of cameras can't read one the other way round. Linger doesn't read
+  them: the phone's own camera does, so Linger asks for no camera.
+- **The password stays the way in without another device**, as a sign-in link
+  from the host is for a password nobody remembers (#581).

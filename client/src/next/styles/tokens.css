@@ -224,6 +224,11 @@
   /* Masks read only alpha; this is "fully shown", in every theme. */
   --mask-solid: rgb(0 0 0);
 
+  /* A square code for a camera (#1086): dark on light in every theme, since
+     plenty of cameras can't read one the other way round. */
+  --square-dark: rgb(10 16 29);
+  --square-light: rgb(255 255 255);
+
   /* The ring itself, which only the keyboard lights (#375, below). */
   --focus-ring: var(--focus);
   --focus-width: 2px;
@@ -343,6 +348,7 @@
 
   /* Settings (docs/design/buddy-list.md, "Settings"). */
   --settings-nav: 196px; /* the sidebar of sections */
+  --settings-square: 208px; /* the square code a phone's camera reads (#1086) */
   --settings-label: 104px; /* the label column beside rows of choices */
 
   /* Radii. */

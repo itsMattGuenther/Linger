@@ -1,0 +1,19 @@
+/* The number two devices show while one lets the other in (#1086). It's read
+   off and compared, not a sentence, so mono. Tokens only. */
+.nx-device-number {
+  flex: none;
+  padding: var(--space-3-5) var(--space-5);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font: 600 calc(var(--text-display) * 2) / 1 var(--font-mono);
+  letter-spacing: 0.06em;
+  /* The spacing after the last digit would sit it left of the middle. */
+  text-indent: 0.06em;
+}
+
+.nx-device-number[data-size="lg"] {
+  padding: var(--space-4) var(--space-6);
+  font-size: calc(var(--text-display) * 2.5);
+}

@@ -1,11 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthResponse } from "../../generated/AuthResponse";
+import type { DeviceLinkWait } from "../../generated/DeviceLinkWait";
 import type { User } from "../../generated/User";
-import { ApiError } from "../../lib/api";
+import { ApiError, TransportError } from "../../lib/api";
 import {
+  ASK_EVERY_MS,
+  doneWaiting,
   type Door,
   type Entrance,
   keyringWords,
+  type LetInWait,
   loginReady,
   newerAppWords,
   newPasswordReady,
@@ -35,7 +39,7 @@ const matt: User = {
  * it was asked. `oldest` is the oldest app it works with (#793); `healthDown`
  * has only its `/health` not answer.
  */
-function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean; name?: string | null; down?: string; oldest?: string; healthDown?: boolean }) {
+function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean; name?: string | null; down?: string; oldest?: string; healthDown?: boolean; claim?: Error }) {
   const asked: string[] = [];
   const doorAt = (baseUrl: string): Door => ({
     setupPreview: async (token) => {
@@ -54,6 +58,11 @@ function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean
       const valid = answers.signIn ?? true;
       return { valid, server_name: valid ? (answers.name ?? null) : null, username: valid ? "sam" : null, made_by: valid ? "Matt" : null };
     },
+    claimDeviceLink: async (code) => {
+      asked.push(`${baseUrl} claim ${code}`);
+      if (answers.claim) throw answers.claim;
+      return { ticket: "t-1", number: 47, server_name: answers.name ?? "", username: "maya", expires_at: 0 };
+    },
     health: async () => {
       asked.push(`${baseUrl} health`);
       if (answers.down) throw new Error(answers.down);
@@ -63,6 +72,12 @@ function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean
   });
   return { asked, doorAt };
 }
+
+/** The rest of a server's entrance, for a test that never waits to be let in. */
+const NOT_WAITING: Pick<Entrance, "waitDeviceLink" | "logout"> = {
+  waitDeviceLink: () => Promise.reject(new Error("not asked")),
+  logout: () => Promise.reject(new Error("not asked")),
+};
 
 describe("signing in", () => {
   it("reads what was pasted: an invite, a setup link, or a server", () => {
@@ -188,6 +203,7 @@ describe("signing in", () => {
       register: () => Promise.reject(new Error("not asked")),
       setup: () => Promise.reject(new Error("not asked")),
       redeemSignInLink: () => Promise.reject(new Error("not asked")),
+      ...NOT_WAITING,
     };
     const old = signInActions(() => entrance, async () => undefined, async () => "0.5.3");
     expect(await old.check("home.example")).toEqual({ problem: newerAppWords("0.5.4") });
@@ -228,6 +244,7 @@ describe("signing in", () => {
         sent.push(["sign-in link", request]);
         return auth;
       },
+      ...NOT_WAITING,
     };
     const actions = signInActions(
       () => entrance,
@@ -266,6 +283,7 @@ describe("signing in", () => {
         register: async () => Promise.reject(refusal),
         setup: async () => Promise.reject(refusal),
         redeemSignInLink: async () => Promise.reject(refusal),
+        ...NOT_WAITING,
       }),
       async (baseUrl) => {
         kept.push(baseUrl);
@@ -289,6 +307,7 @@ describe("signing in", () => {
         register: async () => auth,
         setup: async () => auth,
         redeemSignInLink: async () => auth,
+        ...NOT_WAITING,
       }),
       async () => {
         throw new Error("The keyring is locked.");
@@ -312,5 +331,169 @@ describe("signing in", () => {
     for (const words of [keyringWords("this computer", true), keyringWords("this computer", false), keyringWords("this phone", false)]) {
       expect(words).not.toMatch(alarming);
     }
+  });
+});
+
+// A code another of your devices is showing (#1086): the first to use it has
+// it, so it's used once, when Continue is pressed.
+describe("being let in by another of your devices (#1086)", () => {
+  beforeEach(() => doneWaiting("t-1"));
+
+  const HOME = "https://treehouse.example";
+  const LINK = `${HOME}/add/k7qfm2xd`;
+  const refusal = (status: number, code: "DEVICE_LINK_USED" | "DEVICE_LINK_INVALID" | "NOT_FOUND" | "RATE_LIMITED") =>
+    new ApiError(status, { code, message: "In the server's words.", retry_after_ms: null });
+
+  it("uses the code once, and shows the number the server gave", async () => {
+    const door = doorThat({ name: "The Treehouse" });
+    expect(await stepFor(LINK, door.doorAt)).toEqual({
+      step: { kind: "letIn", baseUrl: HOME, serverName: "The Treehouse", username: "maya", ticket: "t-1", number: 47 },
+    });
+    expect(door.asked).toEqual([`${HOME} claim k7qfm2xd`]);
+  });
+
+  it("the same link again goes back to the same wait, until that's over", async () => {
+    const door = doorThat({ name: "The Treehouse" });
+    const first = await stepFor(LINK, door.doorAt);
+    // Opened from the page once more, or typed the way people type it.
+    expect(await stepFor("treehouse.example/add/K7QF-M2XD", door.doorAt)).toEqual(first);
+    expect(door.asked).toEqual([`${HOME} claim k7qfm2xd`]);
+    // Another code, or the same one at another server, is its own.
+    await stepFor(`${HOME}/add/p4rtw8hn`, door.doorAt);
+    await stepFor("https://casa.example/add/k7qfm2xd", door.doorAt);
+    expect(door.asked).toHaveLength(3);
+    doneWaiting("t-1");
+    await stepFor(LINK, door.doorAt);
+    expect(door.asked).toHaveLength(4);
+  });
+
+  it("a server that needs a newer app says so before the code is spent (#793)", async () => {
+    const door = doorThat({ oldest: "0.9.0" });
+    expect(await stepFor(LINK, door.doorAt, "0.5.7")).toEqual({ problem: newerAppWords("0.9.0") });
+    expect(door.asked).toEqual([`${HOME} health`]);
+  });
+
+  it("a code that can't be used says what to do, and the one that lost a race is told to press Don't allow", async () => {
+    const said = async (claim: Error) => {
+      const answer = await stepFor(LINK, doorThat({ claim }).doorAt);
+      return "problem" in answer ? answer.problem : null;
+    };
+    expect(await said(refusal(409, "DEVICE_LINK_USED"))).toContain("press Don't allow there");
+    expect(await said(refusal(422, "DEVICE_LINK_INVALID"))).toContain("Make a new one on your other device.");
+    expect(await said(refusal(404, "NOT_FOUND"))).toBe(
+      "This server needs an update before a code can sign you in. Enter treehouse.example here instead, and sign in with your password.",
+    );
+    expect(await said(refusal(429, "RATE_LIMITED"))).toBe("In the server's words.");
+  });
+
+  it("the code typed without the address before it says what's missing", async () => {
+    const lost = { ...doorThat({}).doorAt("https://k7qf-m2xd"), health: () => Promise.reject(new TransportError("Couldn't reach https://k7qf-m2xd.")) };
+    expect(await stepFor("K7QF-m2xd", () => lost)).toEqual({ problem: "That's only the end of the link. Type all of it, starting with the server's address." });
+    expect(await stepFor("treehouse", () => lost)).toEqual({ problem: "Couldn't reach https://k7qf-m2xd." });
+  });
+
+  describe("once it's used", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const auth: AuthResponse = { access_token: "a", refresh_token: "r-new", expires_in: 900, user: matt };
+    type Said = DeviceLinkWait | Error;
+
+    /** A server that gives each ask the next of these, and the last from then on. */
+    function waitingFor(...said: Said[]) {
+      let asks = 0;
+      const ended: string[] = [];
+      const kept: AuthResponse[] = [];
+      const entrance: Entrance = {
+        ...doorThat({}).doorAt(HOME),
+        login: () => Promise.reject(new Error("not asked")),
+        register: () => Promise.reject(new Error("not asked")),
+        setup: () => Promise.reject(new Error("not asked")),
+        redeemSignInLink: () => Promise.reject(new Error("not asked")),
+        waitDeviceLink: async (ticket) => {
+          expect(ticket).toBe("t-1");
+          const next = said[Math.min(asks, said.length - 1)];
+          asks += 1;
+          if (next === undefined || next instanceof Error) throw next ?? new Error("nothing to say");
+          return next;
+        },
+        logout: async (token) => {
+          ended.push(token);
+        },
+      };
+      const actions = signInActions(
+        () => entrance,
+        async (_, got) => {
+          kept.push(got);
+        },
+      );
+      const reached: boolean[] = [];
+      const wait: LetInWait = { left: false, cancelled: false, onReached: (one) => reached.push(one) };
+      return { ended, kept, reached, wait, asks: () => asks, done: actions.letIn(HOME, "t-1", wait) };
+    }
+
+    it("goes on asking, through a lost signal, and signs in once there's a yes", async () => {
+      const one = waitingFor({ state: "waiting" }, new TransportError("Couldn't reach it."), new ApiError(503, { code: "INTERNAL", message: "Starting.", retry_after_ms: null }), { state: "in", auth });
+      await vi.advanceTimersByTimeAsync(ASK_EVERY_MS * 3);
+      expect(await one.done).toBeNull();
+      expect(one.reached).toEqual([true, false, false]);
+      expect(one.kept).toEqual([auth]);
+      expect(one.ended).toEqual([]);
+    });
+
+    it("a no, a code that ran out and a server that has forgotten it each say what to do, and it stops asking", async () => {
+      const no = waitingFor({ state: "refused" });
+      expect(await no.done).toContain("Your other device said no.");
+      const over = waitingFor({ state: "waiting" }, { state: "gone" });
+      await vi.advanceTimersByTimeAsync(ASK_EVERY_MS);
+      expect(await over.done).toContain("Make a new one there.");
+      const forgotten = waitingFor(refusal(404, "NOT_FOUND"));
+      expect(await forgotten.done).toContain("Make a new one there.");
+      await vi.advanceTimersByTimeAsync(ASK_EVERY_MS * 5);
+      expect([no.asks(), over.asks(), forgotten.asks()]).toEqual([1, 2, 1]);
+      expect([...no.kept, ...over.kept, ...forgotten.kept]).toEqual([]);
+    });
+
+    it("a wait that's over isn't gone back to: the same link asks the server again", async () => {
+      for (const last of [{ state: "refused" }, { state: "gone" }, { state: "in", auth }] satisfies Said[]) {
+        const door = doorThat({});
+        await stepFor(LINK, door.doorAt);
+        await waitingFor(last).done;
+        await stepFor(LINK, door.doorAt);
+        expect(door.asked).toHaveLength(2);
+        doneWaiting("t-1");
+      }
+    });
+
+    it("a yes that arrives as Cancel is pressed is signed straight out again, not left in the list", async () => {
+      const one = waitingFor({ state: "in", auth });
+      one.wait.cancelled = true;
+      one.wait.left = true;
+      expect(await one.done).toBeNull();
+      expect(one.kept).toEqual([]);
+      expect(one.ended).toEqual(["r-new"]);
+    });
+
+    it("a screen that went for another reason leaves the sign-in alone: the next ask gets the same one", async () => {
+      const one = waitingFor({ state: "in", auth });
+      one.wait.left = true;
+      expect(await one.done).toBeNull();
+      expect(one.kept).toEqual([]);
+      expect(one.ended).toEqual([]);
+    });
+
+    it("Cancel stops the asking", async () => {
+      const one = waitingFor({ state: "waiting" });
+      await vi.advanceTimersByTimeAsync(0);
+      one.wait.cancelled = true;
+      one.wait.left = true;
+      await vi.advanceTimersByTimeAsync(ASK_EVERY_MS * 4);
+      expect(await one.done).toBeNull();
+      expect(one.asks()).toBe(1);
+    });
   });
 });

@@ -313,14 +313,18 @@ window catches up with that one server the way it caught up when it opened:
 it buffers the server's frames from then, asks the owner for a snapshot, takes
 that server's share and replays what the snapshot lacks.
 
-Two things Settings needs an answer to go through the owner as questions
+Three things Settings needs an answer to go through the owner as questions
 (`ask`), not intents: turning a notification rule on or off (`next:notify`),
-and changing your password (`next:password`). A change ends every sign-in
-the account has, the owner's too, and the server answers with a fresh pair,
-which the owner's sign-in carries on with (#496). A renewal asked for while
-the answer is on its way waits for it rather than spend the refresh token the
-change just ended. From a server older than that, which answers with nothing,
-the owner signs straight back in with the new password.
+changing your password (`next:password`), and letting another of your devices
+in or not (`next:letin`, #1086), which the server takes only with the refresh
+token. A renewal waits for that one to be answered too, since spending the
+token meanwhile would make it look replayed (`prove` in `lib/api.ts`). A
+password change ends every sign-in the account has, the owner's too, and the
+server answers with a fresh pair, which the owner's sign-in carries on with
+(#496). A renewal asked for while the answer is on its way waits for it rather
+than spend the refresh token the change just ended. From a server older than
+that, which answers with nothing, the owner signs straight back in with the new
+password.
 
 **A voice control's sound plays where it was pressed (#241).** Mute, Deafen
 and Leave on the voice line of a conversation in its own window are questions too

@@ -47,8 +47,9 @@ import { isSettingsKey } from "../../core/keys";
 import type { Following } from "../../core/mirror";
 import { inOrder, loadServerPrefs, prefsFrom, type ServerPrefs } from "../../core/serverPrefs";
 import { moveShown } from "../../core/servers";
-import { NOTIFY, type NotifyQuestion, type Outcome, PASSWORD, type PasswordQuestion, SERVER_PREFS, type ServerPrefsMessage } from "../../core/share";
+import { LET_IN, type LetInQuestion, NOTIFY, type NotifyQuestion, type Outcome, PASSWORD, type PasswordQuestion, SERVER_PREFS, type ServerPrefsMessage } from "../../core/share";
 import { type AppIconShell, changeIcon, type IconLook } from "../../core/appIcon";
+import { codeState, makeCode } from "../../core/deviceLink";
 import { CHIMES, type SettingsKey, settingsKeys } from "../../core/settings";
 import { askSignIns, endSignIn } from "../../core/signIns";
 import { presenceOf } from "../../core/chat/conversation";
@@ -59,6 +60,7 @@ import { type Reporter, startReporting, windowTarget } from "../../core/report";
 import { useFollowing } from "../useFollowing";
 import { hostOf, useServerInfos } from "../useServerInfos";
 import { WindowMessage } from "../WindowMessage";
+import type { DeviceCodes } from "./AddDevice";
 import type { AppearanceChoice } from "./AppearanceSection";
 import type { ServerEntry } from "./ServersSection";
 import { SettingsView } from "./SettingsView";
@@ -94,6 +96,8 @@ export interface SettingsHolder {
   notify(question: NotifyQuestion): Promise<Outcome>;
   /** Change your password: only the owner may, since it signs straight back in (PASSWORD). */
   password(question: PasswordQuestion): Promise<Outcome>;
+  /** Let a device in, or don't: only the owner holds the sign-in that proves it's you (LET_IN, #1086). */
+  letIn(question: LetInQuestion): Promise<Outcome>;
   /** Hear a section, or a server, asked for again while Settings is open. Answers how to stop. */
   onSection(heard: (asked: SettingsAsked) => void): () => void;
   /** Hear your servers' order and Quiet change (SERVER_PREFS). Answers how to stop. */
@@ -135,6 +139,7 @@ function windowHolder(following: Following): SettingsHolder {
     following,
     notify: (question) => ask<Outcome>(tauriBus(), OWNER, NOTIFY, question, 30_000),
     password: (question) => ask<Outcome>(tauriBus(), OWNER, PASSWORD, question, 30_000),
+    letIn: (question) => ask<Outcome>(tauriBus(), OWNER, LET_IN, question, 30_000),
     // Asked for again while open: window.rs emits `next:section`.
     onSection: (heard) => listening<SettingsAsked>("next:section", heard),
     onServerPrefs: (heard) => listening<ServerPrefsMessage>(SERVER_PREFS, heard),
@@ -553,6 +558,21 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   // Where you're signed in there (#1085): asked when Account & App shows it.
   const signIns = useMemo(() => api && { ask: () => askSignIns(api), end: (id: string) => endSignIn(api, id) }, [api]);
 
+  // Adding another of your devices there (#1086). The same functions while the
+  // sign-in is, since the block goes on asking what became of its code.
+  const codes = useMemo(
+    (): DeviceCodes | null =>
+      api && server
+        ? {
+            make: () => makeCode(api),
+            look: () => codeState(api),
+            answer: (code, allow) => askOwner(holder.letIn({ server, code, allow }), "Couldn't reach the list window."),
+            stop: () => said(api.stopDeviceLink(), "Couldn't stop that code."),
+          }
+        : null,
+    [api, server, holder],
+  );
+
   // Which release the server runs, and the newest there is, so a host hears
   // when theirs is behind (#314). The server says on /health, which needs no
   // sign-in and every server answers; nobody but the host is asked or told.
@@ -584,7 +604,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     };
   }, [host]);
 
-  if (!state || !api || !signIns || !server || !state.me) {
+  if (!state || !api || !signIns || !codes || !server || !state.me) {
     return (
       <WindowMessage onClose={closeWindow}>
         <Spinner />
@@ -826,8 +846,8 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
           ? signInLinkWords(madeForMe, state?.users.find((user) => user.id === madeForMe.made_by)?.display_name ?? "The host", now)
           : null,
         // Where to sign in to this server elsewhere (#1059), from the address
-        // the app signed in with: nothing new is asked of the server.
-        elsewhere: me ? { server, username: me.username, copy: copyText } : undefined,
+        // the app signed in with, and a code that does without the password (#1086).
+        addDevice: me ? { server, username: me.username, copy: copyText, codes } : undefined,
         signIns: { ...signIns, now },
         archive: {
           phase: archives[server] ?? { kind: "idle" },

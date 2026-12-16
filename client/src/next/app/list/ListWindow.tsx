@@ -932,6 +932,7 @@ function Servers({
       },
       notify: (question) => sharing?.localNotify(question) ?? Promise.resolve({ problem: "Linger is still starting. Try again in a moment." }),
       password: (question) => sharing?.localPassword(question) ?? Promise.resolve({ problem: "Linger is still starting. Try again in a moment." }),
+      letIn: (question) => sharing?.localLetIn(question) ?? Promise.resolve({ problem: "Linger is still starting. Try again in a moment." }),
       onSection: (heard) => {
         sectionAsked.current.add(heard);
         return () => void sectionAsked.current.delete(heard);

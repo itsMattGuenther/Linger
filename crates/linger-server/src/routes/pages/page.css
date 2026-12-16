@@ -212,6 +212,22 @@ code {
 }
 .open-app:hover { border-color: var(--edge-hover); background: var(--surface-sunken); }
 
+/* The page that adds a device (#1086) is opened by the device it's for, so
+   here it is the way in. */
+.open-app.main {
+  justify-content: center;
+  width: 100%;
+  height: 48px;
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 15px;
+}
+.open-app.main:hover { border-color: transparent; background: var(--accent-hover); }
+section { margin: 0 0 28px; }
+section p { margin: 0 0 12px; }
+section .downloads { margin: 0; }
+
 @media (max-width: 520px) {
   body { padding: 16px; }
   main { padding: 24px 20px; }

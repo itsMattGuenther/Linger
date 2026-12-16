@@ -350,7 +350,7 @@ async fn refresh(
 
 /// A used refresh token turned up again, so somebody may have stolen it: end
 /// its sign-in, whoever holds the newer one, and answer as for any bad token.
-async fn replayed(state: &AppState, user_id: UserId, sign_in: SignInId) -> ApiError {
+pub(super) async fn replayed(state: &AppState, user_id: UserId, sign_in: SignInId) -> ApiError {
     match auth::sign_out(state, user_id, sign_in).await {
         Ok(going) => {
             // One that had ended already is a signed-out app finding out.

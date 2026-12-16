@@ -2,16 +2,20 @@
  * Signing in, in the new client (parity SIGN-1…6): a person arrives holding a
  * link, not a model of servers and invite codes, so the first thing is one
  * box, and what they paste decides the next form: sign in, join from an
- * invite, or set up a brand new server. The rules here are pure; the list
+ * invite, set up a brand new server, or wait for another of their own devices
+ * to let this one in (#1086). The rules here are pure; the list
  * window asks the server (app/signin/SignInView.tsx and its wiring).
  */
 import type { AuthResponse } from "../../generated/AuthResponse";
+import type { DeviceLinkClaim } from "../../generated/DeviceLinkClaim";
+import type { DeviceLinkWait } from "../../generated/DeviceLinkWait";
 import type { LoginRequest } from "../../generated/LoginRequest";
 import type { RegisterRequest } from "../../generated/RegisterRequest";
 import type { SetupRequest } from "../../generated/SetupRequest";
 import type { UseSignInLinkRequest } from "../../generated/UseSignInLinkRequest";
 import { displayNameProblem, lookAlikeIn, MIN_PASSWORD_CHARS, type NameSaid } from "../../lib/account";
-import { type PastedLink, parsePastedLink } from "../../lib/link";
+import { ApiError, TransportError } from "../../lib/api";
+import { addDeviceLink, type PastedLink, parsePastedLink, signInAddress } from "../../lib/link";
 import { needsNewerApp } from "../../lib/updates";
 
 /** Where the flow is. */
@@ -21,7 +25,9 @@ export type SignInStep =
   | { kind: "register"; baseUrl: string; code: string; serverName: string | null }
   | { kind: "setup"; baseUrl: string; token: string }
   /** A sign-in link the host made (#581): choose a new password for `username`. */
-  | { kind: "newPassword"; baseUrl: string; code: string; serverName: string | null; username: string; madeBy: string | null };
+  | { kind: "newPassword"; baseUrl: string; code: string; serverName: string | null; username: string; madeBy: string | null }
+  /** Another of your devices showed a code and this one used it (#1086): waiting for the yes, with the number both show. */
+  | { kind: "letIn"; baseUrl: string; serverName: string; username: string; ticket: string; number: number };
 
 /** What was pasted, read, or why it can't be. */
 export function readPasted(raw: string): { link: PastedLink } | { problem: string } {
@@ -82,6 +88,8 @@ export interface Door {
   setupPreview(token: string): Promise<{ valid: boolean }>;
   invitePreview(code: string): Promise<{ valid: boolean; server_name: string | null }>;
   signInLinkPreview(code: string): Promise<{ valid: boolean; server_name: string | null; username: string | null; made_by: string | null }>;
+  /** Use a code another of your devices is showing (#1086): the first to ask has it, so it's asked once. */
+  claimDeviceLink(code: string): Promise<DeviceLinkClaim>;
   /** Whether anything answers, and the oldest app release it works with (#793). */
   health(): Promise<{ oldestClient: string | null }>;
 }
@@ -94,6 +102,41 @@ export interface Door {
 export function newerAppWords(oldest: string): string {
   return `This server needs a newer Linger. It works with Linger ${oldest} or newer. Update Linger, then try again.`;
 }
+
+/** A code that can't be used (#1086), as what to do about it. Null for anything else that went wrong. */
+function codeRefused(caught: unknown, baseUrl: string): string | null {
+  if (!(caught instanceof ApiError)) return null;
+  switch (caught.code) {
+    // The one that matters: somebody may have read the code off a screen and
+    // got there first, and the other device is asking about *their* device.
+    case "DEVICE_LINK_USED":
+      return "Another device has already used that code. If your other device is asking about it, press Don't allow there, then make a new code.";
+    case "DEVICE_LINK_INVALID":
+      return "That code doesn't work any more. A code works once, for 15 minutes. Make a new one on your other device.";
+    case "NOT_FOUND":
+      return `This server needs an update before a code can sign you in. Enter ${signInAddress(baseUrl)} here instead, and sign in with your password.`;
+    default:
+      return null;
+  }
+}
+
+type LetInStep = Extract<SignInStep, { kind: "letIn" }>;
+
+/**
+ * The codes this device has used and is still waiting on, by the link each came
+ * in. A link opened again starts the sign-in screen afresh, and using its code
+ * a second time would be told that somebody else had it. So it goes back to the
+ * wait it was on. Kept here because that screen, and its actions, are new then.
+ */
+const waitingOn = new Map<string, LetInStep>();
+
+/** Done with a wait: it was answered, or Cancel was pressed. At once, so the same link can't pick up a wait that's ending. */
+export function doneWaiting(ticket: string): void {
+  for (const [from, step] of waitingOn) if (step.ticket === ticket) waitingOn.delete(from);
+}
+
+/** The end of an add link on its own, `k7qf-m2xd`: the part a phone shows biggest, and so the part somebody types alone. */
+const CODE_ALONE = /^\s*[a-hjkmnp-z2-9]{4}-[a-hjkmnp-z2-9]{4}\s*$/i;
 
 /**
  * Which form a paste leads to, asking the server at that address: a setup
@@ -138,6 +181,16 @@ export async function stepFor(
         ? { step: { kind: "register", baseUrl: link.baseUrl, code: link.code, serverName: preview.server_name } }
         : { problem: "That invite isn't good anymore. Ask for a new one." };
     }
+    if (link.kind === "add") {
+      const from = addDeviceLink(link.baseUrl, link.code);
+      const going = waitingOn.get(from);
+      if (going !== undefined) return { step: going };
+      const claimed = await door.claimDeviceLink(link.code);
+      const { ticket, number, username } = claimed;
+      const step: LetInStep = { kind: "letIn", baseUrl: link.baseUrl, serverName: claimed.server_name, username, ticket, number };
+      waitingOn.set(from, step);
+      return { step };
+    }
     const preview = await door.signInLinkPreview(link.code);
     return preview.valid && preview.username !== null
       ? {
@@ -152,7 +205,10 @@ export async function stepFor(
         }
       : { problem: "That sign-in link doesn't work any more. It works once, for a day. Ask the host for a new one." };
   } catch (caught) {
-    return { problem: problemIn(caught) };
+    if (link.kind === "server" && caught instanceof TransportError && CODE_ALONE.test(pasted)) {
+      return { problem: "That's only the end of the link. Type all of it, starting with the server's address." };
+    }
+    return { problem: (link.kind === "add" ? codeRefused(caught, link.baseUrl) : null) ?? problemIn(caught) };
   }
 }
 
@@ -167,6 +223,22 @@ export interface Entrance extends Door {
   register(request: RegisterRequest): Promise<AuthResponse>;
   setup(request: SetupRequest): Promise<AuthResponse>;
   redeemSignInLink(request: UseSignInLinkRequest): Promise<AuthResponse>;
+  /** Whether the other device has said yes (#1086). */
+  waitDeviceLink(ticket: string): Promise<DeviceLinkWait>;
+  logout(refreshToken: string): Promise<void>;
+}
+
+/** How often a new device asks whether it's been let in, and a signed-in one whether its code has been used (#1086). */
+export const ASK_EVERY_MS = 2_000;
+
+/** Waiting to be let in, for as long as the screen that shows it is there. */
+export interface LetInWait {
+  /** The screen has gone: stop asking. */
+  left: boolean;
+  /** It went because Cancel was pressed, so a yes already on its way isn't wanted. */
+  cancelled: boolean;
+  /** Whether the last try got through. */
+  onReached: (reached: boolean) => void;
 }
 
 /**
@@ -182,6 +254,12 @@ export interface SignInActions {
   setup: (baseUrl: string, token: string, serverName: string, username: string, displayName: string, password: string) => Promise<string | null>;
   /** A sign-in link (#581): set a new password and sign in. */
   newPassword: (baseUrl: string, code: string, password: string) => Promise<string | null>;
+  /**
+   * Wait for another of your devices to let this one in (#1086), and sign in
+   * once it has. Goes on through a lost signal: the server keeps the answer
+   * until the code's time is up.
+   */
+  letIn: (baseUrl: string, ticket: string, wait: LetInWait) => Promise<string | null>;
 }
 
 /**
@@ -224,5 +302,41 @@ export function signInActions(
         problemIn,
       ),
     newPassword: (baseUrl, code, password) => enter(baseUrl, (entrance) => entrance.redeemSignInLink({ code, new_password: password }), problemIn),
+    letIn: async (baseUrl, ticket, wait) => {
+      const entrance = entranceAt(baseUrl);
+      for (;;) {
+        const said = await askedToWait(entrance, ticket);
+        if (said?.state === "in" && wait.cancelled) {
+          // Let in as Cancel was pressed: nobody wants this sign-in, so it ends
+          // here rather than stay in the person's list.
+          await entrance.logout(said.auth.refresh_token).catch(() => undefined);
+          return null;
+        }
+        // Gone for some other reason, such as the same link opened again: that
+        // goes back to this ticket (`waitingOn`), and the server gives a ticket
+        // the same answer again, so nothing is lost.
+        if (wait.left) return null;
+        if (said !== null && said.state !== "waiting") doneWaiting(ticket);
+        if (said?.state === "in") return enter(baseUrl, () => Promise.resolve(said.auth), problemIn);
+        if (said?.state === "refused") return "Your other device said no. If that was a mistake, make a new code there.";
+        if (said?.state === "gone") return "That code ran out, or was stopped on your other device. Make a new one there.";
+        wait.onReached(said !== null);
+        await new Promise((resolve) => setTimeout(resolve, ASK_EVERY_MS));
+        if (wait.left) return null;
+      }
+    },
   };
+}
+
+/**
+ * One ask: what the server said, or null when it couldn't say, whether that's
+ * no signal, a server restarting or one too busy. A server with no such
+ * question has nothing waiting for anybody.
+ */
+async function askedToWait(entrance: Entrance, ticket: string): Promise<DeviceLinkWait | null> {
+  try {
+    return await entrance.waitDeviceLink(ticket);
+  } catch (caught) {
+    return caught instanceof ApiError && caught.code === "NOT_FOUND" ? { state: "gone" } : null;
+  }
 }

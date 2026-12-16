@@ -66,10 +66,12 @@ import { serverVersionLine, type ServerVersion, type UpdateCheck } from "../../s
 import { MIC_TEST_IDLE, type MicTest } from "../../src/next/core/micTest";
 import { type SettingsKey } from "../../src/next/core/settings";
 import type { ThemeId } from "../../src/next/core/theme";
+import type { DeviceCodes } from "../../src/next/app/settings/AddDevice";
 import type { ServerEntry } from "../../src/next/app/settings/ServersSection";
 import { SettingsView } from "../../src/next/app/settings/SettingsView";
 import type { CloseList, ConversationMode } from "../../src/next/app/settings/WindowsSection";
 import "../../src/next/styles/app.css";
+import { fakeDeviceLinks } from "./next/deviceLinks";
 import { signInsOn } from "./next/signIns";
 import { customEmoji, NOW, SERVER, SERVER_NAME, ownFields, people, rooms as eveningRooms, withFields } from "./next/evening";
 
@@ -120,6 +122,31 @@ const did: string[] = [];
 const note = (what: string) => {
   did.push(what);
   document.body.dataset.did = did.join("|");
+};
+
+/** Codes that add another device (#1086); `?oldserver` is a server from before them, and `?fail` refuses a save. */
+const deviceLinks = fakeDeviceLinks({ note, serverName: SERVER_NAME });
+const lostWords = "Couldn't reach the server.";
+const codes: DeviceCodes = {
+  make: async () => {
+    note("make-code");
+    if (OLD_SERVER) return { kind: "outdated" };
+    return deviceLinks.isLost() ? { kind: "problem", words: lostWords } : { kind: "made", link: deviceLinks.make() };
+  },
+  look: async () => {
+    note("look");
+    return deviceLinks.isLost() ? null : deviceLinks.state();
+  },
+  answer: async (code, allow) => {
+    const problem = await saving(`let-in:${code}:${allow}`, lostWords);
+    if (problem === null) deviceLinks.answer(allow);
+    return problem;
+  },
+  stop: async () => {
+    const problem = await saving("stop-code", lostWords);
+    if (problem === null) deviceLinks.stop();
+    return problem;
+  },
 };
 
 /** The clipboard, which refuses under `?fail` (#1059). */
@@ -347,8 +374,9 @@ function Fixture() {
         changePassword: (current, next) => saving(`password:${current.length}:${next.length}`, "That isn't your current password."),
         // `?signinlink`: somebody made you a sign-in link (#581).
         signInLink: query.has("signinlink") ? "Matt made you a sign-in link yesterday. It was used yesterday to set a new password." : null,
-        // Where to sign in elsewhere (#1059): the server picked, as the password is.
-        elsewhere: { server: several ? picked : SERVER, username: me.username, copy: copyAddress },
+        // Adding another device (#1059, #1086): the server picked, as the
+        // password is; `?local` is one only this computer can reach.
+        addDevice: { server: query.has("local") ? "http://localhost:8420" : several ? picked : SERVER, username: me.username, copy: copyAddress, codes },
         signIns: {
           ask: askSignIns,
           end: (id) => saving(`end-sign-in:${id}`, "Couldn't reach the server."),

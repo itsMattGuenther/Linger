@@ -902,6 +902,11 @@ E2EE launders a false promise, which is worse than an honest limitation.
    and the family's open gateway sessions are closed. One function ends one,
    `auth::sign_out`, whatever the reason, in a task of its own: a request dropped
    halfway would leave the sessions open.
+   A sign-in can also begin from another (#1086): a device that's signed in makes a code,
+   a new one uses it, and the first says yes. The codes are in memory
+   (`crates/linger-server/src/device_links.rs`), so a restart forgets them, and the new
+   family is written in one transaction with a last look that the one that made the code
+   is still going (PROTOCOL §2).
 3. **Client token storage:** OS keyring via `tauri-plugin-stronghold` or the `keyring`
    crate. **Test the headless / no-wallet fallback path explicitly** — a Linux box with
    no KWallet or gnome-keyring unlocked must degrade to a clear prompt, not a crash.

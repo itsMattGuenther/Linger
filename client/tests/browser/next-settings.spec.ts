@@ -779,10 +779,10 @@ test.describe("this app", () => {
 
   test("Account & App says where to sign in elsewhere, and copies the address (#1059)", async ({ page }) => {
     await open(page, "?section=account&member");
-    const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
-    await expect(elsewhere).toContainText("On another computer or your phone, enter good-company.example and sign in as @matt.");
+    const elsewhere = panel(page).getByRole("region", { name: "Add Another Device" });
+    await expect(elsewhere).toContainText("Or sign in there with your password: good-company.example as @matt");
     // It sits right under the password, where signing in is.
-    await expect(panel(page).locator(".nx-set-heading")).toHaveText(["Password", "Signing in Elsewhere", "Where You're Signed In", "Take Everything with You", "Updates", "This Computer", "Delete Your Account"]);
+    await expect(panel(page).locator(".nx-set-heading")).toHaveText(["Password", "Add Another Device", "Where You're Signed In", "Take Everything with You", "Updates", "This Computer", "Delete Your Account"]);
     // An address that works anywhere says nothing more.
     await expect(elsewhere.locator(".nx-set-note")).toHaveCount(0);
     await elsewhere.getByRole("button", { name: "Copy address" }).click();
@@ -829,7 +829,7 @@ test.describe("this app", () => {
 
   test("a clipboard that says no is said, and the address can be selected instead (#1059)", async ({ page }) => {
     await open(page, "?section=account&member&fail");
-    const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
+    const elsewhere = panel(page).getByRole("region", { name: "Add Another Device" });
     await elsewhere.getByRole("button", { name: "Copy address" }).click();
     await expect(elsewhere).toContainText("Couldn't reach the clipboard. Select the address and copy it yourself.");
     await expect(elsewhere.getByRole("button", { name: "Copy address" })).toBeVisible();
@@ -839,10 +839,10 @@ test.describe("this app", () => {
 
   test("with several servers, Account & App follows the server picked, and each card says where to sign in elsewhere (#1059)", async ({ page }) => {
     await open(page, "?section=account&servers");
-    const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
-    await expect(elsewhere).toContainText("enter good-company.example and sign in as @matt.");
+    const elsewhere = panel(page).getByRole("region", { name: "Add Another Device" });
+    await expect(elsewhere).toContainText("with your password: good-company.example as @matt");
     await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Night Shift" });
-    await expect(elsewhere).toContainText("enter night-shift.example:8443 and sign in as @matt.");
+    await expect(elsewhere).toContainText("with your password: night-shift.example:8443 as @matt");
 
     await open(page, "?section=servers&servers&unreached");
     const cards = page.getByRole("list", { name: "Your servers, in order" }).getByRole("listitem");

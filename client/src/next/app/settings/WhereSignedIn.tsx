@@ -21,6 +21,8 @@ interface WhereSignedInProps extends SignInsProps {
   phone: boolean;
   /** False while the phone's Back hides the section, which keeps it: a sign-out still going is still told of. */
   onScreen: boolean;
+  /** Counts the devices let in from here (#1086), so the list is asked for again, without losing a sign-out still going. */
+  added?: number;
 }
 
 /**
@@ -28,7 +30,7 @@ interface WhereSignedInProps extends SignInsProps {
  * since it changes without this app hearing of it. This device has no Sign out
  * here: the one under This Computer does that, and forgets the server too.
  */
-export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen }: WhereSignedInProps) {
+export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen, added = 0 }: WhereSignedInProps) {
   const [answer, setAnswer] = useState<SignInsAnswer | null>(null);
   const { phase, run, reset } = useSave();
   useEffect(() => {
@@ -42,7 +44,7 @@ export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen }: Wh
       // Leaving, a problem on screen has been read. One still to come hasn't, and is kept for coming back.
       reset();
     };
-  }, [ask, onScreen, reset]);
+  }, [ask, onScreen, added, reset]);
   // Signed out here, so an answer asked for before that can't bring one back.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [ending, setEnding] = useState<string | null>(null);

@@ -9,6 +9,7 @@ pub mod auth;
 pub mod backup;
 pub mod config;
 pub mod db;
+pub mod device_links;
 pub mod disk;
 pub mod display;
 pub mod error;

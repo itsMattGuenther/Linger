@@ -9,6 +9,7 @@ use crate::auth::{JwtKeys, PasswordWork, PASSWORD_WORK_WAIT};
 use crate::backup::Backups;
 use crate::config::{Config, Storage};
 use crate::db::Db;
+use crate::device_links::DeviceLinks;
 use crate::gateway::Gateway;
 use crate::ratelimit::RateLimiter;
 use crate::setup::SetupState;
@@ -48,6 +49,10 @@ pub struct AppState {
     /// #830), or `None` when the host set `LINGER_PUSH=off`: then nothing
     /// is ever sent, and no phone's details are kept.
     pub push: Option<Arc<crate::push::Pusher>>,
+    /// The codes that add another of somebody's own devices
+    /// (`crate::device_links`, #1086). Here and nowhere else: a restart
+    /// forgets them, and the person makes another.
+    pub device_links: Arc<DeviceLinks>,
 }
 
 impl AppState {
@@ -154,6 +159,7 @@ impl AppState {
             backups,
             making_room: Arc::new(Mutex::new(())),
             push,
+            device_links: Arc::new(DeviceLinks::default()),
         })
     }
 }

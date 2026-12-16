@@ -105,6 +105,11 @@ export interface WaitingMessage extends WaitingList {
 export const NOTIFY = "next:notify";
 /** Settings asks the owner to change your password and sign back in with the new one. */
 export const PASSWORD = "next:password";
+/**
+ * Settings asks the owner to let a device in, or not (#1086): it takes the
+ * refresh token, which no other window holds.
+ */
+export const LET_IN = "next:letin";
 /** A chat window's Mute, Deafen or Leave: the owner makes the change and answers with its sound. */
 export const VOICE_CONTROL = "next:voicecontrol";
 
@@ -130,6 +135,13 @@ export interface PasswordQuestion {
   server: string;
   current: string;
   next: string;
+}
+
+/** The yes or no to the device that used this code. */
+export interface LetInQuestion {
+  server: string;
+  code: string;
+  allow: boolean;
 }
 
 /** How a request to the owner went: the problem in words, or null. */
@@ -331,12 +343,13 @@ export interface Sharing {
    */
   local(intent: Intent): void;
   /**
-   * Settings' two questions, from Settings drawn in the list window itself
+   * Settings' questions, from Settings drawn in the list window itself
    * (the phone's one window, SPEC §4.15), without a trip through the shell:
-   * the same answers a window of its own gets (NOTIFY, PASSWORD).
+   * the same answers a window of its own gets (NOTIFY, PASSWORD, LET_IN).
    */
   localNotify(question: NotifyQuestion): Promise<Outcome>;
   localPassword(question: PasswordQuestion): Promise<Outcome>;
+  localLetIn(question: LetInQuestion): Promise<Outcome>;
   /**
    * The sign-ins changed (a server added, or signed back into after a
    * password change, which starts its presence afresh): put you back in the
@@ -664,6 +677,17 @@ export async function shareAsOwner(
     }
   };
 
+  const letIn = async ({ server, code, allow }: LetInQuestion): Promise<Outcome> => {
+    const api = sessions().get(server);
+    if (!api) return { problem: "You're not signed in to that server any more." };
+    try {
+      await api.answerDeviceLink(code, allow);
+      return { problem: null };
+    } catch (error) {
+      return { problem: inWords(error, "Couldn't reach the server.") };
+    }
+  };
+
   const stops = await Promise.all([
     answer<SnapshotQuestion, SnapshotAnswer>(bus, SNAPSHOT, async ({ only }) => {
       const wanted = [...sessions()].filter(([server]) => only === undefined || server === only);
@@ -681,6 +705,7 @@ export async function shareAsOwner(
     }),
     answer<NotifyQuestion, Outcome>(bus, NOTIFY, notify),
     answer<PasswordQuestion, Outcome>(bus, PASSWORD, password),
+    answer<LetInQuestion, Outcome>(bus, LET_IN, letIn),
     answer<TokenQuestion, Lent>(bus, TOKEN, async ({ server, stale }) => {
       const api = sessions().get(server);
       if (!api) throw new Error(`not signed in to ${server}`);
@@ -755,6 +780,7 @@ export async function shareAsOwner(
     local: (intent) => carryOut({ ...intent, v: PROTOCOL, id: "", from: SIDE }),
     localNotify: notify,
     localPassword: password,
+    localLetIn: letIn,
     signInsChanged: place,
     waitingChanged: () => {
       waitingChanges += 1;
