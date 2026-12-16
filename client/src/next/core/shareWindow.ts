@@ -173,6 +173,13 @@ export interface ShareShell {
  */
 export const RENEW_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
+/**
+ * The window renews as it starts to send, so one saved this lately may be
+ * sending still. Replacing it signs it out, which would end a long share
+ * because somebody looked at Linger meanwhile: it waits for a later look.
+ */
+export const IN_USE_MS = 60 * 60 * 1000;
+
 /** A signed-in server, as far as the window's sign-in is concerned. */
 export interface ShareServer {
   baseUrl: string;
@@ -293,7 +300,8 @@ export async function keepShareSignIns(
   for (const server of servers) {
     const saved = await shell.savedAt(server.baseUrl);
     const asked = shell.askedAt(server.baseUrl);
-    if (saved !== null && asked !== null && now - asked < RENEW_AFTER_MS) {
+    const due = asked === null || now - asked >= RENEW_AFTER_MS;
+    if (saved !== null && (!due || now - saved < IN_USE_MS)) {
       status.set(server.baseUrl, "ready");
       continue;
     }
@@ -301,10 +309,12 @@ export async function keepShareSignIns(
       const token = await server.shareSignIn();
       const replaced = await shell.save(server.baseUrl, token);
       if (replaced !== null) await logout(server.baseUrl, replaced).catch(() => undefined);
-      // The Keychain may refuse: then the new one is signed out again, not left about.
-      if ((await shell.savedAt(server.baseUrl)) === null) {
+      // The Keychain may refuse: then the new one is signed out again, not left
+      // about, and the one before, if there was one, goes on until a later look.
+      const kept = await shell.savedAt(server.baseUrl);
+      if (kept === saved) {
         await logout(server.baseUrl, token).catch(() => undefined);
-        status.set(server.baseUrl, "none");
+        status.set(server.baseUrl, saved !== null ? "ready" : "none");
         continue;
       }
       shell.asked(server.baseUrl, now);

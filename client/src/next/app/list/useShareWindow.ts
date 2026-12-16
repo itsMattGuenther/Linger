@@ -30,13 +30,13 @@ const askedThisRun = new Map<string, number>();
 const shell: ShareShell = {
   savedAt: (baseUrl) => invoke<number | null>("share_sign_in_saved_at", { baseUrl }),
   askedAt: (baseUrl) => {
+    let asked = askedThisRun.get(baseUrl) ?? 0;
     try {
-      const kept = Number(window.localStorage.getItem(askedKey(baseUrl)) ?? "0");
-      if (kept > 0) return kept;
+      asked = Math.max(asked, Number(window.localStorage.getItem(askedKey(baseUrl)) ?? "0"));
     } catch {
       // Storage refused: this run's own will do.
     }
-    return askedThisRun.get(baseUrl) ?? null;
+    return asked > 0 ? asked : null;
   },
   asked: (baseUrl, now) => {
     askedThisRun.set(baseUrl, now);

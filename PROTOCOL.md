@@ -135,7 +135,8 @@ in the person's list (§5), and ends whenever the phone's does. What ends every 
 password change, a reset, removal) ends it, and `POST /auth/logout` with its
 token ends it alone. A share window signed in before #1085 isn't tied to its phone
 until the app next asks for a new one, which an app from #1085 on does once at the start and
-then every 14 days, however often the window renews. A server from before it answers `NOT_FOUND`, and the app
+then every 14 days, however often the window renews (an hour
+later if it has just renewed, and may be sending). A server from before it answers `NOT_FOUND`, and the app
 says the server needs updating to share from the share sheet.
 
 A new account (from `POST /auth/register` or `POST /setup`) starts with a
@@ -2732,7 +2733,7 @@ type ScreenHello =
 
 `token` is an access token (§2) and `session_id` the gateway session it belongs to, from
 `ready`. The server checks that the token is good and still signed in, and that the
-session is that person's and has a voice seat. Then:
+session is that sign-in's (#1085) and has a voice seat. Then:
 
 - **`share`**: at most `MAX_SCREENS_PER_ROOM` (3) sessions share in one room at a time;
   `fps` is 30 or 60; `encode` names the formats the app can make, best first, and needs at
@@ -2751,7 +2752,7 @@ A hello that doesn't pass closes the socket with a code and nothing else happens
 | Code | Why |
 |---|---|
 | 4001 | The token isn't good, or that sign-in ended |
-| 4002 | That session has no voice seat, or isn't that person's |
+| 4002 | That session has no voice seat, or isn't that sign-in's |
 | 4003 | Three people are sharing in that room already |
 | 4004 | Nothing to watch there: the target isn't sharing in this room |
 | 4005 | The hello wasn't one: not JSON, too late, an unknown `op` or `fps`, no format |
