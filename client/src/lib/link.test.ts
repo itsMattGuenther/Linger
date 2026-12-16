@@ -51,10 +51,25 @@ describe("a link that adds one of your devices (#1086)", () => {
       "treehouse.example/add/k7qf-m2xd",
       "Treehouse.example/Add/K7QF-M2XD",
       " treehouse.example/add/k7qf m2xd ",
+      "https://treehouse.example/add/k7qf -\n m2xd",
       "treehouse.example/add/k7qf-m2xd/",
       "https://treehouse.example/add?code=k7qf-m2xd",
     ]) {
       expect(parsePastedLink(typed), typed).toEqual(read);
+    }
+  });
+
+  it("with words around it isn't read at all, so no part of them joins the address or the code", () => {
+    for (const typed of [
+      "use treehouse.example/add/k7qf-m2xd",
+      "use https://treehouse.example/add/k7qf-m2xd",
+      "treehouse .example/add/k7qf-m2xd",
+      "treehouse.example /add/k7qf-m2xd",
+      "treehouse.example/add/k7qf-m2xd thanks",
+      "treehouse.example/add/k7qf-m2xd or treehouse.example/add/p4rt-w8hn",
+      "go to\ntreehouse.example/add/k7qf-m2xd",
+    ]) {
+      expect(parsePastedLink(typed), typed).toBeNull();
     }
   });
 

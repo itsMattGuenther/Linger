@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use common::{bootstrap_host, join_member, sign_in, spawn_server, TestServer};
@@ -70,13 +71,39 @@ async fn stop(server: &TestServer, device: &AuthResponse) {
     assert_eq!(resp.await.unwrap().status(), 204);
 }
 
-async fn try_claim(server: &TestServer, code: &str) -> reqwest::Response {
-    let body = json!({ "code": code, "device": "iphone" });
+/// What a new device makes for itself: 64 hex characters nobody else has.
+fn new_ticket() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("{:064x}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+async fn claim_with(server: &TestServer, code: &str, ticket: &str) -> reqwest::Response {
+    let body = json!({ "code": code, "ticket": ticket, "device": "iphone" });
     post(server, "/auth/device-link/claim", body).await
 }
 
-async fn claim(server: &TestServer, code: &str) -> DeviceLinkClaim {
-    ok(try_claim(server, code).await).await
+/// A device that hasn't asked before tries a code.
+async fn try_claim(server: &TestServer, code: &str) -> reqwest::Response {
+    claim_with(server, code, &new_ticket()).await
+}
+
+/// A device that has used a code: its ticket, and what it was told.
+struct Claimed {
+    ticket: String,
+    told: DeviceLinkClaim,
+}
+
+impl std::ops::Deref for Claimed {
+    type Target = DeviceLinkClaim;
+    fn deref(&self) -> &DeviceLinkClaim {
+        &self.told
+    }
+}
+
+async fn claim(server: &TestServer, code: &str) -> Claimed {
+    let ticket = new_ticket();
+    let told = ok(claim_with(server, code, &ticket).await).await;
+    Claimed { ticket, told }
 }
 
 async fn try_answer(
@@ -249,11 +276,16 @@ async fn of_two_people_using_one_code_at_once_one_gets_it_and_the_other_is_told(
     let (server, _host, maya) = with_member().await;
     let link = make(&server, &maya).await;
 
-    let tries = (0..9).map(|_| try_claim(&server, &link.code));
+    let tries = (0..9).map(|_| async {
+        let ticket = new_ticket();
+        let resp = claim_with(&server, &link.code, &ticket).await;
+        (ticket, resp)
+    });
     let mut tickets = Vec::new();
-    for resp in futures_util::future::join_all(tries).await {
+    for (ticket, resp) in futures_util::future::join_all(tries).await {
         if resp.status() == 200 {
-            tickets.push(resp.json::<DeviceLinkClaim>().await.unwrap());
+            let told = resp.json().await.unwrap();
+            tickets.push(Claimed { ticket, told });
         } else {
             assert_eq!(refusal(resp).await, (409, ErrorCode::DeviceLinkUsed));
         }
@@ -272,6 +304,62 @@ async fn of_two_people_using_one_code_at_once_one_gets_it_and_the_other_is_told(
     let_in(&server, &tickets[0].ticket).await;
     let late = refusal(try_claim(&server, &link.code).await).await;
     assert_eq!(late, (409, ErrorCode::DeviceLinkUsed));
+}
+
+/// A phone whose signal went as the reply came back asks again, and mustn't be
+/// told that somebody else has its code.
+#[tokio::test]
+async fn a_lost_reply_is_given_again_to_the_same_ticket_and_to_no_other() {
+    for allow in [true, false] {
+        // One each, or the claims would meet the limit on guessing.
+        let (server, _host, maya) = with_member().await;
+        let link = make(&server, &maya).await;
+        let ticket = new_ticket();
+        // However many ask, and at once.
+        let asks = (0..4)
+            .map(|_| async { ok::<Value>(claim_with(&server, &link.code, &ticket).await).await });
+        let told = futures_util::future::join_all(asks).await;
+        assert!(told.iter().all(|one| *one == told[0]), "{told:?}");
+        let same = || async {
+            let again: Value = ok(claim_with(&server, &link.code, &ticket).await).await;
+            assert_eq!(again, told[0], "the same number and all");
+            let other = refusal(try_claim(&server, &link.code).await).await;
+            assert_eq!(other, (409, ErrorCode::DeviceLinkUsed));
+        };
+        let number = u8::try_from(told[0]["number"].as_u64().unwrap()).unwrap();
+        let asked = DeviceLinkState::Asked {
+            device: DeviceKind::Iphone,
+            number,
+        };
+        assert_eq!(state(&server, &maya).await, asked);
+
+        answer(&server, &maya, &link.code, allow).await;
+        same().await;
+        if allow {
+            let_in(&server, &ticket).await;
+            same().await;
+        } else {
+            let said = wait(&server, &ticket).await;
+            assert!(matches!(said, DeviceLinkWait::Refused), "{said:?}");
+        }
+        let sign_ins = if allow { 2 } else { 1 };
+        assert_eq!(ever_signed_in(&server, &maya).await, sign_ins);
+    }
+}
+
+#[tokio::test]
+async fn a_ticket_somebody_could_guess_is_refused_and_the_code_isnt_spent() {
+    let (server, _host, maya) = with_member().await;
+    let link = make(&server, &maya).await;
+    let short = "a".repeat(63);
+    let long = "a".repeat(65);
+    let not_hex = "z".repeat(64);
+    for ticket in ["", "1", &short, &long, &not_hex] {
+        let said = refusal(claim_with(&server, &link.code, ticket).await).await;
+        assert_eq!(said, (422, ErrorCode::ValidationFailed), "{ticket}");
+    }
+    assert_eq!(state(&server, &maya).await, DeviceLinkState::Waiting);
+    claim(&server, &link.code).await;
 }
 
 #[tokio::test]

@@ -37,6 +37,13 @@ async function used(page: Page, device: "iphone" | "windows" = "iphone", number 
   await expect(button(page, "Let it in")).toBeVisible();
 }
 
+/** The block has asked what became of its code this many times more. */
+async function looked(page: Page, times: number) {
+  const looks = async () => (await did(page)).filter((line) => line === "look").length;
+  const before = await looks();
+  await expect.poll(looks, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + times);
+}
+
 test.describe("in Settings, on the device that's signed in", () => {
   test("a code is made when it's asked for and not before, as a square, as a link to type, and to copy", async ({ page }) => {
     await settings(page);
@@ -122,6 +129,38 @@ test.describe("in Settings, on the device that's signed in", () => {
     await button(page, "Don't allow").click();
     await expect(block(page)).toContainText("Couldn't reach the server.");
     await expect(button(page, "Let it in")).toBeEnabled();
+  });
+
+  test("Don't allow says so, though a look lands first and says the code is gone", async ({ page }) => {
+    await showing(page);
+    await used(page);
+    await page.evaluate(() => window.device?.replies("held"));
+    await button(page, "Don't allow").click();
+    await looked(page, 2);
+    await expect(block(page)).toContainText("Let an iPhone in as @matt?");
+    await page.evaluate(() => window.device?.replies("sent"));
+    await expect(block(page)).toContainText("Not let in, and that code is used up.");
+  });
+
+  test("and though its own reply is lost", async ({ page }) => {
+    await showing(page);
+    await used(page);
+    await page.evaluate(() => window.device?.replies("lost"));
+    await button(page, "Don't allow").click();
+    await expect(block(page)).toContainText("Not let in, and that code is used up.");
+  });
+
+  test("a yes that's overtaken by the device getting in ends as that device being in", async ({ page }) => {
+    await showing(page);
+    await used(page);
+    await page.evaluate(() => window.device?.replies("held"));
+    await button(page, "Let it in").click();
+    await looked(page, 1);
+    await page.evaluate(() => window.device?.became({ state: "in" }));
+    await looked(page, 2);
+    await expect(block(page)).toContainText("Let an iPhone in as @matt?");
+    await page.evaluate(() => window.device?.replies("sent"));
+    await expect(block(page)).toContainText("An iPhone is in, as @matt.");
   });
 
   test("a server that can't be reached is still being tried, and a code that ran out says so", async ({ page }) => {
@@ -223,6 +262,29 @@ test.describe("in Settings' own window", () => {
     expect(lines.filter((line) => line.startsWith("let-in:k7"))).toEqual([]);
   });
 
+  test("closed while the phone gets the app, and opened again, it asks about the phone", async ({ page }) => {
+    const at = "/tests/fixtures/next-settings-window.html?section=account";
+    await page.goto(at);
+    await button(block(page), "Show a code").click();
+    await expect(block(page)).toContainText("good-company.example/add/k7qf-m2xd");
+    const context = page.context();
+    await page.close();
+
+    const again = await context.newPage();
+    await again.goto(`${at}&asked`);
+    await expect(block(again)).toContainText("Let an iPhone in as @matt?");
+    expect(await did(again)).not.toContain("make-code");
+    await button(again, "Don't allow").click();
+    await expect(block(again)).toContainText("Not let in, and that code is used up.");
+    await again.close();
+
+    // It ended, so it isn't gone back to.
+    const later = await context.newPage();
+    await later.goto(`${at}&asked`);
+    await expect(button(block(later), "Show a code")).toBeVisible();
+    await expect(block(later)).not.toContainText("Let an iPhone in");
+  });
+
   test("what the list window couldn't do is said, and the question stays", async ({ page }) => {
     await open(page, "&refuse");
     await button(page, "Let it in").click();
@@ -308,7 +370,7 @@ test.describe("on the new device", () => {
     await box(page).fill(what);
     await button(page, "Continue").click();
   }
-  const waits = async (page: Page) => (await did(page)).filter((line) => line === "wait:ticket-1").length;
+  const waits = async (page: Page) => (await did(page)).filter((line) => line === "wait").length;
 
   test("a typed link uses the code once, shows the number, and a yes signs in with no password", async ({ page }) => {
     await open(page);
@@ -347,10 +409,21 @@ test.describe("on the new device", () => {
     // Open in Linger pressed twice: this device has the code, and nobody else does.
     await opened();
     await expect(page.getByRole("img", { name: "Number 47" })).toBeVisible();
-    expect((await did(page)).filter((line) => line.startsWith("claim:"))).toEqual(["claim:k7qfm2xd"]);
     await button(page, "Cancel").click();
     await opened();
     await expect(page.getByText("Another device has already used that code.")).toBeVisible();
+  });
+
+  test("a code used by a try whose reply was lost is this device's when Continue is pressed again", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => window.device?.replies("lost"));
+    await enter(page, "good-company.example/add/k7qf-m2xd");
+    await expect(page.getByText("Couldn't reach https://good-company.example.")).toBeVisible();
+    await page.evaluate(() => window.device?.replies("sent"));
+    await button(page, "Continue").click();
+    await expect(page.getByRole("img", { name: "Number 47" })).toBeVisible();
+    await page.evaluate(() => window.device?.says("in"));
+    await expect(page.locator("[data-screen='list']")).toBeVisible();
   });
 
   test("a code that can't be used says why, and the one that came second is told to press Don't allow", async ({ page }) => {
@@ -463,7 +536,7 @@ test.describe("from a phone to a new computer, on a real server", () => {
     const sheet = phone.locator(".k-sheet");
     await expect(sheet.getByRole("img", { name: (await shown.getAttribute("aria-label")) ?? "", exact: true })).toBeVisible();
     // Somebody who read the code off the screen a moment later.
-    await expect(real.ask(you, "POST", "/auth/device-link/claim", { code: link.slice(-9), device: "other" })).rejects.toThrow("DEVICE_LINK_USED");
+    await expect(real.ask(you, "POST", "/auth/device-link/claim", { code: link.slice(-9), ticket: "f".repeat(64), device: "other" })).rejects.toThrow("DEVICE_LINK_USED");
 
     await button(sheet, "Let it in").click();
     await expect(computer.locator("[data-screen='list']")).toBeVisible();

@@ -1,6 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { DeviceKind } from "../../../generated/DeviceKind";
-import type { DeviceLink } from "../../../generated/DeviceLink";
 import type { DeviceLinkState } from "../../../generated/DeviceLinkState";
 import { addDeviceLink, addDeviceWords, addressReach, signInAddress } from "../../../lib/link";
 import { aDevice, codeShowing, type MadeCode, sentenceStart, showCode, whichScreen } from "../../core/deviceLink";
@@ -63,7 +62,7 @@ const READ_FIRST_MS = 700;
  */
 export function AddDevice({ server, serverName, username, copy, codes, phone, onScreen, onAdded }: AddDeviceProps) {
   const { make, look, answer, stop } = codes;
-  const [link, setLink] = useState<DeviceLink | null>(() => codeShowing(server, Date.now()));
+  const [code, setCode] = useState<string | null>(() => codeShowing(server, Date.now()));
   // Making a code, or stopping one: one at a time, so a Stop still on its way can't end the next code.
   const [working, setWorking] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -75,9 +74,15 @@ export function AddDevice({ server, serverName, username, copy, codes, phone, on
   const [problem, setProblem] = useState<string | null>(null);
   const visible = usePageVisible();
 
-  const show = (next: DeviceLink | null) => {
-    showCode(server, next);
-    setLink(next);
+  // The yes or no pressed for the code, and whether its reply is still out.
+  const said = useRef<{ allow: boolean; out: boolean } | null>(null);
+
+  const show = (next: string | null) => {
+    showCode(server, next, Date.now());
+    // At once, for an answer about the last code that lands before this is drawn.
+    latest.current.code = next;
+    said.current = null;
+    setCode(next);
     setAsking(null);
     setLetting(false);
     setReached(true);
@@ -91,7 +96,7 @@ export function AddDevice({ server, serverName, username, copy, codes, phone, on
     setWorking(false);
     if (made.kind === "made") {
       setEnded(null);
-      show(made.link);
+      show(made.link.code);
     } else if (made.kind === "outdated") setOutdated(true);
     else setProblem(made.words);
   };
@@ -99,26 +104,31 @@ export function AddDevice({ server, serverName, username, copy, codes, phone, on
   // What became of the code, asked while somebody can see the answer. Each
   // code has its own asking, so a late answer about the last is never taken
   // for this one's.
-  const watching = link !== null && onScreen && visible;
-  const latest = useRef({ show, onAdded, asking, link });
-  latest.current = { show, onAdded, asking, link };
+  const watching = code !== null && onScreen && visible;
+  const latest = useRef({ show, onAdded, asking, code });
+  latest.current = { show, onAdded, asking, code };
   useEffect(() => {
     if (!watching) return undefined;
     let alive = true;
     let next: number | undefined;
     const ask = async () => {
-      const said = await look();
-      if (!alive) return;
-      setReached(said !== null);
-      if (said?.state === "asked") setAsking({ device: said.device, number: said.number });
-      else if (said?.state === "approved") setLetting(true);
-      else if (said?.state === "in") {
+      const heard = await look();
+      if (!alive || latest.current.code !== code) return;
+      setReached(heard !== null);
+      // While a yes or a no is on its way, this may be what came of it, and
+      // the answer's own reply says that better: a no would read as a code
+      // that ran out. The next look hears anything else.
+      const news = said.current?.out === true ? null : heard;
+      if (news?.state === "asked") setAsking({ device: news.device, number: news.number });
+      else if (news?.state === "approved") setLetting(true);
+      else if (news?.state === "in") {
         setEnded({ kind: "in", device: latest.current.asking?.device ?? null });
         latest.current.show(null);
         latest.current.onAdded();
         return;
-      } else if (said?.state === "gone") {
-        setEnded({ kind: "over" });
+      } else if (news?.state === "gone") {
+        // A no whose reply was lost is heard of here.
+        setEnded({ kind: said.current?.allow === false ? "refused" : "over" });
         latest.current.show(null);
         return;
       }
@@ -129,14 +139,17 @@ export function AddDevice({ server, serverName, username, copy, codes, phone, on
       alive = false;
       window.clearTimeout(next);
     };
-  }, [watching, link?.code, look]);
+  }, [watching, code, look]);
 
   const say = async (allow: boolean) => {
-    if (link === null) return null;
-    const words = await answer(link.code, allow);
+    if (code === null) return null;
+    const pressed = { allow, out: true };
+    said.current = pressed;
+    const words = await answer(code, allow);
+    pressed.out = false;
     if (words !== null) return words;
-    // Already over, or another code by now: there's nothing left to say about this one.
-    if (latest.current.link?.code !== link.code) return null;
+    // Another code by now: there's nothing left to say about this one.
+    if (latest.current.code !== code) return null;
     if (allow) setLetting(true);
     else {
       setEnded({ kind: "refused" });
@@ -192,7 +205,7 @@ export function AddDevice({ server, serverName, username, copy, codes, phone, on
 
   // Keyed apart, so no button of one becomes a button of the next: focus left
   // on Stop would be focus on Let it in, and Enter would say yes.
-  if (link !== null && letting) {
+  if (code !== null && letting) {
     return (
       <Block key="letting" heading={HEADINGS.addDevice}>
         <p className="nx-set-letting" role="status">
@@ -209,17 +222,17 @@ export function AddDevice({ server, serverName, username, copy, codes, phone, on
       </Block>
     );
   }
-  if (link !== null && asking !== null) {
+  if (code !== null && asking !== null) {
     return (
       <Block key="asking" heading={HEADINGS.addDevice}>
         <Question {...asking} username={username} say={say} phone={phone} onScreen={onScreen} />
       </Block>
     );
   }
-  if (link !== null) {
+  if (code !== null) {
     return (
       <Block key="showing" heading={HEADINGS.addDevice}>
-        <Code server={server} serverName={serverName} code={link.code} username={username} copy={copy} phone={phone} stopping={working} onStop={() => void halt()} />
+        <Code server={server} serverName={serverName} code={code} username={username} copy={copy} phone={phone} stopping={working} onStop={() => void halt()} />
         {trouble}
         <ReachNote server={server} phone={phone} />
         {reached ? null : <NotReached serverName={serverName} />}

@@ -239,6 +239,9 @@ username or password:
 3. The new device shows a two-digit number. Look at the first one: if it shows the
    same number, press **Let it in**. If it doesn't, press **Don't allow**.
 
+You can close Settings while the new device gets Linger. Open **Account & App** again to
+say yes: the question is there.
+
 A code works once, for 15 minutes, and lets nobody in until you say yes. The server
 and both devices need an up-to-date Linger: an older one asks for your password
 instead.

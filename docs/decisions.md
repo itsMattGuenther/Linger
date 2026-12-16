@@ -3104,6 +3104,13 @@ the first asks before it lets the second in.
   phone held in the other hand, long enough to go and install the app first.
   That's about 40 bits. With ten tries a minute from an address, and a yes still
   needed, guessing one is hopeless.
+- **The new device makes its own ticket**, the secret it waits with. If the server
+  made it, a phone that lost its signal as the reply came back would have used
+  the code without knowing, and trying again would tell it a stranger had.
+- **The signed-in device keeps the code it's showing in its own storage**, until it
+  ends. People close Settings while their phone gets the app, and the question is
+  only ever asked there. The code lets nobody in without the yes, so there's
+  nothing to hide from somebody already at that computer.
 - **Kept in the server's memory, not its database.** A restart forgets every
   code, and making another is one press. Nothing about them reaches a backup.
 - **The page the camera opens says nothing about whose code it is.** The first

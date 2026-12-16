@@ -5,7 +5,7 @@ import { isLinuxApp, onPhone, thisDevice } from "../../core/phone";
 import {
   displayNameProblem,
   keyringWords,
-  doneWaiting,
+  forgetTicket,
   type LetInWait,
   loginReady,
   MIN_PASSWORD_CHARS,
@@ -389,7 +389,7 @@ function LetIn({ step, letIn, onBack }: { step: Extract<SignInStep, { kind: "let
 
   const cancel = () => {
     if (waiting.current) waiting.current.cancelled = true;
-    doneWaiting(ticket);
+    forgetTicket(ticket);
     onBack();
   };
   if (problem !== null) {

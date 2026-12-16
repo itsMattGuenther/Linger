@@ -6,7 +6,9 @@
  *
  * Codes this one types, by how they go: `used-used` somebody else used first,
  * `gone-gone` has run out, `qqqq-qqqq` meets a server from before there were
- * any, and any other works once.
+ * any, and any other works for the first ticket to ask with it.
+ *
+ * `?asked` has something use this one's code while the page was closed.
  */
 import type { DeviceKind } from "../../../src/generated/DeviceKind";
 import type { DeviceLink } from "../../../src/generated/DeviceLink";
@@ -24,6 +26,8 @@ export interface FakeDevice {
   lost: (lost: boolean) => void;
   /** This one's asks are held from now on, until it's called with false. */
   hold: (hold: boolean) => void;
+  /** What comes of the reply to a yes, a no or a code being used, which the server has heard: held until it's one of the others. */
+  replies: (how: "sent" | "held" | "lost") => void;
 }
 
 declare global {
@@ -33,7 +37,8 @@ declare global {
 }
 
 const CODES = ["k7qfm2xd", "p4rtw8hn", "t9xbc3vm"];
-const QUARTER_HOUR = 15 * 60_000;
+/** A quarter of an hour from now, by a server whose clock is an hour slow: an app that compares it with its own has every code run out already. */
+const runsOut = () => Date.now() - 60 * 60_000 + 15 * 60_000;
 
 export interface DeviceLinks {
   make: () => DeviceLink;
@@ -41,18 +46,23 @@ export interface DeviceLinks {
   stop: () => void;
   answer: (allow: boolean) => void;
   isLost: () => boolean;
+  /** Waits while the reply is held, and then whether it got through. */
+  replied: () => Promise<boolean>;
   /** The same over HTTP: null for a path that isn't about a code. `signedIn` answers a yes to this one. */
   routes: (method: string, path: string, body: Record<string, unknown>, signedIn?: () => Response) => Promise<Response> | null;
 }
 
 export function fakeDeviceLinks({ note, serverName, outdated = false }: { note: (what: string) => void; serverName: string; outdated?: boolean }): DeviceLinks {
   let made = 0;
-  let mine: DeviceLinkState = { state: "gone" };
+  let mine: DeviceLinkState = new URLSearchParams(location.search).has("asked") ? { state: "asked", device: "iphone", number: 47 } : { state: "gone" };
   let theirs: "waiting" | "refused" | "gone" | "in" = "waiting";
-  const used = new Set<unknown>(["usedused"]);
+  const used = new Map<unknown, unknown>([["usedused", "somebody else's"]]);
   let lost = false;
   let release: (() => void) | null = null;
   let held: Promise<void> | null = null;
+  let reply: "sent" | "held" | "lost" = "sent";
+  let replySettled = () => {};
+  let replying = Promise.resolve();
   window.device = {
     asks: (device, number) => (mine = { state: "asked", device, number }),
     became: (state) => (mine = state),
@@ -63,18 +73,27 @@ export function fakeDeviceLinks({ note, serverName, outdated = false }: { note: 
       release = null;
       held = hold ? new Promise((settle) => (release = settle)) : null;
     },
+    replies: (how) => {
+      reply = how;
+      replySettled();
+      if (how === "held") replying = new Promise((settle) => (replySettled = settle));
+    },
   };
   const links = {
     make: () => {
       const code = CODES[made % CODES.length] ?? "";
       made += 1;
       mine = { state: "waiting" };
-      return { code, expires_at: Date.now() + QUARTER_HOUR };
+      return { code, expires_at: runsOut() };
     },
     state: () => mine,
     stop: () => void (mine = { state: "gone" }),
     answer: (allow: boolean) => void (mine = { state: allow ? "approved" : "gone" }),
     isLost: () => lost,
+    replied: async () => {
+      await replying;
+      return reply !== "lost";
+    },
   };
   const none = () => new Response(null, { status: 204 });
   const answered = async (method: string, path: string, body: Record<string, unknown>, signedIn?: () => Response): Promise<Response> => {
@@ -90,18 +109,20 @@ export function fakeDeviceLinks({ note, serverName, outdated = false }: { note: 
     if (path === "/auth/device-link/answer") {
       note(`let-in:${String(body.code)}:${String(body.allow)}`);
       links.answer(body.allow === true);
+      if (!(await links.replied())) throw new TypeError("Failed to fetch");
       return none();
     }
     if (path === "/auth/device-link/claim") {
       note(`claim:${String(body.code)}`);
       if (body.code === "qqqqqqqq") return refuse(404, "NOT_FOUND", "There's nothing here.");
-      if (used.has(body.code)) return refuse(409, "DEVICE_LINK_USED", "That code has been used.");
+      if ((used.get(body.code) ?? body.ticket) !== body.ticket) return refuse(409, "DEVICE_LINK_USED", "That code has been used.");
       if (body.code === "gonegone") return refuse(422, "DEVICE_LINK_INVALID", "That code doesn't work any more.");
-      used.add(body.code);
-      return json({ ticket: "ticket-1", number: 47, server_name: serverName, username: "matt", expires_at: Date.now() + QUARTER_HOUR });
+      used.set(body.code, body.ticket);
+      if (!(await links.replied())) throw new TypeError("Failed to fetch");
+      return json({ number: 47, server_name: serverName, username: "matt", expires_at: runsOut() });
     }
-    note(`wait:${String(body.ticket)}`);
-    const said = theirs;
+    note("wait");
+    const said = [...used.values()].includes(body.ticket) ? theirs : "gone";
     if (held) await held;
     if (said !== "in" || !signedIn) return json({ state: said });
     return json({ state: "in", auth: await signedIn().json() });

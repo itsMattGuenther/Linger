@@ -130,7 +130,8 @@ async fn answer(
 
 /// `POST /auth/device-link/claim`: a new device using a code, with no sign-in.
 /// It's told the number the other device is showing, and whose account this
-/// is, and it's let into nothing.
+/// is, and it's let into nothing. It makes its own ticket, so one that asks
+/// again after a lost reply isn't taken for somebody else.
 async fn claim(
     State(state): State<AppState>,
     parts: Parts,
@@ -152,8 +153,21 @@ async fn claim(
     }
 
     let now = now_ms();
+    if !device_links::is_ticket(&req.ticket) {
+        return Err(ApiError::validation(
+            "A ticket is 32 random bytes, as 64 hex characters.",
+        ));
+    }
     let links = &state.device_links;
-    let maker = links.maker(&req.code, now).await.map_err(unusable)?;
+    let (maker, told) = links
+        .maker(&req.code, &req.ticket, now)
+        .await
+        .map_err(unusable)?;
+    // The device that used it, asking again because the reply was lost. What
+    // has become of the code since is for `wait` to say.
+    if let Some(told) = told {
+        return Ok(Json(told));
+    }
     let (going, username) = {
         let mut conn = state.db.read.acquire().await?;
         let going = repo::sign_ins::is_live(&mut conn, maker.user_id, maker.sign_in, now).await?;
@@ -176,17 +190,18 @@ async fn claim(
             .fetch_optional(&state.db.read)
             .await?;
 
-    let claimed = links
-        .claim(&req.code, req.device, now_ms())
+    let server_name = server_name.unwrap_or_else(|| "a Linger server".into());
+    links
+        .claim(
+            &req.code,
+            &req.ticket,
+            req.device,
+            (server_name, username),
+            now_ms(),
+        )
         .await
-        .map_err(unusable)?;
-    Ok(Json(DeviceLinkClaim {
-        ticket: claimed.ticket,
-        number: claimed.number,
-        server_name: server_name.unwrap_or_else(|| "a Linger server".into()),
-        username,
-        expires_at: claimed.expires_at,
-    }))
+        .map(Json)
+        .map_err(unusable)
 }
 
 /// `POST /auth/device-link/wait`: has anybody said yes? The ticket is 256

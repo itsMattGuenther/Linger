@@ -152,8 +152,8 @@ POST   /me/device-link          → { code, expires_at }       # a new code, in 
 GET    /me/device-link          → DeviceLinkState            # what became of it
 DELETE /me/device-link          → 204                        # stop showing it
 POST   /auth/device-link/answer { refresh_token, code, allow }         → 204
-POST   /auth/device-link/claim  { code, device }                       # no sign-in; 10/minute an address
-                                → { ticket, number, server_name, username, expires_at }
+POST   /auth/device-link/claim  { code, ticket, device }               # no sign-in; 10/minute an address
+                                → { number, server_name, username, expires_at }
 POST   /auth/device-link/wait   { ticket } → DeviceLinkWait            # no sign-in
 ```
 
@@ -180,12 +180,18 @@ type DeviceLinkWait =                        // to the new device
   a time: making another ends the last. Only that sign-in can watch it, stop it or answer
   for it. Any other, the same person's included, is told `DEVICE_LINK_INVALID`, because the
   person has to be looking at the screen that shows the number.
-- **Using it** (`claim`) works once, for the first to ask, whatever happens next. Everybody
+- **Using it** (`claim`) works once, for the first ticket to ask, whatever happens next. Everybody
   after is told `409 DEVICE_LINK_USED`, and their app says to press Don't allow on the other
   device: somebody who read the code off a shared screen may have been quicker. A code
   that's made up, run out, stopped or refused is `422 DEVICE_LINK_INVALID`. `number` is two
   digits, 10 to 99, shown on both devices for the person to compare; `device` is §2's word,
   and only what the new device says it is.
+- **The ticket** is the new device's own: 32 random bytes as 64 hex characters, made before it
+  first asks, and anything else is `422 VALIDATION_FAILED`. It's what `wait` is asked with.
+  The device makes it so that a lost reply to `claim` can be asked for again: the same
+  ticket is told the same thing, the same number included, whatever has been answered since,
+  and `wait` says where it has got to. With a ticket from the server, a device that never
+  heard its own would be told that somebody else had the code.
 - **The answer** proves itself with the refresh token, which isn't spent, for the reason
   `POST /auth/share-sign-in` does, and with the same refusals: a token already spent is a
   replay, and ends that sign-in. The app sends nothing else with that token while it's on
@@ -200,10 +206,15 @@ type DeviceLinkWait =                        // to the new device
   nothing to do with each other.
 - **An answer lost on the way is given again.** Asked with the same ticket, the server hands
   over the same sign-in, never a second, until the code's time is up or that sign-in ends.
+  A new device whose Cancel is pressed after an answer was lost asks once more, and signs
+  out of what it's given. If that's lost too, the sign-in stays in the person's list (§5).
 - **Both ask every two seconds**, and only while somebody can see the screen that shows the
   answer. Neither `GET /me/device-link` nor `wait` is limited. `claim` is
   (`RATE_DEVICE_LINK_CLAIM`, an address), counted before the code is looked at, and so is
   making one (`RATE_DEVICE_LINK_CREATE`, a person).
+- **`expires_at` is by the server's clock**, which can be minutes away from a device's, so the app
+  never compares the two. It counts 15 minutes of its own from when it got the code, to know
+  whether to go back to it, and asks the server what became of it.
 - **All of it is in memory.** Codes and tickets are held as hashes. The one thing held as it
   is, is the answer with a sign-in in it, until its code's time is up. A server that
   restarts forgets every code, which both sides read as `gone`.

@@ -32,22 +32,60 @@ export async function codeState(api: { deviceLink(): Promise<DeviceLinkState> })
   }
 }
 
-/**
- * The code each server's block is showing, for as long as this page is open.
- * Kept here, since a section of Settings starts afresh each time it's chosen:
- * somebody who makes a code and looks at another section while their phone
- * gets the app comes back to the code the phone has just used.
- */
-const showing = new Map<string, DeviceLink>();
+/** How long a code works (`DEVICE_LINK_TTL_MINS` on the server). */
+const GOOD_FOR_MS = 15 * 60_000;
+const KEY = "linger.next.deviceCode.";
 
-export function codeShowing(server: string, now: number): DeviceLink | null {
-  const link = showing.get(server);
-  return link !== undefined && link.expires_at > now ? link : null;
+/**
+ * A code on show, with when it was made by this device's own clock. The
+ * server's `expires_at` is by the server's clock, which can be minutes away
+ * from this one, so the two are never compared.
+ */
+interface Kept {
+  code: string;
+  madeAt: number;
 }
 
-export function showCode(server: string, link: DeviceLink | null): void {
-  if (link === null) showing.delete(server);
-  else showing.set(server, link);
+/** The codes of a page whose storage refuses. One here is newer than anything in storage. */
+const here = new Map<string, Kept>();
+
+function kept(server: string): Kept | null {
+  const held = here.get(server);
+  if (held !== undefined) return held;
+  try {
+    const read: unknown = JSON.parse(localStorage.getItem(KEY + server) ?? "null");
+    if (typeof read !== "object" || read === null || !("code" in read) || !("madeAt" in read)) return null;
+    const { code, madeAt } = read;
+    return typeof code === "string" && typeof madeAt === "number" ? { code, madeAt } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The code a server's block is showing. Kept on this device rather than in the
+ * page, because people close Settings while their phone gets the app: opened
+ * again, it goes back to the code the phone has just used, and to the question.
+ * Nobody gets in by reading it there, since that takes the yes.
+ */
+export function codeShowing(server: string, now: number): string | null {
+  const held = kept(server);
+  if (held === null) return null;
+  if (now - held.madeAt < GOOD_FOR_MS) return held.code;
+  showCode(server, null, now);
+  return null;
+}
+
+/** Show a code, just made, or null once it has ended. */
+export function showCode(server: string, code: string | null, now: number): void {
+  here.delete(server);
+  try {
+    if (code === null) localStorage.removeItem(KEY + server);
+    else localStorage.setItem(KEY + server, JSON.stringify({ code, madeAt: now } satisfies Kept));
+  } catch {
+    // Storage refused: the code lasts as long as this page does.
+    if (code !== null) here.set(server, { code, madeAt: now });
+  }
 }
 
 /** A device wanting in, for the middle of a sentence: "an iPhone", "a Windows computer". It's only what the device said it is. */

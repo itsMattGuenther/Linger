@@ -24,12 +24,14 @@ use linger_core::limits::{
     device_link_code, ACCESS_TOKEN_TTL_SECS, DEVICE_LINK_ALPHABET, DEVICE_LINK_CHARS,
     DEVICE_LINK_TTL_MINS,
 };
-use linger_core::wire::{AuthResponse, DeviceKind, DeviceLink, DeviceLinkState, DeviceLinkWait};
+use linger_core::wire::{
+    AuthResponse, DeviceKind, DeviceLink, DeviceLinkClaim, DeviceLinkState, DeviceLinkWait,
+};
 use linger_core::{SignInId, UserId};
 use rand::Rng as _;
 use tokio::sync::Mutex;
 
-use crate::auth::{self, new_opaque_token, token_hash};
+use crate::auth::{self, token_hash};
 use crate::db::now_ms;
 use crate::error::ApiError;
 use crate::repo;
@@ -78,7 +80,8 @@ enum Standing {
 struct Claimed {
     ticket_hash: String,
     device: DeviceKind,
-    number: u8,
+    /// Kept to be told again, when the reply to it was lost.
+    told: DeviceLinkClaim,
 }
 
 impl Standing {
@@ -103,12 +106,10 @@ pub enum Unusable {
     AlreadyIn,
 }
 
-/// What using a code gives a new device ([`DeviceLinks::claim`]).
-#[derive(Debug)]
-pub struct Ticket {
-    pub ticket: String,
-    pub number: u8,
-    pub expires_at: i64,
+/// A ticket as a new device makes one: 32 random bytes in hex. One anybody
+/// could guess would let them collect its sign-in.
+pub fn is_ticket(ticket: &str) -> bool {
+    ticket.len() == 64 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl DeviceLinks {
@@ -155,45 +156,58 @@ impl DeviceLinks {
             Some(Standing::Claimed { allowed: true, .. }) => DeviceLinkState::Approved,
             Some(Standing::Claimed { by, .. }) => DeviceLinkState::Asked {
                 device: by.device,
-                number: by.number,
+                number: by.told.number,
             },
             Some(Standing::In { .. }) => DeviceLinkState::In,
         }
     }
 
-    /// Who made an unused code, without using it: what's left to check about
-    /// them is in the database, and a code is better not spent on a server
-    /// that couldn't look.
-    pub async fn maker(&self, code: &str, now: i64) -> Result<Maker, Unusable> {
+    /// Who made a code, without using it: what's left to check about them is in
+    /// the database, and a code is better not spent on a server that couldn't
+    /// look. With it, what this ticket was told, if it's the one that used it.
+    pub async fn maker(
+        &self,
+        code: &str,
+        ticket: &str,
+        now: i64,
+    ) -> Result<(Maker, Option<DeviceLinkClaim>), Unusable> {
         let mut links = self.links.lock().await;
-        unused(&mut links, code, now).map(|link| link.maker)
+        let link = free_for(&mut links, code, ticket, now)?;
+        let told = link.standing.claimed_by().map(|by| by.told.clone());
+        Ok((link.maker, told))
     }
 
     /// Use a code. The first to ask has it, and nobody else ever does: which
-    /// one that was is settled under the lock.
+    /// one that was is settled under the lock. The same ticket asking again is
+    /// the same device, which didn't hear, and is told the same.
     pub async fn claim(
         &self,
         code: &str,
+        ticket: &str,
         device: DeviceKind,
+        (server_name, username): (String, String),
         now: i64,
-    ) -> Result<Ticket, Unusable> {
+    ) -> Result<DeviceLinkClaim, Unusable> {
         let mut links = self.links.lock().await;
-        let link = unused(&mut links, code, now)?;
-        let ticket = new_opaque_token();
-        let number = rand::rngs::OsRng.gen_range(10..=99);
+        let link = free_for(&mut links, code, ticket, now)?;
+        if let Some(by) = link.standing.claimed_by() {
+            return Ok(by.told.clone());
+        }
+        let told = DeviceLinkClaim {
+            number: rand::rngs::OsRng.gen_range(10..=99),
+            server_name,
+            username,
+            expires_at: link.expires_at,
+        };
         link.standing = Standing::Claimed {
             by: Claimed {
-                ticket_hash: token_hash(&ticket),
+                ticket_hash: token_hash(ticket),
                 device,
-                number,
+                told: told.clone(),
             },
             allowed: false,
         };
-        Ok(Ticket {
-            ticket,
-            number,
-            expires_at: link.expires_at,
-        })
+        Ok(told)
     }
 
     /// Its maker's yes or no. Saying the same thing twice is fine, and a no
@@ -295,16 +309,17 @@ fn find<'a>(links: &'a mut HashMap<String, Link>, code: &str, now: i64) -> Optio
         .filter(|link| link.expires_at > now)
 }
 
-/// The same, for a device wanting to use it.
-fn unused<'a>(
+/// The same, for a device wanting to use it: nothing has, or this one did.
+fn free_for<'a>(
     links: &'a mut HashMap<String, Link>,
     code: &str,
+    ticket: &str,
     now: i64,
 ) -> Result<&'a mut Link, Unusable> {
     let link = find(links, code, now).ok_or(Unusable::Invalid)?;
-    match link.standing {
-        Standing::Unused => Ok(link),
-        _ => Err(Unusable::Used),
+    match link.standing.claimed_by() {
+        Some(by) if by.ticket_hash != token_hash(ticket) => Err(Unusable::Used),
+        _ => Ok(link),
     }
 }
 
@@ -429,6 +444,27 @@ mod tests {
         }
     }
 
+    const TICKET: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+
+    async fn claim(
+        links: &DeviceLinks,
+        link: &DeviceLink,
+        now: i64,
+    ) -> Result<DeviceLinkClaim, Unusable> {
+        let names = ("The Treehouse".into(), "maya".into());
+        links
+            .claim(&link.code, TICKET, DeviceKind::Iphone, names, now)
+            .await
+    }
+
+    #[test]
+    fn a_ticket_is_thirty_two_bytes_in_hex() {
+        assert!(is_ticket(TICKET));
+        for no in ["", &TICKET[1..], &format!("{TICKET}5"), &"g".repeat(64)] {
+            assert!(!is_ticket(no), "{no}");
+        }
+    }
+
     #[test]
     fn a_code_is_eight_of_the_letters_nobody_mixes_up() {
         for _ in 0..200 {
@@ -445,20 +481,21 @@ mod tests {
         assert_eq!(link.expires_at, NOW + 15 * 60_000);
         let last = link.expires_at - 1;
         assert_eq!(links.state(me, last).await, DeviceLinkState::Waiting);
-        assert_eq!(links.maker(&link.code, last).await, Ok(me));
+        let made = links.maker(&link.code, TICKET, last).await;
+        assert_eq!(made.unwrap().0, me);
 
         let up = link.expires_at;
         assert_eq!(links.state(me, up).await, DeviceLinkState::Gone);
-        assert_eq!(links.maker(&link.code, up).await, Err(Unusable::Invalid));
-        let late = links.claim(&link.code, DeviceKind::Iphone, up).await;
+        let late = links.maker(&link.code, TICKET, up).await;
+        assert_eq!(late.unwrap_err(), Unusable::Invalid);
+        let late = claim(&links, &link, up).await;
         assert_eq!(late.unwrap_err(), Unusable::Invalid);
 
         // Used in time, it still runs out on the device that's waiting, and
         // on the yes.
-        let ticket = links.claim(&link.code, DeviceKind::Iphone, last).await;
-        let ticket = ticket.unwrap().ticket;
-        assert!(links.held(&ticket, last).await.is_some());
-        assert!(links.held(&ticket, up).await.is_none());
+        claim(&links, &link, last).await.unwrap();
+        assert!(links.held(TICKET, last).await.is_some());
+        assert!(links.held(TICKET, up).await.is_none());
         let late = links.answer(me, &link.code, true, up).await;
         assert_eq!(late, Err(Unusable::Invalid));
     }
@@ -489,11 +526,10 @@ mod tests {
     async fn neither_a_code_nor_a_ticket_is_kept_as_it_is() {
         let links = DeviceLinks::default();
         let link = links.make(maker(), NOW).await;
-        let claim = links.claim(&link.code, DeviceKind::Mac, NOW).await;
-        let ticket = claim.unwrap().ticket;
+        claim(&links, &link, NOW).await.unwrap();
         let kept = links.links.lock().await;
         let (key, held) = kept.iter().next().unwrap();
         assert_ne!(*key, link.code);
-        assert_ne!(held.standing.claimed_by().unwrap().ticket_hash, ticket);
+        assert_ne!(held.standing.claimed_by().unwrap().ticket_hash, TICKET);
     }
 }

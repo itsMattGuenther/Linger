@@ -6,6 +6,12 @@ import type { DeviceKind } from "./DeviceKind";
  */
 export type ClaimDeviceLinkRequest = { code: string, 
 /**
+ * What it asks `POST /auth/device-link/wait` with from here on: 32 random
+ * bytes as 64 hex characters. The new device makes it, so that when the
+ * reply is lost it can ask again and be known for the same one.
+ */
+ticket: string, 
+/**
  * What it's running on, for the question on the other device, and for the
  * sign-in it may get.
  */

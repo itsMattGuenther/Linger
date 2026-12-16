@@ -5,7 +5,7 @@ import type { User } from "../../generated/User";
 import { ApiError, TransportError } from "../../lib/api";
 import {
   ASK_EVERY_MS,
-  doneWaiting,
+  forgetTicket,
   type Door,
   type Entrance,
   keyringWords,
@@ -41,6 +41,7 @@ const matt: User = {
  */
 function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean; name?: string | null; down?: string; oldest?: string; healthDown?: boolean; claim?: Error }) {
   const asked: string[] = [];
+  const tickets: string[] = [];
   const doorAt = (baseUrl: string): Door => ({
     setupPreview: async (token) => {
       asked.push(`${baseUrl} setup ${token}`);
@@ -58,10 +59,11 @@ function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean
       const valid = answers.signIn ?? true;
       return { valid, server_name: valid ? (answers.name ?? null) : null, username: valid ? "sam" : null, made_by: valid ? "Matt" : null };
     },
-    claimDeviceLink: async (code) => {
+    claimDeviceLink: async (code, ticket) => {
       asked.push(`${baseUrl} claim ${code}`);
+      tickets.push(ticket);
       if (answers.claim) throw answers.claim;
-      return { ticket: "t-1", number: 47, server_name: answers.name ?? "", username: "maya", expires_at: 0 };
+      return { number: 47, server_name: answers.name ?? "", username: "maya", expires_at: 0 };
     },
     health: async () => {
       asked.push(`${baseUrl} health`);
@@ -70,7 +72,7 @@ function doorThat(answers: { setup?: boolean; invite?: boolean; signIn?: boolean
       return { oldestClient: answers.oldest ?? null };
     },
   });
-  return { asked, doorAt };
+  return { asked, tickets, doorAt };
 }
 
 /** The rest of a server's entrance, for a test that never waits to be let in. */
@@ -337,8 +339,6 @@ describe("signing in", () => {
 // A code another of your devices is showing (#1086): the first to use it has
 // it, so it's used once, when Continue is pressed.
 describe("being let in by another of your devices (#1086)", () => {
-  beforeEach(() => doneWaiting("t-1"));
-
   const HOME = "https://treehouse.example";
   const LINK = `${HOME}/add/k7qfm2xd`;
   const refusal = (status: number, code: "DEVICE_LINK_USED" | "DEVICE_LINK_INVALID" | "NOT_FOUND" | "RATE_LIMITED") =>
@@ -347,24 +347,29 @@ describe("being let in by another of your devices (#1086)", () => {
   it("uses the code once, and shows the number the server gave", async () => {
     const door = doorThat({ name: "The Treehouse" });
     expect(await stepFor(LINK, door.doorAt)).toEqual({
-      step: { kind: "letIn", baseUrl: HOME, serverName: "The Treehouse", username: "maya", ticket: "t-1", number: 47 },
+      step: { kind: "letIn", baseUrl: HOME, serverName: "The Treehouse", username: "maya", ticket: door.tickets[0], number: 47 },
     });
     expect(door.asked).toEqual([`${HOME} claim k7qfm2xd`]);
   });
 
-  it("the same link again goes back to the same wait, until that's over", async () => {
+  it("asks again with the same ticket, kept from before the first ask, until Cancel", async () => {
+    // The first reply was lost, so nothing but the ticket is known.
+    const lost = doorThat({ claim: new TransportError("Couldn't reach it.") });
+    expect(await stepFor(`${HOME}/add/w3erty6u`, lost.doorAt)).toEqual({ problem: "Couldn't reach it." });
     const door = doorThat({ name: "The Treehouse" });
-    const first = await stepFor(LINK, door.doorAt);
-    // Opened from the page once more, or typed the way people type it.
-    expect(await stepFor("treehouse.example/add/K7QF-M2XD", door.doorAt)).toEqual(first);
-    expect(door.asked).toEqual([`${HOME} claim k7qfm2xd`]);
+    // Continue pressed again, or the link typed the way people type it.
+    await stepFor(`${HOME}/add/w3erty6u`, door.doorAt);
+    await stepFor("treehouse.example/add/W3ER-TY6U", door.doorAt);
     // Another code, or the same one at another server, is its own.
     await stepFor(`${HOME}/add/p4rtw8hn`, door.doorAt);
-    await stepFor("https://casa.example/add/k7qfm2xd", door.doorAt);
-    expect(door.asked).toHaveLength(3);
-    doneWaiting("t-1");
-    await stepFor(LINK, door.doorAt);
-    expect(door.asked).toHaveLength(4);
+    await stepFor("https://casa.example/add/w3erty6u", door.doorAt);
+    const [ticket = ""] = lost.tickets;
+    expect(ticket).toMatch(/^[0-9a-f]{64}$/);
+    expect(door.tickets.slice(0, 2)).toEqual([ticket, ticket]);
+    expect(new Set(door.tickets).size).toBe(3);
+    forgetTicket(ticket);
+    await stepFor(`${HOME}/add/w3erty6u`, door.doorAt);
+    expect(door.tickets.at(-1)).not.toBe(ticket);
   });
 
   it("a server that needs a newer app says so before the code is spent (#793)", async () => {
@@ -458,17 +463,6 @@ describe("being let in by another of your devices (#1086)", () => {
       expect([...no.kept, ...over.kept, ...forgotten.kept]).toEqual([]);
     });
 
-    it("a wait that's over isn't gone back to: the same link asks the server again", async () => {
-      for (const last of [{ state: "refused" }, { state: "gone" }, { state: "in", auth }] satisfies Said[]) {
-        const door = doorThat({});
-        await stepFor(LINK, door.doorAt);
-        await waitingFor(last).done;
-        await stepFor(LINK, door.doorAt);
-        expect(door.asked).toHaveLength(2);
-        doneWaiting("t-1");
-      }
-    });
-
     it("a yes that arrives as Cancel is pressed is signed straight out again, not left in the list", async () => {
       const one = waitingFor({ state: "in", auth });
       one.wait.cancelled = true;
@@ -484,6 +478,28 @@ describe("being let in by another of your devices (#1086)", () => {
       expect(await one.done).toBeNull();
       expect(one.kept).toEqual([]);
       expect(one.ended).toEqual([]);
+    });
+
+    it("Cancel after an answer that was lost asks once more, since that may have been the yes", async () => {
+      const lost = new TransportError("Couldn't reach it.");
+      // In the pause after the lost answer, and while it was on its way.
+      for (const paused of [true, false]) {
+        const one = waitingFor(lost, { state: "in", auth });
+        if (paused) await vi.advanceTimersByTimeAsync(0);
+        one.wait.cancelled = true;
+        one.wait.left = true;
+        await vi.advanceTimersByTimeAsync(ASK_EVERY_MS * 4);
+        expect(await one.done).toBeNull();
+        expect([one.kept, one.ended, one.asks()]).toEqual([[], ["r-new"], 2]);
+      }
+      // Once is enough: with no signal it's left for the list.
+      const never = waitingFor(lost);
+      await vi.advanceTimersByTimeAsync(0);
+      never.wait.cancelled = true;
+      never.wait.left = true;
+      await vi.advanceTimersByTimeAsync(ASK_EVERY_MS * 4);
+      expect(await never.done).toBeNull();
+      expect([never.ended, never.asks()]).toEqual([[], 2]);
     });
 
     it("Cancel stops the asking", async () => {

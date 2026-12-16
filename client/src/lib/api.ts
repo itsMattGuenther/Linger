@@ -443,11 +443,12 @@ export class PublicApi {
 
   /**
    * Use the code another of somebody's devices is showing (PROTOCOL §2,
-   * #1086), with no sign-in yet. Asked once and never again by itself: a code
-   * works for the first to use it, so a second ask would find it used.
+   * #1086), with no sign-in yet. A code works for the first to use it, and
+   * `ticket`, which this device makes, is how it's known for the same one when
+   * it asks again after a reply that was lost.
    */
-  claimDeviceLink(code: string): Promise<DeviceLinkClaim> {
-    const body: ClaimDeviceLinkRequest = { code, device: thisDeviceKind().device ?? "other" };
+  claimDeviceLink(code: string, ticket: string): Promise<DeviceLinkClaim> {
+    const body: ClaimDeviceLinkRequest = { code, ticket, device: thisDeviceKind().device ?? "other" };
     return requestJson(this.baseUrl, "POST", "/auth/device-link/claim", { body });
   }
 

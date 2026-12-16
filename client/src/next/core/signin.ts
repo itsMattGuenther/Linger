@@ -88,8 +88,8 @@ export interface Door {
   setupPreview(token: string): Promise<{ valid: boolean }>;
   invitePreview(code: string): Promise<{ valid: boolean; server_name: string | null }>;
   signInLinkPreview(code: string): Promise<{ valid: boolean; server_name: string | null; username: string | null; made_by: string | null }>;
-  /** Use a code another of your devices is showing (#1086): the first to ask has it, so it's asked once. */
-  claimDeviceLink(code: string): Promise<DeviceLinkClaim>;
+  /** Use a code another of your devices is showing (#1086): the first ticket to ask has it, and is told the same each time it asks. */
+  claimDeviceLink(code: string, ticket: string): Promise<DeviceLinkClaim>;
   /** Whether anything answers, and the oldest app release it works with (#793). */
   health(): Promise<{ oldestClient: string | null }>;
 }
@@ -120,19 +120,28 @@ function codeRefused(caught: unknown, baseUrl: string): string | null {
   }
 }
 
-type LetInStep = Extract<SignInStep, { kind: "letIn" }>;
-
 /**
- * The codes this device has used and is still waiting on, by the link each came
- * in. A link opened again starts the sign-in screen afresh, and using its code
- * a second time would be told that somebody else had it. So it goes back to the
- * wait it was on. Kept here because that screen, and its actions, are new then.
+ * This device's ticket for each link it has used, or is about to. Kept from
+ * before the first ask, because the reply to that one can be lost, and the same
+ * link can be opened twice. Asking again with another ticket would be told that
+ * somebody else had the code, when it was this device all along. Kept here
+ * because the sign-in screen, and its actions, are new each time a link opens.
  */
-const waitingOn = new Map<string, LetInStep>();
+const tickets = new Map<string, string>();
 
-/** Done with a wait: it was answered, or Cancel was pressed. At once, so the same link can't pick up a wait that's ending. */
-export function doneWaiting(ticket: string): void {
-  for (const [from, step] of waitingOn) if (step.ticket === ticket) waitingOn.delete(from);
+/** 32 random bytes, in hex: a ticket nobody could guess, since it collects a sign-in. */
+function ticketFor(link: string): string {
+  const kept = tickets.get(link);
+  if (kept !== undefined) return kept;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const ticket = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  tickets.set(link, ticket);
+  return ticket;
+}
+
+/** Cancel was pressed, so this ticket's sign-in isn't wanted. At once, so the same link can't go back to a wait that's ending. */
+export function forgetTicket(ticket: string): void {
+  for (const [link, held] of tickets) if (held === ticket) tickets.delete(link);
 }
 
 /** The end of an add link on its own, `k7qf-m2xd`: the part a phone shows biggest, and so the part somebody types alone. */
@@ -182,14 +191,9 @@ export async function stepFor(
         : { problem: "That invite isn't good anymore. Ask for a new one." };
     }
     if (link.kind === "add") {
-      const from = addDeviceLink(link.baseUrl, link.code);
-      const going = waitingOn.get(from);
-      if (going !== undefined) return { step: going };
-      const claimed = await door.claimDeviceLink(link.code);
-      const { ticket, number, username } = claimed;
-      const step: LetInStep = { kind: "letIn", baseUrl: link.baseUrl, serverName: claimed.server_name, username, ticket, number };
-      waitingOn.set(from, step);
-      return { step };
+      const ticket = ticketFor(addDeviceLink(link.baseUrl, link.code));
+      const { server_name, username, number } = await door.claimDeviceLink(link.code, ticket);
+      return { step: { kind: "letIn", baseUrl: link.baseUrl, serverName: server_name, username, ticket, number } };
     }
     const preview = await door.signInLinkPreview(link.code);
     return preview.valid && preview.username !== null
@@ -304,24 +308,29 @@ export function signInActions(
     newPassword: (baseUrl, code, password) => enter(baseUrl, (entrance) => entrance.redeemSignInLink({ code, new_password: password }), problemIn),
     letIn: async (baseUrl, ticket, wait) => {
       const entrance = entranceAt(baseUrl);
+      // Cancel was pressed. If the last answer was lost, it may have been the
+      // yes, and then there's a sign-in that nobody holds: so ask once more,
+      // and end it rather than leave it in the person's list. After an answer
+      // that got through there's nothing to end, since the server makes the
+      // sign-in only when it's asked for, and asking again would make one.
+      const cancelled = async (last: DeviceLinkWait | null): Promise<null> => {
+        const said = last ?? (await askedToWait(entrance, ticket));
+        if (said?.state === "in") await entrance.logout(said.auth.refresh_token).catch(() => undefined);
+        return null;
+      };
       for (;;) {
         const said = await askedToWait(entrance, ticket);
-        if (said?.state === "in" && wait.cancelled) {
-          // Let in as Cancel was pressed: nobody wants this sign-in, so it ends
-          // here rather than stay in the person's list.
-          await entrance.logout(said.auth.refresh_token).catch(() => undefined);
-          return null;
-        }
+        if (wait.cancelled) return cancelled(said);
         // Gone for some other reason, such as the same link opened again: that
-        // goes back to this ticket (`waitingOn`), and the server gives a ticket
-        // the same answer again, so nothing is lost.
+        // goes back to this ticket, and the server gives a ticket the same
+        // answer again, so nothing is lost.
         if (wait.left) return null;
-        if (said !== null && said.state !== "waiting") doneWaiting(ticket);
         if (said?.state === "in") return enter(baseUrl, () => Promise.resolve(said.auth), problemIn);
         if (said?.state === "refused") return "Your other device said no. If that was a mistake, make a new code there.";
         if (said?.state === "gone") return "That code ran out, or was stopped on your other device. Make a new one there.";
         wait.onReached(said !== null);
         await new Promise((resolve) => setTimeout(resolve, ASK_EVERY_MS));
+        if (wait.cancelled) return cancelled(said);
         if (wait.left) return null;
       }
     },

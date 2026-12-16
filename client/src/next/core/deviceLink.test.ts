@@ -1,5 +1,5 @@
 import { encode } from "uqr";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, TransportError } from "../../lib/api";
 import { drawn } from "../app/settings/SquareCode";
 import { aDevice, codeShowing, codeState, makeCode, sentenceStart, showCode, whichScreen } from "./deviceLink";
@@ -22,13 +22,63 @@ describe("adding another of your devices (#1086)", () => {
     expect(await codeState({ deviceLink: () => Promise.reject(new TransportError("Couldn't reach it.")) })).toBeNull();
   });
 
-  it("keeps the code each server's block shows until it runs out or is put away", () => {
-    showCode("https://treehouse.example", link);
-    expect(codeShowing("https://treehouse.example", 999)).toEqual(link);
-    expect(codeShowing("https://treehouse.example", 1_000)).toBeNull();
-    expect(codeShowing("https://elsewhere.example", 0)).toBeNull();
-    showCode("https://treehouse.example", null);
-    expect(codeShowing("https://treehouse.example", 0)).toBeNull();
+  describe("the code a server's block shows", () => {
+    const HOME = "https://treehouse.example";
+    const MADE = 1_000_000;
+    const QUARTER_HOUR = 15 * 60_000;
+    afterEach(() => {
+      showCode(HOME, null, 0);
+      vi.unstubAllGlobals();
+    });
+
+    /** What's on this device, for every window it opens. */
+    function storage(refuses = false) {
+      const items = new Map<string, string>();
+      const or = <T>(done: () => T): T => {
+        if (refuses) throw new Error("refused");
+        return done();
+      };
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => or(() => items.get(key) ?? null),
+        setItem: (key: string, value: string) => or(() => void items.set(key, value)),
+        removeItem: (key: string) => or(() => void items.delete(key)),
+      });
+      return items;
+    }
+
+    it("lasts 15 minutes of this device's own clock, whatever the server's says", async () => {
+      storage();
+      // A server an hour slow, and one an hour fast.
+      for (const expires_at of [MADE - 45 * 60_000, MADE + 75 * 60_000]) {
+        const made = await makeCode({ makeDeviceLink: async () => ({ code: "k7qfm2xd", expires_at }) });
+        showCode(HOME, made.kind === "made" ? made.link.code : null, MADE);
+        expect(codeShowing(HOME, MADE + QUARTER_HOUR - 1)).toBe("k7qfm2xd");
+        expect(codeShowing("https://elsewhere.example", MADE)).toBeNull();
+        expect(codeShowing(HOME, MADE + QUARTER_HOUR)).toBeNull();
+      }
+    });
+
+    it("is kept on this device for a Settings opened again, and not once it has ended or run out", () => {
+      const items = storage();
+      showCode(HOME, "k7qfm2xd", MADE);
+      expect([...items.keys()]).toEqual(["linger.next.deviceCode.https://treehouse.example"]);
+      showCode(HOME, null, MADE);
+      expect([codeShowing(HOME, MADE), items.size]).toEqual([null, 0]);
+      showCode(HOME, "k7qfm2xd", MADE);
+      expect([codeShowing(HOME, MADE + QUARTER_HOUR), items.size]).toEqual([null, 0]);
+    });
+
+    it("lasts as long as the page where storage refuses, and what isn't a code is none", () => {
+      const items = storage(true);
+      showCode(HOME, "k7qfm2xd", MADE);
+      expect([codeShowing(HOME, MADE), items.size]).toEqual(["k7qfm2xd", 0]);
+      showCode(HOME, null, MADE);
+      expect(codeShowing(HOME, MADE)).toBeNull();
+      for (const junk of ["", "no", "null", "7", "{}", '{"code":7,"madeAt":1}', '{"code":"k7qfm2xd"}']) {
+        storage().set("linger.next.deviceCode.https://treehouse.example", junk);
+        expect(codeShowing(HOME, MADE), junk).toBeNull();
+      }
+    });
   });
 
   it("names the device asking, and the screen to look at", () => {

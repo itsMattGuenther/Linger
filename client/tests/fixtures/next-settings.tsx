@@ -139,8 +139,9 @@ const codes: DeviceCodes = {
   },
   answer: async (code, allow) => {
     const problem = await saving(`let-in:${code}:${allow}`, lostWords);
-    if (problem === null) deviceLinks.answer(allow);
-    return problem;
+    if (problem !== null) return problem;
+    deviceLinks.answer(allow);
+    return (await deviceLinks.replied()) ? null : lostWords;
   },
   stop: async () => {
     const problem = await saving("stop-code", lostWords);

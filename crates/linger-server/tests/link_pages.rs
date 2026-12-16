@@ -412,7 +412,9 @@ async fn an_add_link_opens_the_same_page_for_every_code_and_uses_none_up() {
 
     let resp = reqwest::Client::new()
         .post(server.url("/auth/device-link/claim"))
-        .json(&serde_json::json!({ "code": link.code, "device": "iphone" }))
+        .json(
+            &serde_json::json!({ "code": link.code, "ticket": "a".repeat(64), "device": "iphone" }),
+        )
         .send()
         .await
         .unwrap();

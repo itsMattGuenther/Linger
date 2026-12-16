@@ -566,18 +566,20 @@ pub struct AnswerDeviceLinkRequest {
 #[ts(export)]
 pub struct ClaimDeviceLinkRequest {
     pub code: String,
+    /// What it asks `POST /auth/device-link/wait` with from here on: 32 random
+    /// bytes as 64 hex characters. The new device makes it, so that when the
+    /// reply is lost it can ask again and be known for the same one.
+    pub ticket: String,
     /// What it's running on, for the question on the other device, and for the
     /// sign-in it may get.
     pub device: DeviceKind,
 }
 
-/// What a new device is told once it has used a code.
+/// What a new device is told once it has used a code, and told again if it asks
+/// again with the same ticket.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DeviceLinkClaim {
-    /// What it asks `POST /auth/device-link/wait` with from here on. The code
-    /// is used up.
-    pub ticket: String,
     /// The number the other device is showing beside its question.
     pub number: u8,
     pub server_name: String,

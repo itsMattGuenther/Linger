@@ -69,10 +69,27 @@ function plainCode(typed: string): string {
   return typed.replace(/-/g, "").toLowerCase();
 }
 
+/** A link that adds a device, as far as its code, and whatever was typed after that. No space before the code. */
+const ADD_LINK = /^((?:[a-z][a-z0-9+.-]*:\/\/)?[^\s/]+\/add\/)(.+)$/is;
+/** A whole code, plain. The letters are `DEVICE_LINK_ALPHABET`'s on the server. */
+const WHOLE_CODE = /^[a-hjkmnp-z2-9]{8}$/;
+
+/**
+ * A link that adds a device is typed off another screen, where a space between
+ * the code's halves is as good as the dash. Only a space inside the code goes:
+ * one anywhere else is words around a link, and closing those up would make
+ * them part of the server's address ("use treehouse.example/add/…") or of the
+ * code. With its space left in, it isn't read as a link.
+ */
+function codeClosedUp(raw: string): string {
+  const [, start, typed] = ADD_LINK.exec(raw.trim()) ?? [];
+  if (start === undefined || typed === undefined) return raw;
+  const code = typed.replace(/\s+/g, "");
+  return WHOLE_CODE.test(plainCode(code)) ? start + code : raw;
+}
+
 export function parsePastedLink(raw: string): PastedLink | null {
-  // A link that adds a device is typed off another screen, where a space
-  // between its halves is as good as the dash.
-  const url = toUrl(/\/add\//i.test(raw) ? raw.replace(/\s+/g, "") : raw);
+  const url = toUrl(codeClosedUp(raw));
   if (!url) return null;
 
   const baseUrl = url.origin;

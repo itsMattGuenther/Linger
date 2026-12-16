@@ -1949,7 +1949,9 @@ shows a code, the new one uses it, and the first is asked.
 - **The code is a link, shown two ways.** A square for a phone's camera, and the same link
   to type, like `treehouse.example/add/k7qf-m2xd`. A computer shows the square first. A
   phone shows the words first, with the code big enough to read across a desk, and the
-  square a press away. **Copy link** copies it, and **Stop** ends it.
+  square a press away. **Copy link** copies it, and **Stop** ends it. Settings can be closed
+  while the new device gets the app: opened again within the 15 minutes, it goes back to the
+  same code, and to the question if something has used it.
 - **The device that's signed in always shows the code, and the new one always reads it.** The
   other way round, where a new device shows a code and a signed-in person is asked to enter
   it, is how people get talked into letting a stranger in. Linger never asks for that.
@@ -1961,7 +1963,8 @@ shows a code, the new one uses it, and the first is asked.
 - **It works once, for 15 minutes, for the first to use it.** Somebody who comes second is
   told so, and told to press Don't allow on their other device, because the first may have
   been a stranger who read it off a shared screen. What they'd get is that question,
-  never an account.
+  never an account. Opening the link twice, or trying again after a lost signal, is the same
+  device and not somebody else.
 - **Changing your password, being removed, or signing out the device that made the code**
   stops anything waiting on it.
 - **Every other way it can end has words and a way on:** a no, a code that ran out or was
