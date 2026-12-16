@@ -550,7 +550,10 @@ on a world that has changed.
   own that closes the connections even when it had ended already
   (`auth::sign_out`), and a token that names no sign-in is refused, which an
   app answers by renewing. Each has a test that fails without it
-  (`tests/sign_ins.rs`).
+  (`tests/sign_ins.rs`). Then Greptile found a third: one connection resumed
+  by two of a person's sign-ins at once could be noted as the wrong one's, and
+  outlive its own sign-out. *Changed:* only the sign-in that opened a
+  connection can resume it, which took the noting away.
 
 - **#1036: a test pressed a button that was about to move.** Three tests
   press "Show the details" on a page whose picture, when it comes, pushes the

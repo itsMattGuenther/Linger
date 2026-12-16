@@ -635,34 +635,31 @@ async fn a_token_that_names_no_sign_in_is_refused_at_every_door() {
 
 // --- resuming as another sign-in --------------------------------------------------
 
-/// Signed out and back in on one device, an app may resume the session it had
-/// with the new sign-in's token. The session is the new one's from then on:
-/// ending the old one leaves it, and ending the new one doesn't miss it.
+/// A session is resumed only by the sign-in that opened it. Another of the same
+/// person's devices is told it's gone, as for anybody's, and the one that has it
+/// keeps it, so signing either out closes what that one has open and no more.
 #[tokio::test]
-async fn a_session_goes_with_the_sign_in_that_resumed_it() {
+async fn a_session_is_resumed_only_by_the_sign_in_that_opened_it() {
     let server = spawn_server().await;
     let host = bootstrap_host(&server).await;
     let computer = join_member(&server, &host.access_token, "sam").await;
-    let old = sign_in_on(&server, "sam", "linux").await;
-    let new = sign_in_on(&server, "sam", "linux").await;
-    let old_id = own_id(&server, &old.access_token).await;
-    let new_id = own_id(&server, &new.access_token).await;
+    let phone = sign_in_on(&server, "sam", "android").await;
+    let phones = own_id(&server, &phone.access_token).await;
+    let (mut on_computer, session) = connect(&server, &computer.access_token).await;
 
-    let (ws, session) = connect(&server, &old.access_token).await;
-    drop(ws);
-    let mut ws = opened(&server, resume(&new.access_token, &session)).await;
+    let mut ws = opened(&server, resume(&phone.access_token, &session)).await;
+    let told = wait_for(&mut ws, "invalid_session").await;
+    assert_eq!(told["d"]["reason"], "expired");
+    assert_connected(&mut on_computer).await;
+
+    assert_eq!(
+        end(&server, &computer.access_token, phones).await.status(),
+        204
+    );
+    assert_connected(&mut on_computer).await;
+    drop(on_computer);
+    let mut ws = opened(&server, resume(&computer.access_token, &session)).await;
     wait_for(&mut ws, "resumed").await;
-
-    assert_eq!(
-        end(&server, &computer.access_token, old_id).await.status(),
-        204
-    );
-    assert_connected(&mut ws).await;
-    assert_eq!(
-        end(&server, &computer.access_token, new_id).await.status(),
-        204
-    );
-    assert_signed_out(&mut ws).await;
 }
 
 /// A sign-in that has ended, or another person's, resumes nobody's session,

@@ -2360,9 +2360,10 @@ left. The client found the hole and started afresh anyway (a gap in `s` always m
 that), while its old seat sat out the rest of the window in the call, silent, and took
 a place in a full one.
 
-A session belongs to the sign-in whose token opened or last resumed it (#1085). Somebody who
-signs out and back in on one device may resume with the new sign-in's token, and the session
-is the new one's from then on: ending that sign-in closes it, and ending the old one doesn't.
+A session belongs to the sign-in whose token opened it, and only that one can resume it
+(#1085): ending a sign-in closes every session it has, and no other device of the same
+person's can take one over. Signing out and a new password end the session with the sign-in,
+so an app never has a good token from one sign-in and a live session from another.
 
 ### `invalid_session`
 
@@ -2373,7 +2374,7 @@ socket ends after it. The reasons:
 |---|---|---|
 | `unauthenticated` | `identify` or `resume` with a token that is not good: a bad signature, expired, naming no sign-in, or of a sign-in that has ended, alone or with every other the account had (§2). Also sent to an open session when that happens: the account was removed, its password changed, or this device was signed out, here or from another one. | Gets a fresh access token and identifies. If renewal is refused, the sign-in is over. |
 | `unknown user` | `identify` for an account that is removed (§5). | Nothing works until the host restores the account. |
-| `expired` | `resume` of a session the server no longer holds: the 120 seconds passed, or the server restarted. Or of one it can't replay whole, which ends then (#678, "Resume" above). | Identifies afresh. |
+| `expired` | `resume` of a session the server no longer holds: the 120 seconds passed, or the server restarted. Or of one that isn't this sign-in's (#1085), which is left alone. Or of one it can't replay whole, which ends then (#678, "Resume" above). | Identifies afresh. |
 
 A `resume` with a token from before a password change, or of a sign-in that has ended, is
 refused with `unauthenticated` even when the session it names is live, and the session is

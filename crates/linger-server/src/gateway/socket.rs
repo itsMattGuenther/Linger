@@ -359,22 +359,10 @@ async fn handshake(
                     .then_some(bearer),
                 Err(_) => None,
             };
-            // Good, and for another sign-in than the one the session had: it's
-            // this one's now, and asked again once it is, for the reason
-            // `identify` asks after it's in the map. Not before the first
-            // answer, or an ended sign-in could take a live one's session off
-            // it. If it ended in between, the session has nobody left.
-            let signed_in = match signed_in {
-                Some(bearer) if state.gateway.hand_session_to(&session_id, bearer) => {
-                    let still = auth::still_signed_in(&state.db.read, bearer).await.ok()?;
-                    if !still {
-                        state.gateway.close_session(&session_id).await;
-                    }
-                    still.then_some(bearer)
-                }
-                signed_in => signed_in,
-            };
-            let Some(Bearer { user_id, .. }) = signed_in else {
+            let Some(Bearer {
+                user_id, sign_in, ..
+            }) = signed_in
+            else {
                 send_control(
                     sink,
                     ServerEvent::InvalidSession {
@@ -384,11 +372,15 @@ async fn handshake(
                 .await;
                 return None;
             };
+            // Only the sign-in that opened it (#1085). An app has no other to
+            // ask with: signing out and a new password both end the session
+            // with the sign-in. Another of the person's devices that asked
+            // would take the connection, and stay on it once signed out.
             let ctl = state
                 .gateway
                 .sessions
                 .get(&session_id)
-                .filter(|e| e.value().user_id == user_id)
+                .filter(|e| e.value().user_id == user_id && e.value().sign_in == sign_in)
                 .map(|e| e.value().ctl.clone());
             // Gone (its window ran out, or the server restarted), or unable to
             // replay whole what this app missed (#678), when the session ends

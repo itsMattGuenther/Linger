@@ -35,7 +35,7 @@ use linger_core::{RoomId, SignInId, UserId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::auth::{Bearer, EndedSignIns};
+use crate::auth::EndedSignIns;
 use frame::EventJson;
 use replay::Replay;
 pub use screen_socket::screen_route;
@@ -478,7 +478,8 @@ fn room_of(event: &ServerEvent) -> Option<RoomId> {
 
 struct SessionHandle {
     user_id: UserId,
-    /// The sign-in whose token opened it, or last resumed it (#1085).
+    /// The sign-in whose token opened it, and the only one that can resume it
+    /// (#1085), so ending that one always finds it.
     sign_in: SignInId,
     ctl: mpsc::Sender<Ctl>,
     /// Its app said `boards: true` in `identify` (#987). Kept for the life of
@@ -807,30 +808,6 @@ impl Gateway {
             session.user_id == ended.user_id && ended.sign_ins.contains(&session.sign_in)
         })
         .await;
-    }
-
-    /// A session is the sign-in's that resumes it (#1085), which needn't be the
-    /// one that opened it: somebody who signed out and back in on the same
-    /// device resumes with the new one's token. Answers whether that changed,
-    /// in which case the caller has to ask again whether the sign-in is still
-    /// going: ending it before now would have missed this session.
-    fn hand_session_to(&self, session_id: &str, bearer: Bearer) -> bool {
-        let Some(mut session) = self.sessions.get_mut(session_id) else {
-            return false;
-        };
-        let changes = session.user_id == bearer.user_id && session.sign_in != bearer.sign_in;
-        if changes {
-            session.sign_in = bearer.sign_in;
-        }
-        changes
-    }
-
-    /// Hang up on one session.
-    async fn close_session(&self, session_id: &str) {
-        let ctl = self.sessions.get(session_id).map(|e| e.value().ctl.clone());
-        if let Some(ctl) = ctl {
-            let _ = ctl.send(Ctl::Close).await;
-        }
     }
 
     async fn close_sessions(&self, which: impl Fn(&SessionHandle) -> bool) {
