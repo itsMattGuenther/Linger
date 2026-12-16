@@ -16,7 +16,9 @@
 //! and nothing more.
 //!
 //! A message's link (`/message/ID`, #993) opens a page that says less still:
-//! the same few words for every link, looking nothing up.
+//! the same few words for every link, looking nothing up. So does one that adds
+//! another of somebody's own devices (`/add/CODE`, #1086), which a phone's
+//! camera opens.
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -32,6 +34,7 @@ use sha2::{Digest, Sha256};
 use crate::db::now_ms;
 use crate::error::ApiError;
 use crate::state::AppState;
+use linger_core::limits::device_link_code;
 
 const STYLE: &str = include_str!("pages/page.css");
 const SCRIPT: &str = include_str!("pages/copy.js");
@@ -55,6 +58,8 @@ pub fn router() -> Router<AppState> {
         .route("/setup/{token}", get(setup_by_path))
         .route("/sign-in", get(sign_in_by_query))
         .route("/sign-in/{code}", get(sign_in_by_path))
+        .route("/add", get(add_by_query))
+        .route("/add/{code}", get(add_by_path))
         .route("/message/{id}", get(message_page))
 }
 
@@ -98,6 +103,22 @@ async fn sign_in_by_query(
     Query(query): Query<InviteQuery>,
 ) -> Result<Response, ApiError> {
     sign_in_page(&state, &headers, query.code.as_deref().unwrap_or_default()).await
+}
+
+async fn add_by_path(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(code): Path<String>,
+) -> Response {
+    add_page(&state, &headers, &code)
+}
+
+async fn add_by_query(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<InviteQuery>,
+) -> Response {
+    add_page(&state, &headers, query.code.as_deref().unwrap_or_default())
 }
 
 async fn setup_by_path(
@@ -290,6 +311,52 @@ async fn sign_in_page(
     Ok(page.into_response())
 }
 
+/// The link that adds another of somebody's own devices (#1086), which a
+/// phone's camera opens from the square code on a computer.
+///
+/// It looks nothing up and uses nothing up: the same page for any code that
+/// could be one. A camera fetches a link before anybody taps it, and so does a
+/// chat app drawing a preview, and neither may spend a code that works once.
+/// And a page that told good codes from bad would let a stranger try them
+/// here, past the limit on using one.
+fn add_page(state: &AppState, headers: &HeaderMap, code: &str) -> Response {
+    let Some(code) = device_link_code(code) else {
+        return dead_end(
+            "This link isn\u{2019}t all here",
+            "Check it against the one on your other device, or make a new one there.",
+        )
+        .into_response();
+    };
+    let origin = link_origin(state, headers);
+    let link = format!("{origin}/add/{code}");
+    let open = app_link("add", &origin, "code", &code);
+    Page {
+        footer: ADDS_YOURS,
+        status: StatusCode::OK,
+        title: "Add this device".into(),
+        heading: "Add this device".into(),
+        body: format!(
+            "<p class=\"lede\">You made this link in Linger, on a device you\u{2019}re \
+             signed in on. It signs you in on this one too, once you say yes there.</p>\
+             <p class=\"lede\"><a class=\"open-app main\" href=\"{open}\">Open in Linger</a></p>\
+             <section><h2>Don\u{2019}t have Linger yet?</h2>\
+               <p>Get it, then come back to this page and press Open in Linger.</p>\
+               {downloads}</section>\
+             <section><h2>Nothing happened?</h2>\
+               <p>Copy the link, open Linger, and paste it into the box that says \
+                 <strong>Server or link</strong>. If it asks for your password, update \
+                 Linger first.</p>\
+               {copy}</section>\
+             <p class=\"muted\">Didn\u{2019}t make this link yourself? Close this page. \
+               Nobody gets in unless somebody says yes on the device that made it.</p>",
+            open = escape(&open),
+            downloads = downloads(),
+            copy = copy_box(&link),
+        ),
+    }
+    .into_response()
+}
+
 fn setup_page(state: &AppState, headers: &HeaderMap, token: &str) -> Response {
     let token = token.trim();
     let page = if state.setup.peek().is_none() {
@@ -415,34 +482,50 @@ fn query_value(text: &str) -> String {
     out
 }
 
+/// Where to get the app, for each kind of device.
+fn downloads() -> String {
+    format!(
+        "<ul class=\"downloads\">\
+           <li><a href=\"{RELEASES_URL}\"><strong>Windows</strong>\
+             <span>The file ending in <code>x64-setup.exe</code></span></a></li>\
+           <li><a href=\"{RELEASES_URL}\"><strong>Linux</strong>\
+             <span><code>.deb</code>, <code>.rpm</code> or <code>.AppImage</code></span></a></li>\
+           <li><a href=\"{APP_STORE_URL}\"><strong>iPhone</strong>\
+             <span>In the App Store, on the phone</span></a></li>\
+           <li><a href=\"{RELEASES_URL}\"><strong>Android</strong>\
+             <span>The file ending in <code>.apk</code>, on the phone</span></a></li>\
+         </ul>"
+    )
+}
+
+/// The link, to paste into Linger, with its Copy button.
+fn copy_box(link: &str) -> String {
+    format!(
+        "<div class=\"copy\">\
+           <code id=\"link\" class=\"link\">{}</code>\
+           <button id=\"copy\" type=\"button\" hidden>Copy</button>\
+         </div>",
+        escape(link)
+    )
+}
+
 /// The three steps: get the app, paste the link (or open it in Linger), finish
 /// in the app.
 fn steps(link: &str, open: &str, last_heading: &str, last: &str) -> String {
-    let link = escape(link);
+    let downloads = downloads();
+    let copy = copy_box(link);
     let open = escape(open);
     let last_heading = escape(last_heading);
     let last = escape(last);
     format!(
         "<ol class=\"steps\">\
            <li><h2>Get Linger</h2>\
-             <ul class=\"downloads\">\
-               <li><a href=\"{RELEASES_URL}\"><strong>Windows</strong>\
-                 <span>The file ending in <code>x64-setup.exe</code></span></a></li>\
-               <li><a href=\"{RELEASES_URL}\"><strong>Linux</strong>\
-                 <span><code>.deb</code>, <code>.rpm</code> or <code>.AppImage</code></span></a></li>\
-               <li><a href=\"{APP_STORE_URL}\"><strong>iPhone</strong>\
-                 <span>In the App Store, on the phone</span></a></li>\
-               <li><a href=\"{RELEASES_URL}\"><strong>Android</strong>\
-                 <span>The file ending in <code>.apk</code>, on the phone</span></a></li>\
-             </ul>\
+             {downloads}\
              <p class=\"muted\">On Arch or Omarchy, or stuck on a step? \
                <a href=\"{GUIDE_URL}\">The guide</a> goes through each one.</p></li>\
            <li><h2>Open it and paste this link</h2>\
              <p>Into the box that says <strong>Server or link</strong>.</p>\
-             <div class=\"copy\">\
-               <code id=\"link\" class=\"link\">{link}</code>\
-               <button id=\"copy\" type=\"button\" hidden>Copy</button>\
-             </div>\
+             {copy}\
              <p class=\"open\"><span>Already have Linger?</span> \
                <a class=\"open-app\" href=\"{open}\">Open in Linger</a></p>\
              <p class=\"muted\">Nothing happened? Paste the link instead.</p></li>\
@@ -482,6 +565,9 @@ fn dead_end(heading: &str, said: &str) -> Page {
 
 /// The line under an invite's, a setup link's and a sign-in link's page.
 const WAY_IN: &str = "Linger has no public sign-up: a link like this is the only way in.";
+/// The line under the page that adds a device (#1086).
+const ADDS_YOURS: &str =
+    "A link like this works once, for 15 minutes, and not until you say yes on your other device.";
 /// The line under a message's link's page (#993).
 const STAYS_IN: &str =
     "Nothing said on a Linger server is shown on the web: it stays with the people on it.";

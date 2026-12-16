@@ -1,12 +1,13 @@
 //! "Open in Linger" (#607): the invite page's button is a `linger://` link,
 //! and the computer hands it to Linger.
 //!
-//! Three shapes, carrying only a server and the code or token (PROTOCOL §2.2):
+//! Four shapes, carrying only a server and the code or token (PROTOCOL §2.2):
 //!
 //! ```text
 //! linger://invite?server=linger.example&code=CODE
 //! linger://setup?server=linger.example&token=TOKEN
 //! linger://sign-in?server=linger.example&code=CODE    (#581)
+//! linger://add?server=linger.example&code=CODE        (#1086)
 //! ```
 //!
 //! The link comes from outside the app: any web page can point a browser at
@@ -92,7 +93,7 @@ pub fn link_offered(offered: tauri::State<'_, Offered>) -> Option<String> {
 const MOST: usize = 1024;
 
 /// A `linger://` link as the link a person would paste, or `None` for
-/// anything that isn't exactly one of the three shapes.
+/// anything that isn't exactly one of the four shapes.
 #[must_use]
 pub fn pasted_link(raw: &str) -> Option<String> {
     if raw.len() > MOST {
@@ -111,6 +112,7 @@ pub fn pasted_link(raw: &str) -> Option<String> {
     let kind = url.host_str()?;
     let (key, valid): (&str, fn(&str) -> bool) = match kind {
         "invite" | "sign-in" => ("code", is_code),
+        "add" => ("code", is_device_code),
         "setup" => ("token", is_token),
         _ => return None,
     };
@@ -136,6 +138,7 @@ pub fn pasted_link(raw: &str) -> Option<String> {
     Some(match kind {
         "invite" => format!("{origin}/invite/{secret}"),
         "sign-in" => format!("{origin}/sign-in/{secret}"),
+        "add" => format!("{origin}/add/{secret}"),
         _ => format!("{origin}/setup?token={secret}"),
     })
 }
@@ -209,6 +212,12 @@ fn is_code(code: &str) -> bool {
     (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+/// A code that adds a device (#1086): exactly as a page writes one, so without
+/// the dash it's shown to people with.
+fn is_device_code(code: &str) -> bool {
+    linger_core::limits::device_link_code(code).as_deref() == Some(code)
+}
+
 /// A setup token: hex (the server's `setup::SetupState`).
 fn is_token(token: &str) -> bool {
     (1..=128).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_hexdigit())
@@ -269,6 +278,31 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_adds_a_device_becomes_the_link_a_person_would_paste() {
+        // Exactly as its page writes it (`routes/pages.rs`, `app_link`), with
+        // an 8 and a 9, which an invite's code never has.
+        assert_eq!(
+            pasted_link("linger://add?server=linger.example&code=k7qfm89d").as_deref(),
+            Some("https://linger.example/add/k7qfm89d")
+        );
+        assert_eq!(
+            pasted_link("linger://add?server=https%3A%2F%2Flinger.example%3A8443&code=k7qfm2xd")
+                .as_deref(),
+            Some("https://linger.example:8443/add/k7qfm2xd")
+        );
+        for raw in [
+            "linger://add?server=linger.example",
+            "linger://add?server=linger.example&token=0123abcd",
+            "linger://add?server=linger.example&code=k7qf",
+            "linger://add?server=linger.example&code=k7qfm2x0",
+            "linger://add?server=linger.example&code=k7qf-m2xd",
+            "linger://add?server=linger.example&code=k7qfm2xd&allow=true",
+        ] {
+            assert_eq!(pasted_link(raw), None, "{raw}");
+        }
+    }
+
+    #[test]
     fn a_setup_link_keeps_its_token() {
         assert_eq!(
             pasted_link("linger://setup?server=linger.example&token=0123abcdef").as_deref(),
@@ -286,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn anything_but_the_three_shapes_is_dropped() {
+    fn anything_but_the_four_shapes_is_dropped() {
         for raw in [
             "",
             "linger://",

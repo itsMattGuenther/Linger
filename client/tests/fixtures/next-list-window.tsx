@@ -144,6 +144,7 @@ import { GUILD, guild, LISBON, lisbon, serverInfo } from "./next/servers";
 import { saveSession, voiceInThePage } from "../../src/lib/ipc";
 import { browserWorld } from "../../src/lib/pageVoice";
 import { FakeSfu, fakeMicrophone, realAudio, type Received } from "./next/sfu";
+import { fakeDeviceLinks } from "./next/deviceLinks";
 import { signInsOn } from "./next/signIns";
 import releaseLine from "../../src/next/core/release-line.json";
 
@@ -942,6 +943,9 @@ const PUSH_RELAY = "https://relay.example";
 let pushDevices = 0;
 let pushFailed = false;
 
+/** Codes that add another device (#1086), for the phone's Settings and for signing in: the spec plays the other device (`next/deviceLinks.ts`). */
+const deviceLinks = fakeDeviceLinks({ note, serverName: names[SERVER]?.name ?? "" });
+
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -1030,6 +1034,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     }
     return signedIn();
   }
+  const aboutCode = deviceLinks.routes(method, path, body, signedIn);
+  if (aboutCode) return aboutCode;
   if (path === "/read") return json(state.read);
   // Where you're signed in (#1085), from the phone's Settings.
   if (path === "/me/sign-ins") return signInsLost ? refuse(500, "INTERNAL", "The server couldn't answer just now.") : json({ sign_ins: signInsOn("iphone", Date.now()) });

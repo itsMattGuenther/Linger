@@ -753,6 +753,143 @@
   user-select: text;
 }
 
+/* Add Another Device (#1086): the square code beside what to do with it, or
+   over it where there's no room beside. */
+.nx-set-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-5);
+}
+
+.nx-set-add-words {
+  display: flex;
+  flex: 1 1 var(--settings-square);
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.nx-set-square {
+  display: block;
+  flex: none;
+  width: var(--settings-square);
+  max-width: 100%;
+  border-radius: var(--radius-md);
+}
+
+.nx-set-square-light {
+  fill: var(--square-light);
+}
+
+.nx-set-square-dark {
+  fill: var(--square-dark);
+}
+
+/* A system in high contrast recolors what it can: not this, or no camera reads it. */
+@media (forced-colors: active) {
+  .nx-set-square {
+    forced-color-adjust: none;
+  }
+}
+
+/* The link to type by hand, its code whole on one line. */
+.nx-set-code {
+  align-self: stretch;
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font: var(--text-body) / var(--leading-body) var(--font-mono);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.nx-set-code-end {
+  white-space: nowrap;
+}
+
+/* The phone holds it up to be typed somewhere else, so the code is what's big. */
+.nx-set-code[data-phone="yes"] {
+  padding: var(--space-4);
+}
+
+.nx-set-code[data-phone="yes"] .nx-set-code-end {
+  display: block;
+  font-size: calc(var(--text-display) * 1.36);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* The device that used it, asking. */
+.nx-set-letin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.nx-set-letin-panel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.nx-set-letin-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.nx-set-letin-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-name);
+  line-height: var(--leading-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* On the phone it's the sheet's, in the middle, with the buttons under a thumb. */
+.nx-set-letin[data-phone="yes"] {
+  gap: var(--space-5);
+}
+
+.nx-set-letin[data-phone="yes"] .nx-set-letin-panel {
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: center;
+}
+
+.k-sheet .nx-set-letin[data-phone="yes"] {
+  padding: var(--space-6) var(--space-5);
+}
+
+.nx-set-letin-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nx-set-letting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+}
+
 /* A sign-in link the host just made for somebody (#581). */
 .nx-set-signin-link {
   display: flex;

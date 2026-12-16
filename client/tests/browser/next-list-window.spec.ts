@@ -542,6 +542,11 @@ test.describe("adding a server you're already on", () => {
     await box.press("Enter");
     await expect(page.getByText("You're already signed in to The Good Company.")).toBeVisible();
     expect((await did(page)).filter((line) => line === `GET ${HOME}/health`)).toHaveLength(asked);
+    // Nor with a code that adds a device (#1086), which isn't used up by it.
+    await box.fill("good-company.example/add/k7qf-m2xd");
+    await box.press("Enter");
+    await expect(page.getByText("You're already signed in to The Good Company.")).toBeVisible();
+    expect((await did(page)).filter((line) => line.startsWith("claim:"))).toEqual([]);
   });
 
   test("the voice bar stays in reach under the sign-in", async ({ page }) => {

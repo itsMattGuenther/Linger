@@ -54,7 +54,7 @@ export interface SignInRow {
  * (from before #1085, until it's updated), or said a kind this app is too old
  * to know, is another device.
  */
-function nameOf(device: DeviceKind | null): string {
+export function nameOf(device: DeviceKind | null): string {
   switch (device) {
     case "windows":
       return "Windows computer";

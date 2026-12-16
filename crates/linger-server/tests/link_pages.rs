@@ -154,6 +154,10 @@ async fn every_way_in_offers_the_iphone_app() {
     let setup = get(&server, &format!("/setup?token={token}")).await;
     offers_it(&setup.text().await.unwrap());
 
+    // Where a new phone lands from the square code of one that's signed in (#1086).
+    let add = get(&server, "/add/k7qfm2xd").await;
+    offers_it(&add.text().await.unwrap());
+
     let host = common::bootstrap_host(&server).await;
     let invite = make_invite(&server, &host.access_token, serde_json::json!({})).await;
     let page = get(&server, &format!("/invite/{}", invite.code)).await;
@@ -362,4 +366,84 @@ async fn the_api_still_answers_in_json() {
     assert_eq!(resp.status(), 200);
     let preview: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(preview["valid"], true);
+}
+
+/// The link that adds a device (#1086): the camera's own look at it, and a
+/// preview's, must neither spend the code nor learn whether it's a good one.
+#[tokio::test]
+async fn an_add_link_opens_the_same_page_for_every_code_and_uses_none_up() {
+    let server = common::spawn_server().await;
+    let host = common::bootstrap_host(&server).await;
+    rename_server(&server, &host.access_token, "The Good Company").await;
+    let link: linger_core::wire::DeviceLink = reqwest::Client::new()
+        .post(server.url("/me/device-link"))
+        .bearer_auth(&host.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let resp = get(&server, &format!("/add/{}", link.code)).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["cache-control"], "no-store");
+    assert_eq!(resp.headers()["referrer-policy"], "no-referrer");
+    let real = resp.text().await.unwrap();
+    assert!(
+        real.contains(&format!(">{}/add/{}</code>", server.base, link.code)),
+        "the link to paste: {real}"
+    );
+    let open = format!(
+        "href=\"linger://add?server={}&amp;code={}\"",
+        encoded(&server.base),
+        link.code
+    );
+    assert!(real.contains(&open), "Open in Linger as {open}: {real}");
+    for private in ["The Good Company", "matt"] {
+        assert!(!real.contains(private), "says nothing of {private}");
+    }
+
+    // Any other code gets the same page, and so does one that's used.
+    let made_up = get(&server, "/add/k7qfm2xd").await;
+    assert_eq!(made_up.status(), 200);
+    let made_up = made_up.text().await.unwrap();
+    assert_eq!(made_up.replace("k7qfm2xd", &link.code), real);
+
+    let resp = reqwest::Client::new()
+        .post(server.url("/auth/device-link/claim"))
+        .json(
+            &serde_json::json!({ "code": link.code, "ticket": "a".repeat(64), "device": "iphone" }),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "looking at the page didn't use it");
+    let used = get(&server, &format!("/add/{}", link.code)).await;
+    assert_eq!(used.text().await.unwrap(), real);
+
+    // As it's shown, dash and capitals, the page still carries the code plain.
+    let (first, rest) = link.code.split_at(4);
+    let typed = format!("/add/{}-{}", first.to_uppercase(), rest);
+    assert_eq!(get(&server, &typed).await.text().await.unwrap(), real);
+    let asked = get(&server, &format!("/add?code={}", link.code)).await;
+    assert_eq!(asked.text().await.unwrap(), real);
+}
+
+#[tokio::test]
+async fn half_an_add_link_says_to_check_it_and_repeats_none_of_it() {
+    let server = common::spawn_server().await;
+    for path in [
+        "/add",
+        "/add/k7qf",
+        "/add/k7qfm2x0",
+        "/add/%22%3E%3Cscript%3E",
+    ] {
+        let resp = get(&server, path).await;
+        assert_eq!(resp.status(), 404, "{path}");
+        let html = resp.text().await.unwrap();
+        assert!(html.contains("all here"), "{path}: {html}");
+        assert!(!html.contains("k7qf"), "{path}: {html}");
+        assert!(!html.contains("\"><script>"), "{path}: {html}");
+    }
 }

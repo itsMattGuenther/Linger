@@ -29,7 +29,8 @@ for tools other than the app. The app reads `retry_after_ms`.
 Standard codes: `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`,
 `VALIDATION_FAILED`, `INVITE_INVALID`, `INVITE_EXPIRED`, `QUOTA_EXCEEDED`,
 `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `CONFLICT`, `INTERNAL`,
-`DISPLAY_NAME_TAKEN` (§2, #574).
+`DISPLAY_NAME_TAKEN` (§2, #574), `DEVICE_LINK_INVALID` and `DEVICE_LINK_USED`
+(§2, "Adding another device", #1086).
 
 Codes are additive: a newer server may send one an older client has never heard of.
 The client reads an unknown code as `INTERNAL` and shows `message` as it is, which is
@@ -58,8 +59,8 @@ from the fresh one minted just after it. Clients treat the token as opaque and n
 it.
 
 **One sign-in, and what ends it** (#1085). A **sign-in** is one refresh token family:
-signing in, joining, setting up, a sign-in link and a password change each start one, and
-renewing keeps it. Its id is the family's, a UUIDv7, so it also says when it began. Each
+signing in, joining, setting up, a sign-in link, a password change and being let in by
+another device (#1086, below) each start one, and renewing keeps it. Its id is the family's, a UUIDv7, so it also says when it began. Each
 access token names the sign-in it came from (the `fam` claim), and works only while that
 sign-in has a live refresh token. So ending one refuses its access tokens at once, as ending
 them all does. A token with no `fam`, from a server before #1085, is refused like one that
@@ -97,7 +98,8 @@ POST /auth/sign-in-link { code, new_password, device? }
                      →  { access_token, refresh_token, expires_in, user }
 ```
 
-The two sign-in link endpoints are §5's "Sign-in links" (#581).
+The two sign-in link endpoints are §5's "Sign-in links" (#581), and the ones under
+`device-link` are "Adding another device", below.
 
 **`device`** (#1085) is the kind of device the app is running on, and the only thing about
 it the server is told or keeps:
@@ -139,6 +141,88 @@ then every 14 days, however often the window renews (an hour
 later if it has just renewed, and may be sending). A server from before it answers `NOT_FOUND`, and the app
 says the server needs updating to share from the share sheet.
 
+### Adding another device (#1086, SPEC §4.23)
+
+A device that's signed in shows a code, a new one uses it, and the first is asked whether to
+let it in. The new device sends no password, and a code alone never lets anybody in: that
+takes the yes.
+
+```
+POST   /me/device-link          → { code, expires_at }       # a new code, in place of your last; 20/hour
+GET    /me/device-link          → DeviceLinkState            # what became of it
+DELETE /me/device-link          → 204                        # stop showing it
+POST   /auth/device-link/answer { refresh_token, code, allow }         → 204
+POST   /auth/device-link/claim  { code, ticket, device }               # no sign-in; 10/minute an address
+                                → { number, server_name, username, expires_at }
+POST   /auth/device-link/wait   { ticket } → DeviceLinkWait            # no sign-in
+```
+
+```ts
+type DeviceLinkState =                       // to the device showing the code
+  | { state: "waiting" }                     // nothing has used it
+  | { state: "asked"; device: DeviceKind; number: number }   // something has: say yes or no
+  | { state: "approved" }                    // yes, and the new device hasn't collected its sign-in
+  | { state: "in" }                          // it has
+  | { state: "gone" }                        // none: run out, stopped, refused, or never made
+type DeviceLinkWait =                        // to the new device
+  | { state: "waiting" }
+  | { state: "refused" }                     // no
+  | { state: "gone" }                        // run out, stopped, or its maker's sign-in ended
+  | { state: "in"; auth: AuthResponse }      // yes: the same answer as POST /auth/login
+```
+
+- **The code** is eight letters and digits from 31 (`DEVICE_LINK_ALPHABET`: no `i`, `l`,
+  `o`, `0` or `1`, which people mix up), shown to people in two halves, `k7qf-m2xd`.
+  Capitals, spaces and the dash don't count. It works for 15 minutes
+  (`DEVICE_LINK_TTL_MINS`) from being made, and everything about it ends then: the
+  question, the ticket and the answer.
+- **A code belongs to the sign-in that made it** (the `fam` claim, above), which has one at
+  a time: making another ends the last. Only that sign-in can watch it, stop it or answer
+  for it. Any other, the same person's included, is told `DEVICE_LINK_INVALID`, because the
+  person has to be looking at the screen that shows the number.
+- **Using it** (`claim`) works once, for the first ticket to ask, whatever happens next. Everybody
+  after is told `409 DEVICE_LINK_USED`, and their app says to press Don't allow on the other
+  device: somebody who read the code off a shared screen may have been quicker. A code
+  that's made up, run out, stopped or refused is `422 DEVICE_LINK_INVALID`. `number` is two
+  digits, 10 to 99, shown on both devices for the person to compare; `device` is §2's word,
+  and only what the new device says it is.
+- **The ticket** is the new device's own: 32 random bytes as 64 hex characters, made before it
+  first asks, and anything else is `422 VALIDATION_FAILED`. It's what `wait` is asked with.
+  The device makes it so that a lost reply to `claim` can be asked for again: the same
+  ticket is told the same thing, the same number included, whatever has been answered since,
+  and `wait` says where it has got to. With a ticket from the server, a device that never
+  heard its own would be told that somebody else had the code.
+- **The answer** proves itself with the refresh token, which isn't spent, for the reason
+  `POST /auth/share-sign-in` does, and with the same refusals: a token already spent is a
+  replay, and ends that sign-in. The app sends nothing else with that token while it's on
+  its way. Before anything has used the code it's `409 CONFLICT`. Saying the same thing
+  twice is fine. A no after a yes still counts until the new device has its sign-in, and
+  then it's `409 CONFLICT`: the way to end it is `DELETE /me/sign-ins/:id` (§5).
+- **The sign-in is made when the new device asks** (`wait`), not at the yes, so a device that
+  has gone away leaves nothing behind. In the one transaction that makes it, the server
+  looks again that the sign-in that made the code is still going. So a password change, a
+  removal, or signing the maker out either comes first, and the new device is told `gone`,
+  or comes after, and treats the new sign-in like any other. After that the two have
+  nothing to do with each other.
+- **An answer lost on the way is given again.** Asked with the same ticket, the server hands
+  over the same sign-in, never a second, until the code's time is up or that sign-in ends.
+  A new device whose Cancel is pressed after an answer was lost asks once more, and signs
+  out of what it's given. If that's lost too, the sign-in stays in the person's list (§5).
+- **Both ask every two seconds**, and only while somebody can see the screen that shows the
+  answer. Neither `GET /me/device-link` nor `wait` is limited. `claim` is
+  (`RATE_DEVICE_LINK_CLAIM`, an address), counted before the code is looked at, and so is
+  making one (`RATE_DEVICE_LINK_CREATE`, a person).
+- **`expires_at` is by the server's clock**, which can be minutes away from a device's, so the app
+  never compares the two. It counts 15 minutes of its own from when it got the code, to know
+  whether to go back to it, and asks the server what became of it.
+- **All of it is in memory.** Codes and tickets are held as hashes. The one thing held as it
+  is, is the answer with a sign-in in it, until its code's time is up. A server that
+  restarts forgets every code, which both sides read as `gone`.
+
+A server from before #1086 answers `NOT_FOUND` to all of them. The app says the server needs
+an update, and shows its address and your username to sign in with as before. The link a code
+is shown as is §2.2's.
+
 A new account (from `POST /auth/register` or `POST /setup`) starts with a
 name style whose fill is the hued palette color the fewest active people on
 the server wear, ties going around the color wheel in steps of seven (SPEC
@@ -172,6 +256,13 @@ says it has been used, and any other dead one that it doesn't work (`404`), neit
 naming anybody. Opening the page doesn't use the link. Only an invite-shaped code (lowercase base32) or a hex token
 is ever looked up or written into the page.
 
+`GET /add/:code` (and `/add?code=`) is where a phone's camera lands from the square code of
+"Adding another device" (#1086, above): **Open in Linger** first, since the phone may have
+it already, then where to get it, and the link to copy and paste. It looks nothing up, so
+the page is the same for a good code, a dead one and a made-up one, and whoever opens it
+learns nothing about whose it is. It doesn't use the code. Something that couldn't be a
+code (`device_link_code`) is a `404`.
+
 The page is inert: its one style sheet and one script (the Copy button) are fixed,
 and their hashes are its whole `Content-Security-Policy`
 (`default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…'; base-uri 'none';
@@ -191,6 +282,7 @@ It carries the server and the code or token, and nothing else:
 linger://invite?server=linger.example&code=CODE
 linger://setup?server=linger.example&token=TOKEN
 linger://sign-in?server=linger.example&code=CODE     (#581, on a sign-in link's page)
+linger://add?server=linger.example&code=CODE         (#1086, on the page that adds a device)
 linger://shared                                      (#785, the iPhone's share extension)
 ```
 
@@ -200,7 +292,7 @@ letters, digits and `-._~` is percent-encoded. The desktop installers, the Linux
 menu entries and the phone app's intent filter register the scheme. The app reads
 the link strictly (`client/src-tauri/src/deep_link.rs`): exactly one shape, those
 two parameters once each, a host the paste box would accept, a code of letters and
-digits, a hex token, or it's dropped. It turns it into the `https://` link above and
+digits (for `add`, eight of its alphabet with no dash), a hex token, or it's dropped. It turns it into the `https://` link above and
 puts that in the **Server or link** box, with the paste box's own rules after that
 (an invite still makes a new account). Nothing is contacted until the person presses
 Continue, so a page can't make the app reach any server by itself.
@@ -215,12 +307,16 @@ server.
 https://linger.example/setup?token=…   first-run link, printed to the console
 https://linger.example/invite/CODE     an invite (?code=CODE is also accepted)
 https://linger.example/sign-in/CODE    a sign-in link (§5, #581; ?code=CODE too)
+https://linger.example/add/CODE        adds one of your devices (above, #1086; ?code=CODE too)
 https://linger.example/message/ID      a message's link (#993, below): pasted, it's the server's address
 linger.example                         no path: sign in to an existing account
 ```
 
 An app from before sign-in links reads one as a bare address and goes to signing in,
-which is harmless: the link is still unused.
+which is harmless: the link is still unused. One from before #1086 does the same with an
+`/add/` link pasted or typed, and drops a `linger://add` one, so **Open in Linger** brings
+it forward and fills in nothing. The page says what to do then: paste the link, and if
+Linger asks for a password, update it first.
 
 **A message's link** (SPEC §4.7, #993). **Copy link** in a message's menu copies
 `https://linger.example/message/ID`, where `ID` is the message's id as the wire writes

@@ -89,6 +89,35 @@
   font-weight: 600;
 }
 
+/* Waiting to be let in (#1086): the number in the middle of the screen, and
+   Cancel at its foot. */
+.nx-signin-letin {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.nx-signin-letin-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  text-align: center;
+}
+
+.nx-signin-letin-foot {
+  display: flex;
+}
+
+.nx-signin-username {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
 .nx-signin-problem {
   margin: 0;
   color: var(--text-danger);

@@ -381,7 +381,7 @@ pub async fn still_signed_in(db: &SqlitePool, bearer: Bearer) -> Result<bool, Ap
 // Refresh tokens
 // ---------------------------------------------------------------------------
 
-fn new_opaque_token() -> String {
+pub(crate) fn new_opaque_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
@@ -446,6 +446,52 @@ pub async fn issue_refresh_family(
     let mut conn = db.acquire().await?;
     let token = insert_refresh_token(&mut conn, user_id, &sign_in, now_ms()).await?;
     Ok((sign_in.id, token))
+}
+
+/// A sign-in [`add_sign_in`] wrote.
+pub struct AddedSignIn {
+    pub id: SignInId,
+    pub refresh_token: String,
+    /// The account's `token_generation`, to mint its access token with.
+    pub generation: i64,
+}
+
+/// Start a new sign-in for somebody another of their devices vouched for
+/// (#1086), or `None` if they've been removed.
+///
+/// On the caller's transaction, with the generation read in it too: the caller
+/// checks there that what vouched still stands, and a password change can't
+/// land between that and this, and leave behind a sign-in it meant to end
+/// (#496).
+pub async fn add_sign_in(
+    conn: &mut SqliteConnection,
+    user_id: UserId,
+    device: DeviceKind,
+    now: i64,
+) -> Result<Option<AddedSignIn>, sqlx::Error> {
+    // Seen now, as signing in with a password is.
+    let generation: Option<i64> = sqlx::query_scalar(
+        "UPDATE users SET last_seen_at = ? WHERE id = ? AND deactivated_at IS NULL
+         RETURNING token_generation",
+    )
+    .bind(now)
+    .bind(user_id.to_vec())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(generation) = generation else {
+        return Ok(None);
+    };
+    let sign_in = SignInFacts {
+        id: SignInId::new(),
+        device: Some(device.as_str().to_owned()),
+        part_of: None,
+    };
+    let refresh_token = insert_refresh_token(conn, user_id, &sign_in, now).await?;
+    Ok(Some(AddedSignIn {
+        id: sign_in.id,
+        refresh_token,
+        generation,
+    }))
 }
 
 pub enum RefreshOutcome {
@@ -568,6 +614,44 @@ pub async fn rotate_refresh(
         generation,
         new_token,
     })
+}
+
+/// What a refresh token proves ([`prove`]).
+pub enum Proof {
+    /// It's this person's, from this sign-in of theirs, and it's current.
+    Good { user_id: UserId, sign_in: SignInId },
+    /// Refused, as a refresh would be ([`RefreshOutcome::Rejected`]).
+    Rejected,
+    /// Used already, and its sign-in the caller's to end, as
+    /// [`RefreshOutcome::Spent`] is.
+    Spent { user_id: UserId, sign_in: SignInId },
+}
+
+/// Who a refresh token says is asking, without spending it: for what takes
+/// more than an access token, like letting another device in (#1086). A leaked
+/// 15-minute token mustn't be able to become a sign-in of its own.
+pub async fn prove(db: &SqlitePool, token: &str) -> anyhow::Result<Proof> {
+    let mut conn = db.acquire().await?;
+    let Some(Presented {
+        user_id,
+        sign_in,
+        expires_at,
+        revoked_at,
+        ..
+    }) = presented(&mut conn, token).await?
+    else {
+        return Ok(Proof::Rejected);
+    };
+    let sign_in = sign_in.id;
+    if revoked_at.is_some() {
+        return Ok(Proof::Spent { user_id, sign_in });
+    }
+    // Removal ends every sign-in, so a removed member's token is spent by the
+    // line above.
+    if expires_at <= now_ms() {
+        return Ok(Proof::Rejected);
+    }
+    Ok(Proof::Good { user_id, sign_in })
 }
 
 /// What came of asking for a share window's sign-in ([`share_family`]).

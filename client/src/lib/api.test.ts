@@ -448,8 +448,9 @@ describe("a borrowed sign-in (the Buddy list client's other windows)", () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 
-  it("has no refresh token to spend", () => {
+  it("has no refresh token to spend, so it can't let another device in (#1086)", async () => {
     const { api } = borrower();
+    await expect(api.answerDeviceLink("k7qfm2xd", true)).rejects.toThrow("a borrowed sign-in can't ask for another");
     expect(() => api.refreshToken).toThrow("a borrowed sign-in has no refresh token");
   });
 });
@@ -572,5 +573,49 @@ describe("a share window's sign-in", () => {
     await answer("/auth/share-sign-in", refusal(404, "NOT_FOUND"));
     await expect(share).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
+  // Letting a device in (#1086) proves itself with the same token, so it goes
+  // through the same gate.
+  it("a yes to another device waits for a renewal and goes with the new token, and a renewal waits for it", async () => {
+    const { api, asked, answer } = routed();
+    const paths = () => asked.map((one) => one.path);
+    const none = () => new Response(null, { status: 204 });
+    const me = api.me();
+    await answer("/me", refusal(401, "UNAUTHENTICATED"));
+    await vi.waitFor(() => expect(paths()).toContain("/auth/refresh"));
+    const yes = api.answerDeviceLink("k7qfm2xd", true);
+    await new Promise((settle) => setTimeout(settle, 10));
+    expect(paths()).not.toContain("/auth/device-link/answer");
+    await answer("/auth/refresh", Response.json(FRESH));
+    await vi.waitFor(() => expect(paths()).toContain("/auth/device-link/answer"));
+    expect(asked.find((one) => one.path === "/auth/device-link/answer")?.body).toEqual({ refresh_token: "new-refresh", code: "k7qfm2xd", allow: true });
+
+    // Refused again while the yes is on its way: no renewal until it's answered.
+    const again = api.serverInfo();
+    await answer("/server", refusal(401, "UNAUTHENTICATED"));
+    await new Promise((settle) => setTimeout(settle, 10));
+    expect(paths().filter((path) => path === "/auth/refresh")).toHaveLength(1);
+    await answer("/auth/device-link/answer", none());
+    await yes;
+    await answer("/auth/refresh", Response.json({ ...FRESH, refresh_token: "newer-refresh" }));
+    expect(asked.filter((one) => one.path === "/auth/refresh").at(-1)?.body).toEqual({ refresh_token: "new-refresh" });
+    await answer("/server", Response.json({}));
+    await again;
+    await answer("/me", Response.json({}));
+    await me;
+  });
+
+  it("a no that couldn't be sent lets the next renewal go", async () => {
+    const { api, asked, answer } = routed();
+    const no = api.answerDeviceLink("k7qfm2xd", false);
+    await answer("/auth/device-link/answer", refusal(409, "CONFLICT"));
+    await expect(no).rejects.toMatchObject({ code: "CONFLICT" });
+    const me = api.me();
+    await answer("/me", refusal(401, "UNAUTHENTICATED"));
+    await answer("/auth/refresh", Response.json(FRESH));
+    await answer("/me", Response.json({}));
+    await me;
+    expect(asked.map((one) => one.path)).toEqual(["/auth/device-link/answer", "/me", "/auth/refresh", "/me"]);
   });
 });

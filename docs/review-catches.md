@@ -538,6 +538,29 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1091 (3 catches): replies that were lost, or crossed, while adding a
+  device.** The server made the ticket a new device waits with, so one whose
+  first reply was lost had used the code without knowing, and trying again
+  told it a stranger had. Cancel after a lost answer left a sign-in nobody
+  held. And a look at the code that landed before the reply to Don't allow
+  called it a code that had run out. Caught by the fresh review. *Missed
+  because* the tests lost the request, never the reply: the server either
+  heard or it didn't, and never heard without the app knowing. *Changed:* the
+  new device makes the ticket and the same one is told the same thing again,
+  Cancel asks once more after a lost answer, and looks wait while a yes or a
+  no is out. The fake server can now lose or hold a reply it has acted on
+  (`replies`, `tests/fixtures/next/deviceLinks.ts`).
+- **#1091 (3 catches): a code that only worked if Settings stayed open.** The
+  code on show was kept in the page, so closing the Settings window while the
+  phone got the app left nowhere to say yes. Its end was told by comparing the
+  server's clock with the computer's. And words pasted in front of the link
+  were closed up into the server's address. Caught by the fresh review.
+  *Missed because* the tests went to another section and back, in one page, on
+  one clock, with the link alone in the box, and nobody walked through what a
+  person does in the minutes between. *Changed:* the code is kept on the
+  device until it ends (`core/deviceLink.ts`), timed by its own clock, and
+  only spaces inside a whole code are dropped. The fake server's clock is an
+  hour slow.
 - **#1090 (2 catches): two ways a phone signed out from elsewhere stayed
   connected.** Ending a sign-in was written, then its connections closed, in
   the one request, so a caller that hung up in between left the phone

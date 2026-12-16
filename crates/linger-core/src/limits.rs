@@ -173,6 +173,34 @@ pub const SIGN_IN_LINK_CHARS: usize = 26;
 /// over another app and for them to use it, and short enough that one lying
 /// in a chat history is soon useless.
 pub const SIGN_IN_LINK_TTL_HOURS: i64 = 24;
+/// The letters and digits a code for adding a device is made of (#1086): no i,
+/// l, o, 0 or 1, because people read it off one screen and type it on another.
+pub const DEVICE_LINK_ALPHABET: &[u8; 31] = b"abcdefghjkmnpqrstuvwxyz23456789";
+/// How many of them. Short enough to type, and about 40 bits: with a code
+/// good for 15 minutes, a limit on tries ([`RATE_DEVICE_LINK_CLAIM`]) and a
+/// yes still needed, guessing one gets nobody in.
+pub const DEVICE_LINK_CHARS: usize = 8;
+/// How long one works. Long enough to go and get the app first.
+pub const DEVICE_LINK_TTL_MINS: i64 = 15;
+
+/// Somebody's typing of a code for adding a device, as the code it means:
+/// capitals, spaces and the dash it's shown with don't count. `None` for
+/// anything that can't be one.
+#[must_use]
+pub fn device_link_code(typed: &str) -> Option<String> {
+    // Many times what a code needs, dashes and all, and nothing is read past it.
+    if typed.len() > 64 {
+        return None;
+    }
+    let code: String = typed
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let good =
+        code.len() == DEVICE_LINK_CHARS && code.bytes().all(|b| DEVICE_LINK_ALPHABET.contains(&b));
+    good.then_some(code)
+}
 
 /// A client's answer to the forwarding server's offer (SPEC §4.14, PROTOCOL
 /// §8). The answer carries a few hundred bytes for every other person in the
@@ -326,6 +354,11 @@ pub const RATE_SIGN_IN_LINK_CREATE: (u32, u64) = (10, 3_600);
 /// handful an hour is plenty, and an app asking in a loop can't fill the
 /// table with sign-ins.
 pub const RATE_SHARE_SIGN_IN: (u32, u64) = (10, 3_600);
+/// Codes for adding a device one person may make in an hour (#1086).
+pub const RATE_DEVICE_LINK_CREATE: (u32, u64) = (20, 3_600);
+/// Tries at using one, per address. Nobody adding their own device comes near
+/// it, and at this rate a stranger would be guessing for centuries.
+pub const RATE_DEVICE_LINK_CLAIM: (u32, u64) = (10, 60);
 pub const RATE_KNOCK_PER_TARGET: (u32, u64) = (3, 3_600);
 /// Reports one person may send in an hour (PROTOCOL §5, "Report and block"):
 /// plenty for a real problem, and not a way to bury the host.
@@ -420,6 +453,39 @@ pub const PUSH_SEND_WITHIN_MS: u64 = 30_000;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_code_is_read_however_it_was_typed() {
+        for typed in [
+            "k7qfm2xd",
+            "k7qf-m2xd",
+            "K7QF-M2XD",
+            " k7qf m2xd ",
+            "k7qf--m2xd",
+        ] {
+            assert_eq!(
+                device_link_code(typed).as_deref(),
+                Some("k7qfm2xd"),
+                "{typed}"
+            );
+        }
+        for not_one in [
+            "",
+            "k7qfm2x",
+            "k7qfm2xdd",
+            // Letters and digits that are never in one.
+            "k7qfm2xi",
+            "k7qfm2xl",
+            "k7qfm2xo",
+            "k7qfm2x0",
+            "k7qfm2x1",
+            "k7qfm2x/",
+            "k7qfm2é",
+            &"-".repeat(65),
+        ] {
+            assert_eq!(device_link_code(not_one), None, "{not_one}");
+        }
+    }
 
     #[test]
     fn an_emoji_name_is_lowercase_letters_digits_and_underscores() {

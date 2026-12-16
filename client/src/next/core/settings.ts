@@ -160,7 +160,7 @@ export const HEADINGS = {
   banners: "Desktop Notifications",
   arrivals: "Arrivals",
   password: "Password",
-  elsewhere: "Signing in Elsewhere",
+  addDevice: "Add Another Device",
   signIns: "Where You're Signed In",
   archive: "Take Everything with You",
   updates: "Updates",

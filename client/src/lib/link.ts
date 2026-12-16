@@ -5,7 +5,7 @@
  * sent them, or the address of a server they already have an account on. Making
  * them classify it first would be asking them to do the computer's job.
  *
- * Three shapes are understood, all of them anchored on a server origin:
+ * Five shapes are understood, all of them anchored on a server origin:
  *
  *   https://linger.example/setup?token=…   the one-time first-run link the
  *                                          server prints to its console
@@ -13,6 +13,9 @@
  *   https://linger.example/sign-in/CODE    a sign-in link the host made for
  *                                          somebody who forgot their password
  *                                          (#581; also ?code=CODE)
+ *   https://linger.example/add/CODE        the code another of your devices is
+ *                                          showing, to sign this one in too
+ *                                          (#1086; also ?code=CODE)
  *   linger.example                         just a server, for signing in
  */
 
@@ -20,6 +23,7 @@ export type PastedLink =
   | { kind: "setup"; baseUrl: string; token: string }
   | { kind: "invite"; baseUrl: string; code: string }
   | { kind: "signin"; baseUrl: string; code: string }
+  | { kind: "add"; baseUrl: string; code: string }
   | { kind: "server"; baseUrl: string };
 
 /**
@@ -56,8 +60,36 @@ function toUrl(raw: string): URL | null {
   }
 }
 
+/**
+ * A code that adds a device as it was typed, plain: people are shown it in two
+ * halves, `k7qf-m2xd`, and type it by hand, so its dash and capitals don't
+ * count. Whether it's a good one is the server's to say.
+ */
+function plainCode(typed: string): string {
+  return typed.replace(/-/g, "").toLowerCase();
+}
+
+/** A link that adds a device, as far as its code, and whatever was typed after that. No space before the code. */
+const ADD_LINK = /^((?:[a-z][a-z0-9+.-]*:\/\/)?[^\s/]+\/add\/)(.+)$/is;
+/** A whole code, plain. The letters are `DEVICE_LINK_ALPHABET`'s on the server. */
+const WHOLE_CODE = /^[a-hjkmnp-z2-9]{8}$/;
+
+/**
+ * A link that adds a device is typed off another screen, where a space between
+ * the code's halves is as good as the dash. Only a space inside the code goes:
+ * one anywhere else is words around a link, and closing those up would make
+ * them part of the server's address ("use treehouse.example/add/…") or of the
+ * code. With its space left in, it isn't read as a link.
+ */
+function codeClosedUp(raw: string): string {
+  const [, start, typed] = ADD_LINK.exec(raw.trim()) ?? [];
+  if (start === undefined || typed === undefined) return raw;
+  const code = typed.replace(/\s+/g, "");
+  return WHOLE_CODE.test(plainCode(code)) ? start + code : raw;
+}
+
 export function parsePastedLink(raw: string): PastedLink | null {
-  const url = toUrl(raw);
+  const url = toUrl(codeClosedUp(raw));
   if (!url) return null;
 
   const baseUrl = url.origin;
@@ -78,7 +110,25 @@ export function parsePastedLink(raw: string): PastedLink | null {
     if (code) return { kind: "signin", baseUrl, code };
   }
 
+  if (segments[0]?.toLowerCase() === "add") {
+    const code = plainCode(url.searchParams.get("code") ?? segments[1] ?? "");
+    if (code) return { kind: "add", baseUrl, code };
+  }
+
   return { kind: "server", baseUrl };
+}
+
+/**
+ * The link that adds another of your devices, for the square code and for
+ * copying: the address this app signed in with, and the code as it is.
+ */
+export function addDeviceLink(baseUrl: string, code: string): string {
+  return `${baseUrl}/add/${code}`;
+}
+
+/** The same for people to read and type: no `https://`, and the code in two halves. `start` and `code` apart, for a screen that shows the code bigger. */
+export function addDeviceWords(baseUrl: string, code: string): { start: string; code: string } {
+  return { start: `${signInAddress(baseUrl)}/add/`, code: `${code.slice(0, 4)}-${code.slice(4)}` };
 }
 
 /** What to show as the server's name before we've asked it: its hostname. */

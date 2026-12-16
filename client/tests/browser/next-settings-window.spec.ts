@@ -505,8 +505,8 @@ test.describe("your servers", () => {
   test("Account & App says where to sign in elsewhere, from the address signed in with, and copies it (#1059)", async ({ page }) => {
     await clipboardKept(page);
     await open(page, "?section=account");
-    const elsewhere = page.getByRole("tabpanel").getByRole("region", { name: "Signing in Elsewhere" });
-    await expect(elsewhere).toContainText("On another computer or your phone, enter good-company.example and sign in as @matt.");
+    const elsewhere = page.getByRole("tabpanel").getByRole("region", { name: "Add Another Device" });
+    await expect(elsewhere).toContainText("Or sign in there with your password: good-company.example as @matt");
     await elsewhere.getByRole("button", { name: "Copy address" }).click();
     await expect(elsewhere.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(await page.evaluate(() => document.body.dataset.copied)).toBe("good-company.example");

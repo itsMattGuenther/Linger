@@ -1,10 +1,12 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { hostOf } from "../../../lib/link";
 import { isLinuxApp, onPhone, thisDevice } from "../../core/phone";
 import {
   displayNameProblem,
   keyringWords,
+  forgetTicket,
+  type LetInWait,
   loginReady,
   MIN_PASSWORD_CHARS,
   type NameSaid,
@@ -16,6 +18,7 @@ import {
 } from "../../core/signin";
 import { minimizer } from "../../core/windowControls";
 import { Button, TextField, TitleBar } from "../../kit";
+import { DeviceNumber } from "../DeviceNumber";
 import { LogoMark } from "../LogoMark";
 import { NewPasswordFields } from "../NewPasswordFields";
 import "./SignInView.css";
@@ -53,6 +56,8 @@ export interface SignInViewProps {
  */
 export function SignInView({ actions, notice, keyringNotice, onCancel, onClose, adding = false, below, offered }: SignInViewProps) {
   const [step, setStep] = useState<SignInStep>({ kind: "paste" });
+  // Back from waiting to be let in, the box starts empty: that code is used up.
+  const [filled, setFilled] = useState(offered);
   const back = () => setStep({ kind: "paste" });
 
   return (
@@ -66,13 +71,23 @@ export function SignInView({ actions, notice, keyringNotice, onCancel, onClose, 
             {notice}
           </p>
         ) : null}
-        {step.kind === "paste" ? <Paste check={actions.check} onStep={setStep} onCancel={onCancel} adding={adding} offered={offered} /> : null}
+        {step.kind === "paste" ? <Paste check={actions.check} onStep={setStep} onCancel={onCancel} adding={adding} offered={filled} /> : null}
         {step.kind === "login" ? <Login step={step} login={actions.login} onBack={back} /> : null}
         {step.kind === "register" ? (
           <Register step={step} register={actions.register} onBack={back} onSignIn={() => setStep({ kind: "login", baseUrl: step.baseUrl, serverName: step.serverName })} />
         ) : null}
         {step.kind === "setup" ? <Setup step={step} setup={actions.setup} onBack={back} /> : null}
         {step.kind === "newPassword" ? <NewPassword step={step} newPassword={actions.newPassword} onBack={back} /> : null}
+        {step.kind === "letIn" ? (
+          <LetIn
+            step={step}
+            letIn={actions.letIn}
+            onBack={() => {
+              setFilled(undefined);
+              back();
+            }}
+          />
+        ) : null}
         {keyringNotice ? (
           <p className="nx-signin-keyring" role="status" title={keyringNotice}>
             {keyringWords(thisDevice(onPhone()), isLinuxApp(navigator.userAgent, isTauri()))}
@@ -346,6 +361,67 @@ function NewPassword({
         Save and sign in
       </Button>
     </form>
+  );
+}
+
+/**
+ * Waiting for another of your devices to let this one in (#1086). The number
+ * is the point of the screen: the other device shows the same one, which is how
+ * its owner knows it's this device they're letting in.
+ */
+function LetIn({ step, letIn, onBack }: { step: Extract<SignInStep, { kind: "letIn" }>; letIn: SignInActions["letIn"]; onBack: () => void }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const [reached, setReached] = useState(true);
+  const waiting = useRef<LetInWait | null>(null);
+  const asks = useRef(letIn);
+  asks.current = letIn;
+  const { baseUrl, ticket } = step;
+  useEffect(() => {
+    const wait: LetInWait = { left: false, cancelled: false, onReached: setReached };
+    waiting.current = wait;
+    void asks.current(baseUrl, ticket, wait).then((words) => {
+      if (!wait.left) setProblem(words);
+    });
+    return () => {
+      wait.left = true;
+    };
+  }, [baseUrl, ticket]);
+
+  const cancel = () => {
+    if (waiting.current) waiting.current.cancelled = true;
+    forgetTicket(ticket);
+    onBack();
+  };
+  if (problem !== null) {
+    return (
+      <div className="nx-signin-form">
+        <h1 className="nx-signin-title">Not signed in.</h1>
+        <Problem words={problem} />
+        <Button variant="primary" onClick={onBack} fill>
+          Start again
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="nx-signin-letin">
+      <div className="nx-signin-letin-words">
+        <LogoMark />
+        <h1 className="nx-signin-title">Say yes on your other device.</h1>
+        <p className="nx-signin-lead">
+          Signing in to {step.serverName} as <span className="nx-signin-username">@{step.username}</span>. Your other device should show this number too:
+        </p>
+        <DeviceNumber number={step.number} size="lg" />
+        <p className="nx-signin-help" role="status">
+          {reached ? "Waiting for your other device…" : `Can't reach ${step.serverName} right now. Still trying.`}
+        </p>
+      </div>
+      <div className="nx-signin-letin-foot">
+        <Button onClick={cancel} fill>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
 

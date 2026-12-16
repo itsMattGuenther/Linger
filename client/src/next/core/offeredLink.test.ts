@@ -23,12 +23,13 @@ function fakeBus() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a link an invite page sent (#607)", () => {
-  it("only an invite or a setup link goes in the paste box", () => {
+  it("only a link one of the pages sends goes in the paste box", () => {
     expect(offerable("https://linger.example/invite/abcd2345")).toBe("https://linger.example/invite/abcd2345");
     expect(offerable("https://linger.example/setup?token=0123abcd")).toBe("https://linger.example/setup?token=0123abcd");
     expect(offerable("http://localhost:8420/invite/abcd")).toBe("http://localhost:8420/invite/abcd");
     expect(offerable("https://linger.example/sign-in/abcd2345")).toBe("https://linger.example/sign-in/abcd2345");
-    for (const link of [null, undefined, "", "linger.example", "https://linger.example/", "https://linger.example/invite/", "not a link", "javascript:alert(1)"]) {
+    expect(offerable("https://linger.example/add/k7qfm2xd")).toBe("https://linger.example/add/k7qfm2xd");
+    for (const link of [null, undefined, "", "linger.example", "https://linger.example/add/", "https://linger.example/", "https://linger.example/invite/", "not a link", "javascript:alert(1)"]) {
       expect(offerable(link)).toBeNull();
     }
   });

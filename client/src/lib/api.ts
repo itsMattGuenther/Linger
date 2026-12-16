@@ -8,15 +8,21 @@
  * boundary: `send()` is the single place where an untyped response body becomes
  * a typed one, and it is one annotated assignment, not a cast.
  */
+import type { AnswerDeviceLinkRequest } from "../generated/AnswerDeviceLinkRequest";
 import type { Attachment } from "../generated/Attachment";
 import type { AttachmentId } from "../generated/AttachmentId";
 import type { AuthResponse } from "../generated/AuthResponse";
 import type { ChangePasswordRequest } from "../generated/ChangePasswordRequest";
+import type { ClaimDeviceLinkRequest } from "../generated/ClaimDeviceLinkRequest";
 import type { DeleteAccountRequest } from "../generated/DeleteAccountRequest";
 import type { DeleteRemovedRequest } from "../generated/DeleteRemovedRequest";
 import type { CreateEmojiRequest } from "../generated/CreateEmojiRequest";
 import type { CreateInviteRequest } from "../generated/CreateInviteRequest";
 import type { CustomEmoji } from "../generated/CustomEmoji";
+import type { DeviceLink } from "../generated/DeviceLink";
+import type { DeviceLinkClaim } from "../generated/DeviceLinkClaim";
+import type { DeviceLinkState } from "../generated/DeviceLinkState";
+import type { DeviceLinkWait } from "../generated/DeviceLinkWait";
 import type { EmojiId } from "../generated/EmojiId";
 import type { RenameEmojiRequest } from "../generated/RenameEmojiRequest";
 import type { CreateDmRequest } from "../generated/CreateDmRequest";
@@ -61,6 +67,7 @@ import type { VoteRequest } from "../generated/VoteRequest";
 import type { UseSignInLinkRequest } from "../generated/UseSignInLinkRequest";
 import type { User } from "../generated/User";
 import type { UserId } from "../generated/UserId";
+import type { WaitDeviceLinkRequest } from "../generated/WaitDeviceLinkRequest";
 import { thisDeviceKind } from "./device";
 import { reachLocal } from "./localNetwork";
 
@@ -137,6 +144,8 @@ const ERROR_CODES = {
   CONFLICT: "CONFLICT",
   INTERNAL: "INTERNAL",
   DISPLAY_NAME_TAKEN: "DISPLAY_NAME_TAKEN",
+  DEVICE_LINK_INVALID: "DEVICE_LINK_INVALID",
+  DEVICE_LINK_USED: "DEVICE_LINK_USED",
 } as const satisfies Record<ErrorCode, ErrorCode>;
 
 function toErrorCode(value: unknown): ErrorCode | null {
@@ -432,6 +441,28 @@ export class PublicApi {
     return requestJson(this.baseUrl, "POST", "/auth/share-sign-in", { body: request });
   }
 
+  /**
+   * Use the code another of somebody's devices is showing (PROTOCOL §2,
+   * #1086), with no sign-in yet. A code works for the first to use it, and
+   * `ticket`, which this device makes, is how it's known for the same one when
+   * it asks again after a reply that was lost.
+   */
+  claimDeviceLink(code: string, ticket: string): Promise<DeviceLinkClaim> {
+    const body: ClaimDeviceLinkRequest = { code, ticket, device: thisDeviceKind().device ?? "other" };
+    return requestJson(this.baseUrl, "POST", "/auth/device-link/claim", { body });
+  }
+
+  /** Whether that device has said yes. A yes brings this one's sign-in, and brings the same one if it's asked for again. */
+  waitDeviceLink(ticket: string): Promise<DeviceLinkWait> {
+    const body: WaitDeviceLinkRequest = { ticket };
+    return requestJson(this.baseUrl, "POST", "/auth/device-link/wait", { body });
+  }
+
+  /** The yes or no to a device that used your code. The token asked with isn't spent. */
+  answerDeviceLink(request: AnswerDeviceLinkRequest): Promise<void> {
+    return requestVoid(this.baseUrl, "POST", "/auth/device-link/answer", { body: request });
+  }
+
   logout(refreshToken: string): Promise<void> {
     const body: RefreshRequest = { refresh_token: refreshToken };
     return requestVoid(this.baseUrl, "POST", "/auth/logout", { body });
@@ -481,10 +512,11 @@ export interface TokenSource {
   /** The refresh token, which only the owning source holds. */
   readonly refreshToken: string | null;
   /**
-   * A sign-in of its own for the iPhone's share window (#820), asked with
-   * the refresh token, which isn't spent. Only the owning source can.
+   * Ask the server something that takes the refresh token as proof and
+   * doesn't spend it: a share window's sign-in (#820), or letting another of
+   * your devices in (#1086). Only the owning source can.
    */
-  shareSignIn?(): Promise<string>;
+  prove?<T>(ask: (refreshToken: string) => Promise<T>): Promise<T>;
 }
 
 interface SignInHandlers {
@@ -509,10 +541,10 @@ class RotatingTokens implements TokenSource {
    */
   #changing: Promise<boolean> | null = null;
   /**
-   * A share window's sign-in being asked for (#820), with the refresh token
-   * as it is. A renewal waits for it: spending that token meanwhile would
-   * make the ask a replay, which revokes this sign-in. Asks go one at a time,
-   * so this, the newest, settles after every one still out (#822).
+   * Something being asked with the refresh token as it is (`prove`). A
+   * renewal waits for it: spending that token meanwhile would make the ask a
+   * replay, which revokes this sign-in. Asks go one at a time, so this, the
+   * newest, settles after every one still out (#822).
    */
   #asking: Promise<unknown> | null = null;
   readonly #handlers: SignInHandlers;
@@ -560,7 +592,7 @@ class RotatingTokens implements TokenSource {
     return changed;
   }
 
-  shareSignIn(): Promise<string> {
+  prove<T>(ask: (refreshToken: string) => Promise<T>): Promise<T> {
     // Taken now, not once it's this ask's turn: a renewal that starts later
     // waits for this ask, so waiting for it here would wait forever.
     const before = this.#asking;
@@ -572,8 +604,7 @@ class RotatingTokens implements TokenSource {
       // Never with a token on its way to being spent or replaced.
       await refreshing?.catch(() => undefined);
       await this.#changing;
-      const answer = await new PublicApi(this.#baseUrl).shareSignIn({ refresh_token: this.#tokens.refreshToken });
-      return answer.refresh_token;
+      return ask(this.#tokens.refreshToken);
     })();
     const settled = asked.catch(() => undefined);
     this.#asking = settled;
@@ -586,7 +617,7 @@ class RotatingTokens implements TokenSource {
   #rotate(): Promise<void> {
     if (this.#refreshing) return this.#refreshing;
     const attempt = (async () => {
-      // A share window's sign-in proving this token: let it finish first (#820).
+      // Something proving itself with this token: let it finish first (#820).
       // Only then: without one, a renewal starts at once, as it always has.
       if (this.#asking) await this.#asking;
       const previous = this.#tokens.refreshToken;
@@ -709,9 +740,22 @@ export class AuthedApi {
    * A sign-in of its own for the iPhone's share window (#820): the first
    * refresh token of a new family. Only the owning window can ask.
    */
-  shareSignIn(): Promise<string> {
-    if (!this.#source.shareSignIn) return Promise.reject(new Error("a borrowed sign-in can't ask for another"));
-    return this.#source.shareSignIn();
+  async shareSignIn(): Promise<string> {
+    const answer = await this.#prove((refresh_token) => new PublicApi(this.baseUrl).shareSignIn({ refresh_token }));
+    return answer.refresh_token;
+  }
+
+  /**
+   * Let the device that used this code in, or don't (#1086). Only the owning
+   * window can: it takes the refresh token of the sign-in that made the code.
+   */
+  answerDeviceLink(code: string, allow: boolean): Promise<void> {
+    return this.#prove((refresh_token) => new PublicApi(this.baseUrl).answerDeviceLink({ refresh_token, code, allow }));
+  }
+
+  #prove<T>(ask: (refreshToken: string) => Promise<T>): Promise<T> {
+    if (!this.#source.prove) return Promise.reject(new Error("a borrowed sign-in can't ask for another"));
+    return this.#source.prove(ask);
   }
 
   /** The refresh token, for signing out. Only the owning window has one. */
@@ -1005,6 +1049,21 @@ export class AuthedApi {
   /** Sign out one of your own sign-ins, at once (#1085). `NOT_FOUND` once it has ended. */
   endSignIn(id: SignInId): Promise<void> {
     return this.#withAuth((accessToken) => requestVoid(this.baseUrl, "DELETE", `/me/sign-ins/${encodeURIComponent(id)}`, { accessToken }));
+  }
+
+  /** A code that adds another of your devices, in place of this sign-in's last (PROTOCOL §2, #1086). */
+  makeDeviceLink(): Promise<DeviceLink> {
+    return this.post<DeviceLink>("/me/device-link");
+  }
+
+  /** Where the newest code this sign-in made has got to. */
+  deviceLink(): Promise<DeviceLinkState> {
+    return this.get<DeviceLinkState>("/me/device-link");
+  }
+
+  /** Stop showing it: it works for nobody from now on. */
+  stopDeviceLink(): Promise<void> {
+    return this.#withAuth((accessToken) => requestVoid(this.baseUrl, "DELETE", "/me/device-link", { accessToken }));
   }
 
   /** The host makes somebody a co-host, or they stop being one (#424): the

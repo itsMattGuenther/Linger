@@ -419,9 +419,9 @@ regrouped, plus the new choices this design needs:
   - microphone, speakers, and push to talk with its key.
 - **Notifications:** desktop banners for mentions, plus "always notify me when
   this person posts", everywhere or in chosen rooms.
-- **Account & App:** password, signing in elsewhere (the server's address and
-  your username to type on another computer or a phone, with Copy address,
-  #1059), where you're signed in (each device by its kind and dates, with
+- **Account & App:** password, adding another device (a code to scan or type,
+  and the question before it's let in, #1086, with the server's address and
+  your username to sign in with a password instead, and Copy address, #1059), where you're signed in (each device by its kind and dates, with
   Sign out on every one but this, #1085), take everything with you (the export), updates, starting Linger
   when you sign in to the computer (new, #228, off unless turned on), and
   signing out.

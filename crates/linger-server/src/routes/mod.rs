@@ -19,6 +19,7 @@
 mod auth;
 mod blocks;
 mod boards;
+mod device_links;
 pub(crate) mod dms;
 mod emoji;
 mod export;
@@ -107,6 +108,7 @@ pub fn router(state: AppState) -> Router {
         .merge(invites::router())
         .merge(sign_in_links::router())
         .merge(sign_ins::router())
+        .merge(device_links::router())
         .merge(server::router())
         .merge(rooms::router())
         .merge(boards::router())

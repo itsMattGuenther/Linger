@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { addressReach, signInAddress } from "../../../lib/link";
 import { thisDevice } from "../../core/phone";
-import { HEADINGS } from "../../core/settings";
 import { Button } from "../../kit";
-import { Actions, Block, Note } from "./parts";
+import { Note } from "./parts";
 
 /**
- * Signing in on another computer or a phone (#1059): the server's address and
- * your username, which the app already holds and a member had no way to find.
- * Nothing here asks the server anything.
+ * Signing in on another computer or a phone with your password (#1059): the
+ * server's address and your username, which the app already holds and a member
+ * had no way to find. Account & App has them beside the code that needs no
+ * password (AddDevice.tsx). Nothing here asks the server anything.
  */
 export interface ElsewhereProps {
   /** The server's address as the app keeps it, its `baseUrl`. */
@@ -19,31 +19,8 @@ export interface ElsewhereProps {
   copy: (text: string) => Promise<boolean>;
 }
 
-/** Account & App's block: what to type, where, and a Copy address button. */
-export function SignInElsewhere({ server, username, copy, phone = false }: ElsewhereProps & { phone?: boolean }) {
-  const address = signInAddress(server);
-  const [said, run] = useCopyAddress(copy, address);
-  return (
-    <Block
-      heading={HEADINGS.elsewhere}
-      lead={
-        <>
-          {phone ? "On your computer or another phone, enter " : "On another computer or your phone, enter "}
-          <span className="nx-set-address">{address}</span> and sign in as <span className="nx-set-address">@{username}</span>.
-        </>
-      }
-    >
-      <ReachNote server={server} phone={phone} />
-      <Actions start>
-        <CopyAddressButton said={said} onClick={run} />
-      </Actions>
-      <RefusedNote said={said} />
-    </Block>
-  );
-}
-
 /**
- * The same on a server's card in Servers, in one line under who you are there.
+ * On a server's card in Servers, in one line under who you are there.
  * A server Linger hasn't reached has no username to show, so its card carries
  * the button (`CopyAddressButton`) by its Sign out, and the notes on their own.
  */

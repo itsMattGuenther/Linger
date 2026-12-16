@@ -11,7 +11,7 @@ import type { Room } from "../../generated/Room";
 import type { ServerFrame } from "../../generated/ServerFrame";
 import type { User } from "../../generated/User";
 import { ask, OWNER } from "./bus";
-import { CLOSED, NOTIFY, type Outcome, PASSWORD, SHARED, type SharedMessage, type VoiceControlQuestion } from "./share";
+import { CLOSED, LET_IN, NOTIFY, type Outcome, PASSWORD, SHARED, type SharedMessage, type VoiceControlQuestion } from "./share";
 import { ANYWHERE } from "./talkHold";
 import { pressVoiceControl } from "./voiceControl";
 
@@ -136,6 +136,7 @@ function fakeOwnerApi(tokens: string[]) {
     changePassword: vi.fn(async (_request: { current_password: string }) => false),
     post: vi.fn(async () => undefined),
     get: vi.fn(async () => []),
+    answerDeviceLink: vi.fn(async (_code: string, _allow: boolean) => undefined),
   };
   return api;
 }
@@ -392,6 +393,16 @@ describe("a viewer window sharing the owner's connection", () => {
     expect(carried).toEqual({ problem: null });
     expect(fetched).toHaveLength(1);
     vi.unstubAllGlobals();
+
+    // Letting one of your other devices in (#1086), or not, with what the server said when it refused.
+    expect(await ask<Outcome>(viewer.bus, "main", LET_IN, { server: HOME, code: "k7qfm2xd", allow: true })).toEqual({ problem: null });
+    expect(api.answerDeviceLink).toHaveBeenLastCalledWith("k7qfm2xd", true);
+    api.answerDeviceLink.mockRejectedValueOnce(new owner.api.ApiError(409, { code: "CONFLICT", message: "Nothing has used that code yet.", retry_after_ms: null }));
+    expect(await ask<Outcome>(viewer.bus, "main", LET_IN, { server: HOME, code: "k7qfm2xd", allow: false })).toEqual({ problem: "Nothing has used that code yet." });
+    expect(api.answerDeviceLink).toHaveBeenLastCalledWith("k7qfm2xd", false);
+    expect(await ask<Outcome>(viewer.bus, "main", LET_IN, { server: "https://elsewhere.example", code: "k7qfm2xd", allow: true })).toEqual({
+      problem: "You're not signed in to that server any more.",
+    });
 
     await follower.intend({ kind: "settings", section: "invites" });
     // On one of your servers (#719); a server you aren't signed in to isn't passed on.

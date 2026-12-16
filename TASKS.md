@@ -42,6 +42,12 @@ empties the list (`docs/releasing.md`).
   Settings → Account & App lists every device signed in to the server, and
   signs out any one of them at once, without changing your password. It needs
   the server updated, and a device says what it is once its app is updated.
+- **Add your phone or a new computer without typing your password** (#1086).
+  Settings → Account & App → Add Another Device shows a code. Point the
+  phone's camera at it, or type its link into Linger on the new computer, and
+  the device you're on asks before it lets the new one in. It needs the server
+  and both apps updated. An older app given the link asks for your password, as
+  it always has.
 - **The door fills more of the app icon** (#1065). On the phone's home
   screen, the computer's taskbar or dock, and in the Microsoft Store, it's
   about 72% of the tile's height now, up from about half, so it fills its

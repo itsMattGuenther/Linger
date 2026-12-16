@@ -46,6 +46,14 @@ pub enum ErrorCode {
     /// say so on the name field. An app from before it reads an unknown code
     /// as `Internal` and still shows the sentence.
     DisplayNameTaken,
+    /// A code for adding a device (#1086) that lets nobody in: made up, run
+    /// out, stopped or refused. Its own code, rather than `NotFound`, which is
+    /// what a server from before it answers for the whole endpoint.
+    DeviceLinkInvalid,
+    /// A code for adding a device that something has used already. Apart from
+    /// the one above because it means something else: somebody may have read
+    /// the code off a screen and got there first.
+    DeviceLinkUsed,
 }
 
 /// Body of every non-2xx response: `{ "error": { code, message, retry_after_ms } }`.
@@ -501,6 +509,109 @@ pub struct SignIn {
     pub last_used_at: i64,
     /// The sign-in this was asked with.
     pub this_one: bool,
+}
+
+/// A code that adds another of your own devices (`POST /me/device-link`,
+/// PROTOCOL §2, #1086). It works once, for 15 minutes, and does nothing until
+/// the device that made it says yes. The server keeps only its hash.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DeviceLink {
+    /// Eight characters, as a link carries them. People are shown them in two
+    /// halves with a dash between, which is ignored wherever a code is read,
+    /// as capitals and spaces are.
+    pub code: String,
+    #[ts(type = "number")]
+    pub expires_at: i64,
+}
+
+/// Where the newest code this sign-in made has got to
+/// (`GET /me/device-link`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "lowercase")]
+#[ts(export)]
+pub enum DeviceLinkState {
+    /// Nothing has used it yet.
+    Waiting,
+    /// A device used it, and the question is whether to let it in.
+    Asked {
+        /// What it says it's running on. Only what it sent: `number` is what
+        /// ties the question to the device in somebody's hand.
+        device: DeviceKind,
+        /// From 10 to 99, and on both screens.
+        number: u8,
+    },
+    /// Let in, and not here to collect its sign-in yet.
+    Approved,
+    /// Signed in.
+    In,
+    /// None to speak of: never made, run out, stopped or refused, or made by
+    /// another of your sign-ins.
+    Gone,
+}
+
+/// `POST /auth/device-link/answer`: the yes or no to a device that used your
+/// code. Proved with the refresh token of the sign-in that made it, which isn't
+/// spent, so a leaked access token can't become a sign-in of somebody's own.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AnswerDeviceLinkRequest {
+    pub refresh_token: String,
+    pub code: String,
+    pub allow: bool,
+}
+
+/// `POST /auth/device-link/claim`: a new device using a code, once.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClaimDeviceLinkRequest {
+    pub code: String,
+    /// What it asks `POST /auth/device-link/wait` with from here on: 32 random
+    /// bytes as 64 hex characters. The new device makes it, so that when the
+    /// reply is lost it can ask again and be known for the same one.
+    pub ticket: String,
+    /// What it's running on, for the question on the other device, and for the
+    /// sign-in it may get.
+    pub device: DeviceKind,
+}
+
+/// What a new device is told once it has used a code, and told again if it asks
+/// again with the same ticket.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DeviceLinkClaim {
+    /// The number the other device is showing beside its question.
+    pub number: u8,
+    pub server_name: String,
+    /// Whose account it would be signed in to.
+    pub username: String,
+    #[ts(type = "number")]
+    pub expires_at: i64,
+}
+
+/// `POST /auth/device-link/wait`: has anybody said yes yet?
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WaitDeviceLinkRequest {
+    pub ticket: String,
+}
+
+/// What a waiting device is told (`POST /auth/device-link/wait`).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "lowercase")]
+#[ts(export)]
+pub enum DeviceLinkWait {
+    Waiting,
+    /// The other device said no.
+    Refused,
+    /// Run out or stopped, or what made it was signed out meanwhile.
+    Gone,
+    /// Yes: a sign-in of this device's own. The same one again however often
+    /// it's asked for, until the code's time is up, in case an answer was lost
+    /// on the way.
+    In {
+        auth: Box<AuthResponse>,
+    },
 }
 
 /// A sign-in link somebody made for you (`GET /me/sign-in-links`), so one you
