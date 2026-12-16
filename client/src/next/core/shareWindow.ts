@@ -145,6 +145,10 @@ export function shareWindowList(
 export interface ShareShell {
   /** When this server's window sign-in was last saved, by the app or the window renewing it; null when there's none. */
   savedAt(baseUrl: string): Promise<number | null>;
+  /** When the app last asked this server for one (`RENEW_AFTER_MS`); null when it hasn't kept when. */
+  askedAt(baseUrl: string): number | null;
+  /** Keep that the app asked, and got one, at `now`. */
+  asked(baseUrl: string, now: number): void;
   /** Keep a new one, answering with the one it replaced, to sign out. */
   save(baseUrl: string, refreshToken: string): Promise<string | null>;
   /** Stop keeping it, answering with it, to sign out. */
@@ -158,9 +162,14 @@ export interface ShareShell {
 }
 
 /**
- * Asked for again once the kept one is this old. A sign-in lasts 30 days from
- * its last renewal (PROTOCOL §2), and the window renews only when somebody
+ * Asked for again this long after the app last asked. A sign-in lasts 30 days
+ * from its last renewal (PROTOCOL §2), and the window renews only when somebody
  * shares, so the app keeps it from getting anywhere near.
+ *
+ * Counted from the asking, not from the window's last renewal (#1085): one
+ * from before its server tied it to the phone's sign-in is a device of its own
+ * in Where You're Signed In, and renewing it at each share would keep it so
+ * for good. An app that hasn't kept when it asked asks once.
  */
 export const RENEW_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -266,7 +275,7 @@ export function oneAtATime(): <T>(run: () => Promise<T>) => Promise<T> {
 
 /**
  * Keep the window's sign-ins as the app's are: one for every server signed in
- * here, renewed once it's `RENEW_AFTER_MS` old, and signed out of a server the
+ * here, replaced `RENEW_AFTER_MS` after it was asked for, and signed out of a server the
  * app no longer is (`signedIn` counts one still being reached, or waiting for
  * a newer app, as signed in). Answers with whether the window can send to each
  * of `servers`. A replaced or forgotten sign-in is signed out (`logout`), best
@@ -283,7 +292,8 @@ export async function keepShareSignIns(
   const status = new Map<string, ShareStatus>();
   for (const server of servers) {
     const saved = await shell.savedAt(server.baseUrl);
-    if (saved !== null && now - saved < RENEW_AFTER_MS) {
+    const asked = shell.askedAt(server.baseUrl);
+    if (saved !== null && asked !== null && now - asked < RENEW_AFTER_MS) {
       status.set(server.baseUrl, "ready");
       continue;
     }
@@ -297,6 +307,7 @@ export async function keepShareSignIns(
         status.set(server.baseUrl, "none");
         continue;
       }
+      shell.asked(server.baseUrl, now);
       status.set(server.baseUrl, "ready");
     } catch (error) {
       if (error instanceof ApiError && error.code === "NOT_FOUND") status.set(server.baseUrl, "old");

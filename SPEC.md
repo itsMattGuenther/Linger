@@ -1927,7 +1927,9 @@ your password signs it out too, but takes every other device with it.
   Sign out here: the ordinary one, further down, does that.
 - **Signing one out is at once.** Its app goes to the sign-in screen, and its
   notifications stop. An iPhone's share window (§4.15) is part of its phone: it isn't
-  listed, and goes with it. No password is asked: signing back in undoes it.
+  listed, and goes with it. One from before both were updated is **Another device** until
+  the app next asks for a new one, two weeks at most. No password is asked: signing back in
+  undoes it.
 - **The kind of device is all a server keeps about one:** Windows, Mac, Linux, iPhone,
   Android, or another. Never a device's name, its model, an IP address or where it was, and
   nothing here says what anybody has open. Only you can see your list; the host can't.

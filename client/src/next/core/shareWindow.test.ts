@@ -189,11 +189,14 @@ describe("the servers the list is written with (#825)", () => {
   });
 });
 
-/** A shell keeping sign-ins in memory, as the Keychain would. */
-function memoryShell(kept: Record<string, { token: string; at: number }> = {}) {
-  const store = new Map(Object.entries(kept));
+/** A shell keeping sign-ins in memory, as the Keychain would: `at` is when each was last saved, `asked` when the app asked for it. */
+function memoryShell(kept: Record<string, { token: string; at: number; asked?: number }> = {}) {
+  const store = new Map<string, { token: string; at: number }>(Object.entries(kept));
+  const asked = new Map(Object.entries(kept).flatMap(([baseUrl, one]) => (one.asked === undefined ? [] : [[baseUrl, one.asked] as const])));
   const shell: ShareShell = {
     savedAt: async (baseUrl) => store.get(baseUrl)?.at ?? null,
+    askedAt: (baseUrl) => asked.get(baseUrl) ?? null,
+    asked: (baseUrl, now) => void asked.set(baseUrl, now),
     save: async (baseUrl, token) => {
       const before = store.get(baseUrl)?.token ?? null;
       store.set(baseUrl, { token, at: NOW });
@@ -225,15 +228,26 @@ describe("keeping the share window's sign-ins", () => {
   });
 
   it("leaves a fresh one alone, without asking", async () => {
-    const { shell } = memoryShell({ [GOOD]: { token: "kept", at: NOW - RENEW_AFTER_MS + 1 } });
+    const { shell } = memoryShell({ [GOOD]: { token: "kept", at: NOW - RENEW_AFTER_MS + 1, asked: NOW - RENEW_AFTER_MS + 1 } });
     const ask = vi.fn(async () => "share-2");
     const status = await keepShareSignIns([{ baseUrl: GOOD, shareSignIn: ask }], new Set([GOOD]), shell, vi.fn(), NOW);
     expect(status.get(GOOD)).toBe("ready");
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it("renews one that's getting old, and signs the old one out", async () => {
-    const { shell, store } = memoryShell({ [GOOD]: { token: "old-share", at: NOW - RENEW_AFTER_MS } });
+  it("asks again for one from before it kept when it asked, once, so it's tied to the phone's sign-in (#1085)", async () => {
+    const { shell, store } = memoryShell({ [GOOD]: { token: "untied", at: NOW - 5 } });
+    const ask = vi.fn(async () => "tied");
+    const logout = vi.fn(async () => undefined);
+    await keepShareSignIns([{ baseUrl: GOOD, shareSignIn: ask }], new Set([GOOD]), shell, logout, NOW);
+    expect(store.get(GOOD)?.token).toBe("tied");
+    expect(logout).toHaveBeenCalledWith(GOOD, "untied");
+    await keepShareSignIns([{ baseUrl: GOOD, shareSignIn: ask }], new Set([GOOD]), shell, logout, NOW + 1);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces one that's getting old, though the window renewed it a moment ago, and signs the old one out", async () => {
+    const { shell, store } = memoryShell({ [GOOD]: { token: "old-share", at: NOW - 5, asked: NOW - RENEW_AFTER_MS } });
     const logout = vi.fn(async () => undefined);
     await keepShareSignIns([{ baseUrl: GOOD, shareSignIn: async () => "share-2" }], new Set([GOOD]), shell, logout, NOW);
     expect(store.get(GOOD)?.token).toBe("share-2");
@@ -251,7 +265,7 @@ describe("keeping the share window's sign-ins", () => {
   });
 
   it("keeps using one within its 30 days when a renewal can't reach the server", async () => {
-    const { shell, store } = memoryShell({ [GOOD]: { token: "kept", at: NOW - RENEW_AFTER_MS - 5 } });
+    const { shell, store } = memoryShell({ [GOOD]: { token: "kept", at: NOW - RENEW_AFTER_MS - 5, asked: NOW - RENEW_AFTER_MS - 5 } });
     const offline = async (): Promise<string> => {
       throw new TypeError("Network unavailable");
     };

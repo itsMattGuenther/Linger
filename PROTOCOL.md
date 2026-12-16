@@ -134,7 +134,8 @@ the window's is **part of it** (#1085): it's the same kind of device, has no lin
 in the person's list (§5), and ends whenever the phone's does. What ends every sign-in (a
 password change, a reset, removal) ends it, and `POST /auth/logout` with its
 token ends it alone. A share window signed in before #1085 isn't tied to its phone
-until the app next asks for a new one. A server from before it answers `NOT_FOUND`, and the app
+until the app next asks for a new one, which an app from #1085 on does once at the start and
+then every 14 days, however often the window renews. A server from before it answers `NOT_FOUND`, and the app
 says the server needs updating to share from the share sheet.
 
 A new account (from `POST /auth/register` or `POST /setup`) starts with a

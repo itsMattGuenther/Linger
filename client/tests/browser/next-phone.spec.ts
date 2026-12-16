@@ -355,6 +355,12 @@ test("a sign-out still going when you press Back is still told of when you come 
   await expect(signedIn).toContainText("The server couldn't sign it out just now.");
   await expect(android).toBeVisible();
 
+  // Read once, it's gone the next time, beside a list that's new.
+  await back.click();
+  await account.click();
+  await expect(android).toBeVisible();
+  await expect(signedIn).not.toContainText("The server couldn't sign it out just now.");
+
   // And one that works stays gone, though the list was asked for before it had.
   await android.getByRole("button", { name: "Sign out" }).click();
   await back.click();

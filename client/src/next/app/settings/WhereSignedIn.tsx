@@ -30,6 +30,7 @@ interface WhereSignedInProps extends SignInsProps {
  */
 export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen }: WhereSignedInProps) {
   const [answer, setAnswer] = useState<SignInsAnswer | null>(null);
+  const { phase, run, reset } = useSave();
   useEffect(() => {
     if (!onScreen) return undefined;
     let alive = true;
@@ -38,15 +39,16 @@ export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen }: Wh
     });
     return () => {
       alive = false;
+      // Leaving, a problem on screen has been read. One still to come hasn't, and is kept for coming back.
+      reset();
     };
-  }, [ask, onScreen]);
-  const save = useSave();
+  }, [ask, onScreen, reset]);
   // Signed out here, so an answer asked for before that can't bring one back.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [ending, setEnding] = useState<string | null>(null);
   const signOut = async (id: string) => {
     setEnding(id);
-    const done = await save.run(end(id));
+    const done = await run(end(id));
     setEnding(null);
     if (done) setGone((before) => new Set([...before, id]));
   };
@@ -82,7 +84,7 @@ export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen }: Wh
           ))}
         </div>
       )}
-      {save.phase.kind === "problem" ? <Note tone="problem">{save.phase.words}</Note> : null}
+      {phase.kind === "problem" ? <Note tone="problem">{phase.words}</Note> : null}
     </Block>
   );
 }
