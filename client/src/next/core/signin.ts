@@ -17,6 +17,7 @@ import { displayNameProblem, lookAlikeIn, MIN_PASSWORD_CHARS, type NameSaid } fr
 import { ApiError, TransportError } from "../../lib/api";
 import { addDeviceLink, type PastedLink, parsePastedLink, signInAddress } from "../../lib/link";
 import { needsNewerApp } from "../../lib/updates";
+import { showCode } from "./deviceLink";
 
 /** Where the flow is. */
 export type SignInStep =
@@ -280,7 +281,11 @@ export function signInActions(
 ): SignInActions {
   const enter = async <Said>(baseUrl: string, attempt: (entrance: Entrance) => Promise<AuthResponse>, said: (caught: unknown) => Said): Promise<Said | null> => {
     try {
-      await signedIn(baseUrl, await attempt(entranceAt(baseUrl)));
+      const auth = await attempt(entranceAt(baseUrl));
+      // A code this device still shows is from the sign-in before this one,
+      // maybe somebody else's, and this one can't answer for it (#1086).
+      showCode(baseUrl, null, Date.now());
+      await signedIn(baseUrl, auth);
       return null;
     } catch (caught) {
       return said(caught);

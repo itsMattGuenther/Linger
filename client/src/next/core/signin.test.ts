@@ -3,6 +3,7 @@ import type { AuthResponse } from "../../generated/AuthResponse";
 import type { DeviceLinkWait } from "../../generated/DeviceLinkWait";
 import type { User } from "../../generated/User";
 import { ApiError, TransportError } from "../../lib/api";
+import { codeShowing, showCode } from "./deviceLink";
 import {
   ASK_EVERY_MS,
   forgetTicket,
@@ -272,6 +273,30 @@ describe("signing in", () => {
     refuse = "That username and password don't match.";
     expect(await actions.login("https://home.example", "matt", "nope")).toBe("That username and password don't match.");
     expect(kept).toHaveLength(4);
+  });
+
+  it("signing in forgets the code the sign-in before it was showing, and a sign-in that fails doesn't (#1086)", async () => {
+    const home = "https://treehouse.example";
+    const elsewhere = "https://elsewhere.example";
+    const auth: AuthResponse = { access_token: "a", refresh_token: "r", expires_in: 900, user: matt };
+    let right = false;
+    const enter = async () => {
+      if (!right) throw new Error("That username and password don't match.");
+      return auth;
+    };
+    const actions = signInActions(
+      (baseUrl) => ({ ...doorThat({}).doorAt(baseUrl), login: enter, register: enter, setup: enter, redeemSignInLink: enter, ...NOT_WAITING }),
+      async () => undefined,
+    );
+    showCode(home, "k7qfm2xd", Date.now());
+    showCode(elsewhere, "m2xdk7qf", Date.now());
+    expect(await actions.login(home, "sam", "wrong")).not.toBeNull();
+    expect(codeShowing(home, Date.now())).toBe("k7qfm2xd");
+    right = true;
+    expect(await actions.login(home, "sam", "a fine password")).toBeNull();
+    expect(codeShowing(home, Date.now())).toBeNull();
+    expect(codeShowing(elsewhere, Date.now())).toBe("m2xdk7qf");
+    showCode(elsewhere, null, Date.now());
   });
 
   it("joining with a name that looks like somebody's already there says so on the name, and nothing else does (#574)", async () => {
