@@ -650,6 +650,8 @@ its screen (#1062) and that the talk key works with another app in front
   voice). They also say what the `network.server` entitlement is for, which
   macOS never asks about: Apple's automatic check rejected the first
   submission over it, and a call can't open its sockets without it (#1082).
+  The version page's "App Sandbox Information" has the same reason beside
+  that entitlement: check it's still there on a new version.
   A permission added later gets its reason there too.
 - **The review account is the server's host**, who has nobody to report to
   and can't delete the account, so the notes also give a second, ordinary
