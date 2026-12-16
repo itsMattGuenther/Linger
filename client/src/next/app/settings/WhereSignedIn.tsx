@@ -16,14 +16,22 @@ export interface SignInsProps {
   now: number;
 }
 
+interface WhereSignedInProps extends SignInsProps {
+  serverName: string;
+  phone: boolean;
+  /** False while the phone's Back hides the section, which keeps it: a sign-out still going is still told of. */
+  onScreen: boolean;
+}
+
 /**
- * Account & App's block. The list is asked for each time it's shown, since
- * it changes without this app hearing of it. This device has no Sign out
+ * Account & App's block. The list is asked for each time it comes on screen,
+ * since it changes without this app hearing of it. This device has no Sign out
  * here: the one under This Computer does that, and forgets the server too.
  */
-export function WhereSignedIn({ serverName, ask, end, now, phone = false }: SignInsProps & { serverName: string; phone?: boolean }) {
+export function WhereSignedIn({ serverName, ask, end, now, phone, onScreen }: WhereSignedInProps) {
   const [answer, setAnswer] = useState<SignInsAnswer | null>(null);
   useEffect(() => {
+    if (!onScreen) return undefined;
     let alive = true;
     void ask().then((said) => {
       if (alive) setAnswer(said);
@@ -31,14 +39,16 @@ export function WhereSignedIn({ serverName, ask, end, now, phone = false }: Sign
     return () => {
       alive = false;
     };
-  }, [ask]);
+  }, [ask, onScreen]);
   const save = useSave();
+  // Signed out here, so an answer asked for before that can't bring one back.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [ending, setEnding] = useState<string | null>(null);
   const signOut = async (id: string) => {
     setEnding(id);
     const done = await save.run(end(id));
     setEnding(null);
-    if (done) setAnswer((held) => (held?.kind === "list" ? { ...held, signIns: held.signIns.filter((one) => one.id !== id) } : held));
+    if (done) setGone((before) => new Set([...before, id]));
   };
 
   if (answer?.kind === "outdated") {
@@ -56,7 +66,7 @@ export function WhereSignedIn({ serverName, ask, end, now, phone = false }: Sign
         <Note tone="problem">{answer.words}</Note>
       ) : (
         <div className="nx-set-rows nx-set-signins">
-          {signInRows(answer.signIns, now, phone).map((row) => (
+          {signInRows(answer.signIns.filter((one) => !gone.has(one.id)), now, phone).map((row) => (
             <SettingRow
               key={row.id}
               title={row.title}

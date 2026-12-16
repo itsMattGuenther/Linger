@@ -338,6 +338,32 @@ test("Account & App asks where you're signed in again each time it's opened, aft
   await expect(signedIn).not.toContainText("The server couldn't answer just now.");
 });
 
+test("a sign-out still going when you press Back is still told of when you come back (#1085)", async ({ page }) => {
+  await open(page, "?one&shell=phone&signouthangs");
+  await settled(page);
+  await list(page).getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.locator(".nx-phone-over [data-screen='settings']");
+  const account = settings.getByRole("navigation", { name: "Settings" }).getByText("Account & App");
+  const back = settings.getByRole("button", { name: "Back to Settings" });
+  const signedIn = settings.getByRole("region", { name: "Where You're Signed In" });
+  const android = signedIn.getByRole("group", { name: "Android phone" });
+  await account.click();
+  await android.getByRole("button", { name: "Sign out" }).click();
+  await back.click();
+  await page.evaluate(() => window.core?.signOut(false));
+  await account.click();
+  await expect(signedIn).toContainText("The server couldn't sign it out just now.");
+  await expect(android).toBeVisible();
+
+  // And one that works stays gone, though the list was asked for before it had.
+  await android.getByRole("button", { name: "Sign out" }).click();
+  await back.click();
+  await account.click();
+  await page.evaluate(() => window.core?.signOut(true));
+  await expect(android).toHaveCount(0);
+  await expect(signedIn.getByRole("group", { name: "This phone" })).toBeVisible();
+});
+
 test("This Phone opens the privacy page and where to report a problem, in the browser (#779)", async ({ page }) => {
   // App Review wants both inside the app, not only on the store's page.
   await phone(page);

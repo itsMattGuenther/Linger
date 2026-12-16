@@ -286,8 +286,10 @@ to be right for every shape that window takes.
   block is first drawn, and Back only hides the section. Caught by the fresh
   review. *Missed because* the test went to another section and back, which
   draws it anew, and only the phone has a way to leave a section and open
-  the same one. *Changed:* the block isn't drawn while the section is hidden
-  (`AccountSection.tsx`), with a test that fails without it
+  the same one. *Changed:* the block asks again each time the section comes
+  on screen (`WhereSignedIn.tsx`). The first fix took the block away while
+  it was hidden, which lost the word on a sign-out still going, and the next
+  round caught that. Both have a test that fails without it
   (`next-phone.spec.ts`).
 
 - **#918: a pull request pushed to during its review would have merged

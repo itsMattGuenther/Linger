@@ -34,7 +34,8 @@
  * of any server wait for `unstall()` too, and then be refused, as for an
  * account deleted meanwhile (#650).
  * `?noinfo` has Casa da Ribeira never say its name. `?signinslost` has where
- * you're signed in (#1085) refused until `window.core.signInsFound()`.
+ * you're signed in (#1085) refused until `window.core.signInsFound()`, and
+ * `?signouthangs` has signing one out hang until `window.core.signOut(ok)`.
  *
  * Updates (#772): `?update` has 0.4.1 downloaded and ready, on a copy that
  * installs by itself; `?update=waiting` has it on its day's wait until
@@ -608,6 +609,8 @@ declare global {
       unstall: () => void;
       /** With `?signinslost`, the server can say where you're signed in from now on (#1085). */
       signInsFound: () => void;
+      /** With `?signouthangs`, signing a device out is answered now: done, or refused (#1085). */
+      signOut: (ok: boolean) => void;
       /** The next refresh waits for `unstall()`, then is refused (#650). */
       refuseNext: () => void;
       /** The voice engine hears somebody start or stop talking (`peer` null for you). */
@@ -688,6 +691,7 @@ window.core = {
   signInsFound: () => {
     signInsLost = false;
   },
+  signOut: (ok) => signOutNow(ok),
   refuseNext: () => {
     refusing = true;
   },
@@ -740,6 +744,8 @@ const stalled = new Promise<void>((settle) => {
 let stalling = query.has("stall");
 /** `?signinslost`: The Good Company can't say where you're signed in until `window.core.signInsFound()` (#1085). */
 let signInsLost = query.has("signinslost");
+/** `?signouthangs`: signing a device out hangs until `window.core.signOut(ok)` (#1085). */
+let signOutNow: (ok: boolean) => void = () => undefined;
 /** `?slow`: the down server's first request, or with `?mebusy` the first `/me`, hangs until `window.core.fail()` (#1040). */
 let failNow: () => void = () => undefined;
 let slowDown: Promise<void> | null = query.has("slow")
@@ -1027,6 +1033,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (path === "/read") return json(state.read);
   // Where you're signed in (#1085), from the phone's Settings.
   if (path === "/me/sign-ins") return signInsLost ? refuse(500, "INTERNAL", "The server couldn't answer just now.") : json({ sign_ins: signInsOn("iphone", Date.now()) });
+  if (/^\/me\/sign-ins\/.+$/.test(path) && method === "DELETE") {
+    const ok = query.has("signouthangs") ? await new Promise<boolean>((settle) => (signOutNow = settle)) : true;
+    return ok ? new Response(null, { status: 204 }) : refuse(500, "INTERNAL", "The server couldn't sign it out just now.");
+  }
   // Conversations beside the list (#337).
   const messagesOf = /^\/rooms\/([^/]+)\/messages$/.exec(path);
   if (messagesOf && method === "GET") {

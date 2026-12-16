@@ -135,8 +135,7 @@ export function AccountSection({
     <>
       <Password serverName={serverName} changePassword={change} signInLink={signInLink ?? null} />
       {elsewhere ? <SignInElsewhere {...elsewhere} phone={phone} /> : null}
-      {/* Gone while the section is hidden, so it asks again each time it's opened. */}
-      {onScreen ? <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} /> : null}
+      <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} onScreen={onScreen} />
       {blocked && blocked.people.length > 0 ? <Blocked serverName={serverName} {...blocked} /> : null}
       <Block
         heading={HEADINGS.archive}
