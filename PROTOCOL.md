@@ -121,8 +121,8 @@ People tap links, though, so the server answers the first two in a browser with 
 small page (#578), outside `/api/v1` and only on the app's host, never the media
 host. `GET /invite/:code` (and `/invite?code=`) says which server the invite is for
 and how long it has left, in words ("about 6 days": the page can't know the reader's
-time zone), then three steps: get the app (Windows, Linux and Android, all to the
-project's latest release), paste this link into **Server or link**, make your
+time zone), then three steps: get the app (Windows, Linux and Android from the
+project's latest release, the iPhone from the App Store), paste this link into **Server or link**, make your
 account. A used-up, revoked or made-up code says the invite doesn't work, an expired
 one that it has run out, and neither names the server (`404`), as
 `GET /auth/invite/:code` doesn't. `GET /setup?token=` (and `/setup/:token`) is the
