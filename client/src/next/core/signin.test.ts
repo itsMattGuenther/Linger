@@ -14,6 +14,10 @@ import {
   loginReady,
   newerAppWords,
   newPasswordReady,
+  noteAfter,
+  type NoteToKeep,
+  noteToKeep,
+  noteWords,
   problemIn,
   readPasted,
   registerReady,
@@ -258,7 +262,7 @@ describe("signing in", () => {
     );
 
     expect(await actions.login("https://home.example", "  Matt ", " pass word ")).toBeNull();
-    expect(await actions.register("https://home.example", "ABCD", "Jules ", " Jules R. ", "12345678")).toBeNull();
+    expect(await actions.register("https://home.example", "ABCD", null, "Jules ", " Jules R. ", "12345678")).toBeNull();
     expect(await actions.setup("https://home.example", "t0k", " The Good Company ", "MATT", "Matt", "12345678")).toBeNull();
     expect(await actions.newPassword("https://home.example", "abcd2345", " new pass ")).toBeNull();
     expect(sent).toEqual([
@@ -316,13 +320,68 @@ describe("signing in", () => {
         kept.push(baseUrl);
       },
     );
-    expect(await actions.register("https://home.example", "ABCD", "callie", "Matt", "12345678")).toEqual({ onName: LOOKS_TAKEN });
+    expect(await actions.register("https://home.example", "ABCD", null, "callie", "Matt", "12345678")).toEqual({ onName: LOOKS_TAKEN });
     // Any other refusal is the form's, in the server's words.
     refusal = new ApiError(409, { code: "CONFLICT", message: "That username is taken.", retry_after_ms: null });
-    expect(await actions.register("https://home.example", "ABCD", "matt", "Callie", "12345678")).toBe("That username is taken.");
+    expect(await actions.register("https://home.example", "ABCD", null, "matt", "Callie", "12345678")).toBe("That username is taken.");
     refusal = new ApiError(422, { code: "INVITE_INVALID", message: "That invite isn't valid.", retry_after_ms: null });
-    expect(await actions.register("https://home.example", "ABCD", "callie", "Callie", "12345678")).toBe("That invite isn't valid.");
+    expect(await actions.register("https://home.example", "ABCD", null, "callie", "Callie", "12345678")).toBe("That invite isn't valid.");
     expect(kept).toEqual([]);
+  });
+
+  it("only making an account comes with a note to keep, with the server's own word on the username (#1087)", async () => {
+    const auth: AuthResponse = { access_token: "a", refresh_token: "r", expires_in: 900, user: matt };
+    const notes: (NoteToKeep | null)[] = [];
+    const actions = signInActions(
+      (baseUrl) => ({
+        ...doorThat({}).doorAt(baseUrl),
+        login: async () => auth,
+        register: async () => auth,
+        setup: async () => auth,
+        redeemSignInLink: async () => auth,
+        ...NOT_WAITING,
+        waitDeviceLink: async () => ({ state: "in", auth }),
+      }),
+      async (_, __, note) => {
+        notes.push(note);
+      },
+    );
+    const home = "https://treehouse.example";
+    await actions.register(home, "ABCD", "The Treehouse", "Maya", "Maya", "12345678");
+    await actions.setup(home, "t0k", " The Treehouse ", "Maya", "Maya", "12345678");
+    const note = { server: home, name: "The Treehouse", address: "treehouse.example", username: "matt" };
+    expect(notes).toEqual([note, note]);
+
+    notes.length = 0;
+    await actions.login(home, "matt", "12345678");
+    await actions.newPassword(home, "abcd2345", "12345678");
+    await actions.letIn(home, "t-1", { left: false, cancelled: false, onReached: () => undefined });
+    // A server being tried out on this computer is no use to another device.
+    await actions.setup("http://localhost:8420", "t0k", "The Treehouse", "maya", "Maya", "12345678");
+    expect(notes).toEqual([null, null, null, null]);
+  });
+
+  it("the note has the name, the address and the username, and never writes the address twice (#1087)", () => {
+    const words = (baseUrl: string, name: string | null) => {
+      const note = noteToKeep(baseUrl, name, "maya");
+      return note && noteWords(note);
+    };
+    expect(words("https://treehouse.example", "The Treehouse")).toBe("The Treehouse on Linger\ntreehouse.example\n@maya");
+    // As the sign-in box takes it: the port stays, the https:// doesn't.
+    expect(words("https://192.168.1.20:8420", "The Treehouse")).toBe("The Treehouse on Linger\n192.168.1.20:8420\n@maya");
+    for (const unnamed of [null, "", "  ", "treehouse.example"]) expect(words("https://treehouse.example", unnamed)).toBe("treehouse.example on Linger\n@maya");
+    for (const here of ["http://localhost:8420", "http://127.0.0.1:8420", "https://127.0.0.1:8443"]) expect(words(here, "The Treehouse")).toBeNull();
+  });
+
+  it("a sign-in with no note takes away only its own server's, not one for another that nobody has read (#1087)", () => {
+    const home = "https://treehouse.example";
+    const held = noteToKeep(home, "The Treehouse", "maya");
+    const next = noteToKeep("https://elsewhere.example", "Elsewhere", "maya");
+    expect(held).not.toBeNull();
+    expect(noteAfter(held, "https://elsewhere.example", null)).toBe(held);
+    expect(noteAfter(held, home, null)).toBeNull();
+    expect(noteAfter(held, "https://elsewhere.example", next)).toBe(next);
+    expect(noteAfter(null, home, held)).toBe(held);
   });
 
   it("a sign-in the computer can't keep says why", async () => {

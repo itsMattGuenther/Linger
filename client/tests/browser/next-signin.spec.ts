@@ -33,6 +33,12 @@ async function paste(page: Page, what: string) {
   await pasteBox(page).press("Enter");
 }
 
+/** Made an account: past the note to keep (next-keep-note.spec.ts), to the list. */
+async function joined(page: Page) {
+  await page.getByRole("button", { name: "Go to The Good Company" }).click();
+  await expect(page.locator("[data-screen='list']")).toBeVisible();
+}
+
 /** A password box, by its label alone: "Password" isn't "Password again", or the eye's "Show password". */
 const box = (scope: Locator, label: string) => scope.getByLabel(label, { exact: true });
 
@@ -156,7 +162,7 @@ test("an invite leads to joining, named for its server, and Join waits for eight
   await typeTwice(form, "12345678");
   await expect(join).toBeEnabled();
   await join.click();
-  await expect(page.locator("[data-screen='list']")).toBeVisible();
+  await joined(page);
   const sent = (await did(page)).filter((line) => line.startsWith("signin "));
   expect(sent).toEqual([`signin ${JSON.stringify({ invite_code: "ABCD-1234", username: "jules", display_name: "Jules R.", password: "12345678" })}`]);
 });
@@ -186,7 +192,7 @@ test("joining with a name that looks like somebody's already there says so on th
   await expect(name).not.toHaveAttribute("aria-invalid", "true");
   await expect(join).toBeEnabled();
   await join.click();
-  await expect(page.locator("[data-screen='list']")).toBeVisible();
+  await joined(page);
   const sent = (await did(page)).filter((line) => line.startsWith("signin "));
   expect(sent.map((line) => (JSON.parse(line.slice("signin ".length)) as { display_name: string }).display_name)).toEqual(["MATT", "Callie"]);
 });
@@ -280,7 +286,7 @@ test("a setup link leads to setting the server up, and Change goes back to the b
   await form.getByRole("textbox", { name: "Display name" }).fill("Matt");
   await typeTwice(form, "12345678");
   await box(form, "Password again").press("Enter");
-  await expect(page.locator("[data-screen='list']")).toBeVisible();
+  await joined(page);
   const sent = (await did(page)).filter((line) => line.startsWith("signin "));
   expect(sent).toEqual([
     `signin ${JSON.stringify({ token: "t0k", server_name: "The Good Company", username: "matt", display_name: "Matt", password: "12345678" })}`,
@@ -350,7 +356,9 @@ test.describe("choosing a password (#1014)", () => {
       await expect(form.getByText(DIFFER)).toHaveCount(0);
       await expect(button).toBeEnabled();
       await button.click();
-      await expect(page.locator("[data-screen='list']")).toBeVisible();
+      // A sign-in link is for an account you already have: straight to the list.
+      if (name === "Choose a new password") await expect(page.locator("[data-screen='list']")).toBeVisible();
+      else await joined(page);
       const sent = (await did(page)).filter((line) => line.startsWith("signin "));
       expect(sent).toHaveLength(1);
       expect(sent[0]).toContain('"porch light"');

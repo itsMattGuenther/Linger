@@ -225,6 +225,11 @@ For a **new member**:
    then join the server. You type the password twice, so a typo can't lock you
    out; the eye at the end of the box shows what you typed. These are new
    credentials for this server, not your Windows, Linux or GitHub password.
+4. **You're in.** Linger shows a short note once: the server's name, its address and
+   your username. Press **Copy it** and send it to yourself, for when you add your phone
+   or a new computer. Your password isn't in it. Then press the button that goes to
+   your server. Missed it? **Settings → Account & App → Add Another Device** shows the
+   address and your username at any time.
 
 **Already have Linger on another computer or phone?** You don't need your address,
 username or password:
@@ -254,6 +259,11 @@ instead.
 password. You don't need a new invite: an invite makes a new account.
 Linger always connects securely, so `http://` or `https://` in front of the
 address makes no difference.
+
+Don't have a signed-in computer or phone with you? Look for the note you kept when you
+joined: it has the address and your username. Without it, anybody on your server can
+tell you the address. The host can also send you a sign-in link, which lets you choose a
+new password.
 
 Don't know the address? On a computer or phone already signed in, open
 **Settings → Account & App → Add Another Device**. It shows the address and

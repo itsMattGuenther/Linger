@@ -48,6 +48,10 @@ empties the list (`docs/releasing.md`).
   the device you're on asks before it lets the new one in. It needs the server
   and both apps updated. An older app given the link asks for your password, as
   it always has.
+- **A note to keep when you make an account** (#1087). After you join a server
+  or set one up, Linger shows its address and your username once, to copy and
+  send to yourself for your next device. Your password isn't in it. The first
+  screen also says where to look when you're on Linger somewhere else already.
 - **The door fills more of the app icon** (#1065). On the phone's home
   screen, the computer's taskbar or dock, and in the Microsoft Store, it's
   about 72% of the tile's height now, up from about half, so it fills its
