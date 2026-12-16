@@ -14,6 +14,7 @@ import {
   loginReady,
   newerAppWords,
   newPasswordReady,
+  noteAfter,
   type NoteToKeep,
   noteToKeep,
   noteWords,
@@ -370,6 +371,17 @@ describe("signing in", () => {
     expect(words("https://192.168.1.20:8420", "The Treehouse")).toBe("The Treehouse on Linger\n192.168.1.20:8420\n@maya");
     for (const unnamed of [null, "", "  ", "treehouse.example"]) expect(words("https://treehouse.example", unnamed)).toBe("treehouse.example on Linger\n@maya");
     for (const here of ["http://localhost:8420", "http://127.0.0.1:8420", "https://127.0.0.1:8443"]) expect(words(here, "The Treehouse")).toBeNull();
+  });
+
+  it("a sign-in with no note takes away only its own server's, not one for another that nobody has read (#1087)", () => {
+    const home = "https://treehouse.example";
+    const held = noteToKeep(home, "The Treehouse", "maya");
+    const next = noteToKeep("https://elsewhere.example", "Elsewhere", "maya");
+    expect(held).not.toBeNull();
+    expect(noteAfter(held, "https://elsewhere.example", null)).toBe(held);
+    expect(noteAfter(held, home, null)).toBeNull();
+    expect(noteAfter(held, "https://elsewhere.example", next)).toBe(next);
+    expect(noteAfter(null, home, held)).toBe(held);
   });
 
   it("a sign-in the computer can't keep says why", async () => {

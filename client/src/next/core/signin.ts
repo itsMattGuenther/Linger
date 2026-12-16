@@ -291,6 +291,16 @@ export function noteToKeep(baseUrl: string, serverName: string | null, username:
   return { server: baseUrl, name: name === "" ? address : name, address, username };
 }
 
+/**
+ * The note on show once a sign-in to `server` has worked, with `note` if it
+ * made an account. One that didn't takes away only that server's own: two
+ * sign-ins can overlap, and the other's note is shown once, so it stays until
+ * it's been read.
+ */
+export function noteAfter(held: NoteToKeep | null, server: string, note: NoteToKeep | null): NoteToKeep | null {
+  return note ?? (held?.server === server ? null : held);
+}
+
 /** The note as plain text, one thing to a line. An address that stands in for the name isn't written twice. */
 export function noteWords({ name, address, username }: NoteToKeep): string {
   return [`${name} on Linger`, ...(name === address ? [] : [address]), `@${username}`].join("\n");

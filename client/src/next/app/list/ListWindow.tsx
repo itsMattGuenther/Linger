@@ -1,6 +1,6 @@
 import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, type Dispatch, memo, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { watchArrivals } from "../../../lib/arrivals";
 import { useNow } from "../../../lib/clock";
 import {
@@ -119,7 +119,7 @@ import { ListNotes, type UpdateActions } from "./ListNotes";
 import { UpdateGate } from "./UpdateGate";
 import { AgeGate } from "./AgeGate";
 import { knockOn } from "../../core/knock";
-import { type NoteToKeep, readPasted, type SignInActions, signInActions } from "../../core/signin";
+import { noteAfter, type NoteToKeep, readPasted, type SignInActions, signInActions } from "../../core/signin";
 import { numbering, type Offered, watchOfferedLinks } from "../../core/offeredLink";
 import { Button, Spinner, Splitter } from "../../kit";
 import { KeepNote } from "../signin/KeepNote";
@@ -189,14 +189,14 @@ function Owner() {
   // and for one more server. Nothing saves it: you're signed in either way.
   // It's handed over just before its server is kept and shown only while
   // that server is signed in to, so the list never shows before it, and
-  // signing out takes it away. Every sign-in hands over its own, or none.
+  // signing out takes it away.
   const [toKeep, setToKeep] = useState<NoteToKeep | null>(null);
   const signIn = useMemo(
     () =>
       signInActions(
         (baseUrl) => new PublicApi(baseUrl),
         (baseUrl, auth, note) => {
-          setToKeep(note);
+          setToKeep((held) => noteAfter(held, baseUrl, note));
           return addServer(baseUrl, auth);
         },
         thisVersion,
@@ -461,7 +461,7 @@ function Servers({
   offerTaken: (none: null) => void;
   /** The note to keep after making an account (#1087): in the list's place until it's put down. */
   toKeep: NoteToKeep | null;
-  setToKeep: (note: NoteToKeep | null) => void;
+  setToKeep: Dispatch<SetStateAction<NoteToKeep | null>>;
 }) {
   const states = useServers();
   // Who just arrived, for their Shimmer names' light (#532): the list is
@@ -2026,12 +2026,12 @@ function addingWith(
   accounts: Accounts,
   setAdding: (adding: boolean) => void,
   alreadyOn: { current: (baseUrl: string) => string | null },
-  setToKeep: (note: NoteToKeep | null) => void,
+  setToKeep: Dispatch<SetStateAction<NoteToKeep | null>>,
 ): SignInActions {
   const actions = signInActions(
     (baseUrl) => new PublicApi(baseUrl),
     async (baseUrl, auth, note) => {
-      setToKeep(note);
+      setToKeep((held) => noteAfter(held, baseUrl, note));
       await accounts.reauthenticate(baseUrl, auth);
       setAdding(false);
     },
