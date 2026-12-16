@@ -340,6 +340,10 @@ async fn the_link_opens_a_page_in_a_browser() {
         html.contains(&format!(">{}/sign-in/{}</code>", server.base, link.code)),
         "{html}"
     );
+    assert!(
+        html.contains("https://apps.apple.com/app/id6824955246"),
+        "where an iPhone gets the app (#1084): {html}"
+    );
     // Open in Linger (#607) works for a sign-in link too.
     assert!(
         html.contains(&format!(

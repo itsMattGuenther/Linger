@@ -42,6 +42,8 @@ const LOGO: &str = include_str!("pages/linger-logo.svg");
 /// Where the app comes from: the same page the README and the user guide send
 /// people to. A fork that ships its own builds changes it here.
 const RELEASES_URL: &str = "https://github.com/itsMattGuenther/Linger/releases/latest";
+/// The iPhone's comes only from the App Store (#1084), as the README says.
+const APP_STORE_URL: &str = "https://apps.apple.com/app/id6824955246";
 const GUIDE_URL: &str =
     "https://github.com/itsMattGuenther/Linger/blob/main/docs/user-guide.md#installing-linger";
 
@@ -428,6 +430,8 @@ fn steps(link: &str, open: &str, last_heading: &str, last: &str) -> String {
                  <span>The file ending in <code>x64-setup.exe</code></span></a></li>\
                <li><a href=\"{RELEASES_URL}\"><strong>Linux</strong>\
                  <span><code>.deb</code>, <code>.rpm</code> or <code>.AppImage</code></span></a></li>\
+               <li><a href=\"{APP_STORE_URL}\"><strong>iPhone</strong>\
+                 <span>In the App Store, on the phone</span></a></li>\
                <li><a href=\"{RELEASES_URL}\"><strong>Android</strong>\
                  <span>The file ending in <code>.apk</code>, on the phone</span></a></li>\
              </ul>\

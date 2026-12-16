@@ -129,6 +129,37 @@ async fn an_invite_link_opens_a_page_with_the_steps_and_the_link() {
     assert_eq!(resp.status(), 200);
 }
 
+/// Every link that gets somebody in says where each app comes from, the
+/// iPhone's included: it's only in the App Store, so the release page the
+/// others go to has nothing for it (#1084).
+#[tokio::test]
+async fn every_way_in_offers_the_iphone_app() {
+    let offers_it = |html: &str| {
+        assert!(
+            html.contains(
+                "<a href=\"https://apps.apple.com/app/id6824955246\"><strong>iPhone</strong>"
+            ),
+            "{html}"
+        );
+        for other in ["Windows", "Linux", "Android"] {
+            assert!(
+                html.contains(&format!("<strong>{other}</strong>")),
+                "{html}"
+            );
+        }
+    };
+
+    let server = common::spawn_server().await;
+    let token = server.state.setup.peek().unwrap();
+    let setup = get(&server, &format!("/setup?token={token}")).await;
+    offers_it(&setup.text().await.unwrap());
+
+    let host = common::bootstrap_host(&server).await;
+    let invite = make_invite(&server, &host.access_token, serde_json::json!({})).await;
+    let page = get(&server, &format!("/invite/{}", invite.code)).await;
+    offers_it(&page.text().await.unwrap());
+}
+
 #[tokio::test]
 async fn the_page_runs_nothing_but_its_own_style_and_script() {
     let server = common::spawn_server().await;
