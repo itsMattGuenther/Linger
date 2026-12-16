@@ -57,14 +57,27 @@ whole seconds, and a time could not tell a token minted just before a password c
 from the fresh one minted just after it. Tokens from before #496 carry no `gen` and
 count as 0. Clients treat the token as opaque and never read it.
 
+**One sign-in, and what ends it** (#1085). A **sign-in** is one refresh token family:
+signing in, joining, setting up, a sign-in link and a password change each start one, and
+renewing keeps it. Its id is the family's, a UUIDv7, so it also says when it began. Each
+access token names the sign-in it came from (the `fam` claim), and works only while that
+sign-in has a live refresh token. So ending one refuses its access tokens at once, as ending
+them all does. Tokens from before #1085 carry no `fam` and are judged without it, for the 15
+minutes they have at most. One sign-in ends when its device signs out
+(`POST /auth/logout`), when somebody signs it out from another device
+(`DELETE /me/sign-ins/:id`, §5), or when a refresh token it has used is presented again.
+However it ends, all of it goes at once: its refresh tokens, its access tokens, its phone's
+notifications (§5), its open gateway sessions (§8), and, for an iPhone, the share window's
+own sign-in (below). The person's other sign-ins carry on.
+
 ```
-POST /auth/register     { invite_code, username, display_name, password }
+POST /auth/register     { invite_code, username, display_name, password, device? }
                      →  { access_token, refresh_token, expires_in, user }
 
-POST /auth/login        { username, password }
+POST /auth/login        { username, password, device? }
                      →  { access_token, refresh_token, expires_in, user }
 
-POST /auth/refresh      { refresh_token }
+POST /auth/refresh      { refresh_token, device? }
                      →  { access_token, refresh_token, expires_in }
 
 POST /auth/logout       { refresh_token }              → 204
@@ -76,11 +89,27 @@ GET  /auth/invite/:code → { valid, server_name, expires_at }  # unauthenticate
 
 GET  /auth/sign-in-link/:code
                      →  { valid, server_name, username, made_by, expires_at }  # unauthenticated
-POST /auth/sign-in-link { code, new_password }
+POST /auth/sign-in-link { code, new_password, device? }
                      →  { access_token, refresh_token, expires_in, user }
 ```
 
 The two sign-in link endpoints are §5's "Sign-in links" (#581).
+
+**`device`** (#1085) is the kind of device the app is running on, and the only thing about
+it the server is told or keeps:
+
+```ts
+type DeviceKind = "windows" | "mac" | "linux" | "iphone" | "android" | "other"
+```
+
+It's there so a person can tell their own sign-ins apart (§5, "Where you're signed in").
+There's no iPad word: the app has no iPad version, and one running the iPhone's says
+`iphone`. A word the server doesn't know is taken as `other` and never refused, so a newer
+app on a new kind of device still signs in, and an app reads a word it doesn't know the same
+way. Left out, the sign-in has no kind. A refresh sets it, which is how a sign-in from before
+#1085 gets one, and a refresh that leaves it out keeps what was there. The sign-in a password
+change answers with keeps it too. It's in the body rather than a header because a server from
+before would refuse a header it doesn't name (CORS) and ignores a field it doesn't know.
 
 **The share window's own sign-in** (#820). On an iPhone, sharing to Linger
 happens in a small program of its own inside the share sheet (SPEC §4.15),
@@ -94,11 +123,14 @@ proves the sign-in and **isn't spent**: it stays the app's. It's asked with a
 refresh token rather than an access token so a leaked 15-minute token can't be
 turned into a 30-day sign-in. A token that's unknown, expired or of somebody
 removed is `UNAUTHENTICATED`; one already spent is a replay, refused the same
-way, and its family is revoked, as at `POST /auth/refresh`. One person gets
+way, and its sign-in ends, as at `POST /auth/refresh`. One person gets
 `RATE_SHARE_SIGN_IN` (10 an hour); past it, `RATE_LIMITED` with
-`retry_after_ms`, and nothing is stored. It's a sign-in like any other: what ends every sign-in (a
+`retry_after_ms`, and nothing is stored. The server keeps which sign-in asked, and
+the window's is **part of it** (#1085): it's the same kind of device, has no line of its own
+in the person's list (§5), and ends whenever the phone's does. What ends every sign-in (a
 password change, a reset, removal) ends it, and `POST /auth/logout` with its
-token ends it alone. A server from before it answers `NOT_FOUND`, and the app
+token ends it alone. A share window signed in before #1085 isn't tied to its phone
+until the app next asks for a new one. A server from before it answers `NOT_FOUND`, and the app
 says the server needs updating to share from the share sheet.
 
 A new account (from `POST /auth/register` or `POST /setup`) starts with a
@@ -345,12 +377,13 @@ no env-var bootstrap credentials.
 ```
 GET  /setup/:token      → { valid }                            # unauthenticated
 POST /setup             { token, server_name, username,
-                          display_name, password }
+                          display_name, password, device? }
                      →  { access_token, refresh_token, expires_in, user }
 ```
 
 `POST /setup` creates the host account (`is_host: true`), names the server, and
-consumes the token. Once any user exists, both endpoints return `NOT_FOUND`.
+consumes the token. Once any user exists, both endpoints return `NOT_FOUND`. `device` is
+the kind of device the host's app is on (§2).
 
 ---
 
@@ -1051,6 +1084,9 @@ PATCH /me/password        { current_password, new_password }
                        →  { access_token, refresh_token, expires_in, user }
 POST  /me/delete          { password, everything? }  → 204   # never the host
 
+GET    /me/sign-ins       → { sign_ins: SignIn[] }  # where you're signed in (#1085)
+DELETE /me/sign-ins/:id   → 204                     # sign one of them out
+
 GET  /me/notify-rules     → NotifyRule[]
 PUT  /me/notify-rules     { target_user_id, room_id | null }   → 204
 DELETE /me/notify-rules   { target_user_id, room_id | null }   → 204
@@ -1083,8 +1119,8 @@ change a password is that somebody else might have it, and anything that outlive
 change would be theirs to keep.
 
 The device that asked carries on. The answer is a fresh sign-in, the same shape as
-`POST /auth/login`'s, in a new refresh family: the client swaps it in for the tokens it
-held and reconnects the gateway with it. A token refused while the answer is on its way
+`POST /auth/login`'s, in a new refresh family with the same `device` (§2): the client
+swaps it in for the tokens it held and reconnects the gateway with it. A token refused while the answer is on its way
 is expected, and a client waits for the answer rather than spend its old refresh token,
 which is revoked and would sign it out.
 
@@ -1101,6 +1137,41 @@ new password. The server closes that connection too, on purpose. The only thing 
 could pick it out is the access token it identified with, which is usually older than
 the one the change was made with, and a thief holding that same token would be spared
 along with it.
+
+### Where you're signed in (#1085, SPEC §4.22)
+
+`GET /me/sign-ins` answers the caller's own sign-ins that are still going (§2), and nobody
+can ask for anybody else's, the host included:
+
+```ts
+type SignIn = {
+  id: string;                  // the sign-in, for DELETE
+  device: DeviceKind | null;   // null until its app has said
+  signed_in_at: number;        // when it began
+  last_used_at: number;        // when it last renewed its tokens
+  this_one: boolean;           // the one asking
+}
+```
+
+This one is first, then the rest, the last used first. An app renews when it next asks the
+server for something after its 15 minutes are up, so `last_used_at` is at most 15 minutes
+before the last thing it asked for. Hearing from the gateway alone doesn't move it. An
+iPhone's share window (§2) isn't in it while its phone's sign-in goes on, and its use counts
+as the phone's. Once the phone's has run out (30 days with the app unopened, and only sharing
+used) the window's is the way in that's left, so it is listed. The server keeps nothing else about a device: no name, model,
+address or place, and has none to answer with.
+
+`DELETE /me/sign-ins/:id` ends one, whole and at once (§2), and answers 204. Its app finds
+its token refused, can't renew it, and goes to the sign-in screen. An id that isn't one of the
+caller's own, or that has ended already, is `NOT_FOUND`. The caller may name their own, which
+is signing out. Both take the ordinary access token and no password: somebody holding a
+signed-in device can already read and write as that person, and all this lets them do is sign
+a device out, which its owner undoes by signing in.
+
+An access token from before #1085 doesn't say which sign-in it's from, so `GET` can't mark
+`this_one` and answers `UNAUTHENTICATED`: the app renews, as for any token refused, and asks
+with one that says. A server from before #1085 answers `NOT_FOUND` to `GET`, and the app says
+the server needs an update.
 
 ### Deleting an account (#650, SPEC §4.19)
 
@@ -1141,8 +1212,8 @@ the name would inherit every old mention of the person who left, so it is never 
 again. Each deleted person keeps their own stand-in, so two people's messages never run
 together.
 
-In the same transaction, what was theirs alone goes: sign-ins (every refresh token row,
-and every access token through `token_generation`, §2), sign-in links made for them,
+In the same transaction, what was theirs alone goes: sign-ins (every refresh token row and
+the kind of device on it, and every access token through `token_generation`, §2), sign-in links made for them,
 read positions, notification rules they set and those set about them, the blocks they
 made, their send keys (`message_nonces`). Their invites are revoked. **Two things stay
 on purpose.** Blocks *of* them: whoever blocked them chose not to see what they wrote,
@@ -1491,8 +1562,8 @@ type PushDevice = { id: string; settings: PushSettings }
 
 **A phone is one sign-in.** `refresh_token` is that sign-in's current refresh token
 (§2), and names it: the phone is removed when the sign-in ends, whatever ends it
-(signing out, a new password, removal, deleting the account, a refresh token used twice,
-or 30 days unopened). Registering again from the same sign-in replaces what it sent before
+(signing out, being signed out from another device, a new password, removal, deleting the
+account, a refresh token used twice, or 30 days unopened). Registering again from the same sign-in replaces what it sent before
 and keeps its `id`. One that isn't a live sign-in of the caller's is `VALIDATION_FAILED`.
 `GET`, `PATCH` and `DELETE` take only the caller's own phones; anybody else's, and one
 that's gone, is `NOT_FOUND`, which tells the phone to register again. `DELETE` is "Nothing"
@@ -2285,6 +2356,10 @@ left. The client found the hole and started afresh anyway (a gap in `s` always m
 that), while its old seat sat out the rest of the window in the call, silent, and took
 a place in a full one.
 
+A session belongs to the sign-in whose token opened or last resumed it (#1085). Somebody who
+signs out and back in on one device may resume with the new sign-in's token, and the session
+is the new one's from then on: ending that sign-in closes it, and ending the old one doesn't.
+
 ### `invalid_session`
 
 The server's way of saying a session is over. It is a control frame (no `s`), and the
@@ -2292,13 +2367,13 @@ socket ends after it. The reasons:
 
 | reason | when | the client |
 |---|---|---|
-| `unauthenticated` | `identify` or `resume` with a token that is not good: a bad signature, expired, or from before something ended every sign-in the account had (§2). Also sent to an open session when that happens: the account was removed or its password changed. | Gets a fresh access token and identifies. If renewal is refused, the sign-in is over. |
+| `unauthenticated` | `identify` or `resume` with a token that is not good: a bad signature, expired, or of a sign-in that has ended, alone or with every other the account had (§2). Also sent to an open session when that happens: the account was removed, its password changed, or this device was signed out, here or from another one. A session opened with a token from before #1085 doesn't say whose it is, so it gets this when any one of the person's sign-ins ends; if its own is still good it's straight back. | Gets a fresh access token and identifies. If renewal is refused, the sign-in is over. |
 | `unknown user` | `identify` for an account that is removed (§5). | Nothing works until the host restores the account. |
 | `expired` | `resume` of a session the server no longer holds: the 120 seconds passed, or the server restarted. Or of one it can't replay whole, which ends then (#678, "Resume" above). | Identifies afresh. |
 
-A `resume` with a token from before a password change is refused with
-`unauthenticated` even when the session it names is live, and the session is left
-alone (#496).
+A `resume` with a token from before a password change, or of a sign-in that has ended, is
+refused with `unauthenticated` even when the session it names is live, and the session is
+left alone (#496, #1085).
 
 ### Client → server
 

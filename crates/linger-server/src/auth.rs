@@ -9,6 +9,9 @@
 //! - Refresh tokens: opaque 256-bit, stored as sha256, rotating. Every login
 //!   starts a *family*; rotation keeps the family; presenting an
 //!   already-rotated token revokes the entire family (stolen-token detector).
+//!   A family is one **sign-in** (`linger_core::SignInId`, #1085), and every
+//!   access token names the one it came from. Ending one, however it comes to
+//!   it, is [`end_sign_in`].
 //! - Ending every sign-in an account has (#496): [`end_sign_ins`] revokes the
 //!   refresh families and moves the account's `token_generation` on, which
 //!   every access token minted before it carries less of ([`still_signed_in`]).
@@ -29,13 +32,13 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use linger_core::limits::{ACCESS_TOKEN_TTL_SECS, REFRESH_TOKEN_TTL_DAYS};
-use linger_core::wire::ErrorCode;
-use linger_core::UserId;
+use linger_core::wire::{DeviceKind, ErrorCode};
+use linger_core::{SignInId, UserId};
 use rand::RngCore;
 use ring::signature::KeyPair;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{Row as _, SqliteConnection, SqlitePool};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -231,10 +234,15 @@ struct Claims {
     /// is where every account started.
     #[serde(rename = "gen", default)]
     generation: i64,
+    /// The sign-in this came from, its refresh token's family (#1085). Tokens
+    /// minted before the claim existed leave it out, for the 15 minutes they
+    /// have left.
+    #[serde(rename = "fam", default, skip_serializing_if = "Option::is_none")]
+    sign_in: Option<SignInId>,
 }
 
-/// What a valid access token says: whose it is, and which generation of their
-/// sign-ins it belongs to (#496).
+/// What a valid access token says: whose it is, which of their sign-ins it
+/// came from (#1085), and which generation of them it belongs to (#496).
 ///
 /// A signature that checks out is only half of it. [`still_signed_in`] asks
 /// the other half, whether those sign-ins have been ended since, and every
@@ -243,6 +251,8 @@ struct Claims {
 #[derive(Debug, Clone, Copy)]
 pub struct Bearer {
     pub user_id: UserId,
+    /// `None` for a token from before they said.
+    pub sign_in: Option<SignInId>,
     generation: i64,
 }
 
@@ -282,7 +292,15 @@ impl JwtKeys {
     ///
     /// `generation` is the account's `token_generation` as it is now
     /// ([`token_generation`]): the token stops working once that moves on.
-    pub fn mint(&self, user_id: UserId, generation: i64) -> anyhow::Result<(String, u64)> {
+    /// `sign_in` is the one this token is for, and it stops working when that
+    /// ends too. `None` mints one as servers before #1085 did, which only a
+    /// test has a reason to.
+    pub fn mint(
+        &self,
+        user_id: UserId,
+        generation: i64,
+        sign_in: Option<SignInId>,
+    ) -> anyhow::Result<(String, u64)> {
         #[allow(clippy::cast_sign_loss)]
         let now = (now_ms() / 1000) as u64;
         let claims = Claims {
@@ -290,6 +308,7 @@ impl JwtKeys {
             iat: now,
             exp: now + ACCESS_TOKEN_TTL_SECS,
             generation,
+            sign_in,
         };
         let jwt = jsonwebtoken::encode(
             &Header::new(jsonwebtoken::Algorithm::EdDSA),
@@ -315,6 +334,7 @@ impl JwtKeys {
             .map_err(|_| ApiError::unauthenticated())?;
         Ok(Bearer {
             user_id,
+            sign_in: data.claims.sign_in,
             generation: data.claims.generation,
         })
     }
@@ -331,20 +351,32 @@ pub async fn token_generation(db: &SqlitePool, user_id: UserId) -> Result<i64, A
     Ok(generation)
 }
 
+/// What [`still_signed_in`] asks: an account still on the server, and the
+/// token's own sign-in with a live token in its family. Every request asks it,
+/// and `repo/plans.rs` holds it to one entry of each index.
+pub(crate) const STILL_SIGNED_IN_SQL: &str = "SELECT token_generation FROM users
+     WHERE id = ?1 AND deactivated_at IS NULL
+       AND (?2 IS NULL OR EXISTS (
+         SELECT 1 FROM refresh_tokens
+         WHERE user_id = ?1 AND family_id = ?2 AND revoked_at IS NULL))";
+
 /// Whether a verified token's sign-in is still going: the account isn't
-/// removed (T-413), and nothing has ended every sign-in it has since the token
-/// was minted (#496). One primary-key read.
+/// removed (T-413), nothing has ended every sign-in it has since the token
+/// was minted (#496), and nothing has ended this one (#1085). One read: the
+/// account by its key, and the sign-in by one entry of an index.
+///
+/// A token that doesn't say which sign-in it's from is from before they did,
+/// and is judged by the rest, as it was then.
 ///
 /// A count rather than a time is what makes this exact. Token times are in
 /// whole seconds, so a time could not tell a token minted just before a
 /// password change from the fresh one minted just after it, in the same second.
 pub async fn still_signed_in(db: &SqlitePool, bearer: Bearer) -> Result<bool, ApiError> {
-    let now: Option<i64> = sqlx::query_scalar(
-        "SELECT token_generation FROM users WHERE id = ? AND deactivated_at IS NULL",
-    )
-    .bind(bearer.user_id.to_vec())
-    .fetch_optional(db)
-    .await?;
+    let now: Option<i64> = sqlx::query_scalar(STILL_SIGNED_IN_SQL)
+        .bind(bearer.user_id.to_vec())
+        .bind(bearer.sign_in.map(|sign_in| sign_in.to_vec()))
+        .fetch_optional(db)
+        .await?;
     Ok(now.is_some_and(|now| bearer.generation >= now))
 }
 
@@ -364,23 +396,59 @@ pub(crate) fn token_hash(token: &str) -> String {
 
 const REFRESH_TTL_MS: i64 = REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
 
-/// Start a new token family (login/register/setup). Returns the opaque token.
-pub async fn issue_refresh_family(db: &SqlitePool, user_id: UserId) -> anyhow::Result<String> {
+/// What a sign-in is, besides whose: kept the same on each of its tokens, so
+/// the live one always says it.
+struct SignInFacts {
+    id: SignInId,
+    /// What it's running on, as `DeviceKind::as_str` (#1085).
+    device: Option<String>,
+    /// The sign-in it belongs to, for an iPhone's share window (#820).
+    part_of: Option<Vec<u8>>,
+}
+
+/// Write one refresh token of a sign-in: its first, or the next. The one place
+/// that does, so a renewal can't forget what its sign-in is. Returns the
+/// opaque token.
+async fn insert_refresh_token(
+    conn: &mut SqliteConnection,
+    user_id: UserId,
+    sign_in: &SignInFacts,
+    now: i64,
+) -> Result<String, sqlx::Error> {
     let token = new_opaque_token();
-    let now = now_ms();
     sqlx::query(
-        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, device_label, part_of,
+                                     expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(Uuid::now_v7().as_bytes().to_vec())
     .bind(user_id.to_vec())
-    .bind(Uuid::now_v7().as_bytes().to_vec())
+    .bind(sign_in.id.to_vec())
     .bind(token_hash(&token))
+    .bind(&sign_in.device)
+    .bind(&sign_in.part_of)
     .bind(now + REFRESH_TTL_MS)
     .bind(now)
-    .execute(db)
+    .execute(conn)
     .await?;
     Ok(token)
+}
+
+/// Start a new sign-in (login/register/setup), on the kind of device its app
+/// says it is. Returns which one it is, and its first refresh token.
+pub async fn issue_refresh_family(
+    db: &SqlitePool,
+    user_id: UserId,
+    device: Option<DeviceKind>,
+) -> anyhow::Result<(SignInId, String)> {
+    let sign_in = SignInFacts {
+        id: SignInId::new(),
+        device: device.map(|kind| kind.as_str().to_owned()),
+        part_of: None,
+    };
+    let mut conn = db.acquire().await?;
+    let token = insert_refresh_token(&mut conn, user_id, &sign_in, now_ms()).await?;
+    Ok((sign_in.id, token))
 }
 
 pub enum RefreshOutcome {
@@ -388,54 +456,84 @@ pub enum RefreshOutcome {
     /// account's `token_generation` to mint its access token with.
     Rotated {
         user_id: UserId,
+        sign_in: SignInId,
         generation: i64,
         new_token: String,
     },
-    /// Unknown, expired, or reused token. Reuse additionally revoked the family
-    /// before this was returned; the caller responds identically either way.
-    Rejected,
+    /// Unknown, expired, or reused token. Reuse additionally ended the sign-in
+    /// it was from before this was returned, and that's here for its open
+    /// connections to be closed; the caller answers identically either way.
+    Rejected(Option<EndedSignIns>),
+}
+
+/// A refresh token as it's kept, found by what somebody presented.
+struct Presented {
+    row_id: Vec<u8>,
+    user_id: UserId,
+    sign_in: SignInFacts,
+    expires_at: i64,
+    revoked_at: Option<i64>,
+}
+
+/// Look a presented refresh token up, spent or not.
+async fn presented(conn: &mut SqliteConnection, token: &str) -> anyhow::Result<Option<Presented>> {
+    let row = sqlx::query(
+        "SELECT id, user_id, family_id, device_label, part_of, expires_at, revoked_at
+         FROM refresh_tokens WHERE token_hash = ?",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(conn)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let user_id: Vec<u8> = row.try_get("user_id")?;
+    let family: Vec<u8> = row.try_get("family_id")?;
+    Ok(Some(Presented {
+        row_id: row.try_get("id")?,
+        user_id: UserId::from_slice(&user_id)?,
+        sign_in: SignInFacts {
+            id: SignInId::from_slice(&family)?,
+            device: row.try_get("device_label")?,
+            part_of: row.try_get("part_of")?,
+        },
+        expires_at: row.try_get("expires_at")?,
+        revoked_at: row.try_get("revoked_at")?,
+    }))
 }
 
 /// Rotate a refresh token (PROTOCOL §2). Runs in one transaction on the writer.
-pub async fn rotate_refresh(db: &SqlitePool, token: &str) -> anyhow::Result<RefreshOutcome> {
-    // (id, user_id, family_id, expires_at, revoked_at)
-    type RefreshRow = (Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<i64>);
-
-    let hash = token_hash(token);
+///
+/// `device` is what the app says it's running on (#1085), which the sign-in is
+/// known by from here on; left out, it keeps what it had.
+pub async fn rotate_refresh(
+    db: &SqlitePool,
+    token: &str,
+    device: Option<DeviceKind>,
+) -> anyhow::Result<RefreshOutcome> {
     let now = now_ms();
     let mut tx = db.begin().await?;
 
-    let row: Option<RefreshRow> = sqlx::query_as(
-        "SELECT id, user_id, family_id, expires_at, revoked_at
-         FROM refresh_tokens WHERE token_hash = ?",
-    )
-    .bind(&hash)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some((id, user_bytes, family, expires_at, revoked_at)) = row else {
-        return Ok(RefreshOutcome::Rejected);
+    let Some(Presented {
+        row_id,
+        user_id,
+        mut sign_in,
+        expires_at,
+        revoked_at,
+    }) = presented(&mut tx, token).await?
+    else {
+        return Ok(RefreshOutcome::Rejected(None));
     };
 
     if revoked_at.is_some() {
         // Reuse of a rotated token: someone is replaying. Kill the family.
-        sqlx::query(
-            "UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
-        )
-        .bind(now)
-        .bind(&family)
-        .execute(&mut *tx)
-        .await?;
+        let ended = end_sign_in(&mut tx, user_id, sign_in.id, now).await?;
         tx.commit().await?;
         tracing::warn!("refresh token reuse detected; family revoked");
-        return Ok(RefreshOutcome::Rejected);
+        return Ok(RefreshOutcome::Rejected(Some(ended)));
     }
 
     if expires_at <= now {
-        return Ok(RefreshOutcome::Rejected);
+        return Ok(RefreshOutcome::Rejected(None));
     }
-
-    let user_id = UserId::from_slice(&user_bytes)?;
 
     // Removal revokes every family this user owns, so a removed member's token
     // is normally already dead by the branch above. This is the belt: rotation
@@ -448,39 +546,41 @@ pub async fn rotate_refresh(db: &SqlitePool, token: &str) -> anyhow::Result<Refr
     let generation: Option<i64> = sqlx::query_scalar(
         "SELECT token_generation FROM users WHERE id = ? AND deactivated_at IS NULL",
     )
-    .bind(&user_bytes)
+    .bind(user_id.to_vec())
     .fetch_optional(&mut *tx)
     .await?;
     let Some(generation) = generation else {
-        return Ok(RefreshOutcome::Rejected);
+        return Ok(RefreshOutcome::Rejected(None));
     };
-
-    let new_token = new_opaque_token();
 
     sqlx::query("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?")
         .bind(now)
-        .bind(&id)
+        .bind(&row_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(Uuid::now_v7().as_bytes().to_vec())
-    .bind(user_id.to_vec())
-    .bind(&family)
-    .bind(token_hash(&new_token))
-    .bind(now + REFRESH_TTL_MS)
-    .bind(now)
-    .execute(&mut *tx)
-    .await?;
+    if let Some(kind) = device {
+        sign_in.device = Some(kind.as_str().to_owned());
+    }
+    let new_token = insert_refresh_token(&mut tx, user_id, &sign_in, now).await?;
     tx.commit().await?;
 
     Ok(RefreshOutcome::Rotated {
         user_id,
+        sign_in: sign_in.id,
         generation,
         new_token,
     })
+}
+
+/// What came of asking for a share window's sign-in ([`share_family`]).
+pub enum ShareOutcome<E> {
+    /// Its first refresh token.
+    Signed(String),
+    /// `allow` said no, and nothing was written.
+    Held(E),
+    /// Refused, as a refresh would be, with what a replay ended, as
+    /// [`RefreshOutcome::Rejected`] has it.
+    Rejected(Option<EndedSignIns>),
 }
 
 /// A new refresh family for the person whose current refresh token this is,
@@ -489,9 +589,12 @@ pub async fn rotate_refresh(db: &SqlitePool, token: &str) -> anyhow::Result<Refr
 /// takes, rather than an access token, so a leaked 15-minute token can't be
 /// turned into a 30-day sign-in.
 ///
-/// Answers `None`, as a refresh would be refused, for a token that's unknown,
-/// expired, spent, or of somebody removed; a spent one revokes its family
-/// first, as presenting it to `rotate_refresh` does. One transaction on the
+/// It's part of the sign-in that asked (#1085): the same device, never a line
+/// of its own in the person's list while that one goes on, and ended with it.
+///
+/// Refused, as a refresh would be, for a token that's unknown, expired,
+/// spent, or of somebody removed; a spent one ends its sign-in first, as
+/// presenting it to `rotate_refresh` does. One transaction on the
 /// writer, so a password change can't land between the check and the new
 /// family and leave a sign-in it meant to end (#496).
 ///
@@ -503,88 +606,123 @@ pub async fn share_family<E>(
     db: &SqlitePool,
     token: &str,
     allow: impl FnOnce(&UserId) -> Result<(), E>,
-) -> anyhow::Result<Option<Result<(UserId, String), E>>> {
-    // (user_id, family_id, expires_at, revoked_at)
-    type Row = (Vec<u8>, Vec<u8>, i64, Option<i64>);
-
+) -> anyhow::Result<ShareOutcome<E>> {
     let now = now_ms();
     let mut tx = db.begin().await?;
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT user_id, family_id, expires_at, revoked_at
-         FROM refresh_tokens WHERE token_hash = ?",
-    )
-    .bind(token_hash(token))
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((user_bytes, family, expires_at, revoked_at)) = row else {
-        return Ok(None);
+    let Some(Presented {
+        user_id,
+        sign_in: asking,
+        expires_at,
+        revoked_at,
+        ..
+    }) = presented(&mut tx, token).await?
+    else {
+        return Ok(ShareOutcome::Rejected(None));
     };
     if revoked_at.is_some() {
-        sqlx::query(
-            "UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
-        )
-        .bind(now)
-        .bind(&family)
-        .execute(&mut *tx)
-        .await?;
+        let ended = end_sign_in(&mut tx, user_id, asking.id, now).await?;
         tx.commit().await?;
         tracing::warn!("refresh token reuse detected asking for a share sign-in; family revoked");
-        return Ok(None);
+        return Ok(ShareOutcome::Rejected(Some(ended)));
     }
     if expires_at <= now {
-        return Ok(None);
+        return Ok(ShareOutcome::Rejected(None));
     }
     let active: Option<i64> =
         sqlx::query_scalar("SELECT 1 FROM users WHERE id = ? AND deactivated_at IS NULL")
-            .bind(&user_bytes)
+            .bind(user_id.to_vec())
             .fetch_optional(&mut *tx)
             .await?;
     if active.is_none() {
-        return Ok(None);
+        return Ok(ShareOutcome::Rejected(None));
     }
-    let user_id = UserId::from_slice(&user_bytes)?;
     if let Err(held) = allow(&user_id) {
-        return Ok(Some(Err(held)));
+        return Ok(ShareOutcome::Held(held));
     }
-    let new_token = new_opaque_token();
-    sqlx::query(
-        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(Uuid::now_v7().as_bytes().to_vec())
-    .bind(user_id.to_vec())
-    .bind(Uuid::now_v7().as_bytes().to_vec())
-    .bind(token_hash(&new_token))
-    .bind(now + REFRESH_TTL_MS)
-    .bind(now)
-    .execute(&mut *tx)
-    .await?;
+    let window = SignInFacts {
+        id: SignInId::new(),
+        device: asking.device,
+        // Straight to the device's own sign-in, even when the asking one is
+        // part of it too: one step up is all `end_sign_in` looks.
+        part_of: asking.part_of.or_else(|| Some(asking.id.to_vec())),
+    };
+    let new_token = insert_refresh_token(&mut tx, user_id, &window, now).await?;
     tx.commit().await?;
-    Ok(Some(Ok((user_id, new_token))))
+    Ok(ShareOutcome::Signed(new_token))
 }
 
-/// Logout: revoke the presented token's whole family. Idempotent; unknown
-/// tokens are silently fine (logout must never fail).
-pub async fn revoke_family(db: &SqlitePool, token: &str) -> anyhow::Result<()> {
-    // The phone this sign-in registered for notifications goes with it
-    // (#830): signed out is signed out, on the lock screen too.
-    sqlx::query(
-        "DELETE FROM push_devices
-         WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?)",
+/// The sign-ins something just ended, all one person's, for their open
+/// gateway sessions to be closed once that's committed
+/// ([`crate::gateway::Gateway::close_sessions_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "an ended sign-in's open connections still have to be closed"]
+pub struct EndedSignIns {
+    pub user_id: UserId,
+    pub sign_ins: Vec<SignInId>,
+}
+
+/// End one sign-in of this person's, and whatever is part of it: an iPhone's
+/// share window (#820) ends with its phone. Their refresh tokens are revoked,
+/// and with no live one left, every access token they were handed is refused
+/// too ([`still_signed_in`]). The phones they registered for notifications go
+/// (#830): signed out is signed out, on the lock screen too.
+///
+/// The one way a single sign-in ends (#1085), whatever ended it: the person
+/// signing out, or signing it out from another device, or somebody replaying
+/// one of its spent tokens. On the caller's transaction, so it lands with
+/// whatever decided it. Ending one that has ended already does nothing.
+pub async fn end_sign_in(
+    conn: &mut SqliteConnection,
+    user_id: UserId,
+    sign_in: SignInId,
+    now: i64,
+) -> Result<EndedSignIns, sqlx::Error> {
+    let parts: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT family_id FROM refresh_tokens
+         WHERE user_id = ? AND revoked_at IS NULL AND part_of = ?",
     )
-    .bind(token_hash(token))
-    .execute(db)
+    .bind(user_id.to_vec())
+    .bind(sign_in.to_vec())
+    .fetch_all(&mut *conn)
     .await?;
-    sqlx::query(
-        "UPDATE refresh_tokens SET revoked_at = ?
-         WHERE revoked_at IS NULL
-           AND family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?)",
-    )
-    .bind(now_ms())
-    .bind(token_hash(token))
-    .execute(db)
-    .await?;
-    Ok(())
+    let mut sign_ins = vec![sign_in];
+    sign_ins.extend(
+        parts
+            .iter()
+            .filter_map(|part| SignInId::from_slice(part).ok()),
+    );
+    for ending in &sign_ins {
+        sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = ?
+             WHERE user_id = ? AND family_id = ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(user_id.to_vec())
+        .bind(ending.to_vec())
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query("DELETE FROM push_devices WHERE user_id = ? AND family_id = ?")
+            .bind(user_id.to_vec())
+            .bind(ending.to_vec())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(EndedSignIns { user_id, sign_ins })
+}
+
+/// Logout: end the sign-in the presented token is from. Idempotent; an unknown
+/// token is silently fine, and ends nothing (logout must never fail).
+pub async fn revoke_family(db: &SqlitePool, token: &str) -> anyhow::Result<Option<EndedSignIns>> {
+    let mut tx = db.begin().await?;
+    let Some(Presented {
+        user_id, sign_in, ..
+    }) = presented(&mut tx, token).await?
+    else {
+        return Ok(None);
+    };
+    let ended = end_sign_in(&mut tx, user_id, sign_in.id, now_ms()).await?;
+    tx.commit().await?;
+    Ok(Some(ended))
 }
 
 /// End every sign-in this account has (#496): revoke every refresh family, and
@@ -639,17 +777,22 @@ pub async fn revoke_all_for_user(db: &SqlitePool, user_id: UserId) -> anyhow::Re
 /// Any authenticated member. `Authorization: Bearer <jwt>` only.
 ///
 /// **Removed members are refused here, not just at the next refresh** (T-413),
-/// and so is a token from before a password change (#496): [`still_signed_in`].
-/// That costs one primary-key read on the read pool per authenticated request,
-/// which is the same read the host extractors already pay for [`standing`]. The other
+/// and so are a token from before a password change (#496) and one whose
+/// sign-in has been ended (#1085): [`still_signed_in`].
+/// That costs one read on the read pool per authenticated request, the account
+/// by its key and the sign-in by one entry of an index, about what the host
+/// extractors already pay for [`standing`]. The other
 /// answer — let the access token lapse on its own — buys that read back at the
 /// price of up to fifteen minutes in which somebody the host just removed can
 /// still post, and those fifteen minutes are the exact thing the host was
-/// trying to stop. One read by primary key is not the expensive half of any
+/// trying to stop. A read like that is not the expensive half of any
 /// request, however many people the server has.
 #[derive(Debug, Clone, Copy)]
 pub struct AuthedUser {
     pub id: UserId,
+    /// Which of their sign-ins this request is from (#1085). `None` for an
+    /// access token from before they said, which is 15 minutes at most.
+    pub sign_in: Option<SignInId>,
 }
 
 impl FromRequestParts<AppState> for AuthedUser {
@@ -666,7 +809,10 @@ impl FromRequestParts<AppState> for AuthedUser {
         if !still_signed_in(&state.db.read, bearer).await? {
             return Err(ApiError::unauthenticated());
         }
-        Ok(Self { id: bearer.user_id })
+        Ok(Self {
+            id: bearer.user_id,
+            sign_in: bearer.sign_in,
+        })
     }
 }
 
@@ -1133,8 +1279,13 @@ mod tests {
         let bearer = keys.verify(&before).unwrap();
         assert_eq!(bearer.user_id, user);
         assert_eq!(bearer.generation, 0);
+        // Nor which sign-in they're from, which came later still (#1085).
+        assert_eq!(bearer.sign_in, None);
 
-        let (minted, _) = keys.mint(user, 3).unwrap();
-        assert_eq!(keys.verify(&minted).unwrap().generation, 3);
+        let sign_in = SignInId::new();
+        let (minted, _) = keys.mint(user, 3, Some(sign_in)).unwrap();
+        let bearer = keys.verify(&minted).unwrap();
+        assert_eq!(bearer.generation, 3);
+        assert_eq!(bearer.sign_in, Some(sign_in));
     }
 }

@@ -21,6 +21,7 @@ use super::{
     spawn_session, Ctl, HeldVoice, Merged, SessionHandle, VoiceJoined, WantedSeat,
     SOCKET_QUEUE_FRAMES,
 };
+use crate::auth::Bearer;
 use crate::db::now_ms;
 use crate::state::AppState;
 use crate::{auth, repo, validate};
@@ -271,15 +272,17 @@ async fn handshake(
                 session_id.clone(),
                 SessionHandle {
                     user_id,
+                    sign_in: bearer.sign_in,
                     ctl: ctl.clone(),
                     boards,
                 },
             );
 
-            // Is the token from before a password change (#496)? Asked after
-            // the session is in the map, not before: ending sign-ins commits
-            // first and then closes every session it finds, so either this
-            // read sees the change, or the change finds this session.
+            // Is the token from before a password change (#496), or of a
+            // sign-in since ended (#1085)? Asked after the session is in the
+            // map, not before: ending sign-ins commits first and then closes
+            // every session it finds, so either this read sees the change, or
+            // the change finds this session.
             match auth::still_signed_in(&state.db.read, bearer).await {
                 Ok(true) => {}
                 still => {
@@ -347,15 +350,31 @@ async fn handshake(
             s,
         } => {
             // A token from before a password change resumes nothing (#496),
-            // not even a session somebody opened since with a good one.
+            // not even a session somebody opened since with a good one, and
+            // nor does one whose sign-in has ended (#1085).
             let signed_in = match state.jwt.verify(&token) {
                 Ok(bearer) => auth::still_signed_in(&state.db.read, bearer)
                     .await
                     .ok()?
-                    .then_some(bearer.user_id),
+                    .then_some(bearer),
                 Err(_) => None,
             };
-            let Some(user_id) = signed_in else {
+            // Good, and for another sign-in than the one the session had: it's
+            // this one's now, and asked again once it is, for the reason
+            // `identify` asks after it's in the map. Not before the first
+            // answer, or an ended sign-in could take a live one's session off
+            // it. If it ended in between, the session has nobody left.
+            let signed_in = match signed_in {
+                Some(bearer) if state.gateway.hand_session_to(&session_id, bearer) => {
+                    let still = auth::still_signed_in(&state.db.read, bearer).await.ok()?;
+                    if !still {
+                        state.gateway.close_session(&session_id).await;
+                    }
+                    still.then_some(bearer)
+                }
+                signed_in => signed_in,
+            };
+            let Some(Bearer { user_id, .. }) = signed_in else {
                 send_control(
                     sink,
                     ServerEvent::InvalidSession {

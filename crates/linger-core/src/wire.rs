@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::id::{
-    AttachmentId, EmojiId, ExportId, MessageId, PushDeviceId, ReportId, RoomId, UploadId, UserId,
+    AttachmentId, EmojiId, ExportId, MessageId, PushDeviceId, ReportId, RoomId, SignInId, UploadId,
+    UserId,
 };
 
 // NOTE on 64-bit integers: ts-rs maps i64/u64 to `bigint`, but JSON.parse hands
@@ -232,6 +233,58 @@ pub struct User {
 // Auth (PROTOCOL §2)
 // ---------------------------------------------------------------------------
 
+/// What an app says it's running on when it signs in and each time it renews
+/// (PROTOCOL §2, #1085), so somebody can tell their own sign-ins apart. This
+/// is all a server keeps about a device: there is no name, no model, no
+/// address and no place, and no field to put one in.
+///
+/// The phone app on an iPad says `iphone`: it's the iPhone app, and can't
+/// reliably tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum DeviceKind {
+    Windows,
+    Mac,
+    Linux,
+    Iphone,
+    Android,
+    /// Anything else, and any kind a newer app names that this build doesn't
+    /// know: a word the server can't place must never stop somebody signing
+    /// in.
+    #[serde(other)]
+    Other,
+}
+
+impl DeviceKind {
+    /// The word on the wire, which is also how the database keeps it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Mac => "mac",
+            Self::Linux => "linux",
+            Self::Iphone => "iphone",
+            Self::Android => "android",
+            Self::Other => "other",
+        }
+    }
+
+    /// The kind a stored word means; one this build doesn't know is
+    /// [`DeviceKind::Other`], as it is on the wire.
+    #[must_use]
+    pub fn from_word(word: &str) -> Self {
+        match word {
+            "windows" => Self::Windows,
+            "mac" => Self::Mac,
+            "linux" => Self::Linux,
+            "iphone" => Self::Iphone,
+            "android" => Self::Android,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RegisterRequest {
@@ -239,6 +292,11 @@ pub struct RegisterRequest {
     pub username: String,
     pub display_name: String,
     pub password: String,
+    /// What this app is running on (#1085), for the person's own list of
+    /// where they're signed in. Left out by an app from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<DeviceKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -246,6 +304,11 @@ pub struct RegisterRequest {
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
+    /// What this app is running on (#1085), for the person's own list of
+    /// where they're signed in. Left out by an app from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<DeviceKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -263,6 +326,12 @@ pub struct AuthResponse {
 #[ts(export)]
 pub struct RefreshRequest {
     pub refresh_token: String,
+    /// What this app is running on (#1085), read by `POST /auth/refresh`
+    /// alone: it names a sign-in from before this, and one whose app says
+    /// something new. Left out, the sign-in keeps what it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<DeviceKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -293,6 +362,11 @@ pub struct SetupRequest {
     pub username: String,
     pub display_name: String,
     pub password: String,
+    /// What this app is running on (#1085), for the person's own list of
+    /// where they're signed in. Left out by an app from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<DeviceKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -395,6 +469,38 @@ pub struct SignInLinkPreview {
 pub struct UseSignInLinkRequest {
     pub code: String,
     pub new_password: String,
+    /// What this app is running on (#1085), for the person's own list of
+    /// where they're signed in. Left out by an app from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<DeviceKind>,
+}
+
+/// Where you're signed in (`GET /me/sign-ins`, PROTOCOL §5, #1085): your own
+/// sign-ins on this server that are still going, this one first, then the
+/// rest by when each was last used.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SignIns {
+    pub sign_ins: Vec<SignIn>,
+}
+
+/// One of your own sign-ins.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SignIn {
+    pub id: SignInId,
+    /// What it's running on, or null for an app that has never said. A newer
+    /// server may send a kind this app doesn't know.
+    pub device: Option<DeviceKind>,
+    #[ts(type = "number")]
+    pub signed_in_at: i64,
+    /// When its app last renewed, which one that's open does about every 15
+    /// minutes.
+    #[ts(type = "number")]
+    pub last_used_at: i64,
+    /// The sign-in this was asked with.
+    pub this_one: bool,
 }
 
 /// A sign-in link somebody made for you (`GET /me/sign-in-links`), so one you
@@ -1690,6 +1796,30 @@ mod tests {
         let json = serde_json::to_value(&env).unwrap();
         assert_eq!(json["error"]["code"], "INVITE_EXPIRED");
         assert!(json["error"]["retry_after_ms"].is_null());
+    }
+
+    #[test]
+    fn a_device_is_one_word_and_a_new_one_is_still_a_device() {
+        for kind in [
+            DeviceKind::Windows,
+            DeviceKind::Mac,
+            DeviceKind::Linux,
+            DeviceKind::Iphone,
+            DeviceKind::Android,
+            DeviceKind::Other,
+        ] {
+            let json = serde_json::to_string(&kind).unwrap();
+            assert_eq!(json, format!("\"{}\"", kind.as_str()));
+            assert_eq!(serde_json::from_str::<DeviceKind>(&json).unwrap(), kind);
+            assert_eq!(DeviceKind::from_word(kind.as_str()), kind);
+        }
+        let newer: LoginRequest =
+            serde_json::from_str(r#"{"username":"matt","password":"x","device":"watch"}"#).unwrap();
+        assert_eq!(newer.device, Some(DeviceKind::Other));
+        assert_eq!(DeviceKind::from_word("watch"), DeviceKind::Other);
+        let older: LoginRequest =
+            serde_json::from_str(r#"{"username":"matt","password":"x"}"#).unwrap();
+        assert_eq!(older.device, None);
     }
 
     #[test]

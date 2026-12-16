@@ -477,13 +477,20 @@ async fn change_password(
         .bind(auth.id.to_vec())
         .execute(&mut *tx)
         .await?;
+    // The sign-in this device gets in its place is on the same device (#1085).
+    let device = match auth.sign_in {
+        Some(sign_in) => repo::sign_ins::device(&mut tx, auth.id, sign_in).await?,
+        None => None,
+    };
     auth::end_sign_ins(&mut tx, auth.id, now_ms()).await?;
     tx.commit().await.map_err(ApiError::from)?;
 
     // Written first, then enforced, as removal does: a session closed before
     // the commit could identify again with a token that still worked.
     state.gateway.close_sessions_for(auth.id).await;
-    super::auth::auth_response(&state, auth.id).await.map(Json)
+    super::auth::auth_response(&state, auth.id, device)
+        .await
+        .map(Json)
 }
 
 /// `POST /me/delete` — delete your own account on this server (#650, SPEC

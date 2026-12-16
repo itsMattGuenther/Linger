@@ -31,10 +31,11 @@ use linger_core::gateway::{
 };
 use linger_core::limits::{MAX_VOICE_PEERS, RESUME_BUFFER_MAX_FRAMES, RESUME_WINDOW_MS};
 use linger_core::wire::{PresenceEntry, PresenceState};
-use linger_core::{RoomId, UserId};
+use linger_core::{RoomId, SignInId, UserId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
+use crate::auth::{Bearer, EndedSignIns};
 use frame::EventJson;
 use replay::Replay;
 pub use screen_socket::screen_route;
@@ -477,6 +478,9 @@ fn room_of(event: &ServerEvent) -> Option<RoomId> {
 
 struct SessionHandle {
     user_id: UserId,
+    /// The sign-in whose token opened it, or last resumed it (#1085). `None`
+    /// for one opened with a token from before they said.
+    sign_in: Option<SignInId>,
     ctl: mpsc::Sender<Ctl>,
     /// Its app said `boards: true` in `identify` (#987). Kept for the life of
     /// the session, so every resume keeps it too.
@@ -505,7 +509,7 @@ enum Ctl {
     /// replaced ends too, and its cleanup must leave the new socket alone.
     Detach { from: mpsc::Sender<String> },
     /// This session's user is off the server (T-413), or every sign-in they
-    /// had has ended (#496). Say so, hang up, stop.
+    /// had has ended (#496), or this one has (#1085). Say so, hang up, stop.
     Close,
 }
 
@@ -792,12 +796,63 @@ impl Gateway {
     /// receiving every message on the server until somebody closes it — and
     /// waiting for the 15-minute access token to lapse is not closing it.
     pub async fn close_sessions_for(&self, user_id: UserId) {
+        self.close_sessions(|session| session.user_id == user_id)
+            .await;
+    }
+
+    /// Hang up on every session of the sign-ins that just ended (#1085), and
+    /// leave the person's others alone. Called once the ending is committed,
+    /// for the reason [`Self::close_sessions_for`] is.
+    ///
+    /// A session opened with a token from before they said which sign-in
+    /// they're from could be any of the person's, for as long as it stays
+    /// connected, so it's closed too: rather that than leave a lost phone
+    /// reading. One whose sign-in is still good renews its token and is
+    /// straight back in, on a session that says.
+    pub async fn close_sessions_of(&self, ended: &EndedSignIns) {
+        self.close_sessions(|session| {
+            session.user_id == ended.user_id
+                && session
+                    .sign_in
+                    .is_none_or(|sign_in| ended.sign_ins.contains(&sign_in))
+        })
+        .await;
+    }
+
+    /// A session is the sign-in's that resumes it (#1085), which needn't be the
+    /// one that opened it: somebody who signed out and back in on the same
+    /// device resumes with the new one's token. Answers whether that changed,
+    /// in which case the caller has to ask again whether the sign-in is still
+    /// going: ending it before now would have missed this session.
+    fn hand_session_to(&self, session_id: &str, bearer: Bearer) -> bool {
+        let Some(sign_in) = bearer.sign_in else {
+            return false;
+        };
+        let Some(mut session) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        let changes = session.user_id == bearer.user_id && session.sign_in != Some(sign_in);
+        if changes {
+            session.sign_in = Some(sign_in);
+        }
+        changes
+    }
+
+    /// Hang up on one session.
+    async fn close_session(&self, session_id: &str) {
+        let ctl = self.sessions.get(session_id).map(|e| e.value().ctl.clone());
+        if let Some(ctl) = ctl {
+            let _ = ctl.send(Ctl::Close).await;
+        }
+    }
+
+    async fn close_sessions(&self, which: impl Fn(&SessionHandle) -> bool) {
         // Collected first: holding a `DashMap` iterator across an await is how
         // a map like this deadlocks against the session task removing itself.
         let open: Vec<mpsc::Sender<Ctl>> = self
             .sessions
             .iter()
-            .filter(|e| e.value().user_id == user_id)
+            .filter(|e| which(e.value()))
             .map(|e| e.value().ctl.clone())
             .collect();
         for ctl in open {
