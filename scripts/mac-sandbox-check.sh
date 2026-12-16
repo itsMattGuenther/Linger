@@ -54,7 +54,8 @@ plutil -extract CFBundleURLTypes xml1 -o - "$plist" | grep -q '<string>linger</s
 codesign --verify --deep --strict "$app" 2>"$out/codesign.txt" && pass "its signature holds" ||
   fail "its signature doesn't hold: $(cat "$out/codesign.txt")"
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$out/entitlements.plist" || true
-for wanted in app-sandbox network.client device.audio-input; do
+# network.server is what lets a call open its sockets (#1082).
+for wanted in app-sandbox network.client network.server device.audio-input; do
   # A dot in a key's name is escaped, or plutil reads it as a key inside a key.
   plutil -extract "com\.apple\.security\.${wanted//./\\.}" raw "$out/entitlements.plist" 2>/dev/null | grep -q true &&
     pass "entitled: $wanted" || fail "not entitled: $wanted"
