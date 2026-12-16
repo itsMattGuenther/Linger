@@ -478,9 +478,8 @@ fn room_of(event: &ServerEvent) -> Option<RoomId> {
 
 struct SessionHandle {
     user_id: UserId,
-    /// The sign-in whose token opened it, or last resumed it (#1085). `None`
-    /// for one opened with a token from before they said.
-    sign_in: Option<SignInId>,
+    /// The sign-in whose token opened it, or last resumed it (#1085).
+    sign_in: SignInId,
     ctl: mpsc::Sender<Ctl>,
     /// Its app said `boards: true` in `identify` (#987). Kept for the life of
     /// the session, so every resume keeps it too.
@@ -803,18 +802,9 @@ impl Gateway {
     /// Hang up on every session of the sign-ins that just ended (#1085), and
     /// leave the person's others alone. Called once the ending is committed,
     /// for the reason [`Self::close_sessions_for`] is.
-    ///
-    /// A session opened with a token from before they said which sign-in
-    /// they're from could be any of the person's, for as long as it stays
-    /// connected, so it's closed too: rather that than leave a lost phone
-    /// reading. One whose sign-in is still good renews its token and is
-    /// straight back in, on a session that says.
     pub async fn close_sessions_of(&self, ended: &EndedSignIns) {
         self.close_sessions(|session| {
-            session.user_id == ended.user_id
-                && session
-                    .sign_in
-                    .is_none_or(|sign_in| ended.sign_ins.contains(&sign_in))
+            session.user_id == ended.user_id && ended.sign_ins.contains(&session.sign_in)
         })
         .await;
     }
@@ -825,15 +815,12 @@ impl Gateway {
     /// in which case the caller has to ask again whether the sign-in is still
     /// going: ending it before now would have missed this session.
     fn hand_session_to(&self, session_id: &str, bearer: Bearer) -> bool {
-        let Some(sign_in) = bearer.sign_in else {
-            return false;
-        };
         let Some(mut session) = self.sessions.get_mut(session_id) else {
             return false;
         };
-        let changes = session.user_id == bearer.user_id && session.sign_in != Some(sign_in);
+        let changes = session.user_id == bearer.user_id && session.sign_in != bearer.sign_in;
         if changes {
-            session.sign_in = Some(sign_in);
+            session.sign_in = bearer.sign_in;
         }
         changes
     }

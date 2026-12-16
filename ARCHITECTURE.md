@@ -900,7 +900,8 @@ E2EE launders a false promise, which is worse than an honest limitation.
    One sign-in (a family) can also end alone (#1085): an access token names its family
    and is refused once that has no live row, which costs a request one more index entry,
    and the family's open gateway sessions are closed. One function ends one,
-   `auth::end_sign_in`, whatever the reason.
+   `auth::sign_out`, whatever the reason, in a task of its own: a request dropped
+   halfway would leave the sessions open.
 3. **Client token storage:** OS keyring via `tauri-plugin-stronghold` or the `keyring`
    crate. **Test the headless / no-wallet fallback path explicitly** — a Linux box with
    no KWallet or gnome-keyring unlocked must degrade to a clear prompt, not a crash.

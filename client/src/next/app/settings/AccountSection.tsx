@@ -15,6 +15,8 @@ import { type SignInsProps, WhereSignedIn } from "./WhereSignedIn";
 export interface AccountProps {
   /** The phone app: "this phone", and no updates or start at sign-in (SPEC §4.15). */
   phone?: boolean;
+  /** Back, on the phone, hides the section and keeps it: false until it's opened again. */
+  onScreen?: boolean;
   /** The server you sign in to, for the password's sentence. */
   serverName: string;
   /**
@@ -119,6 +121,7 @@ export function AccountSection({
   severalServers,
   addServer,
   phone = false,
+  onScreen = true,
 }: AccountProps) {
   const device = thisDevice(phone);
   // A password changed here ends every other sign-in, so the list is asked for again.
@@ -132,7 +135,8 @@ export function AccountSection({
     <>
       <Password serverName={serverName} changePassword={change} signInLink={signInLink ?? null} />
       {elsewhere ? <SignInElsewhere {...elsewhere} phone={phone} /> : null}
-      <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} />
+      {/* Gone while the section is hidden, so it asks again each time it's opened. */}
+      {onScreen ? <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} /> : null}
       {blocked && blocked.people.length > 0 ? <Blocked serverName={serverName} {...blocked} /> : null}
       <Block
         heading={HEADINGS.archive}

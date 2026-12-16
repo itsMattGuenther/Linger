@@ -478,10 +478,7 @@ async fn change_password(
         .execute(&mut *tx)
         .await?;
     // The sign-in this device gets in its place is on the same device (#1085).
-    let device = match auth.sign_in {
-        Some(sign_in) => repo::sign_ins::device(&mut tx, auth.id, sign_in).await?,
-        None => None,
-    };
+    let device = repo::sign_ins::device(&mut tx, auth.id, auth.sign_in).await?;
     auth::end_sign_ins(&mut tx, auth.id, now_ms()).await?;
     tx.commit().await.map_err(ApiError::from)?;
 

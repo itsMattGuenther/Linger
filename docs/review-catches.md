@@ -281,6 +281,15 @@ to be right for every shape that window takes.
 
 ## Checked when asked, not when it happens
 
+- **#1090: going Back on the phone and opening Account & App again showed the
+  old list of sign-ins, or the old error.** The list is asked for when its
+  block is first drawn, and Back only hides the section. Caught by the fresh
+  review. *Missed because* the test went to another section and back, which
+  draws it anew, and only the phone has a way to leave a section and open
+  the same one. *Changed:* the block isn't drawn while the section is hidden
+  (`AccountSection.tsx`), with a test that fails without it
+  (`next-phone.spec.ts`).
+
 - **#918: a pull request pushed to during its review would have merged
   unreviewed.** The gate looked up the head, reviewed it for minutes, then
   let `gh pr merge` go, which merges whatever the head is by then. Caught
@@ -526,6 +535,20 @@ on a world that has changed.
   outran it. *Changed:* each rewritten in the commit after.
 
 ## Tests written from the case in mind, not from the ways things fail
+
+- **#1090 (2 catches): two ways a phone signed out from elsewhere stayed
+  connected.** Ending a sign-in was written, then its connections closed, in
+  the one request, so a caller that hung up in between left the phone
+  reading, and asking again answered that it had already ended. And access
+  tokens from before the server's update don't name their sign-in, so for
+  their last 15 minutes ending it couldn't reach them. Caught by the fresh
+  review. *Missed because* every test waited for its answer, and the old
+  tokens were tested for still working, not for getting around an ending.
+  *Changed:* one function ends a sign-in, whatever ended it, in a task of its
+  own that closes the connections even when it had ended already
+  (`auth::sign_out`), and a token that names no sign-in is refused, which an
+  app answers by renewing. Each has a test that fails without it
+  (`tests/sign_ins.rs`).
 
 - **#1036: a test pressed a button that was about to move.** Three tests
   press "Show the details" on a page whose picture, when it comes, pushes the

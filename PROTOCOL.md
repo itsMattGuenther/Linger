@@ -54,21 +54,25 @@ access token carries the account's `token_generation`
 (the `gen` claim), and ending every sign-in adds one to it, so a token whose number is
 smaller is refused (#496). It is a count rather than a time on purpose: token times are
 whole seconds, and a time could not tell a token minted just before a password change
-from the fresh one minted just after it. Tokens from before #496 carry no `gen` and
-count as 0. Clients treat the token as opaque and never read it.
+from the fresh one minted just after it. Clients treat the token as opaque and never read
+it.
 
 **One sign-in, and what ends it** (#1085). A **sign-in** is one refresh token family:
 signing in, joining, setting up, a sign-in link and a password change each start one, and
 renewing keeps it. Its id is the family's, a UUIDv7, so it also says when it began. Each
 access token names the sign-in it came from (the `fam` claim), and works only while that
 sign-in has a live refresh token. So ending one refuses its access tokens at once, as ending
-them all does. Tokens from before #1085 carry no `fam` and are judged without it, for the 15
-minutes they have at most. One sign-in ends when its device signs out
-(`POST /auth/logout`), when somebody signs it out from another device
+them all does. A token with no `fam`, from a server before #1085, is refused like one that
+has run out, so each app renews once when its server is updated. One sign-in ends when its
+device signs out (`POST /auth/logout`), when somebody signs it out from another device
 (`DELETE /me/sign-ins/:id`, §5), or when a refresh token it has used is presented again.
 However it ends, all of it goes at once: its refresh tokens, its access tokens, its phone's
 notifications (§5), its open gateway sessions (§8), and, for an iPhone, the share window's
 own sign-in (below). The person's other sign-ins carry on.
+
+**A token is refused when the server says so, not when its 15 minutes are up.** An app that's
+told `UNAUTHENTICATED`, or `unauthenticated` at the gateway, renews, however much time its
+token has left, and only a refused renewal means the sign-in is over.
 
 ```
 POST /auth/register     { invite_code, username, display_name, password, device? }
@@ -1158,20 +1162,19 @@ server for something after its 15 minutes are up, so `last_used_at` is at most 1
 before the last thing it asked for. Hearing from the gateway alone doesn't move it. An
 iPhone's share window (§2) isn't in it while its phone's sign-in goes on, and its use counts
 as the phone's. Once the phone's has run out (30 days with the app unopened, and only sharing
-used) the window's is the way in that's left, so it is listed. The server keeps nothing else about a device: no name, model,
-address or place, and has none to answer with.
+used) the window's is the way in that's left, so it is listed. The server keeps nothing else
+about a device: no name, model, address or place, and has none to answer with.
 
 `DELETE /me/sign-ins/:id` ends one, whole and at once (§2), and answers 204. Its app finds
-its token refused, can't renew it, and goes to the sign-in screen. An id that isn't one of the
-caller's own, or that has ended already, is `NOT_FOUND`. The caller may name their own, which
+its token refused, can't renew it, and goes to the sign-in screen. Once begun it finishes,
+whether or not whoever asked waits for the answer. An id that isn't one of the caller's own,
+or that has ended already, is `NOT_FOUND`. The caller may name their own, which
 is signing out. Both take the ordinary access token and no password: somebody holding a
 signed-in device can already read and write as that person, and all this lets them do is sign
 a device out, which its owner undoes by signing in.
 
-An access token from before #1085 doesn't say which sign-in it's from, so `GET` can't mark
-`this_one` and answers `UNAUTHENTICATED`: the app renews, as for any token refused, and asks
-with one that says. A server from before #1085 answers `NOT_FOUND` to `GET`, and the app says
-the server needs an update.
+A server from before #1085 answers `NOT_FOUND` to `GET`, and the app says the server needs an
+update.
 
 ### Deleting an account (#650, SPEC §4.19)
 
@@ -2367,7 +2370,7 @@ socket ends after it. The reasons:
 
 | reason | when | the client |
 |---|---|---|
-| `unauthenticated` | `identify` or `resume` with a token that is not good: a bad signature, expired, or of a sign-in that has ended, alone or with every other the account had (§2). Also sent to an open session when that happens: the account was removed, its password changed, or this device was signed out, here or from another one. A session opened with a token from before #1085 doesn't say whose it is, so it gets this when any one of the person's sign-ins ends; if its own is still good it's straight back. | Gets a fresh access token and identifies. If renewal is refused, the sign-in is over. |
+| `unauthenticated` | `identify` or `resume` with a token that is not good: a bad signature, expired, naming no sign-in, or of a sign-in that has ended, alone or with every other the account had (§2). Also sent to an open session when that happens: the account was removed, its password changed, or this device was signed out, here or from another one. | Gets a fresh access token and identifies. If renewal is refused, the sign-in is over. |
 | `unknown user` | `identify` for an account that is removed (§5). | Nothing works until the host restores the account. |
 | `expired` | `resume` of a session the server no longer holds: the 120 seconds passed, or the server restarted. Or of one it can't replay whole, which ends then (#678, "Resume" above). | Identifies afresh. |
 

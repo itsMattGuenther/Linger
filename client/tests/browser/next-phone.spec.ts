@@ -320,6 +320,24 @@ test("Account & App says which version this is, under This Phone, and never look
   await expect(signedIn.getByRole("group", { name: "Android phone" }).getByRole("button", { name: "Sign out" })).toBeVisible();
 });
 
+test("Account & App asks where you're signed in again each time it's opened, after Back too (#1085)", async ({ page }) => {
+  await open(page, "?one&shell=phone&signinslost");
+  await settled(page);
+  await list(page).getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.locator(".nx-phone-over [data-screen='settings']");
+  const account = settings.getByRole("navigation", { name: "Settings" }).getByText("Account & App");
+  await account.click();
+  const signedIn = settings.getByRole("region", { name: "Where You're Signed In" });
+  await expect(signedIn).toContainText("The server couldn't answer just now.");
+
+  // Back hides the section and keeps it, with what it last heard.
+  await settings.getByRole("button", { name: "Back to Settings" }).click();
+  await page.evaluate(() => window.core?.signInsFound());
+  await account.click();
+  await expect(signedIn.getByRole("group", { name: "This phone" })).toBeVisible();
+  await expect(signedIn).not.toContainText("The server couldn't answer just now.");
+});
+
 test("This Phone opens the privacy page and where to report a problem, in the browser (#779)", async ({ page }) => {
   // App Review wants both inside the app, not only on the store's page.
   await phone(page);

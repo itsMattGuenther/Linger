@@ -1639,6 +1639,10 @@ device.
 older Linger. With several servers, the list is for the server picked at the top of
 Settings, so a lost phone is signed out of each.
 
+**Just after your server is updated, an iPhone can have a second row, "Another device".** That's the
+part of it that shares to Linger from other apps. It joins the iPhone's own row within about
+two weeks. If it's the iPhone you lost, sign that row out too.
+
 Only you see this list, not even the host does. The kind of device (Windows, Mac, Linux,
 iPhone or Android) is all your server keeps about it: no name, no model, no address, no
 place. If Settings says the server needs an update first, ask its host, or change your

@@ -8,12 +8,13 @@ mod common;
 use std::time::Duration;
 
 use common::{bootstrap_host, join_member, sign_in, spawn_server, TestServer};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use linger_core::wire::{
     AuthResponse, DeviceKind, ErrorCode, ErrorEnvelope, RefreshResponse, ShareSignInResponse,
     SignIn, SignInLink, SignIns,
 };
 use linger_core::SignInId;
+use linger_server::auth;
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -467,6 +468,51 @@ async fn signing_out_and_a_replay_end_all_of_it_too() {
     assert!(works(&server, &sam.access_token).await);
 }
 
+/// A request is dropped where it stands when whoever asked hangs up. Dropped
+/// the moment the ending is written, it still closes the connection: the next
+/// try would hear that the sign-in has already ended.
+#[tokio::test]
+async fn an_ending_whose_asker_hangs_up_still_closes_the_connection() {
+    let server = spawn_server().await;
+    let host = bootstrap_host(&server).await;
+    let sam = join_member(&server, &host.access_token, "sam").await;
+    let lost = sign_in_on(&server, "sam", "iphone").await;
+    let lost_id = own_id(&server, &lost.access_token).await;
+    let (mut on_lost, _) = connect(&server, &lost.access_token).await;
+
+    let mut ending = Box::pin(auth::sign_out(&server.state, sam.user.id, lost_id));
+    while works(&server, &lost.access_token).await {
+        // One step at a time, and time for that step to be written.
+        let _ = (&mut ending).now_or_never();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(ending);
+    assert_signed_out(&mut on_lost).await;
+}
+
+/// Whatever left a connection open once its sign-in had ended, asking again to
+/// end it closes it. The answer is still that it had ended.
+#[tokio::test]
+async fn ending_one_that_has_ended_closes_what_it_left_open() {
+    let server = spawn_server().await;
+    let host = bootstrap_host(&server).await;
+    let computer = join_member(&server, &host.access_token, "sam").await;
+    let lost = sign_in_on(&server, "sam", "iphone").await;
+    let lost_id = own_id(&server, &lost.access_token).await;
+    let (mut on_computer, _) = connect(&server, &computer.access_token).await;
+    let (mut on_lost, _) = connect(&server, &lost.access_token).await;
+    sqlx::query("UPDATE refresh_tokens SET revoked_at = 1 WHERE family_id = ?")
+        .bind(lost_id.to_vec())
+        .execute(&server.state.db.write)
+        .await
+        .unwrap();
+
+    let resp = end(&server, &computer.access_token, lost_id).await;
+    assert_eq!(code_of(resp).await, ErrorCode::NotFound);
+    assert_signed_out(&mut on_lost).await;
+    assert_connected(&mut on_computer).await;
+}
+
 // --- the iPhone's share window (#820) ------------------------------------------
 
 #[tokio::test]
@@ -557,40 +603,34 @@ async fn a_share_window_that_outlives_its_phone_is_listed() {
     assert_eq!(refresh_status(&server, &window).await, 401);
 }
 
-// --- tokens from before they said ------------------------------------------------
+// --- tokens that name no sign-in -------------------------------------------------
 
-/// An access token from before this says nothing about its sign-in. It works as
-/// it did, so an update signs nobody out, but the list can't mark its own, so
-/// it's told to renew. A connection opened with one could be any of the
-/// person's, so ending one of theirs closes it, and it comes back if it may.
+/// Servers before this minted access tokens that don't say which sign-in
+/// they're from, so ending one couldn't reach them. They're refused at every
+/// door, whatever time they have left, and an app renews a token that's
+/// refused.
 #[tokio::test]
-async fn a_token_from_before_they_said_works_and_its_connection_is_closed() {
+async fn a_token_that_names_no_sign_in_is_refused_at_every_door() {
     let server = spawn_server().await;
     let host = bootstrap_host(&server).await;
-    let sam = join_member(&server, &host.access_token, "sam").await;
-    let lost = sign_in_on(&server, "sam", "iphone").await;
-    let lost_id = own_id(&server, &lost.access_token).await;
-    let before = |user| server.state.jwt.mint(user, 0, None).unwrap().0;
-    let sams = before(sam.user.id);
-    let hosts = before(host.user.id);
+    let (_ws, session) = connect(&server, &host.access_token).await;
+    let key = server.state.config.data_dir.join("jwt_ed25519.pk8");
+    let now = linger_server::db::now_ms() / 1000;
+    let before = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::EdDSA),
+        &json!({ "sub": host.user.id, "iat": now, "exp": now + 900, "gen": 0 }),
+        &jsonwebtoken::EncodingKey::from_ed_der(&std::fs::read(key).unwrap()),
+    )
+    .unwrap();
 
-    assert!(works(&server, &sams).await);
-    let asked = http()
-        .get(server.url("/me/sign-ins"))
-        .bearer_auth(&sams)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(asked.status(), 401);
-    assert_eq!(code_of(asked).await, ErrorCode::Unauthenticated);
-
-    let (mut on_sams, _) = connect(&server, &sams).await;
-    let (mut on_hosts, _) = connect(&server, &hosts).await;
-    assert_eq!(end(&server, &sams, lost_id).await.status(), 204);
-    assert_signed_out(&mut on_sams).await;
-    assert!(works(&server, &sams).await, "judged as it always was");
-    connect(&server, &sams).await;
-    assert_connected(&mut on_hosts).await;
+    assert!(!works(&server, &before).await);
+    let identify = json!({ "op": "identify", "d": { "token": before, "client": "test/0" } });
+    for first in [identify, resume(&before, &session)] {
+        assert_signed_out(&mut opened(&server, first).await).await;
+    }
+    // What the app does about it.
+    let renewed = refresh(&server, &host.refresh_token, None).await;
+    assert!(works(&server, &renewed.access_token).await);
 }
 
 // --- resuming as another sign-in --------------------------------------------------

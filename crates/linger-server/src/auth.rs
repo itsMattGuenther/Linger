@@ -11,7 +11,7 @@
 //!   already-rotated token revokes the entire family (stolen-token detector).
 //!   A family is one **sign-in** (`linger_core::SignInId`, #1085), and every
 //!   access token names the one it came from. Ending one, however it comes to
-//!   it, is [`end_sign_in`].
+//!   it, is [`sign_out`].
 //! - Ending every sign-in an account has (#496): [`end_sign_ins`] revokes the
 //!   refresh families and moves the account's `token_generation` on, which
 //!   every access token minted before it carries less of ([`still_signed_in`]).
@@ -45,6 +45,7 @@ use uuid::Uuid;
 use crate::config::TrustedProxies;
 use crate::db::now_ms;
 use crate::error::ApiError;
+use crate::repo;
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -229,16 +230,12 @@ struct Claims {
     sub: String,
     iat: u64,
     exp: u64,
-    /// The account's `token_generation` when this was minted (#496). Tokens
-    /// minted before the claim existed leave it out, and count as 0, which
-    /// is where every account started.
-    #[serde(rename = "gen", default)]
+    /// The account's `token_generation` when this was minted (#496).
+    #[serde(rename = "gen")]
     generation: i64,
-    /// The sign-in this came from, its refresh token's family (#1085). Tokens
-    /// minted before the claim existed leave it out, for the 15 minutes they
-    /// have left.
-    #[serde(rename = "fam", default, skip_serializing_if = "Option::is_none")]
-    sign_in: Option<SignInId>,
+    /// The sign-in this came from, its refresh token's family (#1085).
+    #[serde(rename = "fam")]
+    sign_in: SignInId,
 }
 
 /// What a valid access token says: whose it is, which of their sign-ins it
@@ -251,8 +248,7 @@ struct Claims {
 #[derive(Debug, Clone, Copy)]
 pub struct Bearer {
     pub user_id: UserId,
-    /// `None` for a token from before they said.
-    pub sign_in: Option<SignInId>,
+    pub sign_in: SignInId,
     generation: i64,
 }
 
@@ -293,13 +289,12 @@ impl JwtKeys {
     /// `generation` is the account's `token_generation` as it is now
     /// ([`token_generation`]): the token stops working once that moves on.
     /// `sign_in` is the one this token is for, and it stops working when that
-    /// ends too. `None` mints one as servers before #1085 did, which only a
-    /// test has a reason to.
+    /// ends too.
     pub fn mint(
         &self,
         user_id: UserId,
         generation: i64,
-        sign_in: Option<SignInId>,
+        sign_in: SignInId,
     ) -> anyhow::Result<(String, u64)> {
         #[allow(clippy::cast_sign_loss)]
         let now = (now_ms() / 1000) as u64;
@@ -321,6 +316,11 @@ impl JwtKeys {
     /// Verify a token's signature and expiry, and say what it carries. Any
     /// failure is `Unauthenticated` — the client can't act on the distinction
     /// and attackers shouldn't get it.
+    ///
+    /// One that names no sign-in, from a server before #1085, is refused as if
+    /// it had run out: ending a sign-in couldn't reach it. An app renews a
+    /// token that's refused, whatever its age, so an update costs each one
+    /// renewal.
     ///
     /// Not enough on its own to let anybody in: see [`Bearer`].
     pub fn verify(&self, token: &str) -> Result<Bearer, ApiError> {
@@ -356,17 +356,14 @@ pub async fn token_generation(db: &SqlitePool, user_id: UserId) -> Result<i64, A
 /// and `repo/plans.rs` holds it to one entry of each index.
 pub(crate) const STILL_SIGNED_IN_SQL: &str = "SELECT token_generation FROM users
      WHERE id = ?1 AND deactivated_at IS NULL
-       AND (?2 IS NULL OR EXISTS (
+       AND EXISTS (
          SELECT 1 FROM refresh_tokens
-         WHERE user_id = ?1 AND family_id = ?2 AND revoked_at IS NULL))";
+         WHERE user_id = ?1 AND family_id = ?2 AND revoked_at IS NULL)";
 
 /// Whether a verified token's sign-in is still going: the account isn't
 /// removed (T-413), nothing has ended every sign-in it has since the token
 /// was minted (#496), and nothing has ended this one (#1085). One read: the
 /// account by its key, and the sign-in by one entry of an index.
-///
-/// A token that doesn't say which sign-in it's from is from before they did,
-/// and is judged by the rest, as it was then.
 ///
 /// A count rather than a time is what makes this exact. Token times are in
 /// whole seconds, so a time could not tell a token minted just before a
@@ -374,7 +371,7 @@ pub(crate) const STILL_SIGNED_IN_SQL: &str = "SELECT token_generation FROM users
 pub async fn still_signed_in(db: &SqlitePool, bearer: Bearer) -> Result<bool, ApiError> {
     let now: Option<i64> = sqlx::query_scalar(STILL_SIGNED_IN_SQL)
         .bind(bearer.user_id.to_vec())
-        .bind(bearer.sign_in.map(|sign_in| sign_in.to_vec()))
+        .bind(bearer.sign_in.to_vec())
         .fetch_optional(db)
         .await?;
     Ok(now.is_some_and(|now| bearer.generation >= now))
@@ -460,10 +457,12 @@ pub enum RefreshOutcome {
         generation: i64,
         new_token: String,
     },
-    /// Unknown, expired, or reused token. Reuse additionally ended the sign-in
-    /// it was from before this was returned, and that's here for its open
-    /// connections to be closed; the caller answers identically either way.
-    Rejected(Option<EndedSignIns>),
+    /// Unknown or expired, or of somebody removed.
+    Rejected,
+    /// Used already, so somebody may have stolen it. The sign-in it's from is
+    /// the caller's to end ([`sign_out`]), before answering exactly as for
+    /// `Rejected`.
+    Spent { user_id: UserId, sign_in: SignInId },
 }
 
 /// A refresh token as it's kept, found by what somebody presented.
@@ -520,19 +519,18 @@ pub async fn rotate_refresh(
         revoked_at,
     }) = presented(&mut tx, token).await?
     else {
-        return Ok(RefreshOutcome::Rejected(None));
+        return Ok(RefreshOutcome::Rejected);
     };
 
     if revoked_at.is_some() {
-        // Reuse of a rotated token: someone is replaying. Kill the family.
-        let ended = end_sign_in(&mut tx, user_id, sign_in.id, now).await?;
-        tx.commit().await?;
-        tracing::warn!("refresh token reuse detected; family revoked");
-        return Ok(RefreshOutcome::Rejected(Some(ended)));
+        return Ok(RefreshOutcome::Spent {
+            user_id,
+            sign_in: sign_in.id,
+        });
     }
 
     if expires_at <= now {
-        return Ok(RefreshOutcome::Rejected(None));
+        return Ok(RefreshOutcome::Rejected);
     }
 
     // Removal revokes every family this user owns, so a removed member's token
@@ -550,7 +548,7 @@ pub async fn rotate_refresh(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(generation) = generation else {
-        return Ok(RefreshOutcome::Rejected(None));
+        return Ok(RefreshOutcome::Rejected);
     };
 
     sqlx::query("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?")
@@ -578,9 +576,11 @@ pub enum ShareOutcome<E> {
     Signed(String),
     /// `allow` said no, and nothing was written.
     Held(E),
-    /// Refused, as a refresh would be, with what a replay ended, as
-    /// [`RefreshOutcome::Rejected`] has it.
-    Rejected(Option<EndedSignIns>),
+    /// Refused, as a refresh would be ([`RefreshOutcome::Rejected`]).
+    Rejected,
+    /// Used already, and its sign-in the caller's to end, as
+    /// [`RefreshOutcome::Spent`] is.
+    Spent { user_id: UserId, sign_in: SignInId },
 }
 
 /// A new refresh family for the person whose current refresh token this is,
@@ -593,8 +593,8 @@ pub enum ShareOutcome<E> {
 /// of its own in the person's list while that one goes on, and ended with it.
 ///
 /// Refused, as a refresh would be, for a token that's unknown, expired,
-/// spent, or of somebody removed; a spent one ends its sign-in first, as
-/// presenting it to `rotate_refresh` does. One transaction on the
+/// spent, or of somebody removed; a spent one is its sign-in's end, as
+/// presenting it to `rotate_refresh` is. One transaction on the
 /// writer, so a password change can't land between the check and the new
 /// family and leave a sign-in it meant to end (#496).
 ///
@@ -617,16 +617,16 @@ pub async fn share_family<E>(
         ..
     }) = presented(&mut tx, token).await?
     else {
-        return Ok(ShareOutcome::Rejected(None));
+        return Ok(ShareOutcome::Rejected);
     };
     if revoked_at.is_some() {
-        let ended = end_sign_in(&mut tx, user_id, asking.id, now).await?;
-        tx.commit().await?;
-        tracing::warn!("refresh token reuse detected asking for a share sign-in; family revoked");
-        return Ok(ShareOutcome::Rejected(Some(ended)));
+        return Ok(ShareOutcome::Spent {
+            user_id,
+            sign_in: asking.id,
+        });
     }
     if expires_at <= now {
-        return Ok(ShareOutcome::Rejected(None));
+        return Ok(ShareOutcome::Rejected);
     }
     let active: Option<i64> =
         sqlx::query_scalar("SELECT 1 FROM users WHERE id = ? AND deactivated_at IS NULL")
@@ -634,7 +634,7 @@ pub async fn share_family<E>(
             .fetch_optional(&mut *tx)
             .await?;
     if active.is_none() {
-        return Ok(ShareOutcome::Rejected(None));
+        return Ok(ShareOutcome::Rejected);
     }
     if let Err(held) = allow(&user_id) {
         return Ok(ShareOutcome::Held(held));
@@ -667,11 +667,8 @@ pub struct EndedSignIns {
 /// too ([`still_signed_in`]). The phones they registered for notifications go
 /// (#830): signed out is signed out, on the lock screen too.
 ///
-/// The one way a single sign-in ends (#1085), whatever ended it: the person
-/// signing out, or signing it out from another device, or somebody replaying
-/// one of its spent tokens. On the caller's transaction, so it lands with
-/// whatever decided it. Ending one that has ended already does nothing.
-pub async fn end_sign_in(
+/// Half of it: what it ended still has connections open. [`sign_out`] is both.
+async fn end_sign_in(
     conn: &mut SqliteConnection,
     user_id: UserId,
     sign_in: SignInId,
@@ -710,19 +707,49 @@ pub async fn end_sign_in(
     Ok(EndedSignIns { user_id, sign_ins })
 }
 
-/// Logout: end the sign-in the presented token is from. Idempotent; an unknown
-/// token is silently fine, and ends nothing (logout must never fail).
-pub async fn revoke_family(db: &SqlitePool, token: &str) -> anyhow::Result<Option<EndedSignIns>> {
-    let mut tx = db.begin().await?;
-    let Some(Presented {
-        user_id, sign_in, ..
-    }) = presented(&mut tx, token).await?
-    else {
-        return Ok(None);
-    };
-    let ended = end_sign_in(&mut tx, user_id, sign_in.id, now_ms()).await?;
-    tx.commit().await?;
-    Ok(Some(ended))
+/// End one of this person's sign-ins and hang up on what it had open. Answers
+/// whether it was still going.
+///
+/// The one way a single sign-in ends (#1085), whatever ended it: the person
+/// signing out, or signing it out from another device, or somebody replaying
+/// one of its spent tokens. Written first, then enforced, as a password change
+/// does: a connection closed before the commit could identify again with a
+/// token that still worked.
+///
+/// In a task of its own, which the caller only waits on. A request is dropped
+/// where it stands when whoever asked hangs up, and one dropped between the
+/// two would leave a signed-out phone connected, and reading.
+///
+/// One that had ended already has its connections closed all the same, in case
+/// something did leave one. Somebody else's is neither: both halves look only
+/// among this person's.
+pub async fn sign_out(
+    state: &AppState,
+    user_id: UserId,
+    sign_in: SignInId,
+) -> Result<bool, ApiError> {
+    let state = state.clone();
+    let ending = tokio::spawn(async move {
+        let now = now_ms();
+        let mut tx = state.db.write.begin().await?;
+        let going = repo::sign_ins::is_live(&mut tx, user_id, sign_in, now).await?;
+        let ended = end_sign_in(&mut tx, user_id, sign_in, now).await?;
+        tx.commit().await?;
+        state.gateway.close_sessions_of(&ended).await;
+        Ok(going)
+    });
+    ending.await.map_err(anyhow::Error::from)?
+}
+
+/// Whose a refresh token is, and which of their sign-ins it's from, spent or
+/// not: for signing out, which takes any token of the sign-in.
+pub async fn sign_in_of(
+    db: &SqlitePool,
+    token: &str,
+) -> anyhow::Result<Option<(UserId, SignInId)>> {
+    let mut conn = db.acquire().await?;
+    let found = presented(&mut conn, token).await?;
+    Ok(found.map(|found| (found.user_id, found.sign_in.id)))
 }
 
 /// End every sign-in this account has (#496): revoke every refresh family, and
@@ -790,9 +817,8 @@ pub async fn revoke_all_for_user(db: &SqlitePool, user_id: UserId) -> anyhow::Re
 #[derive(Debug, Clone, Copy)]
 pub struct AuthedUser {
     pub id: UserId,
-    /// Which of their sign-ins this request is from (#1085). `None` for an
-    /// access token from before they said, which is 15 minutes at most.
-    pub sign_in: Option<SignInId>,
+    /// Which of their sign-ins this request is from (#1085).
+    pub sign_in: SignInId,
 }
 
 impl FromRequestParts<AppState> for AuthedUser {
@@ -1250,42 +1276,15 @@ mod tests {
         assert_eq!(work.started(), 3);
     }
 
-    /// Tokens minted before #496 carry no generation. They have to keep
-    /// working until something ends the account's sign-ins, or the update
-    /// itself would sign everybody out.
     #[test]
-    fn a_token_from_before_generations_counts_as_the_first() {
-        #[derive(Serialize)]
-        struct Before {
-            sub: String,
-            iat: u64,
-            exp: u64,
-        }
+    fn a_token_says_whose_it_is_which_sign_in_its_from_and_its_generation() {
         let dir = tempfile::tempdir().unwrap();
         let keys = JwtKeys::load_or_generate(dir.path()).unwrap();
-        let user = UserId::new();
-        #[allow(clippy::cast_sign_loss)]
-        let now = (now_ms() / 1000) as u64;
-        let before = jsonwebtoken::encode(
-            &Header::new(jsonwebtoken::Algorithm::EdDSA),
-            &Before {
-                sub: user.to_string(),
-                iat: now,
-                exp: now + ACCESS_TOKEN_TTL_SECS,
-            },
-            &keys.encoding,
-        )
-        .unwrap();
-        let bearer = keys.verify(&before).unwrap();
-        assert_eq!(bearer.user_id, user);
-        assert_eq!(bearer.generation, 0);
-        // Nor which sign-in they're from, which came later still (#1085).
-        assert_eq!(bearer.sign_in, None);
-
-        let sign_in = SignInId::new();
-        let (minted, _) = keys.mint(user, 3, Some(sign_in)).unwrap();
+        let (user, sign_in) = (UserId::new(), SignInId::new());
+        let (minted, _) = keys.mint(user, 3, sign_in).unwrap();
         let bearer = keys.verify(&minted).unwrap();
+        assert_eq!(bearer.user_id, user);
         assert_eq!(bearer.generation, 3);
-        assert_eq!(bearer.sign_in, Some(sign_in));
+        assert_eq!(bearer.sign_in, sign_in);
     }
 }

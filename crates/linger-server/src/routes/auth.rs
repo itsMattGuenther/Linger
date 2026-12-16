@@ -14,10 +14,10 @@ use linger_core::wire::{
     AuthResponse, DeviceKind, ErrorCode, InvitePreview, LoginRequest, RefreshRequest,
     RefreshResponse, RegisterRequest, ShareSignInResponse,
 };
-use linger_core::UserId;
+use linger_core::{SignInId, UserId};
 use sqlx::SqliteExecutor;
 
-use crate::auth::{self, EndedSignIns, RefreshOutcome, ShareOutcome};
+use crate::auth::{self, RefreshOutcome, ShareOutcome};
 use crate::db::now_ms;
 use crate::error::{wait_in_words, ApiError};
 use crate::state::AppState;
@@ -47,7 +47,7 @@ pub async fn auth_response(
     let generation = auth::token_generation(&state.db.read, user_id).await?;
     let (sign_in, refresh_token) =
         auth::issue_refresh_family(&state.db.write, user_id, device).await?;
-    let (access_token, _) = state.jwt.mint(user_id, generation, Some(sign_in))?;
+    let (access_token, _) = state.jwt.mint(user_id, generation, sign_in)?;
     let user = repo::users::expect(&state.db.read, user_id).await?;
     Ok(AuthResponse {
         access_token,
@@ -336,25 +336,30 @@ async fn refresh(
             generation,
             new_token,
         } => {
-            let (access_token, _) = state.jwt.mint(user_id, generation, Some(sign_in))?;
+            let (access_token, _) = state.jwt.mint(user_id, generation, sign_in)?;
             Ok(Json(RefreshResponse {
                 access_token,
                 refresh_token: new_token,
                 expires_in: ACCESS_TOKEN_TTL_SECS,
             }))
         }
-        RefreshOutcome::Rejected(ended) => {
-            close_ended(&state, ended).await;
-            Err(ApiError::unauthenticated())
-        }
+        RefreshOutcome::Rejected => Err(ApiError::unauthenticated()),
+        RefreshOutcome::Spent { user_id, sign_in } => Err(replayed(&state, user_id, sign_in).await),
     }
 }
 
-/// Close the open gateway connections of a sign-in a request just ended, if it
-/// ended one: whoever held its access token is out, not only once it expires.
-async fn close_ended(state: &AppState, ended: Option<EndedSignIns>) {
-    if let Some(ended) = ended {
-        state.gateway.close_sessions_of(&ended).await;
+/// A used refresh token turned up again, so somebody may have stolen it: end
+/// its sign-in, whoever holds the newer one, and answer as for any bad token.
+async fn replayed(state: &AppState, user_id: UserId, sign_in: SignInId) -> ApiError {
+    match auth::sign_out(state, user_id, sign_in).await {
+        Ok(going) => {
+            // One that had ended already is a signed-out app finding out.
+            if going {
+                tracing::warn!("refresh token reuse detected; family revoked");
+            }
+            ApiError::unauthenticated()
+        }
+        Err(err) => err,
     }
 }
 
@@ -373,21 +378,22 @@ async fn share_sign_in(
     })
     .await?;
     match asked {
-        ShareOutcome::Rejected(ended) => {
-            close_ended(&state, ended).await;
-            Err(ApiError::unauthenticated())
-        }
+        ShareOutcome::Rejected => Err(ApiError::unauthenticated()),
+        ShareOutcome::Spent { user_id, sign_in } => Err(replayed(&state, user_id, sign_in).await),
         ShareOutcome::Held(retry) => Err(ApiError::rate_limited(retry)),
         ShareOutcome::Signed(refresh_token) => Ok(Json(ShareSignInResponse { refresh_token })),
     }
 }
 
+/// End the sign-in the presented token is from. Idempotent; an unknown token is
+/// silently fine, and ends nothing.
 async fn logout(
     State(state): State<AppState>,
     Json(req): Json<RefreshRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let ended = auth::revoke_family(&state.db.write, &req.refresh_token).await?;
-    close_ended(&state, ended).await;
+    if let Some((user_id, sign_in)) = auth::sign_in_of(&state.db.read, &req.refresh_token).await? {
+        auth::sign_out(&state, user_id, sign_in).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

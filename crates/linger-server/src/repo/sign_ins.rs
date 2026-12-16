@@ -1,5 +1,5 @@
 //! Where somebody is signed in (PROTOCOL §5, SPEC §4.22, #1085): one entry for
-//! each of their sign-ins still going. What ends one is `auth::end_sign_in`.
+//! each of their sign-ins still going. What ends one is `auth::sign_out`.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
