@@ -16,7 +16,8 @@ pub mod screen;
 pub mod wire;
 
 pub use id::{
-    AttachmentId, EmojiId, ExportId, MessageId, PushDeviceId, ReportId, RoomId, UploadId, UserId,
+    AttachmentId, EmojiId, ExportId, MessageId, PushDeviceId, ReportId, RoomId, SignInId, UploadId,
+    UserId,
 };
 pub use palette::PALETTE;
 

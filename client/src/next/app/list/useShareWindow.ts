@@ -21,9 +21,31 @@ import {
 } from "../../core/shareWindow";
 import { onAppearance } from "../../core/appearance";
 
-/** The shell's half (`share_window.rs`). */
+const askedKey = (baseUrl: string) => `linger.next.shareAsked.${baseUrl}`;
+
+/** When each was asked for, in this run: storage may refuse to keep it, and then it's asked for once a run. */
+const askedThisRun = new Map<string, number>();
+
+/** The shell's half (`share_window.rs`), and when each was asked for, which the page keeps. */
 const shell: ShareShell = {
   savedAt: (baseUrl) => invoke<number | null>("share_sign_in_saved_at", { baseUrl }),
+  askedAt: (baseUrl) => {
+    let asked = askedThisRun.get(baseUrl) ?? 0;
+    try {
+      asked = Math.max(asked, Number(window.localStorage.getItem(askedKey(baseUrl)) ?? "0"));
+    } catch {
+      // Storage refused: this run's own will do.
+    }
+    return asked > 0 ? asked : null;
+  },
+  asked: (baseUrl, now) => {
+    askedThisRun.set(baseUrl, now);
+    try {
+      window.localStorage.setItem(askedKey(baseUrl), String(now));
+    } catch {
+      // As above.
+    }
+  },
   // Refused for a child (#953, lib/ipc.ts): told to its server instead.
   save: async (baseUrl, refreshToken) => (refusedSignIn(baseUrl, refreshToken) ? null : invoke<string | null>("share_sign_in_save", { baseUrl, refreshToken })),
   forget: (baseUrl) => invoke<string | null>("share_sign_in_forget", { baseUrl }),

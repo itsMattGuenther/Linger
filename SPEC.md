@@ -1223,7 +1223,8 @@ phone's details.
   notifications are grouped together. If it can't in time, the iPhone shows only
   "Linger: Open Linger to see it." (#889).
 - **Signing out** of a server on the phone ends its notifications from that server,
-  and so does anything else that ends the sign-in.
+  and so does anything else that ends the sign-in, signing a lost phone out from a
+  computer included (§4.22).
 - **Not yet:** a notification when somebody starts voice in a room, and clearing one
   when it's read on another device. Either can follow.
 
@@ -1330,7 +1331,8 @@ phone's messaging apps do there:
   window's own sign-in"), so it never spends the app's. The app asks each
   server for it, renews it before it can expire, and signs it out with the
   server; it keeps it, and the list the window picks from, where the window can
-  read them and no backup reaches. A server from before #820 is listed and says
+  read them and no backup reaches. However the phone's own sign-in ends, the
+  server ends the window's with it (§4.22). A server from before #820 is listed and says
   it needs updating. Opening the app and coming back, as the first version did,
   used a way of opening an app that Apple doesn't give share extensions, and
   iOS threw people back to the app they'd shared from.
@@ -1911,6 +1913,29 @@ don't change: nothing branches off a message said in a room (§2).
   room it doesn't know, so the server leaves boards out for it, and it works as it did:
   somebody in a board shows to it as around.
 
+### 4.22 Where you're signed in
+
+**Everybody can see where they're signed in on a server, and sign out one place without
+the others** (#1085). It's for a lost phone, or a computer you no longer have: changing
+your password signs it out too, but takes every other device with it.
+
+- **Where:** Settings → Account & App, **Where You're Signed In**, for the server picked,
+  in the computer app and the phone app alike.
+- **What it says:** this device first, and when you signed in on it. Then each of the
+  others: the kind of device, when it was last used and when it signed in, and
+  **Sign out**. Two of one kind are told apart by those dates. This device has no
+  Sign out here: the ordinary one, further down, does that.
+- **Signing one out is at once.** Its app goes to the sign-in screen, and its
+  notifications stop. An iPhone's share window (§4.15) is part of its phone: it isn't
+  listed, and goes with it. One from before both were updated is **Another device** until
+  the app next asks for a new one, two weeks at most. No password is asked: signing back in
+  undoes it.
+- **The kind of device is all a server keeps about one:** Windows, Mac, Linux, iPhone,
+  Android, or another. Never a device's name, its model, an IP address or where it was, and
+  nothing here says what anybody has open. Only you can see your list; the host can't.
+- **An app from before this** has no kind until it's updated, and is **Another device**. A
+  server from before it can't say, and the block says the server needs an update.
+
 ---
 
 ## 5. Design system
@@ -2122,6 +2147,7 @@ says what replaced it: a status somebody typed.
   can be, watched from every app, with the computer's sound from Windows and Linux
   (§4.20, #360, #736, #1027)
 - Boards: a kind of room for keeping things, with posts and flat replies (§4.21, #987)
+- Seeing where you're signed in, and signing one device out (§4.22, #1085)
 
 **Ambient voice used to be on this list and is gone** (Matt, 2026-10-11 —
 `docs/decisions.md`). It was "a room you leave running, not a call you join",

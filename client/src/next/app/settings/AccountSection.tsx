@@ -10,10 +10,13 @@ import { Button, Checkbox, Name, SettingRow, Switch, TextField } from "../../kit
 import { NewPasswordFields } from "../NewPasswordFields";
 import { Actions, Block, Fields, Note, SaveLine, useSave } from "./parts";
 import { type ElsewhereProps, SignInElsewhere } from "./SignInElsewhere";
+import { type SignInsProps, WhereSignedIn } from "./WhereSignedIn";
 
 export interface AccountProps {
   /** The phone app: "this phone", and no updates or start at sign-in (SPEC §4.15). */
   phone?: boolean;
+  /** Back, on the phone, hides the section and keeps it: false until it's opened again. */
+  onScreen?: boolean;
   /** The server you sign in to, for the password's sentence. */
   serverName: string;
   /**
@@ -39,6 +42,8 @@ export interface AccountProps {
    * as the password does. Left out until the server has said who you are.
    */
   elsewhere?: ElsewhereProps;
+  /** Where you're signed in on this server, and signing one place out (#1085). Follows the server picker too. */
+  signIns: SignInsProps;
   /** Taking everything with you (EXP-1, EXP-2): how it stands, and the two things to do. */
   archive: { phase: ExportPhase; start: () => void; download: (url: string) => void };
   /**
@@ -105,6 +110,7 @@ export function AccountSection({
   changePassword,
   signInLink,
   elsewhere,
+  signIns,
   archive,
   updates,
   startAtSignIn,
@@ -115,12 +121,21 @@ export function AccountSection({
   severalServers,
   addServer,
   phone = false,
+  onScreen = true,
 }: AccountProps) {
   const device = thisDevice(phone);
+  // A password changed here ends every other sign-in, so the list is asked for again.
+  const [changes, setChanges] = useState(0);
+  const change = async (current: string, next: string) => {
+    const problem = await changePassword(current, next);
+    if (problem === null) setChanges((count) => count + 1);
+    return problem;
+  };
   return (
     <>
-      <Password serverName={serverName} changePassword={changePassword} signInLink={signInLink ?? null} />
+      <Password serverName={serverName} changePassword={change} signInLink={signInLink ?? null} />
       {elsewhere ? <SignInElsewhere {...elsewhere} phone={phone} /> : null}
+      <WhereSignedIn key={changes} serverName={serverName} {...signIns} phone={phone} onScreen={onScreen} />
       {blocked && blocked.people.length > 0 ? <Blocked serverName={serverName} {...blocked} /> : null}
       <Block
         heading={HEADINGS.archive}

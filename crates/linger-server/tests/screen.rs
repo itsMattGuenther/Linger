@@ -321,6 +321,26 @@ async fn a_hello_that_doesnt_pass_closes_with_its_reason() {
     assert_eq!(closed_with(&mut ws).await, Some(4004));
 }
 
+/// A screen socket ends with the session it's on, so it has to be on its own
+/// sign-in's (#1085): on another of the person's devices, one opened by a phone
+/// they then sign out would go on.
+#[tokio::test]
+async fn another_device_of_the_same_person_cant_share_on_a_session_in_voice() {
+    let (server, host, room) = common::voice_server_with_room("garage").await;
+    let computer = common::join_member(&server, &host.access_token, "eli").await;
+    let phone = common::sign_in(&server, "eli").await;
+    let (mut gw, session) = gateway(&server, &computer.access_token).await;
+    join_voice(&mut gw, &room.id.to_string()).await;
+    drain(&mut gw, SETTLE).await;
+
+    let mut ws = screen(&server, share_hello(&phone.access_token, &session, 30)).await;
+    assert_eq!(closed_with(&mut ws).await, Some(4002));
+    // Nobody shares, so its own gets as far as that.
+    let watch = watch_hello(&computer.access_token, &session, "nobody");
+    let mut ws = screen(&server, watch).await;
+    assert_eq!(closed_with(&mut ws).await, Some(4004));
+}
+
 #[tokio::test]
 async fn a_fourth_share_in_a_room_is_refused() {
     let (server, host, room) = common::voice_server_with_room("raid").await;

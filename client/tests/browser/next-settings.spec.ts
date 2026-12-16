@@ -593,7 +593,7 @@ test.describe("this app", () => {
     await expect(panel(page)).toContainText(/Your archive is ready\. The link stops working on \w+/);
     await page.getByRole("button", { name: "Download it" }).click();
     await page.getByRole("button", { name: "What's new" }).click();
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await panel(page).getByRole("region", { name: "This Computer" }).getByRole("button", { name: "Sign out" }).click();
     expect(await did(page)).toEqual(expect.arrayContaining(["password:12:12", "export", "download:https://good-company.example/exports/archive.zip", "notes:0.4.0", "signout"]));
     await page.getByRole("button", { name: "Check again" }).click();
     await expect(panel(page)).toContainText("This is the newest version.");
@@ -782,12 +782,49 @@ test.describe("this app", () => {
     const elsewhere = panel(page).getByRole("region", { name: "Signing in Elsewhere" });
     await expect(elsewhere).toContainText("On another computer or your phone, enter good-company.example and sign in as @matt.");
     // It sits right under the password, where signing in is.
-    await expect(panel(page).locator(".nx-set-heading")).toHaveText(["Password", "Signing in Elsewhere", "Take Everything with You", "Updates", "This Computer", "Delete Your Account"]);
+    await expect(panel(page).locator(".nx-set-heading")).toHaveText(["Password", "Signing in Elsewhere", "Where You're Signed In", "Take Everything with You", "Updates", "This Computer", "Delete Your Account"]);
     // An address that works anywhere says nothing more.
     await expect(elsewhere.locator(".nx-set-note")).toHaveCount(0);
     await elsewhere.getByRole("button", { name: "Copy address" }).click();
     await expect(elsewhere.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(await did(page)).toContain("copy-address:good-company.example");
+  });
+
+  test("Account & App says where you're signed in, and signs one place out (#1085)", async ({ page }) => {
+    await open(page, "?section=account&member");
+    const block = panel(page).getByRole("region", { name: "Where You're Signed In" });
+    const rows = block.getByRole("group");
+    // This computer first, and no Sign out on it: the ordinary one is under This Computer.
+    await expect(rows).toHaveText([
+      "This computerWindows, since July 13",
+      "iPhoneLast used yesterday, signed in on July 13Sign out",
+      "Windows computerLast used on Wednesday, signed in on August 16Sign out",
+      "Windows computerLast used on August 31, signed in on July 17Sign out",
+      "Another deviceLast used on August 29, signed in on August 28Sign out",
+    ]);
+    await expect(rows.first().getByRole("button")).toHaveCount(0);
+
+    await rows.nth(1).getByRole("button", { name: "Sign out" }).click();
+    await expect(block.getByRole("group", { name: "iPhone" })).toHaveCount(0);
+    await expect(rows).toHaveCount(4);
+    expect((await did(page)).filter((line) => line.startsWith("end-sign-in"))).toEqual(["end-sign-in:s-phone"]);
+    await expect(block.locator(".nx-set-note")).toHaveCount(0);
+  });
+
+  test("a sign-in that couldn't be signed out stays, and says why (#1085)", async ({ page }) => {
+    await open(page, "?section=account&member&fail");
+    const block = panel(page).getByRole("region", { name: "Where You're Signed In" });
+    await block.getByRole("group", { name: "iPhone" }).getByRole("button", { name: "Sign out" }).click();
+    await expect(block.locator(".nx-set-note")).toHaveText("Couldn't reach the server.");
+    await expect(block.getByRole("group", { name: "iPhone" }).getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await expect(block.getByRole("group")).toHaveCount(5);
+  });
+
+  test("a server from before it could say where you're signed in needs an update (#1085)", async ({ page }) => {
+    await open(page, "?section=account&member&oldserver");
+    const block = panel(page).getByRole("region", { name: "Where You're Signed In" });
+    await expect(block).toContainText("The Good Company needs an update before it can say where you're signed in. Ask its host to update it.");
+    await expect(block.getByRole("group")).toHaveCount(0);
   });
 
   test("a clipboard that says no is said, and the address can be selected instead (#1059)", async ({ page }) => {

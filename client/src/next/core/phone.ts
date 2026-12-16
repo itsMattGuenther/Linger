@@ -1,3 +1,5 @@
+import { isIPhone } from "../../lib/device";
+
 /**
  * Whether this page is the phone app (SPEC §4.15). The phone has one window,
  * the list, and it opens `next.html?shell=phone`
@@ -13,19 +15,6 @@ export function isPhone(search: string): boolean {
 /** This page, as `isPhone` reads it. */
 export function onPhone(): boolean {
   return isPhone(window.location.search);
-}
-
-/**
- * Whether the engine is an iPhone's (WebKit on iOS), from its user agent,
- * which names the device; `touchPoints` is the engine's
- * `navigator.maxTouchPoints`. An iPad asking for a computer's page names a
- * Mac instead, and gives itself away by its touch screen, which no Mac has.
- * An iPhone has no Back of its own, so the page goes back with a swipe in
- * from the left edge itself (#697); Android's Back is the phone's, and a
- * swipe of the page's own there would go back twice.
- */
-export function isIPhone(userAgent: string, touchPoints: number): boolean {
-  return /\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || (/\bMacintosh\b/.test(userAgent) && touchPoints > 1);
 }
 
 /** The phone app, on an iPhone. */

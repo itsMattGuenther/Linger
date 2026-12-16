@@ -3037,3 +3037,35 @@ under the voice, through the app's own clean-up (`voice/cleanup.rs`):
 - **How to undo it:** the page's `sharesFromMac` (`shell.ts`) turned off
   takes Share away on a Mac again; `minimumSystemVersion` can go back to
   13.0 only with it.
+
+## Decided: where you're signed in, and the kind of device is all a server keeps (#1085)
+
+**2026-12-16, for #1085.** Somebody who lost a phone had one way to sign it
+out: change their password, which signs out everything else too. Now Settings
+lists where you're signed in on a server and can sign out one place. To be a
+list anybody can read, each line has to say what it is.
+
+- **A server keeps the kind of device, one word of six, and nothing more:**
+  Windows, Mac, Linux, iPhone, Android, or another. The server already had when
+  each one signed in and when it was last used, and the three together tell
+  your phone from your computer.
+- **No device name.** "Sam's iPhone" reads better, but it puts a name somebody
+  gave their phone on a server a friend runs, where it would sit in the
+  database and its backups. No model either: it says more about a person than
+  the list needs.
+- **No IP address and no place.** Lists like this often have both. Keeping
+  addresses would make every server a record of where its people have been,
+  for a hint that is often wrong (a phone network's address can be a city
+  away). Linger stores no address anywhere, and this isn't the reason to start.
+- **The app says it, in the sign-in itself.** The server could have guessed
+  from the request's user agent, but that names versions and models, and a
+  guess is worse than a word the app knows. It's a field in the body rather
+  than a header, since a server from before would refuse a header it doesn't
+  name.
+- **Only you see yours.** The app shows it to nobody else, the host included.
+  Whoever runs the machine can read its database, as with everything else there.
+- **No password to sign one out.** It's for a moment of worry, from whatever
+  device is at hand, and the worst somebody holding your unlocked phone can do
+  with it is sign your devices out, which signing in undoes.
+- **No iPad.** The app has no iPad version, and one running the iPhone's
+  can't be told apart reliably. It's an iPhone here.

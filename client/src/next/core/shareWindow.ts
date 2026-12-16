@@ -145,6 +145,10 @@ export function shareWindowList(
 export interface ShareShell {
   /** When this server's window sign-in was last saved, by the app or the window renewing it; null when there's none. */
   savedAt(baseUrl: string): Promise<number | null>;
+  /** When the app last asked this server for one (`RENEW_AFTER_MS`); null when it hasn't kept when. */
+  askedAt(baseUrl: string): number | null;
+  /** Keep that the app asked, and got one, at `now`. */
+  asked(baseUrl: string, now: number): void;
   /** Keep a new one, answering with the one it replaced, to sign out. */
   save(baseUrl: string, refreshToken: string): Promise<string | null>;
   /** Stop keeping it, answering with it, to sign out. */
@@ -158,11 +162,23 @@ export interface ShareShell {
 }
 
 /**
- * Asked for again once the kept one is this old. A sign-in lasts 30 days from
- * its last renewal (PROTOCOL §2), and the window renews only when somebody
+ * Asked for again this long after the app last asked. A sign-in lasts 30 days
+ * from its last renewal (PROTOCOL §2), and the window renews only when somebody
  * shares, so the app keeps it from getting anywhere near.
+ *
+ * Counted from the asking, not from the window's last renewal (#1085): one
+ * from before its server tied it to the phone's sign-in is a device of its own
+ * in Where You're Signed In, and renewing it at each share would keep it so
+ * for good. An app that hasn't kept when it asked asks once.
  */
 export const RENEW_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * The window renews as it starts to send, so one saved this lately may be
+ * sending still. Replacing it signs it out, which would end a long share
+ * because somebody looked at Linger meanwhile: it waits for a later look.
+ */
+export const IN_USE_MS = 60 * 60 * 1000;
 
 /** A signed-in server, as far as the window's sign-in is concerned. */
 export interface ShareServer {
@@ -266,7 +282,7 @@ export function oneAtATime(): <T>(run: () => Promise<T>) => Promise<T> {
 
 /**
  * Keep the window's sign-ins as the app's are: one for every server signed in
- * here, renewed once it's `RENEW_AFTER_MS` old, and signed out of a server the
+ * here, replaced `RENEW_AFTER_MS` after it was asked for, and signed out of a server the
  * app no longer is (`signedIn` counts one still being reached, or waiting for
  * a newer app, as signed in). Answers with whether the window can send to each
  * of `servers`. A replaced or forgotten sign-in is signed out (`logout`), best
@@ -283,7 +299,9 @@ export async function keepShareSignIns(
   const status = new Map<string, ShareStatus>();
   for (const server of servers) {
     const saved = await shell.savedAt(server.baseUrl);
-    if (saved !== null && now - saved < RENEW_AFTER_MS) {
+    const asked = shell.askedAt(server.baseUrl);
+    const due = asked === null || now - asked >= RENEW_AFTER_MS;
+    if (saved !== null && (!due || now - saved < IN_USE_MS)) {
       status.set(server.baseUrl, "ready");
       continue;
     }
@@ -291,12 +309,15 @@ export async function keepShareSignIns(
       const token = await server.shareSignIn();
       const replaced = await shell.save(server.baseUrl, token);
       if (replaced !== null) await logout(server.baseUrl, replaced).catch(() => undefined);
-      // The Keychain may refuse: then the new one is signed out again, not left about.
-      if ((await shell.savedAt(server.baseUrl)) === null) {
+      // The Keychain may refuse: then the new one is signed out again, not left
+      // about, and the one before, if there was one, goes on until a later look.
+      const kept = await shell.savedAt(server.baseUrl);
+      if (kept === saved) {
         await logout(server.baseUrl, token).catch(() => undefined);
-        status.set(server.baseUrl, "none");
+        status.set(server.baseUrl, saved !== null ? "ready" : "none");
         continue;
       }
+      shell.asked(server.baseUrl, now);
       status.set(server.baseUrl, "ready");
     } catch (error) {
       if (error instanceof ApiError && error.code === "NOT_FOUND") status.set(server.baseUrl, "old");

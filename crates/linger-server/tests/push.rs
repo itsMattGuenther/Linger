@@ -27,9 +27,9 @@ use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use hkdf::Hkdf;
 use linger_core::wire::{
-    AuthResponse, Message, PushDevice, PushKind, PushPayload, RelaySend, Room, ServerInfo,
+    AuthResponse, Message, PushDevice, PushKind, PushPayload, RelaySend, Room, ServerInfo, SignIns,
 };
-use linger_core::{RoomId, UserId};
+use linger_core::{PushDeviceId, RoomId, UserId};
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::{PublicKey, SecretKey};
 use serde_json::{json, Value};
@@ -1069,6 +1069,47 @@ async fn signing_out_forgets_the_phone() {
 
     post(&server, &host.access_token, room.id, "@jo?").await;
     assert!(relay.take_sent().is_empty());
+}
+
+/// A lost phone signed out from the computer (#1085) goes quiet at once, and
+/// the person's other phone and everybody else's don't.
+#[tokio::test]
+async fn a_phone_signed_out_from_another_device_is_forgotten_alone() {
+    let (server, relay, host, room) = server().await;
+    let computer = common::join_member(&server, &host.access_token, "jo").await;
+    let lost = phone(&server, common::sign_in(&server, "jo").await, defaults()).await;
+    let kept = phone(&server, common::sign_in(&server, "jo").await, defaults()).await;
+    post(&server, &host.access_token, room.id, "@jo, both phones").await;
+    assert_eq!(relay.take_sent().len(), 2);
+
+    let listed: SignIns = http()
+        .get(server.url("/me/sign-ins"))
+        .bearer_auth(&lost.auth.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let resp = http()
+        .delete(server.url(&format!("/me/sign-ins/{}", listed.sign_ins[0].id)))
+        .bearer_auth(&computer.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM push_devices")
+        .fetch_all(&server.state.db.read)
+        .await
+        .unwrap();
+    assert_eq!(
+        left,
+        [kept.id.parse::<PushDeviceId>().unwrap().to_vec()],
+        "the lost phone's sealed address and keys are gone, the other's aren't"
+    );
+    post(&server, &host.access_token, room.id, "@jo?").await;
+    assert_eq!(relay.take_sent().len(), 1);
 }
 
 #[tokio::test]

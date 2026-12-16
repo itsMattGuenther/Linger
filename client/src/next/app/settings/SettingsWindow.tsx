@@ -50,6 +50,7 @@ import { moveShown } from "../../core/servers";
 import { NOTIFY, type NotifyQuestion, type Outcome, PASSWORD, type PasswordQuestion, SERVER_PREFS, type ServerPrefsMessage } from "../../core/share";
 import { type AppIconShell, changeIcon, type IconLook } from "../../core/appIcon";
 import { CHIMES, type SettingsKey, settingsKeys } from "../../core/settings";
+import { askSignIns, endSignIn } from "../../core/signIns";
 import { presenceOf } from "../../core/chat/conversation";
 import { Button, Spinner } from "../../kit";
 import { announceAppearance, loadHideReactions, loadOneLine, loadScale, loadTextSize, saveHideReactions, saveOneLine, saveScale, saveTextSize } from "../../core/appearance";
@@ -549,6 +550,9 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     return () => abort.abort();
   }, [api]);
 
+  // Where you're signed in there (#1085): asked when Account & App shows it.
+  const signIns = useMemo(() => api && { ask: () => askSignIns(api), end: (id: string) => endSignIn(api, id) }, [api]);
+
   // Which release the server runs, and the newest there is, so a host hears
   // when theirs is behind (#314). The server says on /health, which needs no
   // sign-in and every server answers; nobody but the host is asked or told.
@@ -580,7 +584,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     };
   }, [host]);
 
-  if (!state || !api || !server || !state.me) {
+  if (!state || !api || !signIns || !server || !state.me) {
     return (
       <WindowMessage onClose={closeWindow}>
         <Spinner />
@@ -824,6 +828,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
         // Where to sign in to this server elsewhere (#1059), from the address
         // the app signed in with: nothing new is asked of the server.
         elsewhere: me ? { server, username: me.username, copy: copyText } : undefined,
+        signIns: { ...signIns, now },
         archive: {
           phase: archives[server] ?? { kind: "idle" },
           start: () => {

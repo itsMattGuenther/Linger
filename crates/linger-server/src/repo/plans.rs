@@ -13,12 +13,13 @@ use sqlx::{Row, SqlitePool};
 use tempfile::TempDir;
 
 use crate::db::{self, Db};
-use crate::repo::{media, search};
+use crate::repo::{media, search, sign_ins};
 
 /// A year of a small server at a fifth of the size the audit measured (#518):
 /// twelve rooms and a DM, twenty people, 20,000 messages, a file on every
 /// twentieth (a few of them starred), a link on every hundredth and a pin on
-/// every thousandth. The ids are UUIDv7-shaped — the millisecond first — so
+/// every thousandth. Ten people have a device in daily use, so 2,900 refresh
+/// tokens each, one of them live (#1085). The ids are UUIDv7-shaped (the millisecond first), so
 /// they sort by time the way real ones do.
 const FILL: &str = "
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
@@ -55,6 +56,13 @@ FROM messages WHERE rowid % 20 = 0;
 
 INSERT INTO message_links (message_id, position, url)
 SELECT id, 0, 'https://example.com/' || rowid FROM messages WHERE rowid % 100 = 0;
+
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 29000)
+INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at, revoked_at, created_at)
+SELECT unhex(printf('%032X', i)), unhex(printf('%032X', i % 10 + 1)),
+       unhex(printf('%032X', 1000 + i % 10)), 'hash-' || i, 4000000000000,
+       CASE WHEN i <= 28990 THEN 1700000000000 + i END, 1700000000000 + i
+FROM n;
 ";
 
 /// The grown server, filled and then restarted, so its read connections open
@@ -136,6 +144,34 @@ async fn a_page_of_messages_finds_its_files_by_index() {
     assert!(
         plan.contains("USING INDEX idx_attachments_message (message_id=?)"),
         "hydrate reads every file ever uploaded: {plan}"
+    );
+}
+
+/// Every request asks this one (#1085), so it's one entry of each index, and
+/// never a walk through the thousands of tokens the sign-in has spent.
+#[tokio::test]
+async fn a_request_finds_its_sign_in_among_the_live_ones_alone() {
+    let (_dir, db) = grown_server().await;
+    let plan = plan(&db.read, crate::auth::STILL_SIGNED_IN_SQL).await;
+    assert!(
+        plan.contains(
+            "SEARCH refresh_tokens USING INDEX idx_refresh_live (user_id=? AND family_id=?)"
+        ),
+        "every request reads a sign-in's spent tokens: {plan}"
+    );
+    assert!(
+        plan.starts_with("SEARCH users USING INDEX") && !plan.contains("SCAN"),
+        "every request reads a whole table: {plan}"
+    );
+}
+
+#[tokio::test]
+async fn where_somebody_is_signed_in_is_read_from_the_live_ones_alone() {
+    let (_dir, db) = grown_server().await;
+    let plan = plan(&db.read, sign_ins::LIVE_SQL).await;
+    assert!(
+        plan.contains("USING INDEX idx_refresh_live (user_id=?)"),
+        "the list reads every token the person ever had: {plan}"
     );
 }
 

@@ -383,7 +383,8 @@ describe("a viewer window sharing the owner's connection", () => {
     expect(fetched).toEqual([]);
     const right = await ask<Outcome>(viewer.bus, "main", PASSWORD, { server: HOME, current: "old-secret", next: "new-secret-1" });
     expect(right).toEqual({ problem: null });
-    expect(fetched).toEqual([`POST ${HOME}/api/v1/auth/login {"username":"matt","password":"new-secret-1"}`]);
+    // What the app runs on goes with any sign-in (#1085): nothing it knows, in this test.
+    expect(fetched).toEqual([`POST ${HOME}/api/v1/auth/login {"username":"matt","password":"new-secret-1","device":"other"}`]);
     // A server from #496 on hands the sign-in a fresh pair, which it carries
     // on with: no signing in again.
     api.changePassword.mockResolvedValueOnce(true);

@@ -317,7 +317,9 @@ async fn use_link(
     // Written first, then enforced, as a password change does.
     state.gateway.close_sessions_for(user_id).await;
     tracing::info!(user = %user_id, "sign-in link used");
-    super::auth::auth_response(&state, user_id).await.map(Json)
+    super::auth::auth_response(&state, user_id, req.device)
+        .await
+        .map(Json)
 }
 
 /// Cancel every link that still works for `user_id`: on removal, so a

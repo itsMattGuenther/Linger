@@ -31,10 +31,11 @@ use linger_core::gateway::{
 };
 use linger_core::limits::{MAX_VOICE_PEERS, RESUME_BUFFER_MAX_FRAMES, RESUME_WINDOW_MS};
 use linger_core::wire::{PresenceEntry, PresenceState};
-use linger_core::{RoomId, UserId};
+use linger_core::{RoomId, SignInId, UserId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
+use crate::auth::EndedSignIns;
 use frame::EventJson;
 use replay::Replay;
 pub use screen_socket::screen_route;
@@ -477,6 +478,9 @@ fn room_of(event: &ServerEvent) -> Option<RoomId> {
 
 struct SessionHandle {
     user_id: UserId,
+    /// The sign-in whose token opened it, and the only one that can resume it
+    /// (#1085), so ending that one always finds it.
+    sign_in: SignInId,
     ctl: mpsc::Sender<Ctl>,
     /// Its app said `boards: true` in `identify` (#987). Kept for the life of
     /// the session, so every resume keeps it too.
@@ -505,7 +509,7 @@ enum Ctl {
     /// replaced ends too, and its cleanup must leave the new socket alone.
     Detach { from: mpsc::Sender<String> },
     /// This session's user is off the server (T-413), or every sign-in they
-    /// had has ended (#496). Say so, hang up, stop.
+    /// had has ended (#496), or this one has (#1085). Say so, hang up, stop.
     Close,
 }
 
@@ -792,12 +796,27 @@ impl Gateway {
     /// receiving every message on the server until somebody closes it — and
     /// waiting for the 15-minute access token to lapse is not closing it.
     pub async fn close_sessions_for(&self, user_id: UserId) {
+        self.close_sessions(|session| session.user_id == user_id)
+            .await;
+    }
+
+    /// Hang up on every session of the sign-ins that just ended (#1085), and
+    /// leave the person's others alone. Called once the ending is committed,
+    /// for the reason [`Self::close_sessions_for`] is.
+    pub async fn close_sessions_of(&self, ended: &EndedSignIns) {
+        self.close_sessions(|session| {
+            session.user_id == ended.user_id && ended.sign_ins.contains(&session.sign_in)
+        })
+        .await;
+    }
+
+    async fn close_sessions(&self, which: impl Fn(&SessionHandle) -> bool) {
         // Collected first: holding a `DashMap` iterator across an await is how
         // a map like this deadlocks against the session task removing itself.
         let open: Vec<mpsc::Sender<Ctl>> = self
             .sessions
             .iter()
-            .filter(|e| e.value().user_id == user_id)
+            .filter(|e| which(e.value()))
             .map(|e| e.value().ctl.clone())
             .collect();
         for ctl in open {
@@ -921,9 +940,23 @@ impl Gateway {
     }
 
     /// The room `session_id`'s voice seat is in, when it has one and it is
-    /// `user_id`'s: what a screen socket must belong to (#360).
+    /// `user_id`'s: what a screen socket must belong to (#360). The session has
+    /// to be `sign_in`'s too (#1085): a screen socket ends with its session, so
+    /// one on another of the person's devices would outlive its own sign-out.
     #[must_use]
-    pub fn screen_seat(&self, session_id: &str, user_id: UserId) -> Option<RoomId> {
+    pub fn screen_seat(
+        &self,
+        session_id: &str,
+        user_id: UserId,
+        sign_in: SignInId,
+    ) -> Option<RoomId> {
+        let its_own = self
+            .sessions
+            .get(session_id)
+            .is_some_and(|session| session.sign_in == sign_in);
+        if !its_own {
+            return None;
+        }
         self.voice
             .get(session_id)
             .filter(|seat| seat.user_id == user_id)

@@ -783,7 +783,10 @@ CREATE TABLE refresh_tokens (
   family_id       BLOB NOT NULL,               -- login lineage: rotation keeps it,
                                                -- reuse of a rotated token revokes it
   token_hash      TEXT NOT NULL,               -- sha256 of the token
-  device_label    TEXT,
+  device_label    TEXT,                        -- the kind of device (`DeviceKind`, PROTOCOL
+                                               -- §2), written since #1085; NULL: not said
+  part_of         BLOB,                        -- the family this one belongs to (0030): the
+                                               -- iPhone's share window, its phone's. NULL else
   expires_at      INTEGER NOT NULL,            -- 30 days on; then the sweeper deletes it
   revoked_at      INTEGER,
   created_at      INTEGER NOT NULL
@@ -791,6 +794,9 @@ CREATE TABLE refresh_tokens (
 CREATE INDEX idx_refresh_hash ON refresh_tokens(token_hash);
 CREATE INDEX idx_refresh_family ON refresh_tokens(family_id);   -- logout, reuse (#520)
 CREATE INDEX idx_refresh_user ON refresh_tokens(user_id);       -- revoke everything a person holds
+-- The live ones alone (0030): every request asks whether its sign-in is still going,
+-- and a busy family keeps about 2,900 used rows (§7).
+CREATE INDEX idx_refresh_live ON refresh_tokens(user_id, family_id) WHERE revoked_at IS NULL;
 
 -- Sign-in links (#581, PROTOCOL §5, 0024): the host makes one for somebody who
 -- forgot their password. One use, one day. Only the code's sha256 is kept, as
@@ -891,6 +897,11 @@ E2EE launders a false promise, which is worse than an honest limitation.
    (#496, PROTOCOL §2). Open gateway sessions are closed. A count, not a time: token
    times are whole seconds and could not order a token against a change in the same
    second. The device that changed the password gets a fresh pair in the answer.
+   One sign-in (a family) can also end alone (#1085): an access token names its family
+   and is refused once that has no live row, which costs a request one more index entry,
+   and the family's open gateway sessions are closed. One function ends one,
+   `auth::sign_out`, whatever the reason, in a task of its own: a request dropped
+   halfway would leave the sessions open.
 3. **Client token storage:** OS keyring via `tauri-plugin-stronghold` or the `keyring`
    crate. **Test the headless / no-wallet fallback path explicitly** — a Linux box with
    no KWallet or gnome-keyring unlocked must degrade to a clear prompt, not a crash.
@@ -1334,7 +1345,7 @@ used sign-in tokens:
   ever show such a file. Uploads that never *completed* are released after an hour of
   silence (above).
 - **refresh tokens past their 30 days** (#520). Every renewal marks the token it used
-  up and makes a new one, so an app left open adds about a hundred rows a day, and
+  up and makes a new one, so an app in use all day adds about a hundred rows, and
   nothing else deletes them. A used one inside its 30 days stays, for reuse detection
   (§7). File expiry being off doesn't stop this one.
 

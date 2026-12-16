@@ -177,7 +177,7 @@ export function SettingsView(props: SettingsViewProps) {
                 chosen (#509). */}
             <div className="nx-set-sections" key={`${picker?.current ?? ""} ${section}`}>
               <PaneBoundary what="This section couldn't be shown.">
-                <Section section={section} {...props} />
+                <Section section={section} onScreen={!phone || stack === "section"} {...props} />
               </PaneBoundary>
             </div>
           </section>
@@ -203,7 +203,7 @@ function ServerPicker({ servers, current, onPick }: ServerPickerProps) {
   );
 }
 
-function Section({ section, ...props }: SettingsViewProps & { section: SettingsKey }) {
+function Section({ section, onScreen, ...props }: SettingsViewProps & { section: SettingsKey; onScreen: boolean }) {
   switch (section) {
     case "profile":
       return <ProfileSection {...props.profile} />;
@@ -216,7 +216,7 @@ function Section({ section, ...props }: SettingsViewProps & { section: SettingsK
     case "notifications":
       return <NotificationsSection {...props.notifications} />;
     case "account":
-      return <AccountSection {...props.account} phone={props.phone} />;
+      return <AccountSection {...props.account} phone={props.phone} onScreen={onScreen} />;
     case "servers":
       return props.servers ? <ServersSection {...props.servers} phone={props.phone} /> : null;
     case "rooms":

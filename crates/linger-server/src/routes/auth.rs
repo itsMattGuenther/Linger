@@ -11,13 +11,13 @@ use axum::{Json, Router};
 use linger_core::gateway::ServerEvent;
 use linger_core::limits::{ACCESS_TOKEN_TTL_SECS, RATE_LOGIN_PER_IP, RATE_SHARE_SIGN_IN};
 use linger_core::wire::{
-    AuthResponse, ErrorCode, InvitePreview, LoginRequest, RefreshRequest, RefreshResponse,
-    RegisterRequest, ShareSignInResponse,
+    AuthResponse, DeviceKind, ErrorCode, InvitePreview, LoginRequest, RefreshRequest,
+    RefreshResponse, RegisterRequest, ShareSignInResponse,
 };
-use linger_core::UserId;
+use linger_core::{SignInId, UserId};
 use sqlx::SqliteExecutor;
 
-use crate::auth::{self, RefreshOutcome};
+use crate::auth::{self, RefreshOutcome, ShareOutcome};
 use crate::db::now_ms;
 use crate::error::{wait_in_words, ApiError};
 use crate::state::AppState;
@@ -33,15 +33,21 @@ pub fn router() -> Router<AppState> {
         .route("/auth/invite/{code}", get(invite_preview))
 }
 
-/// Mint a full auth response: fresh access token + a new refresh family.
+/// Mint a full auth response: a new sign-in, on the kind of device its app said
+/// it is (#1085), with its first access and refresh tokens.
 ///
 /// Also the answer to a password change (#496), which has just ended every
 /// sign-in the account had: the generation is read here, after that commit, so
 /// this token belongs to the new one.
-pub async fn auth_response(state: &AppState, user_id: UserId) -> Result<AuthResponse, ApiError> {
+pub async fn auth_response(
+    state: &AppState,
+    user_id: UserId,
+    device: Option<DeviceKind>,
+) -> Result<AuthResponse, ApiError> {
     let generation = auth::token_generation(&state.db.read, user_id).await?;
-    let (access_token, _) = state.jwt.mint(user_id, generation)?;
-    let refresh_token = auth::issue_refresh_family(&state.db.write, user_id).await?;
+    let (sign_in, refresh_token) =
+        auth::issue_refresh_family(&state.db.write, user_id, device).await?;
+    let (access_token, _) = state.jwt.mint(user_id, generation, sign_in)?;
     let user = repo::users::expect(&state.db.read, user_id).await?;
     Ok(AuthResponse {
         access_token,
@@ -142,7 +148,7 @@ async fn register(
         Err(e) => return Err(e.into()),
     }
 
-    let response = auth_response(&state, user_id).await?;
+    let response = auth_response(&state, user_id, req.device).await?;
 
     // Nothing else tells a connected client that this person exists: the roster
     // is built from the `users` list in `ready`, and their presence frames have
@@ -316,20 +322,21 @@ async fn login(
         .execute(&state.db.write)
         .await?;
 
-    auth_response(&state, user_id).await.map(Json)
+    auth_response(&state, user_id, req.device).await.map(Json)
 }
 
 async fn refresh(
     State(state): State<AppState>,
     Json(req): Json<RefreshRequest>,
 ) -> Result<Json<RefreshResponse>, ApiError> {
-    match auth::rotate_refresh(&state.db.write, &req.refresh_token).await? {
+    match auth::rotate_refresh(&state.db.write, &req.refresh_token, req.device).await? {
         RefreshOutcome::Rotated {
             user_id,
+            sign_in,
             generation,
             new_token,
         } => {
-            let (access_token, _) = state.jwt.mint(user_id, generation)?;
+            let (access_token, _) = state.jwt.mint(user_id, generation, sign_in)?;
             Ok(Json(RefreshResponse {
                 access_token,
                 refresh_token: new_token,
@@ -337,6 +344,22 @@ async fn refresh(
             }))
         }
         RefreshOutcome::Rejected => Err(ApiError::unauthenticated()),
+        RefreshOutcome::Spent { user_id, sign_in } => Err(replayed(&state, user_id, sign_in).await),
+    }
+}
+
+/// A used refresh token turned up again, so somebody may have stolen it: end
+/// its sign-in, whoever holds the newer one, and answer as for any bad token.
+async fn replayed(state: &AppState, user_id: UserId, sign_in: SignInId) -> ApiError {
+    match auth::sign_out(state, user_id, sign_in).await {
+        Ok(going) => {
+            // One that had ended already is a signed-out app finding out.
+            if going {
+                tracing::warn!("refresh token reuse detected; family revoked");
+            }
+            ApiError::unauthenticated()
+        }
+        Err(err) => err,
     }
 }
 
@@ -355,17 +378,22 @@ async fn share_sign_in(
     })
     .await?;
     match asked {
-        None => Err(ApiError::unauthenticated()),
-        Some(Err(retry)) => Err(ApiError::rate_limited(retry)),
-        Some(Ok((_, refresh_token))) => Ok(Json(ShareSignInResponse { refresh_token })),
+        ShareOutcome::Rejected => Err(ApiError::unauthenticated()),
+        ShareOutcome::Spent { user_id, sign_in } => Err(replayed(&state, user_id, sign_in).await),
+        ShareOutcome::Held(retry) => Err(ApiError::rate_limited(retry)),
+        ShareOutcome::Signed(refresh_token) => Ok(Json(ShareSignInResponse { refresh_token })),
     }
 }
 
+/// End the sign-in the presented token is from. Idempotent; an unknown token is
+/// silently fine, and ends nothing.
 async fn logout(
     State(state): State<AppState>,
     Json(req): Json<RefreshRequest>,
 ) -> Result<StatusCode, ApiError> {
-    auth::revoke_family(&state.db.write, &req.refresh_token).await?;
+    if let Some((user_id, sign_in)) = auth::sign_in_of(&state.db.read, &req.refresh_token).await? {
+        auth::sign_out(&state, user_id, sign_in).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

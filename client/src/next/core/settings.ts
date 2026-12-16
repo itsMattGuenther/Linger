@@ -161,6 +161,7 @@ export const HEADINGS = {
   arrivals: "Arrivals",
   password: "Password",
   elsewhere: "Signing in Elsewhere",
+  signIns: "Where You're Signed In",
   archive: "Take Everything with You",
   updates: "Updates",
   computer: "This Computer",
@@ -226,7 +227,7 @@ export function bucketLine(health: ServerHealth, now: number): { words: string; 
     : { words: `${sends} The newest got there ${when}.`, problem: false };
 }
 
-/** The small words a title leaves lower case unless they start it. */
+/** The small words a title leaves lower case unless they start or end it. */
 const MINOR = new Set(["a", "an", "and", "at", "for", "in", "of", "on", "or", "the", "to", "with"]);
 
 /** Whether a heading is in title case: every word capitalized except the small ones inside it. */
@@ -235,7 +236,7 @@ export function isTitleCase(text: string): boolean {
   return words.every((word, index) => {
     const bare = word.replace(/[^A-Za-z']/g, "");
     if (bare === "") return true;
-    if (index > 0 && MINOR.has(bare.toLowerCase())) return bare === bare.toLowerCase();
+    if (index > 0 && index < words.length - 1 && MINOR.has(bare.toLowerCase())) return bare === bare.toLowerCase();
     const first = bare[0] ?? "";
     return first === first.toUpperCase();
   });

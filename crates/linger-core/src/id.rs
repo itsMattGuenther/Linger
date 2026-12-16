@@ -135,6 +135,24 @@ define_id!(
     /// one per sign-in, gone when that sign-in ends.
     PushDeviceId
 );
+define_id!(
+    /// One sign-in (PROTOCOL §2, #1085): everything a device is handed from
+    /// the moment it signs in until it's signed out. It's the family its
+    /// refresh tokens share, so renewing keeps it. Being time-ordered, it
+    /// also says when the sign-in began ([`SignInId::began_at`]).
+    SignInId
+);
+
+impl SignInId {
+    /// When this sign-in began, in unix ms: the moment its id was made, which
+    /// a UUIDv7 holds. `None` for an id that holds no time, which the server
+    /// has never made one of.
+    #[must_use]
+    pub fn began_at(&self) -> Option<i64> {
+        let (secs, nanos) = self.0.get_timestamp()?.to_unix();
+        i64::try_from(secs.checked_mul(1000)? + u64::from(nanos / 1_000_000)).ok()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -167,6 +185,16 @@ mod tests {
         assert_eq!(json, format!("\"{id}\""));
         let back: RoomId = serde_json::from_str(&json).unwrap();
         assert_eq!(back, id);
+    }
+
+    #[test]
+    fn a_sign_in_says_when_it_began() {
+        // 0x0192_5c3e_6b00 is 1728086305536 ms. The four bits after it say
+        // which kind of UUID this is, and only version 7 holds a time.
+        let id: SignInId = "01925c3e6b0070008000000000000001".parse().unwrap();
+        assert_eq!(id.began_at(), Some(0x0192_5c3e_6b00));
+        let timeless: SignInId = "01925c3e6b0040008000000000000001".parse().unwrap();
+        assert_eq!(timeless.began_at(), None);
     }
 
     #[test]

@@ -84,5 +84,7 @@ async fn complete(
     tx.commit().await.map_err(ApiError::from)?;
 
     tracing::info!(server = server_name, host = req.username, "server set up");
-    super::auth::auth_response(&state, host_id).await.map(Json)
+    super::auth::auth_response(&state, host_id, req.device)
+        .await
+        .map(Json)
 }

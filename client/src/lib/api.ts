@@ -49,7 +49,9 @@ import type { ServerInfo } from "../generated/ServerInfo";
 import type { SetupPreview } from "../generated/SetupPreview";
 import type { SetupRequest } from "../generated/SetupRequest";
 import type { SignInLink } from "../generated/SignInLink";
+import type { SignInId } from "../generated/SignInId";
 import type { SignInLinkMade } from "../generated/SignInLinkMade";
+import type { SignIns } from "../generated/SignIns";
 import type { SignInLinkPreview } from "../generated/SignInLinkPreview";
 import type { UpdateMeRequest } from "../generated/UpdateMeRequest";
 import type { UploadSlot } from "../generated/UploadSlot";
@@ -59,6 +61,7 @@ import type { VoteRequest } from "../generated/VoteRequest";
 import type { UseSignInLinkRequest } from "../generated/UseSignInLinkRequest";
 import type { User } from "../generated/User";
 import type { UserId } from "../generated/UserId";
+import { thisDeviceKind } from "./device";
 import { reachLocal } from "./localNetwork";
 
 /** Everything REST lives under this prefix (PROTOCOL §1). */
@@ -404,23 +407,24 @@ export class PublicApi {
 
   /** Set a new password with a sign-in link, and sign in. Every other sign-in the account had ends. */
   redeemSignInLink(request: UseSignInLinkRequest): Promise<AuthResponse> {
-    return requestJson(this.baseUrl, "POST", "/auth/sign-in-link", { body: request });
+    return requestJson(this.baseUrl, "POST", "/auth/sign-in-link", { body: { ...request, ...thisDeviceKind() } });
   }
 
   setup(request: SetupRequest): Promise<AuthResponse> {
-    return requestJson(this.baseUrl, "POST", "/setup", { body: request });
+    return requestJson(this.baseUrl, "POST", "/setup", { body: { ...request, ...thisDeviceKind() } });
   }
 
   login(request: LoginRequest): Promise<AuthResponse> {
-    return requestJson(this.baseUrl, "POST", "/auth/login", { body: request });
+    return requestJson(this.baseUrl, "POST", "/auth/login", { body: { ...request, ...thisDeviceKind() } });
   }
 
   register(request: RegisterRequest): Promise<AuthResponse> {
-    return requestJson(this.baseUrl, "POST", "/auth/register", { body: request });
+    return requestJson(this.baseUrl, "POST", "/auth/register", { body: { ...request, ...thisDeviceKind() } });
   }
 
+  /** Renew a sign-in. Says what it's running on as signing in does, so one from before #1085 gets a name too. */
   refresh(request: RefreshRequest): Promise<RefreshResponse> {
-    return requestJson(this.baseUrl, "POST", "/auth/refresh", { body: request });
+    return requestJson(this.baseUrl, "POST", "/auth/refresh", { body: { ...request, ...thisDeviceKind() } });
   }
 
   /** A sign-in of its own for the iPhone's share window (PROTOCOL §2, #820). The token asked with isn't spent. */
@@ -991,6 +995,16 @@ export class AuthedApi {
   /** The sign-in links made for you, newest first: never their codes. */
   mySignInLinks(signal?: AbortSignal): Promise<SignInLinkMade[]> {
     return this.get<SignInLinkMade[]>("/me/sign-in-links", signal);
+  }
+
+  /** Where you're signed in on this server (PROTOCOL §5, #1085): this sign-in first, then the last used. */
+  mySignIns(): Promise<SignIns> {
+    return this.get<SignIns>("/me/sign-ins");
+  }
+
+  /** Sign out one of your own sign-ins, at once (#1085). `NOT_FOUND` once it has ended. */
+  endSignIn(id: SignInId): Promise<void> {
+    return this.#withAuth((accessToken) => requestVoid(this.baseUrl, "DELETE", `/me/sign-ins/${encodeURIComponent(id)}`, { accessToken }));
   }
 
   /** The host makes somebody a co-host, or they stop being one (#424): the

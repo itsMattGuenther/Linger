@@ -20,7 +20,7 @@ use linger_core::limits::{
 use linger_core::screen::{
     ScreenCodec, ScreenHello, ScreenShareSays, ScreenSoundHead, ScreenWatchAsks, ScreenWatchSays,
 };
-use linger_core::{RoomId, UserId};
+use linger_core::{RoomId, SignInId, UserId};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
@@ -89,6 +89,7 @@ async fn close(sink: &mut Sink, why: Closing) {
 struct Signed {
     session_id: String,
     user_id: UserId,
+    sign_in: SignInId,
     room: RoomId,
 }
 
@@ -99,7 +100,7 @@ impl Signed {
     fn still_seated(&self, state: &AppState) -> bool {
         state
             .gateway
-            .screen_seat(&self.session_id, self.user_id)
+            .screen_seat(&self.session_id, self.user_id, self.sign_in)
             .is_some()
     }
 }
@@ -182,11 +183,12 @@ async fn sign(state: &AppState, token: &str, session_id: &str) -> Result<Signed,
     }
     let room = state
         .gateway
-        .screen_seat(session_id, user_id)
+        .screen_seat(session_id, user_id, bearer.sign_in)
         .ok_or(Closing::NotInVoice)?;
     Ok(Signed {
         session_id: session_id.to_owned(),
         user_id,
+        sign_in: bearer.sign_in,
         room,
     })
 }

@@ -130,6 +130,8 @@ This is not an attempt to build a better platform. It's an attempt to not need o
   count. On computers and in the phone apps.
 - **Search** through what people said and the files they shared.
 - **Several servers at once**, each a folding section of the list.
+- **Where you're signed in**: every device of yours on a server, in Settings,
+  with Sign out on each, so a lost phone is signed out without a new password.
 - **A co-host** for when the host is away: one switch the host gives
   somebody, so they can look after rooms, reports and people. It isn't a
   role system; there is nothing else to set.

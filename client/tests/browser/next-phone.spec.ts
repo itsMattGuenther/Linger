@@ -313,6 +313,61 @@ test("Account & App says which version this is, under This Phone, and never look
   // Where to sign in elsewhere, said from the phone's side (#1059).
   await expect(settings.getByRole("region", { name: "Signing in Elsewhere" })).toContainText("On your computer or another phone, enter good-company.example and sign in as @matt.");
   await expect(settings.getByRole("region", { name: "Signing in Elsewhere" }).getByRole("button", { name: "Copy address" })).toBeVisible();
+  // And where you're signed in, this phone first (#1085).
+  const signedIn = settings.getByRole("region", { name: "Where You're Signed In" });
+  await expect(signedIn.getByRole("group").first()).toContainText("This phoneiPhone, since");
+  await expect(signedIn.getByRole("group", { name: "Android phone" })).toContainText("Last used yesterday");
+  await expect(signedIn.getByRole("group", { name: "Android phone" }).getByRole("button", { name: "Sign out" })).toBeVisible();
+});
+
+test("Account & App asks where you're signed in again each time it's opened, after Back too (#1085)", async ({ page }) => {
+  await open(page, "?one&shell=phone&signinslost");
+  await settled(page);
+  await list(page).getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.locator(".nx-phone-over [data-screen='settings']");
+  const account = settings.getByRole("navigation", { name: "Settings" }).getByText("Account & App");
+  await account.click();
+  const signedIn = settings.getByRole("region", { name: "Where You're Signed In" });
+  await expect(signedIn).toContainText("The server couldn't answer just now.");
+
+  // Back hides the section and keeps it, with what it last heard.
+  await settings.getByRole("button", { name: "Back to Settings" }).click();
+  await page.evaluate(() => window.core?.signInsFound());
+  await account.click();
+  await expect(signedIn.getByRole("group", { name: "This phone" })).toBeVisible();
+  await expect(signedIn).not.toContainText("The server couldn't answer just now.");
+});
+
+test("a sign-out still going when you press Back is still told of when you come back (#1085)", async ({ page }) => {
+  await open(page, "?one&shell=phone&signouthangs");
+  await settled(page);
+  await list(page).getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.locator(".nx-phone-over [data-screen='settings']");
+  const account = settings.getByRole("navigation", { name: "Settings" }).getByText("Account & App");
+  const back = settings.getByRole("button", { name: "Back to Settings" });
+  const signedIn = settings.getByRole("region", { name: "Where You're Signed In" });
+  const android = signedIn.getByRole("group", { name: "Android phone" });
+  await account.click();
+  await android.getByRole("button", { name: "Sign out" }).click();
+  await back.click();
+  await page.evaluate(() => window.core?.signOut(false));
+  await account.click();
+  await expect(signedIn).toContainText("The server couldn't sign it out just now.");
+  await expect(android).toBeVisible();
+
+  // Read once, it's gone the next time, beside a list that's new.
+  await back.click();
+  await account.click();
+  await expect(android).toBeVisible();
+  await expect(signedIn).not.toContainText("The server couldn't sign it out just now.");
+
+  // And one that works stays gone, though the list was asked for before it had.
+  await android.getByRole("button", { name: "Sign out" }).click();
+  await back.click();
+  await account.click();
+  await page.evaluate(() => window.core?.signOut(true));
+  await expect(android).toHaveCount(0);
+  await expect(signedIn.getByRole("group", { name: "This phone" })).toBeVisible();
 });
 
 test("This Phone opens the privacy page and where to report a problem, in the browser (#779)", async ({ page }) => {
