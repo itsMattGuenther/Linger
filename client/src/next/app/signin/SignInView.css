@@ -55,6 +55,59 @@
   color: var(--text-muted);
 }
 
+/* Under Continue: where else to look, for somebody with no link in hand (#1087). */
+.nx-signin-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-top: var(--space-1);
+}
+
+.nx-signin-elsewhere {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.nx-signin-elsewhere-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--leading-body);
+  font-weight: 600;
+}
+
+/* The note to keep (#1087): an address and a username to type on another
+   device, so mono, and selectable for when the clipboard says no. */
+.nx-signin-keep {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font: var(--text-body) / var(--leading-body) var(--font-mono);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* The server's name, whatever it's written in, turns none of the words after it around (#488). */
+.nx-signin-keep-name {
+  unicode-bidi: isolate;
+}
+
+/* Settings' line about where an address works, set like the help it follows. */
+.nx-signin-form .nx-set-note[data-tone="quiet"] {
+  line-height: var(--line-meta);
+}
+
 /* Both are warnings, read before anybody is caught out by them. */
 .nx-signin-notice,
 .nx-signin-keyring {

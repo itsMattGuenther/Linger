@@ -56,11 +56,11 @@ export function useCopyAddress(copy: (text: string) => Promise<boolean>, address
   return [said, run];
 }
 
-/** Copy address, and Copied once it has, as the invite links' Copy does. */
-export function CopyAddressButton({ said, onClick, size }: { said: CopySaid; onClick: () => void; size?: "sm" }) {
+/** Copy address, and Copied once it has, as the invite links' Copy does. `label` is for what else is copied this way. */
+export function CopyAddressButton({ said, onClick, size, label = "Copy address", fill }: { said: CopySaid; onClick: () => void; size?: "sm"; label?: string; fill?: boolean }) {
   return (
-    <Button size={size} icon={said === "copied" ? "check" : undefined} onClick={onClick}>
-      {said === "copied" ? "Copied" : "Copy address"}
+    <Button size={size} icon={said === "copied" ? "check" : undefined} onClick={onClick} fill={fill}>
+      {said === "copied" ? "Copied" : label}
     </Button>
   );
 }
@@ -68,12 +68,13 @@ export function CopyAddressButton({ said, onClick, size }: { said: CopySaid; onC
 /**
  * The clipboard said no: the address is on screen to select instead. A card
  * whose address shows nowhere else selectable (a server not reached, whose
- * name is its address in a heading) gives it here.
+ * name is its address in a heading) gives it here. `what` is for anything but
+ * an address.
  */
-export function RefusedNote({ said, address }: { said: CopySaid; address?: string }) {
+export function RefusedNote({ said, address, what = "address" }: { said: CopySaid; address?: string; what?: string }) {
   if (said !== "refused") return null;
   return address === undefined ? (
-    <Note tone="problem">Couldn't reach the clipboard. Select the address and copy it yourself.</Note>
+    <Note tone="problem">{`Couldn't reach the clipboard. Select the ${what} and copy it yourself.`}</Note>
   ) : (
     <Note tone="problem">
       Couldn't reach the clipboard. Select the address and copy it yourself: <span className="nx-set-address">{address}</span>

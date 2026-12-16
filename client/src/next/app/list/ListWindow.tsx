@@ -119,9 +119,10 @@ import { ListNotes, type UpdateActions } from "./ListNotes";
 import { UpdateGate } from "./UpdateGate";
 import { AgeGate } from "./AgeGate";
 import { knockOn } from "../../core/knock";
-import { readPasted, type SignInActions, signInActions } from "../../core/signin";
+import { type NoteToKeep, readPasted, type SignInActions, signInActions } from "../../core/signin";
 import { numbering, type Offered, watchOfferedLinks } from "../../core/offeredLink";
 import { Button, Spinner, Splitter } from "../../kit";
+import { KeepNote } from "../signin/KeepNote";
 import { SignInView } from "../signin/SignInView";
 import { WindowMessage } from "../WindowMessage";
 import type { AwayNudge } from "./AwayNudge";
@@ -184,7 +185,24 @@ function Owner() {
   // Nothing signed in has answered yet, and the person would rather sign in
   // somewhere now than wait (T-907).
   const [signInAnyway, setSignInAnyway] = useState(false);
-  const signIn = useMemo(() => signInActions((baseUrl) => new PublicApi(baseUrl), addServer, thisVersion), [addServer]);
+  // The note to keep after making an account (#1087), for the first sign-in
+  // and for one more server. Nothing saves it: you're signed in either way.
+  // It's handed over just before its server is kept and shown only while
+  // that server is signed in to, so the list never shows before it, and
+  // signing out takes it away. Every sign-in hands over its own, or none.
+  const [toKeep, setToKeep] = useState<NoteToKeep | null>(null);
+  const signIn = useMemo(
+    () =>
+      signInActions(
+        (baseUrl) => new PublicApi(baseUrl),
+        (baseUrl, auth, note) => {
+          setToKeep(note);
+          return addServer(baseUrl, auth);
+        },
+        thisVersion,
+      ),
+    [addServer],
+  );
 
   // "Open in Linger" on an invite page (#607): the link the shell was handed
   // goes in a paste box, here when nothing is signed in, and in the sign-in
@@ -285,6 +303,8 @@ function Owner() {
       keyringNotice={sessions.keyringNotice}
       offer={offer}
       offerTaken={setOffer}
+      toKeep={toKeep !== null && signedIn?.includes(toKeep.server) ? toKeep : null}
+      setToKeep={setToKeep}
     />
   );
 }
@@ -422,6 +442,8 @@ function Servers({
   keyringNotice,
   offer,
   offerTaken,
+  toKeep,
+  setToKeep,
   shareStatus,
 }: {
   signedIn: ServerSession[];
@@ -437,6 +459,9 @@ function Servers({
   /** A link an invite page sent (#607), for the sign-in for another server. */
   offer: Offered | null;
   offerTaken: (none: null) => void;
+  /** The note to keep after making an account (#1087): in the list's place until it's put down. */
+  toKeep: NoteToKeep | null;
+  setToKeep: (note: NoteToKeep | null) => void;
 }) {
   const states = useServers();
   // Who just arrived, for their Shimmer names' light (#532): the list is
@@ -532,7 +557,7 @@ function Servers({
   const alreadyOn = useRef<(baseUrl: string) => string | null>(() => null);
   alreadyOn.current = (baseUrl) =>
     signedIn.some((session) => session.baseUrl === baseUrl) ? `You're already signed in to ${infos[baseUrl]?.name ?? hostOf(baseUrl)}.` : null;
-  const addingActions = useMemo(() => addingWith(accounts, setAdding, alreadyOn), [accounts]);
+  const addingActions = useMemo(() => addingWith(accounts, setAdding, alreadyOn, setToKeep), [accounts, setToKeep]);
   const listNow = useRef<ListControls>({ addServer: () => undefined, setPrefs: () => undefined });
   // Restart now or Update from Settings (#772), once the list below has said how.
   const updateAsked = useRef<() => void>(() => undefined);
@@ -883,6 +908,9 @@ function Servers({
   }, []);
   const app = useRef<HTMLDivElement | null>(null);
   useBackButton(unfolded && phoneSettings === null, goBack, { slide: () => app.current?.querySelector<HTMLElement>(":scope > .nx-side") ?? null });
+  // Back from the note to keep (#1087) is on to the list, as its button is.
+  const putDownNote = useCallback(() => setToKeep(null), [setToKeep]);
+  useBackButton(toKeep !== null && !unfolded && phoneSettings === null, putDownNote);
   const sectionAsked = useRef(new Set<(asked: SettingsAsked) => void>());
   useEffect(() => {
     if (!onPhone()) return;
@@ -1696,7 +1724,16 @@ function Servers({
         style={{ "--list-width": `${shown.list}px` } as CSSProperties}
       >
         <div className="nx-app-list">
-          {adding ? (
+          {toKeep !== null ? (
+            // Before anything that came meanwhile, a link for another server say: that shows once this is put down.
+            <KeepNote
+              note={toKeep}
+              phone={onPhone()}
+              onGo={putDownNote}
+              below={voice ? <VoiceDock {...voice} /> : undefined}
+              onClose={unfolded ? undefined : closeList}
+            />
+          ) : adding ? (
             <SignInView
               key={addingFrom?.n ?? 0}
               actions={addingActions}
@@ -1777,7 +1814,7 @@ function Servers({
           <Settings holder={phoneHolder} />
         </div>
       ) : null}
-      {shared !== null && listings.length > 0 && !adding ? <ShareSheet waiting={shared.files} sections={shareSections} onPick={pickShare} onClose={dropShare} /> : null}
+      {shared !== null && listings.length > 0 && !adding && toKeep === null ? <ShareSheet waiting={shared.files} sections={shareSections} onPick={pickShare} onClose={dropShare} /> : null}
     </>
   );
 }
@@ -1985,10 +2022,16 @@ function takeOfferedLink(): Promise<string | null> {
 }
 
 /** Adding a server: the sign-in, checked first against the servers you're already on. */
-function addingWith(accounts: Accounts, setAdding: (adding: boolean) => void, alreadyOn: { current: (baseUrl: string) => string | null }): SignInActions {
+function addingWith(
+  accounts: Accounts,
+  setAdding: (adding: boolean) => void,
+  alreadyOn: { current: (baseUrl: string) => string | null },
+  setToKeep: (note: NoteToKeep | null) => void,
+): SignInActions {
   const actions = signInActions(
     (baseUrl) => new PublicApi(baseUrl),
-    async (baseUrl, auth) => {
+    async (baseUrl, auth, note) => {
+      setToKeep(note);
       await accounts.reauthenticate(baseUrl, auth);
       setAdding(false);
     },

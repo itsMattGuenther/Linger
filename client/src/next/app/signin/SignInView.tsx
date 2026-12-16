@@ -1,7 +1,8 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { hostOf } from "../../../lib/link";
 import { isLinuxApp, onPhone, thisDevice } from "../../core/phone";
+import { HEADINGS } from "../../core/settings";
 import {
   displayNameProblem,
   keyringWords,
@@ -135,6 +136,7 @@ function Paste({
   adding: boolean;
   offered?: string;
 }) {
+  const elsewhere = useId();
   const [pasted, setPasted] = useState(offered ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -171,7 +173,18 @@ function Paste({
           Back to the list
         </Button>
       ) : null}
-      <p className="nx-signin-help">Setting up a new server? Paste the whole setup link from its logs, token and all.</p>
+      <div className="nx-signin-more">
+        <section className="nx-signin-elsewhere" aria-labelledby={elsewhere}>
+          <h2 id={elsewhere} className="nx-signin-elsewhere-title">
+            On Linger somewhere else already?
+          </h2>
+          <p className="nx-signin-help">
+            On that computer or phone, open Settings, then Account & App, then {HEADINGS.addDevice}. You won't need the address or your password.
+          </p>
+        </section>
+        <p className="nx-signin-help">Don't have it with you? Anybody on your server can tell you its address, and its host can send you a sign-in link.</p>
+        <p className="nx-signin-help">Setting up a new server? Paste the whole setup link from its logs, token and all.</p>
+      </div>
     </form>
   );
 }
@@ -236,7 +249,7 @@ function Register({
   const ready = registerReady(username, displayName, password, again) && onName === null && !busy;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready) void send(() => register(step.baseUrl, step.code, username, displayName, password));
+    if (ready) void send(() => register(step.baseUrl, step.code, step.serverName, username, displayName, password));
   };
   return (
     <form className="nx-signin-form" onSubmit={submit} aria-label="Join">

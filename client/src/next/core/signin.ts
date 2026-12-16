@@ -15,7 +15,7 @@ import type { SetupRequest } from "../../generated/SetupRequest";
 import type { UseSignInLinkRequest } from "../../generated/UseSignInLinkRequest";
 import { displayNameProblem, lookAlikeIn, MIN_PASSWORD_CHARS, type NameSaid } from "../../lib/account";
 import { ApiError, TransportError } from "../../lib/api";
-import { addDeviceLink, type PastedLink, parsePastedLink, signInAddress } from "../../lib/link";
+import { addDeviceLink, addressReach, type PastedLink, parsePastedLink, signInAddress } from "../../lib/link";
 import { needsNewerApp } from "../../lib/updates";
 import { showCode } from "./deviceLink";
 
@@ -255,7 +255,8 @@ export interface SignInActions {
   /** Read what was pasted and ask the server which form comes next. */
   check: (pasted: string) => Promise<{ step: SignInStep } | { problem: string }>;
   login: (baseUrl: string, username: string, password: string) => Promise<string | null>;
-  register: (baseUrl: string, code: string, username: string, displayName: string, password: string) => Promise<NameSaid>;
+  /** `serverName` is the invite's name for the server, for the note to keep (#1087). */
+  register: (baseUrl: string, code: string, serverName: string | null, username: string, displayName: string, password: string) => Promise<NameSaid>;
   setup: (baseUrl: string, token: string, serverName: string, username: string, displayName: string, password: string) => Promise<string | null>;
   /** A sign-in link (#581): set a new password and sign in. */
   newPassword: (baseUrl: string, code: string, password: string) => Promise<string | null>;
@@ -268,24 +269,59 @@ export interface SignInActions {
 }
 
 /**
+ * What somebody who just made an account keeps, to get in on their next device
+ * (#1087): the server's address, which most people only ever saw inside an
+ * invite, and their username there. Shown once, and kept by nobody but them.
+ */
+export interface NoteToKeep {
+  /** The server it's for, by its `baseUrl`. */
+  server: string;
+  /** What to call the server: its address, when it gave no name. */
+  name: string;
+  address: string;
+  /** Your username there, as the server has it. */
+  username: string;
+}
+
+/** The note for a new account, or null where no other device could use it: an address only this one has. */
+export function noteToKeep(baseUrl: string, serverName: string | null, username: string): NoteToKeep | null {
+  if (addressReach(baseUrl) === "device") return null;
+  const address = signInAddress(baseUrl);
+  const name = serverName?.trim() ?? "";
+  return { server: baseUrl, name: name === "" ? address : name, address, username };
+}
+
+/** The note as plain text, one thing to a line. An address that stands in for the name isn't written twice. */
+export function noteWords({ name, address, username }: NoteToKeep): string {
+  return [`${name} on Linger`, ...(name === address ? [] : [address]), `@${username}`].join("\n");
+}
+
+/**
  * The sign-in screen's actions, against the server at each address. A
  * sign-in that works is handed to `signedIn`, which keeps it (the owner's
- * sessions); anything that fails comes back as a sentence. `version` is this
+ * sessions), with the note to keep when it came of making an account (#1087);
+ * anything that fails comes back as a sentence. `version` is this
  * copy's (`thisVersion` in lib/updates.ts), for a server that needs a newer
  * one (#793); null where it can't be read, which never blocks.
  */
 export function signInActions(
   entranceAt: (baseUrl: string) => Entrance,
-  signedIn: (baseUrl: string, auth: AuthResponse) => Promise<void>,
+  signedIn: (baseUrl: string, auth: AuthResponse, note: NoteToKeep | null) => Promise<void>,
   version: () => Promise<string | null> = () => Promise.resolve(null),
 ): SignInActions {
-  const enter = async <Said>(baseUrl: string, attempt: (entrance: Entrance) => Promise<AuthResponse>, said: (caught: unknown) => Said): Promise<Said | null> => {
+  /** `made`: this makes an account, on a server of that name. */
+  const enter = async <Said>(
+    baseUrl: string,
+    attempt: (entrance: Entrance) => Promise<AuthResponse>,
+    said: (caught: unknown) => Said,
+    made?: { serverName: string | null },
+  ): Promise<Said | null> => {
     try {
       const auth = await attempt(entranceAt(baseUrl));
       // A code this device still shows is from the sign-in before this one,
       // maybe somebody else's, and this one can't answer for it (#1086).
       showCode(baseUrl, null, Date.now());
-      await signedIn(baseUrl, auth);
+      await signedIn(baseUrl, auth, made ? noteToKeep(baseUrl, made.serverName, auth.user.username) : null);
       return null;
     } catch (caught) {
       return said(caught);
@@ -298,17 +334,19 @@ export function signInActions(
   return {
     check: async (pasted) => stepFor(pasted, entranceAt, await version()),
     login: (baseUrl, username, password) => enter(baseUrl, (entrance) => entrance.login({ username: usernameOf(username), password }), problemIn),
-    register: (baseUrl, code, username, displayName, password) =>
+    register: (baseUrl, code, serverName, username, displayName, password) =>
       enter(
         baseUrl,
         (entrance) => entrance.register({ invite_code: code, username: usernameOf(username), display_name: displayName.trim(), password }),
         nameSaid,
+        { serverName },
       ),
     setup: (baseUrl, token, serverName, username, displayName, password) =>
       enter(
         baseUrl,
         (entrance) => entrance.setup({ token, server_name: serverName.trim(), username: usernameOf(username), display_name: displayName.trim(), password }),
         problemIn,
+        { serverName },
       ),
     newPassword: (baseUrl, code, password) => enter(baseUrl, (entrance) => entrance.redeemSignInLink({ code, new_password: password }), problemIn),
     letIn: async (baseUrl, ticket, wait) => {

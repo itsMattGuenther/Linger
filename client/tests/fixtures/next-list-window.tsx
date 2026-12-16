@@ -18,7 +18,9 @@
  * that leaves nothing signed in). The sign-in routes take any username;
  * the password `wrong` is refused, invite `DEAD` and setup token `used` are
  * spent, joining as "Matt" in any capitals is refused as a look-alike (#574),
- * and `nowhere.example` doesn't answer. The usernames `crowd`,
+ * and `nowhere.example` doesn't answer. Whoever joins is the evening's Matt
+ * to the server, whatever username they typed. `localhost:8420` and
+ * `192.168.1.20:8420` are servers with no name (#1087). The usernames `crowd`,
  * `guesser` and `busy` meet the server's limits (#538): a network out of
  * sign-ups for now, one out of sign-in tries, and a server busy checking
  * passwords. `?hold` keeps the health
@@ -171,6 +173,10 @@ const states: Record<string, GatewayState> = {
   [SERVER]: query.has("longwords") ? withLongWords(evening(serverState(SERVER))) : evening(serverState(SERVER)),
   [GUILD]: guild(serverState(GUILD)),
   [LISBON]: lisbon(serverState(LISBON)),
+  // For the note after joining (#1087): a server on this computer alone, and
+  // one on the home network. Neither says its name on an invite.
+  "http://localhost:8420": lisbon(serverState("http://localhost:8420")),
+  "https://192.168.1.20:8420": lisbon(serverState("https://192.168.1.20:8420")),
 };
 // `?seven`: Dave, Callie, Sam and Jen are in #general's voice too, seven with
 // you once you join, as on a game night (#747). With `?sfu` they're silent.

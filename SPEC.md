@@ -1978,6 +1978,17 @@ shows a code, the new one uses it, and the first is asked.
   update, and the block says so.
 - **The new device is in its own right.** It's in **Where You're Signed In** (§4.22) like any
   other, and stays signed in when the one that let it in signs out.
+- **The first screen says where to look** (#1087): under the box, that a computer or phone
+  already on Linger has Add Another Device in its Settings, and for somebody without one at
+  hand, that anybody on the server can say its address and its host can send a sign-in link.
+  Add a Server says the same.
+- **Making an account ends on a note to keep** (#1087): the server's name, its address and
+  your username, with **Copy it** and a button on to the list. The password isn't in it, so
+  it's safe to send to yourself. It comes once, after joining from an invite or setting a
+  server up, and never after signing in. You're signed in before it shows, so closing
+  Linger on it loses nothing but the note, and Settings has the same address and username.
+  An address only this computer has gets no note, and a home network's says it works on
+  the same Wi-Fi.
 
 ---
 
