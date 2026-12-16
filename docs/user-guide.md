@@ -473,8 +473,8 @@ Settings opens in its own window:
   quiet hours; microphone and speakers, a microphone test, what's tidied
   before your voice is sent, push to talk
 - **Notifications**: desktop banners, and whose messages you want them for
-- **Account & App**: password, export, updates, starting Linger when you sign
-  in to the computer, the privacy page, reporting a problem, adding a server,
+- **Account & App**: password, where you're signed in, export, updates,
+  starting Linger when you sign in to the computer, the privacy page, reporting a problem, adding a server,
   signing out, and deleting your account
 - **Servers** (with more than one): their order, Quiet, and signing out of one
 
@@ -483,8 +483,9 @@ Everything this guide calls *Settings → something* is one of those.
 **On more than one server?** Each one is its own account, so you can be a
 different you on each: another name, another look, another status. A
 **Server** picker at the top of Settings says which one you're changing.
-Profile, the people in Notifications, your password, archive and blocked
-people under Account & App, and Hosting are all that server's. To go
+Profile, the people in Notifications, your password, where you're signed in,
+archive and blocked people under Account & App, and Hosting are all that
+server's. To go
 straight to one, open its **⋯** menu in the list (on a phone, hold its name)
 and choose **Edit your profile here**. **Edit profile** on your own card in
 a conversation opens that conversation's server.
@@ -1622,6 +1623,26 @@ To change your password, use **Settings → Account & App → Password**, and ty
 one twice. Changing it signs
 you out of that server everywhere else at once, including any computer you forgot to sign
 out of; the one you change it on stays signed in.
+
+### Where you're signed in
+
+**Lost your phone, or gave a computer away?** You can sign that one device out and leave
+the rest alone. On any device still signed in, open **Settings → Account & App → Where
+You're Signed In**. The device you're on is first. Under it is every other one, with what
+kind it is, when it was last used and when it signed in. Press **Sign out** beside it: its
+app goes back to the sign-in screen, and a phone stops getting notifications, at once.
+Nothing you wrote is touched, and that device can sign in again with your password. If
+somebody else might know your password, change it instead: that signs out every other
+device.
+
+**Another device** is one whose app hasn't said what it is yet, usually because it's an
+older Linger. With several servers, the list is for the server picked at the top of
+Settings, so a lost phone is signed out of each.
+
+Only you see this list, not even the host does. The kind of device (Windows, Mac, Linux,
+iPhone or Android) is all your server keeps about it: no name, no model, no address, no
+place. If Settings says the server needs an update first, ask its host, or change your
+password, which works on any server.
 
 **Forgot your password?** Ask the host, whoever runs the server, for a **sign-in
 link**. Only the host can make one, not a co-host. Paste it into **Server or link**,

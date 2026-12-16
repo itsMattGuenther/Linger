@@ -142,6 +142,7 @@ import { GUILD, guild, LISBON, lisbon, serverInfo } from "./next/servers";
 import { saveSession, voiceInThePage } from "../../src/lib/ipc";
 import { browserWorld } from "../../src/lib/pageVoice";
 import { FakeSfu, fakeMicrophone, realAudio, type Received } from "./next/sfu";
+import { signInsOn } from "./next/signIns";
 import releaseLine from "../../src/next/core/release-line.json";
 
 const query = new URLSearchParams(location.search);
@@ -1001,7 +1002,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     return json({ valid, server_name: valid ? (names[server]?.name ?? null) : null, username: valid ? "matt" : null, made_by: valid ? "Callie" : null, expires_at: valid ? Date.now() + 86_400_000 : null });
   }
   if ((path === "/auth/login" || path === "/auth/register" || path === "/setup" || path === "/auth/sign-in-link") && method === "POST") {
-    note(`signin ${JSON.stringify(body)}`);
+    // Without the kind of device (#1085), which is whatever browser the test runs in: lib/device.test.ts has it.
+    const { device: _, ...said } = body;
+    note(`signin ${JSON.stringify(said)}`);
     if (body.password === "wrong") return refuse(401, "UNAUTHENTICATED", "That username and password don't match.");
     // The server's limits (#538), in the words it sends.
     if (body.username === "crowd") return refuse(429, "RATE_LIMITED", SIGNUPS_PAUSED, 599_990);
@@ -1014,6 +1017,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     return signedIn();
   }
   if (path === "/read") return json(state.read);
+  // Where you're signed in (#1085), from the phone's Settings.
+  if (path === "/me/sign-ins") return json({ sign_ins: signInsOn("iphone", Date.now()) });
   // Conversations beside the list (#337).
   const messagesOf = /^\/rooms\/([^/]+)\/messages$/.exec(path);
   if (messagesOf && method === "GET") {

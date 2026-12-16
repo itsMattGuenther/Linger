@@ -31,6 +31,9 @@
  * message of Jules's in #general, for People. Unblocking, deleting the message
  * and closing the report are written down, and the list window passes on
  * what changed, as the real one does.
+ * Where you're signed in (#1085): this Windows computer and four more, and
+ * signing one out is written down; `?oldserver` is a server from before it
+ * could say, `?lost` has the server not answer.
  * A display name that is somebody else's here in other capitals is refused
  * the way the server refuses a look-alike (#574).
  * What the window asked for is written to `body[data-did]`, `|`-separated.
@@ -47,6 +50,7 @@ import "../../src/next/styles/app.css";
 import { fakeDesktop, json } from "./next/desktop";
 import { NOW, SERVER, SERVER_NAME, evening, messages, people } from "./next/evening";
 import { GUILD, guild, LISBON, lisbon, serverInfo } from "./next/servers";
+import { signInsOn } from "./next/signIns";
 
 const query = new URLSearchParams(location.search);
 /** A saved server that has shut down, which the list window keeps trying (#1040). */
@@ -57,6 +61,7 @@ const cohost = query.has("cohost");
 const me = { ...people.matt, is_host: !query.has("member") && !cohost, is_cohost: cohost };
 let info: ServerInfo = { name: SERVER_NAME, accent_key: "amber", icon_key: null, member_count: 7, created_at: NOW - 90 * 86_400_000 } as ServerInfo;
 const invites: Invite[] = [];
+let signIns = signInsOn("windows", Date.now());
 let blocked: string[] = query.has("blocked") ? [people.jules.id] : [];
 const reported = (messages["r-general"] ?? []).find((message) => message.author_id === people.jules.id);
 let reports: Report[] | null = !me.is_host && !me.is_cohost
@@ -189,8 +194,8 @@ const desktop = fakeDesktop({
     },
   },
   routes: (method, path, url, body) => {
-    // The other servers answer from the shared fake: their names, and nothing else.
-    if (url.origin !== SERVER) return null;
+    // The other servers answer from the shared fake: their names, and where you're signed in (#1085).
+    if (url.origin !== SERVER) return path === "/me/sign-ins" ? json({ sign_ins: signIns }) : null;
     if (path === "/health" && method === "GET") return json({ ok: true, version: query.get("serverVersion") ?? "0.4.4" });
     if (path === "/server" && method === "GET") return json(info);
     if (path === "/server" && method === "PATCH") {
@@ -207,6 +212,16 @@ const desktop = fakeDesktop({
     }
     if (path === "/invites" && method === "GET") return json(invites);
     if (path === "/users/removed") return json([]);
+    if (path === "/me/sign-ins" && !query.has("oldserver")) {
+      return query.has("lost") ? json({ error: { code: "INTERNAL", message: "The server couldn't answer just now.", retry_after_ms: null } }, 500) : json({ sign_ins: signIns });
+    }
+    const ended = /^\/me\/sign-ins\/([^/]+)$/.exec(path);
+    if (ended && method === "DELETE") {
+      const id = decodeURIComponent(ended[1] ?? "");
+      desktop.note(`end ${id}`);
+      signIns = signIns.filter((one) => one.id !== id);
+      return new Response(null, { status: 204 });
+    }
     const unblock = /^\/me\/blocks\/([^/]+)$/.exec(path);
     if (unblock && method === "DELETE") {
       desktop.note(`unblock ${decodeURIComponent(unblock[1] ?? "")}`);

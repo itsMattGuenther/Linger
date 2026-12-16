@@ -38,6 +38,10 @@ empties the list (`docs/releasing.md`).
   an air conditioner or a washer behind you is close to silent between your
   words now, where it used to come through, turned up with a quiet voice. The
   phone app is unchanged.
+- **See where you're signed in, and sign out a lost phone** (#1085).
+  Settings → Account & App lists every device signed in to the server, and
+  signs out any one of them at once, without changing your password. It needs
+  the server updated, and a device says what it is once its app is updated.
 - **The door fills more of the app icon** (#1065). On the phone's home
   screen, the computer's taskbar or dock, and in the Microsoft Store, it's
   about 72% of the tile's height now, up from about half, so it fills its

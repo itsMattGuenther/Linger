@@ -41,7 +41,8 @@
  * - `?clock=America/Chicago` (any zone): "Show my local time" is on already,
  *   with that zone (#604). Unset, it's off.
  * - `?oldserver`: the server is from before servers had emoji of their own
- *   (#359) or kept your time zone (#604, #640).
+ *   (#359), kept your time zone (#604, #640) or could say where you're signed
+ *   in (#1085).
  *
  * What the page was asked to do is written to `body[data-did]`, `|`-separated.
  */
@@ -58,6 +59,7 @@ import { emojiPicture } from "../../src/lib/emoji/picture";
 import { type ExportPhase } from "../../src/lib/export";
 import { inviteUrl } from "../../src/lib/host";
 import { localTimeProblem } from "../../src/lib/localTime";
+import type { SignInsAnswer } from "../../src/next/core/signIns";
 import { DEFAULT_SOUND_PREFS, type SoundPrefs } from "../../src/lib/sound";
 import { DEFAULT_VOICE_PREFS, type VoicePrefs } from "../../src/lib/voice";
 import { serverVersionLine, type ServerVersion, type UpdateCheck } from "../../src/lib/updates";
@@ -68,6 +70,7 @@ import type { ServerEntry } from "../../src/next/app/settings/ServersSection";
 import { SettingsView } from "../../src/next/app/settings/SettingsView";
 import type { CloseList, ConversationMode } from "../../src/next/app/settings/WindowsSection";
 import "../../src/next/styles/app.css";
+import { signInsOn } from "./next/signIns";
 import { customEmoji, NOW, SERVER, SERVER_NAME, ownFields, people, rooms as eveningRooms, withFields } from "./next/evening";
 
 const query = new URLSearchParams(location.search);
@@ -123,6 +126,12 @@ const note = (what: string) => {
 async function copyAddress(text: string): Promise<boolean> {
   note(`copy-address:${text}`);
   return !FAIL;
+}
+
+/** Where you're signed in (#1085), as the server keeps it. */
+async function askSignIns(): Promise<SignInsAnswer> {
+  note("sign-ins");
+  return OLD_SERVER ? { kind: "outdated" } : { kind: "list", signIns: signInsOn("windows", NOW) };
 }
 
 /** A save that takes a beat, as the network does, and is refused under `?fail`. */
@@ -340,6 +349,11 @@ function Fixture() {
         signInLink: query.has("signinlink") ? "Matt made you a sign-in link yesterday. It was used yesterday to set a new password." : null,
         // Where to sign in elsewhere (#1059): the server picked, as the password is.
         elsewhere: { server: several ? picked : SERVER, username: me.username, copy: copyAddress },
+        signIns: {
+          ask: askSignIns,
+          end: (id) => saving(`end-sign-in:${id}`, "Couldn't reach the server."),
+          now: NOW,
+        },
         archive: {
           phase: archive,
           start: () => {

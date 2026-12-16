@@ -190,6 +190,45 @@ test("a notification rule is the list window's to change, and its answer shows",
   await expect(said(page)).toHaveText("The server is busy.");
 });
 
+test("where you're signed in is the server's answer, asked with the borrowed sign-in each time it's shown (#1085)", async ({ page }) => {
+  await open(page, "?section=account");
+  const block = page.getByRole("region", { name: "Where You're Signed In" });
+  await expect(block.getByRole("group", { name: "This computer" })).toContainText("Windows, since");
+  await expect(block.getByRole("group")).toHaveCount(5);
+  expect(await did(page)).toContain("GET /me/sign-ins as token-1");
+
+  await block.getByRole("group", { name: "Another device" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(block.getByRole("group", { name: "Another device" })).toHaveCount(0);
+  expect((await did(page)).filter((line) => line.startsWith("end "))).toEqual(["end s-old"]);
+
+  // Another section and back: asked again, and it's still gone. (React's
+  // StrictMode, which the fixture runs under, asks twice each time.)
+  const asks = async () => (await did(page)).filter((line) => line.startsWith("GET /me/sign-ins as")).length;
+  let before = await asks();
+  await nav(page).getByRole("tab", { name: "Appearance" }).click();
+  await nav(page).getByRole("tab", { name: "Account & App" }).click();
+  await expect(block.getByRole("group")).toHaveCount(4);
+  expect(await asks()).toBeGreaterThan(before);
+
+  // A password changed here ends the others, so it's asked once more.
+  before = await asks();
+  await page.getByLabel("Current password").fill("old-secret");
+  await page.getByLabel("New password", { exact: true }).fill("new-secret-1");
+  await page.getByLabel("New password again", { exact: true }).fill("new-secret-1");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(said(page).first()).toHaveText("Password changed");
+  await expect.poll(asks).toBeGreaterThan(before);
+});
+
+test("a server that can't say where you're signed in is said: one too old, and one with a problem (#1085)", async ({ page }) => {
+  const block = page.getByRole("region", { name: "Where You're Signed In" });
+  await open(page, "?section=account&oldserver");
+  await expect(block).toContainText("The Good Company needs an update before it can say where you're signed in.");
+  await open(page, "?section=account&lost");
+  await expect(block).toContainText("The server couldn't answer just now.");
+  await expect(block.getByRole("group")).toHaveCount(0);
+});
+
 test("a password change is the list window's to make, and a wrong one says so", async ({ page }) => {
   await open(page, "?section=account");
   await page.getByLabel("Current password").fill("guess-again");
@@ -319,7 +358,7 @@ test("signed out of from anywhere else, Settings closes too", async ({ page }) =
 
 test("signing out asks the list window, and Settings closes", async ({ page }) => {
   await open(page, "?section=account");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("region", { name: "This Computer" }).getByRole("button", { name: "Sign out" }).click();
   await expect.poll(() => did(page)).toContain("window:close");
   expect(intents(await did(page))).toContainEqual({ kind: "signout", server: SERVER });
 });
@@ -504,7 +543,7 @@ test.describe("your servers", () => {
 
   test("a server the list window starts trying while Settings is open shows up, and Sign out of everything takes it too (#1040)", async ({ page }) => {
     await open(page, "?section=account");
-    await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "This Computer" }).getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
     await page.evaluate((server) => window.shell?.waiting([server], 1), GONE);
     await expect(page.getByRole("tab", { name: "Servers" })).toBeVisible();
     await page.getByRole("button", { name: "Sign out of everything" }).click();
@@ -591,7 +630,7 @@ test.describe("starting Linger when you sign in to the computer (#228)", () => {
 
   test("isn't offered where the computer can't do it", async ({ page }) => {
     await open(page, "?section=account&autostart=none");
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "This Computer" }).getByRole("button", { name: "Sign out" })).toBeVisible();
     await expect(startSwitch(page)).toHaveCount(0);
   });
 });

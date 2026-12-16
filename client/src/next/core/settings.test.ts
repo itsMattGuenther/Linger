@@ -102,6 +102,9 @@ describe("the Settings copy", () => {
     expect(isTitleCase("Who you are")).toBe(false);
     expect(isTitleCase("Make Yourself At Home")).toBe(false);
     expect(isTitleCase("Make Yourself at Home")).toBe(true);
+    // A last word has its capital, however small it is.
+    expect(isTitleCase("Where You're Signed In")).toBe(true);
+    expect(isTitleCase("Where You're Signed in")).toBe(false);
   });
 
   it("uses the product's words (SPEC §1)", () => {

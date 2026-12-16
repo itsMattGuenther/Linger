@@ -485,6 +485,16 @@
   flex-direction: column;
 }
 
+/* Where you're signed in (#1085): rows that start and end their block, so the
+   space around them is the block's alone, as around its neighbors' buttons. */
+.nx-set-signins > .k-setting:first-child {
+  padding-top: 0;
+}
+
+.nx-set-signins > .k-setting:last-child {
+  padding-bottom: 0;
+}
+
 .nx-set-quiet {
   display: flex;
   flex-wrap: wrap;
