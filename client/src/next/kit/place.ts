@@ -19,35 +19,65 @@ export interface Anchor {
 }
 
 /**
- * The part of the window a floating box may use, in the same frame as the
- * anchor and `position: fixed`: a band from `top`, `height` tall.
+ * The part of the window a floating box may use: a band from `top`,
+ * `height` tall, in the anchor's frame (`getBoundingClientRect`'s).
  */
 export interface View {
   top: number;
   width: number;
   height: number;
+  /**
+   * What turns a place in that frame into a `position: fixed` top. Zero but
+   * on an iPhone with its keyboard up: the page slides up out of sight, and
+   * WebKit measures from the screen while it draws a fixed box from where
+   * the page was, so the list offered after an `@` was drawn the keyboard's
+   * height above the box (a friend's iPhone, 2026-12-18).
+   */
+  shift: number;
 }
 
-/** The part of `Window` that `visibleView` needs, so tests can hand it a plain one. */
-export interface Viewed {
-  innerWidth: number;
-  innerHeight: number;
-  visualViewport: { offsetTop: number; height: number } | null;
+/**
+ * A phone's page body, which styles/phone.css holds to the part of the
+ * screen you can see (`followKeyboard` in core/phone.ts), padded clear of
+ * the status bar, a cutout and the gesture bar.
+ */
+export interface HeldBody {
+  /** Its `top`, as `position: fixed` places it (`--phone-top`). */
+  fixedTop: number;
+  /** Its top and bottom, where `getBoundingClientRect` measures them. */
+  top: number;
+  bottom: number;
+  paddingTop: number;
+  paddingBottom: number;
 }
 
 /**
  * The part of the window a floating box may use. A computer's is the whole
  * window. A phone's keyboard covers the bottom of the page rather than
- * shortening it, and the page is held to the part above it
- * (`followKeyboard` in core/phone.ts), so there that part is the window:
- * measured by the whole page, the room under the message box was the
- * keyboard's, and the people offered after an `@` opened under it.
+ * shortening it, so measured by the whole page, the room under the message
+ * box was the keyboard's, and the people offered after an `@` opened under
+ * it. There the body says what's visible, since it's held there, in the
+ * same frame as the anchor whichever way the phone's web view measures,
+ * and how that frame lines up with `position: fixed`.
  */
-export function visibleView(page: Viewed, phone: boolean): View {
-  const visible = phone ? page.visualViewport : null;
-  return visible
-    ? { top: visible.offsetTop, width: page.innerWidth, height: visible.height }
-    : { top: 0, width: page.innerWidth, height: page.innerHeight };
+export function visibleView(width: number, height: number, body: HeldBody | null): View {
+  if (body === null) return { top: 0, width, height, shift: 0 };
+  const top = body.top + body.paddingTop;
+  return { top, width, height: Math.max(0, body.bottom - body.paddingBottom - top), shift: body.fixedTop - body.top };
+}
+
+/** The body as `visibleView` takes it, or null when it isn't held: a computer's isn't. */
+function heldBody(page: Document): HeldBody | null {
+  const style = getComputedStyle(page.body);
+  const fixedTop = Number.parseFloat(style.top);
+  if (style.position !== "fixed" || !Number.isFinite(fixedTop)) return null;
+  const { top, bottom } = page.body.getBoundingClientRect();
+  return { fixedTop, top, bottom, paddingTop: Number.parseFloat(style.paddingTop), paddingBottom: Number.parseFloat(style.paddingBottom) };
+}
+
+/** This page's view (`visibleView`). */
+function thisView(): View {
+  return visibleView(window.innerWidth, window.innerHeight, onPhone() ? heldBody(document) : null);
 }
 
 export interface Placement {
@@ -65,7 +95,8 @@ export interface Placement {
  * Below the anchor, or above when there's no room below. With no room
  * either way, it takes the side with more. Its `start` or `end` edge lines
  * up with the anchor's, and it always stays inside the view: the part of
- * the window you can see (`visibleView`).
+ * the window you can see (`visibleView`). The anchor is in the view's frame,
+ * and the top it answers is a `position: fixed` one.
  *
  * `view` is a parameter so the rule can be tested without a window.
  */
@@ -73,7 +104,7 @@ export function placeBeside(
   anchor: Anchor,
   size: { width: number; height: number },
   align: "start" | "end",
-  view: View = visibleView(window, onPhone()),
+  view: View = thisView(),
 ): Placement {
   const roomBelow = Math.max(0, view.top + view.height - EDGE - (anchor.bottom + GAP));
   const roomAbove = Math.max(0, anchor.top - GAP - (view.top + EDGE));
@@ -83,5 +114,5 @@ export function placeBeside(
   const top = below ? anchor.bottom + GAP : anchor.top - GAP - height;
   const wanted = align === "end" ? anchor.right - size.width : anchor.left;
   const left = Math.max(EDGE, Math.min(wanted, view.width - EDGE - size.width));
-  return { top, left, room };
+  return { top: top + view.shift, left, room };
 }

@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Anchor, placeBeside } from "./place";
 import { Row, type RowLead } from "./Row";
@@ -65,6 +65,23 @@ export function OptionList({
   const [place, setPlace] = useState<{ top: number; left: number; height: number } | null>(null);
   const count = items.length;
 
+  // The part of the window you can see can change with the box staying put:
+  // on an iPhone the page slides as the keyboard comes and goes, which moves
+  // only where a fixed box is drawn from (`View` in place.ts). Placed again
+  // then too; followKeyboard has moved the page by the time this hears it.
+  const [viewed, setViewed] = useState(0);
+  useEffect(() => {
+    const visible = window.visualViewport;
+    if (!visible) return;
+    const changed = () => setViewed((times) => times + 1);
+    visible.addEventListener("resize", changed);
+    visible.addEventListener("scroll", changed);
+    return () => {
+      visible.removeEventListener("resize", changed);
+      visible.removeEventListener("scroll", changed);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const node = box.current;
     if (!node || count === 0) return;
@@ -79,7 +96,7 @@ export function OptionList({
     const at = placeBeside(anchor, { width, height }, "start");
     const next = { top: at.top, left: at.left, height: Math.min(height, at.room) };
     setPlace((held) => (held && held.top === next.top && held.left === next.left && held.height === next.height ? held : next));
-  }, [anchor.top, anchor.left, anchor.right, anchor.bottom, count]);
+  }, [anchor.top, anchor.left, anchor.right, anchor.bottom, count, viewed]);
 
   // Keep the highlighted choice in view as the keys move it.
   useLayoutEffect(() => {

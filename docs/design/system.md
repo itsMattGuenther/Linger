@@ -717,9 +717,9 @@ the people the message box offers after an `@` (#267).
   doesn't.
 - **Placement** is `Menu`'s rule (`kit/place.ts`): below the box, or above it
   when there's no room below, its start edge on the box's, inside the window.
-  On a phone that's the part of the screen the keyboard leaves, so with the
-  keyboard up the list opens above the box, and it moves with the box as the
-  keyboard comes and goes.
+  On a phone that's the part of the screen the keyboard leaves, between the
+  phone's bars, so with the keyboard up the list opens above the box, and it
+  moves with the box as the keyboard comes and goes.
   About six rows show (`--row-1` × 6.5), and the rest scroll.
 - **It measures once.** Its row and frame are read when it opens; after that
   only the number of choices changes its height, so typing that narrows it

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EDGE, GAP, placeBeside, visibleView } from "./place";
 
 // One rule for where a menu or a list floats (lessons L-06, L-11).
-const view = { top: 0, width: 800, height: 600 };
+const view = { top: 0, width: 800, height: 600, shift: 0 };
 const size = { width: 200, height: 150 };
 
 describe("where something floats beside what opened it", () => {
@@ -36,34 +36,48 @@ describe("where something floats beside what opened it", () => {
   });
 
   it("keeps to the part a phone's keyboard leaves: the list offered over the message box goes above it", () => {
-    // A phone 914 tall with the keyboard covering its bottom 354, and the
-    // page slid up by 20 to show the box (`followKeyboard`).
-    const phone = { innerWidth: 411, innerHeight: 914, visualViewport: { offsetTop: 20, height: 560 } };
-    const visible = visibleView(phone, true);
-    expect(visible).toEqual({ top: 20, width: 411, height: 560 });
+    // Android: a phone 914 tall with the keyboard over its bottom 354, the
+    // page slid up 20 to show the box, and the body held to what's left
+    // (`followKeyboard`), padded 24 clear of the status bar.
+    const body = { fixedTop: 20, top: 20, bottom: 580, paddingTop: 24, paddingBottom: 0 };
+    const visible = visibleView(411, 914, body);
+    expect(visible).toEqual({ top: 44, width: 411, height: 536, shift: 0 });
     const box = { top: 520, left: 8, right: 403, bottom: 572 };
     const list = { width: 300, height: 120 };
     // Measured by the whole page, the keyboard's 354 was room below.
-    expect(placeBeside(box, list, "start", visibleView(phone, false)).top).toBe(572 + GAP);
+    expect(placeBeside(box, list, "start", visibleView(411, 914, null)).top).toBe(572 + GAP);
     const at = placeBeside(box, list, "start", visible);
     expect(at.top).toBe(520 - GAP - 120);
     expect(at.top + list.height).toBeLessThanOrEqual(box.top);
   });
 
-  it("on a phone, never goes above the part you can see, nor past its bottom", () => {
-    const visible = { top: 20, width: 411, height: 560 };
-    const tall = { width: 300, height: 900 };
-    const high = placeBeside({ top: 520, left: 8, right: 403, bottom: 572 }, tall, "start", visible);
-    expect(high.top).toBe(20 + EDGE);
-    expect(high.room).toBe(520 - GAP - 20 - EDGE);
-    const low = placeBeside({ top: 40, left: 8, right: 60, bottom: 60 }, tall, "start", visible);
-    expect(low.top).toBe(60 + GAP);
-    expect(low.top + low.room).toBe(20 + 560 - EDGE);
+  it("on an iPhone with the keyboard up, answers a fixed top that draws the list just above the box", () => {
+    // A friend's iPhone (2026-12-18): 852 tall, the keyboard over its bottom
+    // 310, and the page slid up that far. WebKit measures the box from the
+    // screen (469 to 503) and the body at 0, but draws a fixed box from
+    // where the page was: the body's own top is 310. The list, 263 tall,
+    // was drawn 310 too high, under the status bar.
+    const body = { fixedTop: 310, top: 0, bottom: 543, paddingTop: 59, paddingBottom: 34 };
+    const visible = visibleView(393, 543, body);
+    expect(visible).toEqual({ top: 59, width: 393, height: 450, shift: 310 });
+    const at = placeBeside({ top: 469, left: 8, right: 385, bottom: 503 }, { width: 300, height: 263 }, "start", visible);
+    // Drawn at 202 on the screen, its bottom 4 above the box's top.
+    expect(at.top - visible.shift).toBe(469 - GAP - 263);
+    expect(at.top).toBe(469 - GAP - 263 + 310);
   });
 
-  it("a computer's view is the whole window, whatever the visual viewport says", () => {
-    const page = { innerWidth: 1200, innerHeight: 800, visualViewport: { offsetTop: 0, height: 500 } };
-    expect(visibleView(page, false)).toEqual({ top: 0, width: 1200, height: 800 });
-    expect(visibleView({ ...page, visualViewport: null }, true)).toEqual({ top: 0, width: 1200, height: 800 });
+  it("on a phone, keeps clear of the status bar and the bottom of what you can see", () => {
+    const visible = visibleView(411, 914, { fixedTop: 20, top: 20, bottom: 580, paddingTop: 24, paddingBottom: 0 });
+    const tall = { width: 300, height: 900 };
+    const high = placeBeside({ top: 520, left: 8, right: 403, bottom: 572 }, tall, "start", visible);
+    expect(high.top).toBe(44 + EDGE);
+    expect(high.room).toBe(520 - GAP - 44 - EDGE);
+    const low = placeBeside({ top: 60, left: 8, right: 60, bottom: 80 }, tall, "start", visible);
+    expect(low.top).toBe(80 + GAP);
+    expect(low.top + low.room).toBe(580 - EDGE);
+  });
+
+  it("a computer's view is the whole window", () => {
+    expect(visibleView(1200, 800, null)).toEqual({ top: 0, width: 1200, height: 800, shift: 0 });
   });
 });
