@@ -538,6 +538,15 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1093 (2 catches): the list offered after an `@`, kept above a phone's
+  keyboard, and what else the rule reaches.** With too little room above the
+  box, the list could reach under the status bar; and the iPhone's correction
+  for its page sliding went to every menu, though only the list places itself
+  again when the page slides back. Caught by the fresh review. *Missed
+  because* the tests ran in a browser with no status bar, and drove the list
+  alone, not the other boxes the shared rule places. *Changed:* the visible
+  part comes from the body, which is padded clear of the phone's bars, and
+  only `OptionList` adds the correction (`kit/place.ts`, `View.shift`).
 - **#1091 (3 catches): replies that were lost, or crossed, while adding a
   device.** The server made the ticket a new device waits with, so one whose
   first reply was lost had used the code without knowing, and trying again

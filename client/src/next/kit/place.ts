@@ -31,7 +31,9 @@ export interface View {
    * on an iPhone with its keyboard up: the page slides up out of sight, and
    * WebKit measures from the screen while it draws a fixed box from where
    * the page was, so the list offered after an `@` was drawn the keyboard's
-   * height above the box (a friend's iPhone, 2026-12-18).
+   * height above the box (a friend's iPhone, 2026-12-18). Only `OptionList`
+   * adds it, since only it places itself again as the page slides back: a
+   * menu, and the card it may open from, are drawn without it, together.
    */
   shift: number;
 }
@@ -76,7 +78,7 @@ function heldBody(page: Document): HeldBody | null {
 }
 
 /** This page's view (`visibleView`). */
-function thisView(): View {
+export function pageView(): View {
   return visibleView(window.innerWidth, window.innerHeight, onPhone() ? heldBody(document) : null);
 }
 
@@ -95,8 +97,8 @@ export interface Placement {
  * Below the anchor, or above when there's no room below. With no room
  * either way, it takes the side with more. Its `start` or `end` edge lines
  * up with the anchor's, and it always stays inside the view: the part of
- * the window you can see (`visibleView`). The anchor is in the view's frame,
- * and the top it answers is a `position: fixed` one.
+ * the window you can see (`visibleView`). The anchor and the place it
+ * answers are in the view's frame; a fixed box adds the view's `shift`.
  *
  * `view` is a parameter so the rule can be tested without a window.
  */
@@ -104,7 +106,7 @@ export function placeBeside(
   anchor: Anchor,
   size: { width: number; height: number },
   align: "start" | "end",
-  view: View = thisView(),
+  view: View = pageView(),
 ): Placement {
   const roomBelow = Math.max(0, view.top + view.height - EDGE - (anchor.bottom + GAP));
   const roomAbove = Math.max(0, anchor.top - GAP - (view.top + EDGE));
@@ -114,5 +116,5 @@ export function placeBeside(
   const top = below ? anchor.bottom + GAP : anchor.top - GAP - height;
   const wanted = align === "end" ? anchor.right - size.width : anchor.left;
   const left = Math.max(EDGE, Math.min(wanted, view.width - EDGE - size.width));
-  return { top: top + view.shift, left, room };
+  return { top, left, room };
 }

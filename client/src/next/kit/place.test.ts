@@ -51,7 +51,7 @@ describe("where something floats beside what opened it", () => {
     expect(at.top + list.height).toBeLessThanOrEqual(box.top);
   });
 
-  it("on an iPhone with the keyboard up, answers a fixed top that draws the list just above the box", () => {
+  it("on an iPhone with the keyboard up, says how far a fixed box is drawn from where the list is placed", () => {
     // A friend's iPhone (2026-12-18): 852 tall, the keyboard over its bottom
     // 310, and the page slid up that far. WebKit measures the box from the
     // screen (469 to 503) and the body at 0, but draws a fixed box from
@@ -61,9 +61,10 @@ describe("where something floats beside what opened it", () => {
     const visible = visibleView(393, 543, body);
     expect(visible).toEqual({ top: 59, width: 393, height: 450, shift: 310 });
     const at = placeBeside({ top: 469, left: 8, right: 385, bottom: 503 }, { width: 300, height: 263 }, "start", visible);
-    // Drawn at 202 on the screen, its bottom 4 above the box's top.
-    expect(at.top - visible.shift).toBe(469 - GAP - 263);
-    expect(at.top).toBe(469 - GAP - 263 + 310);
+    // At 202 on the screen, its bottom 4 above the box's top: a fixed top
+    // of 512, which WebKit draws there.
+    expect(at.top).toBe(469 - GAP - 263);
+    expect(at.top + visible.shift).toBe(512);
   });
 
   it("on a phone, keeps clear of the status bar and the bottom of what you can see", () => {
