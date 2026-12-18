@@ -127,7 +127,7 @@ import type { ServerFrame } from "../../src/generated/ServerFrame";
 import { apply, type GatewayState, type GatewayStatus, serverState, voiceEndedAwayFrom } from "../../src/lib/gateway";
 import { ListWindow } from "../../src/next/app/list/ListWindow";
 import { loadTextSize, onAppearance } from "../../src/next/core/appearance";
-import { followTextSize } from "../../src/next/core/phone";
+import { followKeyboard, followTextSize } from "../../src/next/core/phone";
 import { followThemeInShell } from "../../src/next/core/theme";
 import { invoke } from "@tauri-apps/api/core";
 import "../../src/next/styles/app.css";
@@ -1372,9 +1372,12 @@ followThemeInShell(onAppearance, (command, args) => invoke(command, args));
 // The phone marks its page the way main.tsx does, so its styles apply here
 // too, and sizes its text the same way: the phone's text size (`?phonetext=`,
 // the usual when not given) with the Text size chosen in Settings on top (#690).
+// It keeps to the part of the screen the keyboard leaves, as main.tsx has it
+// do; a test brings a keyboard up by making the visible part shorter.
 if (query.get("shell") === "phone") {
   document.documentElement.dataset.shell = "phone";
   followTextSize(document, () => Promise.resolve(Number(query.get("phonetext") ?? "1")), loadTextSize, onAppearance);
+  if (window.visualViewport) followKeyboard(window.visualViewport, () => window.innerHeight, document.documentElement);
 }
 
 // --- the phone's voice (#429) ----------------------------------------------

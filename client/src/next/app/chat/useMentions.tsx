@@ -101,7 +101,8 @@ export function useMentions({
       : first;
 
   // The box's place, while the list is open: read when it opens and again
-  // only when the box or the window changes size, never per keystroke.
+  // only when the box, the window or the part of it you can see changes,
+  // never per keystroke.
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   useLayoutEffect(() => {
     const node = anchorOf.current;
@@ -116,9 +117,16 @@ export function useMentions({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     window.addEventListener("resize", measure);
+    // A phone's keyboard coming or going moves the box without resizing it
+    // or the window: only the visible part changes (`followKeyboard`).
+    const visible = window.visualViewport;
+    visible?.addEventListener("resize", measure);
+    visible?.addEventListener("scroll", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
+      visible?.removeEventListener("resize", measure);
+      visible?.removeEventListener("scroll", measure);
       setAnchor(null);
     };
   }, [open, anchorOf]);

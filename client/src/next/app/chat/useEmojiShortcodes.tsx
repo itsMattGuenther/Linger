@@ -122,9 +122,16 @@ export function useEmojiShortcodes({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     window.addEventListener("resize", measure);
+    // A phone's keyboard coming or going moves the box without resizing it
+    // or the window: only the visible part changes (`followKeyboard`).
+    const visible = window.visualViewport;
+    visible?.addEventListener("resize", measure);
+    visible?.addEventListener("scroll", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
+      visible?.removeEventListener("resize", measure);
+      visible?.removeEventListener("scroll", measure);
       setAnchor(null);
     };
   }, [open, anchorOf]);

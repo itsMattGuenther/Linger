@@ -875,6 +875,133 @@ test("the message box's hint fits on one line: who it's to when that fits, and j
   await expect(page.getByRole("combobox", { name: /^Message/ })).toHaveAttribute("placeholder", "Say something in #general");
 });
 
+/**
+ * A phone's keyboard, as Android's and an iPhone's web views have it: it
+ * covers the bottom of the page rather than shortening it, so only the
+ * visible part gets shorter (`followKeyboard` in core/phone.ts). `left` is
+ * how much of the screen it leaves; null puts it away.
+ */
+async function keyboard(page: Page, left: number | null) {
+  await page.evaluate((height) => {
+    const visible = window.visualViewport;
+    if (!visible) throw new Error("This engine has no visual viewport.");
+    if (height === null) Reflect.deleteProperty(visible, "height");
+    else Object.defineProperty(visible, "height", { configurable: true, get: () => height });
+    visible.dispatchEvent(new Event("resize"));
+  }, left);
+}
+
+/** Where `of` is drawn, top to bottom. */
+async function span(of: Locator) {
+  const at = await of.boundingBox();
+  if (!at) throw new Error("Not drawn.");
+  return { top: at.y, bottom: at.y + at.height };
+}
+
+test("the people offered after an @, and the emoji after a colon, open above the message box, clear of the keyboard, and stay by it as the keyboard goes", async ({ page }) => {
+  await phone(page);
+  await room(page, "general").click();
+  const box = page.getByRole("combobox", { name: /^Message/ });
+  await box.click();
+  // The keyboard leaves the top 560 of the phone's 914.
+  await keyboard(page, 560);
+  await expect.poll(async () => (await span(box)).bottom).toBeLessThanOrEqual(560);
+  await box.pressSequentially("hey @j");
+  const people = page.getByRole("listbox", { name: "People to mention" });
+  await expect(people.getByRole("option").first()).toBeVisible();
+  await expect(people).toHaveAttribute("data-placed", "yes");
+  // Measured by the whole page, the keyboard's room was below the box, and
+  // the list opened under the keyboard.
+  expect((await span(people)).bottom).toBeLessThanOrEqual((await span(box)).top);
+
+  // Android's Back puts the keyboard away and leaves the box typing, so the
+  // list stays open, and goes down with the box.
+  await keyboard(page, null);
+  await expect.poll(async () => (await span(box)).bottom).toBeGreaterThan(800);
+  await expect.poll(async () => (await span(box)).top - (await span(people)).bottom).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await span(box)).top - (await span(people)).bottom).toBeLessThan(20);
+
+  // And up again with it when the keyboard comes back.
+  await keyboard(page, 560);
+  await expect.poll(async () => (await span(people)).bottom).toBeLessThanOrEqual(560);
+  expect((await span(people)).bottom).toBeLessThanOrEqual((await span(box)).top);
+
+  // The emoji offered after a colon are the same kind of list, placed the same way.
+  await box.press("Escape");
+  await box.pressSequentially(" :thu");
+  const emoji = page.getByRole("listbox", { name: "Emoji" });
+  await expect(emoji.getByRole("option").first()).toBeVisible();
+  await expect(emoji).toHaveAttribute("data-placed", "yes");
+  expect((await span(emoji)).bottom).toBeLessThanOrEqual((await span(box)).top);
+  await keyboard(page, null);
+  await expect.poll(async () => (await span(box)).top - (await span(emoji)).bottom).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await span(box)).top - (await span(emoji)).bottom).toBeLessThan(20);
+});
+
+/**
+ * An iPhone's keyboard, as a friend's showed it (2026-12-18): it leaves
+ * `left` of the screen, and the page slides up out of sight by `slide`.
+ * WebKit then measures from the screen but draws a fixed box from where the
+ * page was, so the list offered after an `@` was drawn `slide` too high. A
+ * transform on the root does the same in any engine: it moves where a fixed
+ * box is drawn from, and not where anything is measured from. null puts the
+ * keyboard away.
+ */
+async function iPhoneKeyboard(page: Page, left: number | null, slide = 0) {
+  await page.evaluate(
+    ([height, by]) => {
+      const visible = window.visualViewport;
+      if (!visible) throw new Error("This engine has no visual viewport.");
+      const root = document.documentElement;
+      if (height === null) {
+        Reflect.deleteProperty(visible, "height");
+        Reflect.deleteProperty(visible, "offsetTop");
+        root.style.removeProperty("transform");
+      } else {
+        Object.defineProperty(visible, "height", { configurable: true, get: () => height });
+        Object.defineProperty(visible, "offsetTop", { configurable: true, get: () => by });
+        if (by === 0) root.style.removeProperty("transform");
+        else root.style.transform = `translateY(${-by}px)`;
+      }
+      visible.dispatchEvent(new Event("scroll"));
+    },
+    [left, slide] as const,
+  );
+}
+
+test("on an iPhone, the people offered after an @ are drawn just above the box as the page slides for the keyboard, and stay by it", async ({ page }) => {
+  await phone(page);
+  await room(page, "general").click();
+  const box = page.getByRole("combobox", { name: /^Message/ });
+  await box.click();
+  const people = page.getByRole("listbox", { name: "People to mention" });
+  const gap = async () => (await span(box)).top - (await span(people)).bottom;
+
+  // The keyboard, and the page slid up the keyboard's height: the box is
+  // drawn on the keyboard, and so is the list just above it.
+  await iPhoneKeyboard(page, 560, 354);
+  await expect.poll(async () => (await span(box)).bottom).toBeLessThanOrEqual(560);
+  await box.pressSequentially("hey @j");
+  await expect(people.getByRole("option").first()).toBeVisible();
+  await expect(people).toHaveAttribute("data-placed", "yes");
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  await expect.poll(gap).toBeLessThan(20);
+  expect((await span(people)).top).toBeGreaterThanOrEqual(0);
+
+  // The page slides back with the keyboard still up: the box stays where it's
+  // seen, and only where the list is drawn from moves.
+  await iPhoneKeyboard(page, 560, 0);
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  await expect.poll(gap).toBeLessThan(20);
+
+  // The keyboard goes: the list goes down with the box rather than staying
+  // in the middle of the screen.
+  await iPhoneKeyboard(page, null);
+  await expect.poll(async () => (await span(box)).bottom).toBeGreaterThan(800);
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  await expect.poll(gap).toBeLessThan(20);
+});
+
 // Emoji on the phone (#359): the picker spans the message box, its emoji are
 // a finger's size, and the keyboard stays down until Search is tapped, since
 // it would cover half the picker.
