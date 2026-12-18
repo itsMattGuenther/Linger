@@ -806,7 +806,12 @@ the owner. Its shell opens `next.html?shell=phone` (`tauri.android.conf.json`,
   which left the message box half under the keyboard and the conversation's
   header gone. `followKeyboard` holds the page to the part of the screen
   that's visible (`--phone-top`, `--phone-height`, `data-keyboard`), so the
-  message box sits on the keyboard. Android's web view ignores the viewport's
+  message box sits on the keyboard. A menu or list that floats beside
+  something keeps to that visible part too (`visibleView` in
+  `kit/place.ts`), and the people offered after an `@` and the emoji after
+  a colon move with the box as the keyboard comes and goes: placed by the
+  whole page, the room under the box was the keyboard's, and the list
+  opened under it. Android's web view ignores the viewport's
   `interactive-widget`, which was tried first. An iPhone's web view adds a
   bar of its own over the keyboard (Previous, Next, Done), and the visible
   part was measured sometimes with it and sometimes without, so Send once

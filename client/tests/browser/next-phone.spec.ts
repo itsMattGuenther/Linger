@@ -875,6 +875,69 @@ test("the message box's hint fits on one line: who it's to when that fits, and j
   await expect(page.getByRole("combobox", { name: /^Message/ })).toHaveAttribute("placeholder", "Say something in #general");
 });
 
+/**
+ * A phone's keyboard, as Android's and an iPhone's web views have it: it
+ * covers the bottom of the page rather than shortening it, so only the
+ * visible part gets shorter (`followKeyboard` in core/phone.ts). `left` is
+ * how much of the screen it leaves; null puts it away.
+ */
+async function keyboard(page: Page, left: number | null) {
+  await page.evaluate((height) => {
+    const visible = window.visualViewport;
+    if (!visible) throw new Error("This engine has no visual viewport.");
+    if (height === null) Reflect.deleteProperty(visible, "height");
+    else Object.defineProperty(visible, "height", { configurable: true, get: () => height });
+    visible.dispatchEvent(new Event("resize"));
+  }, left);
+}
+
+/** Where `of` is drawn, top to bottom. */
+async function span(of: Locator) {
+  const at = await of.boundingBox();
+  if (!at) throw new Error("Not drawn.");
+  return { top: at.y, bottom: at.y + at.height };
+}
+
+test("the people offered after an @, and the emoji after a colon, open above the message box, clear of the keyboard, and stay by it as the keyboard goes", async ({ page }) => {
+  await phone(page);
+  await room(page, "general").click();
+  const box = page.getByRole("combobox", { name: /^Message/ });
+  await box.click();
+  // The keyboard leaves the top 560 of the phone's 914.
+  await keyboard(page, 560);
+  await expect.poll(async () => (await span(box)).bottom).toBeLessThanOrEqual(560);
+  await box.pressSequentially("hey @j");
+  const people = page.getByRole("listbox", { name: "People to mention" });
+  await expect(people.getByRole("option").first()).toBeVisible();
+  await expect(people).toHaveAttribute("data-placed", "yes");
+  // Measured by the whole page, the keyboard's room was below the box, and
+  // the list opened under the keyboard.
+  expect((await span(people)).bottom).toBeLessThanOrEqual((await span(box)).top);
+
+  // Android's Back puts the keyboard away and leaves the box typing, so the
+  // list stays open, and goes down with the box.
+  await keyboard(page, null);
+  await expect.poll(async () => (await span(box)).bottom).toBeGreaterThan(800);
+  await expect.poll(async () => (await span(box)).top - (await span(people)).bottom).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await span(box)).top - (await span(people)).bottom).toBeLessThan(20);
+
+  // And up again with it when the keyboard comes back.
+  await keyboard(page, 560);
+  await expect.poll(async () => (await span(people)).bottom).toBeLessThanOrEqual(560);
+  expect((await span(people)).bottom).toBeLessThanOrEqual((await span(box)).top);
+
+  // The emoji offered after a colon are the same kind of list, placed the same way.
+  await box.press("Escape");
+  await box.pressSequentially(" :thu");
+  const emoji = page.getByRole("listbox", { name: "Emoji" });
+  await expect(emoji.getByRole("option").first()).toBeVisible();
+  await expect(emoji).toHaveAttribute("data-placed", "yes");
+  expect((await span(emoji)).bottom).toBeLessThanOrEqual((await span(box)).top);
+  await keyboard(page, null);
+  await expect.poll(async () => (await span(box)).top - (await span(emoji)).bottom).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await span(box)).top - (await span(emoji)).bottom).toBeLessThan(20);
+});
+
 // Emoji on the phone (#359): the picker spans the message box, its emoji are
 // a finger's size, and the keyboard stays down until Search is tapped, since
 // it would cover half the picker.

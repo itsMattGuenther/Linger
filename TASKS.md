@@ -52,6 +52,10 @@ empties the list (`docs/releasing.md`).
   or set one up, Linger shows its address and your username once, to copy and
   send to yourself for your next device. Your password isn't in it. The first
   screen also says where to look when you're on Linger somewhere else already.
+- **On a phone, the people offered after an @ show above the keyboard.**
+  They used to open under it, so picking somebody meant putting the keyboard
+  away first. The emoji offered after a colon had the same problem. Both now
+  open above the message box, and stay with it when the keyboard goes away.
 - **The door fills more of the app icon** (#1065). On the phone's home
   screen, the computer's taskbar or dock, and in the Microsoft Store, it's
   about 72% of the tile's height now, up from about half, so it fills its
