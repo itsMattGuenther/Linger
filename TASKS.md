@@ -18,57 +18,23 @@ The release pull request moves these into `docs/releases/<version>.md` and
 empties the list (`docs/releasing.md`).
 
 - **1.0 is the release after Google Play approves Linger, and Linger is in
-  the Microsoft Store** (#372, Matt, 2026-12-06 and 2026-12-11). 0.5.6 ships
-  first, as the first update in Google Play's closed test, which wants two or
-  three updates while it runs. Once Google Play approves Linger for everyone,
-  the next release is 1.0: its release pull request bumps the version to
-  1.0.0, and once the tag is built, its Store package goes to Partner Center
-  (`docs/releasing.md`, "The Microsoft Store"), public from the start. Once
-  the listing is live, the README and the user guide point Windows users to
-  it, and the notes say how somebody on the download moves over.
+  the Microsoft Store** (#372, Matt, 2026-12-06 and 2026-12-11). 0.5.6 and
+  0.5.7 ship first, as updates in Google Play's closed test, which wants two
+  or three updates while it runs. Once Google Play approves Linger for
+  everyone, the next release is 1.0: its release pull request bumps the
+  version to 1.0.0, and once the tag is built, its Store package goes to
+  Partner Center (`docs/releasing.md`, "The Microsoft Store"), public from
+  the start. Once the listing is live, the README and the user guide point
+  Windows users to it, and the notes say how somebody on the download moves
+  over.
 - **The Mac App Store doesn't wait for 1.0** (#1063, Matt, 2026-12-15): the
-  Mac's first version there is 0.5.6, on the iPhone app's page, for macOS 14
-  and later, and what people find is fixed in updates before 1.0. It's built
-  from `main`, since the 0.5.6 tag is older than the Mac app. Submitting it
-  is in `docs/releasing.md`, "The Mac", and waits for a friend's try on a
-  real Mac and Matt's yes. Once it's live, the README and the user guide say a
-  Mac gets Linger there, in place of "macOS builds from source" and "There are
-  no macOS installers".
-- **Remove background noise is much stronger on a computer** (#1055). A fan,
-  an air conditioner or a washer behind you is close to silent between your
-  words now, where it used to come through, turned up with a quiet voice. The
-  phone app is unchanged.
-- **See where you're signed in, and sign out a lost phone** (#1085).
-  Settings → Account & App lists every device signed in to the server, and
-  signs out any one of them at once, without changing your password. It needs
-  the server updated, and a device says what it is once its app is updated.
-- **Add your phone or a new computer without typing your password** (#1086).
-  Settings → Account & App → Add Another Device shows a code. Point the
-  phone's camera at it, or type its link into Linger on the new computer, and
-  the device you're on asks before it lets the new one in. It needs the server
-  and both apps updated. An older app given the link asks for your password, as
-  it always has.
-- **A note to keep when you make an account** (#1087). After you join a server
-  or set one up, Linger shows its address and your username once, to copy and
-  send to yourself for your next device. Your password isn't in it. The first
-  screen also says where to look when you're on Linger somewhere else already.
-- **On a phone, the people offered after an @ show just above the message
-  box.** On Android they opened under the keyboard, so picking somebody meant
-  putting the keyboard away first. On an iPhone they were drawn far too high,
-  under the status bar, and were left in the middle of the screen once the
-  keyboard went away. The emoji offered after a colon had the same problems.
-  Both now open right above the box and stay with it.
-- **The door fills more of the app icon** (#1065). On the phone's home
-  screen, the computer's taskbar or dock, and in the Microsoft Store, it's
-  about 72% of the tile's height now, up from about half, so it fills its
-  tile the way other apps' pictures do. Every look with the door changes.
-  The original stays as it was.
-- **A screen shared from Linux is smooth** (#1056). It skipped pictures
-  before, most of all on a 4K screen: 46 of 60 a second got through on one
-  computer, and some of those were lost on the way to the server. It keeps
-  to its speed now, and on an NVIDIA card the picture is shrunk on the card,
-  as 0.5.6 meant it to be. A window you resize while you share it is no
-  longer stretched for the people watching.
+  Mac's first version there is 0.5.6, built from `main` (the 0.5.6 tag is
+  older than the Mac app), on the iPhone app's page, for macOS 14 and later.
+  It was submitted on 2026-12-16 and is in Apple's review; 0.5.7 goes to the
+  Mac's TestFlight meanwhile, and the Mac's next version is submitted once
+  Apple approves the first. Once it's live, the README and the user guide say
+  a Mac gets Linger there, in place of "macOS builds from source" and "There
+  are no macOS installers".
 
 ## Written down, not planned
 
