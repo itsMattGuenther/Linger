@@ -37,6 +37,11 @@ empties the list (`docs/releasing.md`).
   are no macOS installers".
 - **The first screen says where to go without an invite** (#1095): a friend
   who runs a server sends you one, and linger.im says how it works.
+- **Your voice comes back after a long mute** (#1098): on a computer, after
+  about 11 to 21 minutes muted, deafened, off the push-to-talk key or just
+  silent, nobody heard you until you left voice and joined again. It has been
+  so since 0.4.9. Only the person who was quiet needs the new version, and
+  servers don't need an update.
 
 ## Written down, not planned
 

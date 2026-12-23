@@ -688,8 +688,8 @@ impl Closed {
 /// place of the real one; the level gate sees what is *sent*, so the "you
 /// are talking" mark goes out when the microphone does. Silence isn't sent
 /// at all (#197): Opus's DTX eases out over a few quiet frames and then
-/// hands back only "still quiet", which stays here, and the next frame sent
-/// says how many weren't, so the far end's clock keeps time.
+/// hands back only "still quiet", which stays here. It still moves the
+/// track's clock on, so the next frame sent says how long the pause was.
 ///
 /// It ends when the source does. That is a microphone that went away, and
 /// until T-1405 makes it recover, the honest thing is to say so and stop.
@@ -711,8 +711,6 @@ async fn pump<W: Watcher>(
     let mut sending_at = 0;
     let mut gate = level::Gate::default();
     let mut refused = None;
-    // Frames left unsent since the last one sent: silence (#197).
-    let mut unsent: u16 = 0;
     let quiet = vec![0i16; audio::FRAME_SAMPLES];
     watcher.audio_state("sending");
     while let Some(frame) = source.frame().await {
@@ -745,10 +743,19 @@ async fn pump<W: Watcher>(
         // Silence isn't sent (#197), as Discord doesn't send it: in a room of
         // fifty, everybody not talking sends nothing. Muted and push-to-talk
         // are silence too, so they stop sending as well.
-        if codec::is_silence(&packet) || encoder.was_silence() {
-            unsent = unsent.saturating_add(1);
-            continue;
-        }
+        //
+        // A sample with nothing in it sends no packet and only moves the
+        // timestamp on, so the far end's clock keeps time across the pause.
+        // It must not use up a packet number, as `prev_dropped_packets`
+        // would: those start over after 65,535, and once a pause had skipped
+        // more than half of them (11 minutes), the server took every packet
+        // after it for an old one and dropped it (#1098).
+        let silent = codec::is_silence(&packet) || encoder.was_silence();
+        let data = if silent {
+            Bytes::new()
+        } else {
+            Bytes::from(packet)
+        };
         let track = inner
             .lock()
             .await
@@ -756,11 +763,8 @@ async fn pump<W: Watcher>(
             .as_ref()
             .map(|forward| Arc::clone(&forward.outbound));
         let sample = Sample {
-            data: Bytes::from(packet),
+            data,
             duration: Duration::from_millis(u64::from(audio::FRAME_MS)),
-            // The frames not sent move this packet's timestamp on by their
-            // length, so the far end's clock keeps time across the pause.
-            prev_dropped_packets: std::mem::take(&mut unsent),
             ..Default::default()
         };
         if let Some(track) = track {
