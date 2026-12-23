@@ -118,8 +118,11 @@ for (const [where, use, shell] of [
         newServer,
       ]);
       // The website opens in the browser, and Linger stays where it is (#1095).
+      // Nothing here is a real link, which a middle-click or the web view's
+      // own "Open Link" would follow inside Linger's window.
       const at = page.url();
-      await form.getByRole("link", { name: "linger.im" }).click();
+      await expect(form.locator("a")).toHaveCount(0);
+      await button(form, "linger.im").click();
       await expect.poll(() => did(page)).toContain("open https://linger.im");
       expect(page.url()).toBe(at);
       await expect(box(page)).toBeVisible();
@@ -129,7 +132,7 @@ for (const [where, use, shell] of [
       await addServer(page);
       await expect(page.getByRole("region", { name: "On Linger somewhere else already?" })).toBeVisible();
       await expect(page.locator(".nx-signin-more > p")).toHaveText([askSomebody, newServer]);
-      await expect(signin(page).getByRole("link")).toHaveCount(0);
+      await expect(button(signin(page), "linger.im")).toHaveCount(0);
     });
 
     test("joining ends on the note, already signed in, with the username as the server has it, and Go leads to the list for good", async ({ page }) => {

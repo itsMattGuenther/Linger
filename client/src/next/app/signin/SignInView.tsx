@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { openExternal } from "../../../lib/external";
 import { hostOf } from "../../../lib/link";
 import { isLinuxApp, onPhone, thisDevice } from "../../core/phone";
@@ -195,18 +195,12 @@ function Paste({
         {adding ? null : (
           <p className="nx-signin-help">
             No invite yet? A friend who runs a server sends you one. See how it works at{" "}
-            <a
-              className="nx-signin-link"
-              href={HOW_IT_WORKS_URL}
-              title={HOW_IT_WORKS_URL}
-              rel="noreferrer noopener"
-              onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                event.preventDefault();
-                openExternal(HOW_IT_WORKS_URL);
-              }}
-            >
+            {/* A button, not an <a>: with no address on it, a middle-click or
+                the web view's own "Open Link" can't put the website where
+                Linger was. */}
+            <button type="button" className="nx-signin-link" title={HOW_IT_WORKS_URL} onClick={() => openExternal(HOW_IT_WORKS_URL)}>
               linger.im
-            </a>
+            </button>
             .
           </p>
         )}
