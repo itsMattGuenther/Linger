@@ -343,4 +343,4 @@ if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version) { thro
 if (@($installerShown | Where-Object { $_ -match 'Linger' }).Count -eq 0) { throw 'nsis pressed: the installer showed no window' }
 Uninstall-Package nsis $nsisNew $exe "$prefix-uninstall.log"
 if (@(Get-LingerShortcuts).Count -ne 0) { throw 'nsis pressed: the uninstall left a desktop shortcut' }
-Write-Output ('PASS nsis pressed: the installer showed its window and closed by itself, in {0:n1} s: {1}' -f $took, $installerShown[0])
+Write-Output ('PASS nsis pressed: the installer showed its window and closed by itself, in {0:n1} s, seen {1} times: {2}' -f $took, $installerShown.Count, $installerShown[0])
