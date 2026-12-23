@@ -1240,12 +1240,14 @@ function Servers({
   whyNotHeld.current = voiceServer === null && traySharing ? "sharing" : "voice";
   const sharingHeld = useRef(traySharing);
   sharingHeld.current = traySharing;
-  /** An update on its way, and whether somebody pressed for it or it's one nobody did. */
-  const updatingNow = useRef<"pressed" | "alone" | null>(null);
-  // Asked for in voice (Settings can't see voice, #772): done once you've left.
-  const updateWhenFree = useRef(false);
-  // Where an update somebody pressed for is (#1097), at the foot and in
-  // Settings alike, whichever of them, or the tray, was pressed.
+  /** An update is being fetched or installed, pressed for or not. */
+  const running = useRef(false);
+  // A press on Restart now or Update that isn't over yet (#1097), from the
+  // foot, Settings or the tray. Kept until Linger closes or says why it
+  // didn't happen: through voice (Settings can't see voice, #772), and through
+  // a restart nobody pressed for that was already under way.
+  const pressed = useRef<{ fromTray: boolean } | null>(null);
+  // Where it is, at the foot and in Settings alike, whichever was pressed.
   const [updateStep, setUpdateStep] = useState<UpdateProgress | null>(null);
   const updateStepNow = useRef(updateStep);
   const stepTo = useCallback((step: UpdateProgress | null, problem: string | null = null) => {
@@ -1253,90 +1255,101 @@ function Servers({
     setUpdateStep(step);
     tellUpdate({ v: PROTOCOL, step, problem });
   }, []);
-  const waitUntilFree = useCallback(() => {
-    updateWhenFree.current = true;
-    stepTo({ kind: "waiting", why: whyNotHeld.current });
-  }, [stepTo]);
+  /** The press is over: the update didn't happen, for this reason, or there was nothing to install. */
+  const pressOver = useCallback(
+    (problem: string | null) => {
+      const fromTray = pressed.current?.fromTray === true;
+      pressed.current = null;
+      setUpdateProblem(problem);
+      stepTo(null, problem);
+      // Pressed in the tray with the list hidden: nowhere else says why.
+      if (problem === null || !fromTray) return;
+      void shownNow().then((shown) => {
+        if (!shown) bringForward();
+      });
+    },
+    [stepTo],
+  );
   useEffect(() => {
     if (!isTauri() || onPhone()) return;
     return onUpdateStep((step) => {
       // Shown only while one somebody pressed for is on its way: a download
       // in the background says how far it is too, and so might one whose
       // failure has been said already.
-      if (updatingNow.current === "pressed") stepTo(step);
+      if (pressed.current !== null && running.current) stepTo(step);
     });
   }, [stepTo]);
   const restartToUpdate = useCallback(
-    (comeBack: ComeBack, automatic = false, fromTray = false) => {
-      if (updatingNow.current !== null) {
-        if (automatic) return;
-        // Pressed again, maybe in another window: that one hears where it is.
-        // Pressed while one nobody pressed for is on: done if that comes back.
-        if (updatingNow.current === "pressed") stepTo(updateStepNow.current);
-        else updateWhenFree.current = true;
-        return;
-      }
-      updatingNow.current = automatic ? "alone" : "pressed";
+    (comeBack: ComeBack, automatic = false) => {
+      if (running.current) return;
+      running.current = true;
       setUpdating(true);
       setUpdateProblem(null);
-      // The press is answered at once (#1097); a restart nobody pressed for
-      // says nothing.
-      if (!automatic) stepTo({ kind: "starting" });
-      const over = (problem: string | null) => {
-        if (automatic) return;
-        stepTo(null, problem);
-        // Pressed in the tray with the list hidden: nowhere else says why.
-        if (problem !== null && fromTray) bringForward();
+      const failed = (reason: string) => {
+        if (pressed.current === null) setUpdateProblem(reason);
+        // Pressed during a restart nobody pressed for: it gets a try of its
+        // own, below, which isn't held to the release's day.
+        else if (!automatic) pressOver(reason);
       };
       // On success this never returns: the new Linger takes over.
       void updateNow(comeBack, automatic)
         .then((outcome) => {
           switch (outcome.kind) {
             case "failed":
-              setUpdateProblem(outcome.reason);
-              over(outcome.reason);
+              failed(outcome.reason);
               return;
             case "busy":
               // The shell's last check found you in voice: once you've left.
-              if (!automatic) waitUntilFree();
+              if (pressed.current !== null) stepTo({ kind: "waiting", why: whyNotHeld.current });
               return;
             case "nothing":
               lookForUpdate();
-              over(null);
+              if (!automatic) pressOver(null);
               return;
             case "unconfigured":
             case "managed":
-              over("this copy of Linger doesn't update itself.");
+              failed("this copy of Linger doesn't update itself.");
               return;
           }
         })
-        .catch((error: unknown) => {
-          const reason = error instanceof Error ? error.message : String(error);
-          setUpdateProblem(reason);
-          over(reason);
-        })
+        .catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
         .finally(() => {
-          updatingNow.current = null;
+          running.current = false;
           setUpdating(false);
         });
     },
-    [lookForUpdate, stepTo, waitUntilFree],
+    [lookForUpdate, pressOver, stepTo],
   );
-  updateAsked.current = (fromTray = false) => {
+  /** Get on with the press, or wait until you're out of voice. */
+  const goOn = useCallback(() => {
+    if (pressed.current === null || running.current) return;
     if (notNowHeld.current !== null) {
-      waitUntilFree();
+      stepTo({ kind: "waiting", why: whyNotHeld.current });
       return;
     }
+    stepTo({ kind: "starting" });
     // From the tray with the list hidden, it comes back hidden.
-    void shownNow().then((shown) => restartToUpdate(shown ? "shown" : "tray", false, fromTray && !shown));
+    void shownNow().then((shown) => restartToUpdate(shown ? "shown" : "tray"));
+  }, [restartToUpdate, stepTo]);
+  updateAsked.current = (fromTray = false) => {
+    if (pressed.current !== null) {
+      // Pressed again, maybe in another window: that one hears where it is.
+      pressed.current = { fromTray: pressed.current.fromTray || fromTray };
+      stepTo(updateStepNow.current);
+      return;
+    }
+    pressed.current = { fromTray };
+    // The press is answered at once, whatever else is going on.
+    stepTo({ kind: "starting" });
+    // Settings can know of a release this window hasn't heard of yet.
+    if (update?.kind !== "newer") lookForUpdate();
+    goOn();
   };
   // Looked at again when voice ends, and when an install comes back: a
   // "busy" answer can arrive after you've already left (#794 review).
   useEffect(() => {
-    if (notNow !== null || updating || !updateWhenFree.current) return;
-    updateWhenFree.current = false;
-    updateAsked.current();
-  }, [notNow, updating]);
+    if (notNow === null && !updating) goOn();
+  }, [notNow, updating, goOn]);
   // Nobody has used Linger for half an hour, and nobody's in voice or
   // sharing: it restarts by itself to install a waiting update, coming back
   // as it was without taking the focus (#772). Counted from this start at
@@ -1362,6 +1375,7 @@ function Servers({
       whatsNew: (version) => openExternal(releaseNotesUrl(version)),
       putOff: (version) => {
         putOff(localStore(), version, Date.now());
+        setUpdateProblem(null);
         putOffDrawn((n) => n + 1);
       },
       closeUpdated: () => setUpdated(null),

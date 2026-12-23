@@ -1930,6 +1930,11 @@ test("on a release's first day the foot and the tray offer nothing, though it's 
   await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
   await expect(updates(page)).toContainText(starting);
   await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
+  // Settings may be closed by now, so why it didn't happen is said here too.
+  await page.evaluate(() => window.core?.updateFails("the download stopped."));
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: the download stopped.");
+  await expect(updates(page)).toContainText("Linger 0.4.1 is out");
+  await expect(updates(page).getByRole("button", { name: "Restart now" })).toBeEnabled();
 });
 
 test("a copy that needs a password says the computer is about to ask for it (#1097)", async ({ page }) => {
@@ -1969,6 +1974,59 @@ test("pressed in the tray with the list hidden, a failure brings the list up to 
   await expect.poll(() => installs(page)).toEqual(["update_now tray", "update_now tray"]);
   await page.evaluate(() => window.core?.updateFails("offline."));
   await expect.poll(shows).toBe(1);
+});
+
+test("pressed in the tray after Not now, a failure is said on the line it brings back; Not now again puts both away (#1097)", async ({ page }) => {
+  await open(page, "?one&update=password&updatehold");
+  await updates(page).getByRole("button", { name: "Not now" }).click();
+  await expect(updates(page)).toHaveCount(0);
+  await page.evaluate(() => window.core?.tray("update"));
+  await expect(updates(page)).toContainText(starting);
+  await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
+  await page.evaluate(() => window.core?.updateFails("installing it needs your computer's password."));
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: installing it needs your computer's password.");
+  await expect(updates(page).getByRole("button", { name: "Update", exact: true })).toBeEnabled();
+  await updates(page).getByRole("button", { name: "Not now" }).click();
+  await expect(updates(page)).toHaveCount(0);
+});
+
+test("a press in the tray that waited for voice still brings the list up if it fails (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold&intray");
+  const bar = await joinVoice(page);
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  const shows = async () => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
+  const before = await shows();
+  await page.evaluate(() => window.core?.tray("update"));
+  await expect(updates(page)).toContainText("Waiting until you've left voice");
+  await page.evaluate(() => window.core?.tray("leave"));
+  await expect(bar).toHaveCount(0);
+  await expect.poll(() => installs(page)).toEqual(["update_now tray"]);
+  await page.evaluate(() => window.core?.updateFails("offline."));
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
+  await expect.poll(shows).toBe(before + 1);
+});
+
+test("pressed while Linger is restarting by itself, it's answered, and tried again if that comes to nothing (#1097)", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "?one&update&updatehold");
+  await expect(updates(page)).toHaveCount(1);
+  await page.clock.runFor(31 * 60 * 1000);
+  await expect.poll(() => installs(page)).toEqual(["update_now behind automatic"]);
+  await expect(updates(page)).toContainText("Linger 0.4.1 is ready");
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
+  await expect(updates(page)).toContainText(starting);
+  await expect.poll(() => told(page)).toContain('"step":{"kind":"starting"}');
+  await page.evaluate(() => window.core?.updateStep({ kind: "installing", version: "0.4.1", password: false }));
+  await expect(updates(page)).toContainText("Installing Linger 0.4.1");
+  await page.evaluate(() => window.core?.updateFails("the disk is full."));
+  await expect.poll(() => installs(page)).toEqual(["update_now behind automatic", "update_now shown"]);
+  await expect(updates(page)).toContainText(starting);
+  await page.evaluate(() => window.core?.updateFails("the disk is full."));
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: the disk is full.");
+  await expect.poll(() => told(page)).toContain('"step":null,"problem":"the disk is full."');
+  expect(await installs(page)).toHaveLength(2);
 });
 
 test("Update now for a server that needs a newer app says how far it is there, and only there (#1097)", async ({ page }) => {

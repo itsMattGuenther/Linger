@@ -362,16 +362,23 @@ export function updateNotes({ check, updated, putOff, problem, step = null, now,
     notes.push({ kind: "updating", ...progressLines(step) });
     return notes;
   }
-  if (check?.kind === "newer" && offered(check, now)) {
+  // Why a press didn't work is always said, with the button to try again: also
+  // for one Settings offered on its first day, one that isn't downloaded, or
+  // one put off here and pressed in the tray.
+  const didNotWork = problem !== null;
+  if (check?.kind === "newer" && (offered(check, now) || didNotWork)) {
+    const ready = offered(check, now);
     if (check.silent) {
       notes.push({
         kind: "update",
         version: check.version,
-        words: `Linger ${check.version} is ready`,
-        detail: "It installs the next time Linger starts, or while you're away from your computer.",
+        words: `Linger ${check.version} is ${ready ? "ready" : "out"}`,
+        detail: ready
+          ? "It installs the next time Linger starts, or while you're away from your computer."
+          : "It installs by itself once it's downloaded and a day old.",
         problem,
       });
-    } else if (!putOff(check.version)) {
+    } else if (didNotWork || !putOff(check.version)) {
       notes.push({ kind: "release", version: check.version, words: `Linger ${check.version} is out`, line: check.line, detail: null, password: true, problem });
     }
   }

@@ -1041,7 +1041,8 @@ away. The words start on the lines' edge.
   the computer asks for your password first. Pressed in Settings while you're
   in voice: "Waiting until you've left voice", with the download mark, since
   nothing's moving. Settings → Updates says the same, with the same bar. If it
-  doesn't happen, the block and its button are back, with why; pressed in the
+  doesn't happen, the block and its button are back, with why, even on the
+  release's first day ("Linger 0.5.4 is out") or after "Not now"; pressed in the
   tray with the list hidden, the list comes up to say so.
 - **Just installed**: lit, with the check mark: "You're on Linger 0.5.4", the
   one line, "What's new", and × ("Close"). Once, on the first start of a new

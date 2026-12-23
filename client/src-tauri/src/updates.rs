@@ -646,9 +646,9 @@ enum RpmSaid {
     Installed,
     /// The password box was closed.
     Dismissed,
-    /// Nobody could be asked: no `pkexec`, or a desktop with no password box
-    /// for it to show.
-    NobodyAsked,
+    /// The password was wrong too often, or nobody could be asked for it: no
+    /// `pkexec`, or a desktop with no password box for it to show.
+    NotAllowed,
     Refused,
 }
 
@@ -659,7 +659,7 @@ fn rpm_said(code: Option<i32>) -> RpmSaid {
     match code {
         Some(0) => RpmSaid::Installed,
         Some(126) => RpmSaid::Dismissed,
-        Some(127) | None => RpmSaid::NobodyAsked,
+        Some(127) | None => RpmSaid::NotAllowed,
         Some(_) => RpmSaid::Refused,
     }
 }
@@ -676,39 +676,65 @@ fn rpm_command(package: &Path) -> std::process::Command {
     command
 }
 
-/// Install a .rpm, once the project's own signature is checked on these very
-/// bytes: `rpm_command` tells rpm not to ask for another. Where nobody can be
-/// asked for a password with `pkexec`, the updater tries the other ways it
-/// knows.
+/// Write the package into the first of these places with room for it: the
+/// temporary folder is often kept in memory, and can be full when the disk
+/// isn't. Each time in a folder of its own that only this person can open,
+/// gone again when what this returns is dropped.
 #[cfg(target_os = "linux")]
-fn install_rpm(update: &Update, bytes: &[u8]) -> Result<(), String> {
+fn write_package(places: &[PathBuf], bytes: &[u8]) -> Result<(tempfile::TempDir, PathBuf), String> {
+    let mut said = String::from("there's nowhere to put the package.");
+    for place in places {
+        let written = tempfile::Builder::new()
+            .prefix("linger-update")
+            .tempdir_in(place)
+            .and_then(|folder| {
+                let package = folder.path().join("linger.rpm");
+                std::fs::write(&package, bytes)?;
+                Ok((folder, package))
+            });
+        match written {
+            Ok(written) => return Ok(written),
+            Err(problem) => said = problem.to_string(),
+        }
+    }
+    Err(said)
+}
+
+/// Install a .rpm, once the project's own signature is checked on these very
+/// bytes: `rpm_command` tells rpm not to ask for another. The updater's own
+/// way isn't tried when this fails: it would ask for the password up to three
+/// times more, for a plain `rpm -U` that Fedora 45 refuses anyway.
+#[cfg(target_os = "linux")]
+fn install_rpm(update: &Update, places: &[PathBuf], bytes: &[u8]) -> Result<(), String> {
     update
         .verify(bytes)
         .map_err(|problem| problem.to_string())?;
-    // A folder only this person can open, gone again when this returns.
-    let folder = tempfile::Builder::new()
-        .prefix("linger-update")
-        .tempdir()
-        .map_err(|problem| problem.to_string())?;
-    let package = folder.path().join("linger.rpm");
-    std::fs::write(&package, bytes).map_err(|problem| problem.to_string())?;
+    // `_folder` is held until rpm is done with what's in it.
+    let (_folder, package) = write_package(places, bytes)?;
     let ran = rpm_command(&package).status();
     match rpm_said(ran.ok().and_then(|status| status.code())) {
         RpmSaid::Installed => Ok(()),
         RpmSaid::Dismissed => {
             Err("installing it needs your computer's password. Try again when you're ready.".into())
         }
-        RpmSaid::NobodyAsked => update.install(bytes).map_err(|problem| problem.to_string()),
+        RpmSaid::NotAllowed => Err(
+            "your computer didn't accept a password for it. Try again, or install the .rpm by hand."
+                .into(),
+        ),
         RpmSaid::Refused => Err("your computer wouldn't install the package.".into()),
     }
 }
 
 /// Put the new version in place, the way this copy was installed.
-fn put_in_place(update: &Update, bytes: &[u8]) -> Result<(), String> {
+fn put_in_place(app: &AppHandle, update: &Update, bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if matches!(bundle_type(), Some(BundleType::Rpm)) {
-        return install_rpm(update, bytes);
+        let mut places = vec![std::env::temp_dir()];
+        places.extend(app.path().app_cache_dir().ok());
+        return install_rpm(update, &places, bytes);
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
     update.install(bytes).map_err(|problem| problem.to_string())
 }
 
@@ -738,10 +764,12 @@ async fn install(
         store.come_back(come_back).await;
     }
     // Writing the new files, and on Linux maybe waiting for a password.
-    let installed =
-        tauri::async_runtime::spawn_blocking(move || put_in_place(&update, bytes.as_slice()))
-            .await
-            .unwrap_or_else(|problem| Err(problem.to_string()));
+    let handle = app.clone();
+    let installed = tauri::async_runtime::spawn_blocking(move || {
+        put_in_place(&handle, &update, bytes.as_slice())
+    })
+    .await
+    .unwrap_or_else(|problem| Err(problem.to_string()));
     if let Err(reason) = installed {
         if let Some(store) = &store {
             store.come_back(ComeBack::Shown).await;
@@ -1231,15 +1259,30 @@ mod tests {
         assert_eq!(said, ["rpm", "-U", "--nosignature", "/tmp/linger.rpm"]);
     }
 
-    /// The codes `pkexec` documents. A closed password box isn't asked again
-    /// in another way, and only a desktop that can't ask is.
+    /// A temporary folder that's full, or gone, isn't the end of it, and what
+    /// was written is cleared away.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_package_goes_where_there_is_room_and_leaves_nothing_behind() {
+        let cache = tempfile::tempdir().unwrap();
+        let gone = cache.path().join("not-here");
+        let places = [gone.clone(), cache.path().to_path_buf()];
+        let (folder, package) = write_package(&places, b"a package").unwrap();
+        assert!(package.starts_with(cache.path()));
+        assert_eq!(std::fs::read(&package).unwrap(), b"a package");
+        drop(folder);
+        assert!(!package.exists());
+        assert!(write_package(&[gone], b"a package").is_err());
+    }
+
+    /// The codes `pkexec` documents.
     #[cfg(target_os = "linux")]
     #[test]
     fn what_an_rpm_install_came_back_with_is_told_apart() {
         assert_eq!(rpm_said(Some(0)), RpmSaid::Installed);
         assert_eq!(rpm_said(Some(126)), RpmSaid::Dismissed);
-        assert_eq!(rpm_said(Some(127)), RpmSaid::NobodyAsked);
-        assert_eq!(rpm_said(None), RpmSaid::NobodyAsked);
+        assert_eq!(rpm_said(Some(127)), RpmSaid::NotAllowed);
+        assert_eq!(rpm_said(None), RpmSaid::NotAllowed);
         assert_eq!(rpm_said(Some(1)), RpmSaid::Refused);
     }
 

@@ -2014,7 +2014,10 @@ AppImage is about 100 MB, the setup.exe about 8.
   failed, every time. Linger checks the project's own signature and tells rpm
   not to look for the other (`--nosignature`), as `dnf` does for a downloaded
   file. Signing the .rpm with OpenPGP too would mean another key to keep, and
-  everybody adding it to their computer.
+  everybody adding it to their computer. The password is asked for with `pkexec`
+  alone, the desktop's own box. Tauri's updater has other ways to ask, but it
+  then runs the plain `rpm` that Fedora 45 refuses, after up to three more
+  password boxes. A desktop with no such box gets told to install it by hand.
 - **Arch copies are unchanged**: pacman updates them, and there's no button.
 - **Accepted limit:** the version somebody updates *from* is the one that shows
   all this, so it's first seen on the update after the one that brings it.

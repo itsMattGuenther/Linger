@@ -86,6 +86,15 @@ describe("the foot's update lines (#772)", () => {
     }
   });
 
+  it("say why a press didn't work, even on its day's wait, not downloaded, or put off (#1097)", () => {
+    const problem = "offline";
+    const early = { ...ready, published: 1_000, downloaded: false };
+    expect(updateNotes(state(early, { now: 2_000, problem }))).toEqual([
+      { kind: "update", version: "0.5.4", words: "Linger 0.5.4 is out", detail: "It installs by itself once it's downloaded and a day old.", problem },
+    ]);
+    expect(updateNotes(state({ ...ready, silent: false }, { putOff: () => true, problem }))).toMatchObject([{ kind: "release", problem }]);
+  });
+
   it("say how far a pressed update is, in place of the line it was pressed on (#1097)", () => {
     const step = { kind: "downloading", version: "0.5.4", percent: 40 } as const;
     const updating = { kind: "updating", words: "Downloading Linger 0.5.4", detail: "Then Linger closes and opens again by itself.", percent: 40, waiting: false };
