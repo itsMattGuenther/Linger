@@ -278,6 +278,13 @@ to be right for every shape that window takes.
   is never written over one it couldn't read or parse; tests read it
   failing and holding something that isn't a table, and fail with the old
   fallback put back.
+- **#1101: a password box for something that could only fail.** When `pkexec`
+  couldn't get a password for a .rpm update, or it was wrong too often, Linger
+  fell back to the updater's own way. That runs a plain `rpm`, which Fedora 45
+  refuses: the very thing being fixed. Caught by the fresh review. *Missed
+  because* the containers' stand-in for the password box always said yes.
+  *Changed:* it stops there and says so, tried for real with the box saying no
+  and being closed.
 
 ## Checked when asked, not when it happens
 
@@ -1263,6 +1270,24 @@ on a world that has changed.
   so the Mac check's screenshots show only the sign-in window, never a
   conversation's window or the list unfolded. *Changed:* a conversation's bar
   has its own Mac rule (`ChatView.css`), and beside the list it starts at 0.
+- **#1101 (15 catches): a failed update that nobody was told about.** Who pressed
+  Restart now was known only to the one try it started. It was forgotten when
+  the try waited for voice, when Linger was already restarting by itself, and
+  when the foot had no line to say it on (a release's first day, or after Not
+  now). Joining voice at the wrong moment left it saying it was under way, and
+  one release's failure was said of the next. A full temporary folder also ended
+  a .rpm update that would have fitted elsewhere, and the folder it went in was
+  open to others on the computer. A press in the tray with the list hidden
+  showed nothing till the installer, and Settings opened partway offered the
+  button again. The last, a press during Linger's own restart leaving the
+  installer hidden, was accepted. The fixes for those brought four more: where it
+  was pressed and how the list was then, both kept and both gone stale, and
+  Settings asking before it was listening, or being told what was true a moment
+  ago. Caught by the fresh review in three rounds and by Greptile. *Missed
+  because* each test pressed once, with the line there and nothing else going on,
+  and each fix kept one more thing about the press. *Changed:* the one thing kept
+  is that somebody pressed, until it's answered. How the list is, and what was
+  last said, are read when they're needed.
 
 ## A copy in another language, tested where the two agree
 

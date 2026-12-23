@@ -1039,6 +1039,15 @@ test("a slider moves with the keys, says its value in words, and lights the part
   expect(box?.width).toBeGreaterThan((holder?.width ?? 0) - 1);
 });
 
+test("a progress bar is as full as it says, and says so to a screen reader (#1097)", async ({ page }) => {
+  for (const [name, percent] of [["Just started", 0], ["Downloading Linger 0.5.8", 40], ["All here", 100]] as const) {
+    const bar = page.getByRole("progressbar", { name });
+    await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
+    const share = await bar.evaluate((el) => (el.firstElementChild?.getBoundingClientRect().width ?? 0) / el.getBoundingClientRect().width);
+    expect(share).toBeCloseTo(percent / 100, 2);
+  }
+});
+
 test("a slider says once when it's let go of, not on every step (#234)", async ({ page }) => {
   const slider = page.getByRole("slider", { name: "How loud Eli is for you" });
   const holder = page.getByTestId("slider");

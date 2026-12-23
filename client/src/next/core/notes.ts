@@ -4,13 +4,14 @@
  * computer that can't keep a sign-in, the host's server needing them (#582)
  * or behind (#772), a server that needs a newer app (#793), and a new
  * version: ready to install, out for a copy that doesn't install it itself,
- * or just installed (#772). When all is well there are none, and the list
- * has no bar at all.
+ * on its way once somebody pressed (#1097), or just installed (#772). When all
+ * is well there are none, and the list has no bar at all.
  */
 import type { ServerHealth } from "../../generated/ServerHealth";
 import type { GatewayStatus } from "../../lib/gateway";
 import { fromStore, isOlderVersion, newestOf, systemUpdate, type UpdateCheck } from "../../lib/updates";
 import { serverNames } from "./servers";
+import { offered, type ProgressLines, progressLines, type UpdateProgress } from "./updates";
 
 /**
  * How long a server may be connecting before the list says so. Every launch
@@ -62,13 +63,25 @@ export type ListNote =
   | { kind: "release"; version: string; words: string; line: string | null; detail: string | null; password: boolean; problem: string | null }
   /** The version just installed, once, on its first start (#772), with what's in it. */
   | { kind: "updated"; version: string; words: string; line: string | null }
+  /** An update somebody pressed for, on its way (#1097): how far it is, in place of the line it was pressed on. */
+  | ({ kind: "updating" } & ProgressLines)
   /**
    * Servers that need a newer app than this one (#793), in the lamp: they
    * can't be used until it's updated, so there's no ×. `button` is Update
    * now, on a copy that installs itself; otherwise `detail` says how the new
-   * one comes, when that's known.
+   * one comes, when that's known. `step` is how far Update now has got, once
+   * it's pressed (#1097), in the button's place.
    */
-  | { kind: "tooold"; servers: string[]; words: string; line: string; detail: string | null; button: boolean; problem: string | null };
+  | {
+      kind: "tooold";
+      servers: string[];
+      words: string;
+      line: string;
+      detail: string | null;
+      button: boolean;
+      problem: string | null;
+      step: ProgressLines | null;
+    };
 
 /** Where voice ended while the phone's window was gone (#851), for its line. */
 export interface VoiceAway {
@@ -246,6 +259,10 @@ export interface UpdateState {
   putOff: (version: string) => boolean;
   /** Why the last Update or Restart now didn't happen. */
   problem: string | null;
+  /** Where an update somebody pressed for is (#1097), from any window or the tray. */
+  step?: UpdateProgress | null;
+  /** Now, in milliseconds: a release is offered here once it's a day old. */
+  now: number;
   /** Servers that need a newer app than this one (#793), in your order. */
   tooOld?: readonly TooOld[];
   /** Whether you have servers besides those, still working. */
@@ -295,7 +312,14 @@ function newerAppHow(check: UpdateCheck | null, phone: Phone | null): { button: 
  * that one works with every one. "Your other servers still work." only when
  * there are others. Null when there are none.
  */
-export function tooOldNote(servers: readonly TooOld[], others: boolean, check: UpdateCheck | null, phone: Phone | null, problem: string | null): ListNote | null {
+export function tooOldNote(
+  servers: readonly TooOld[],
+  others: boolean,
+  check: UpdateCheck | null,
+  phone: Phone | null,
+  problem: string | null,
+  step: UpdateProgress | null = null,
+): ListNote | null {
   const first = servers[0];
   if (first === undefined) return null;
   const one = servers.length === 1;
@@ -309,37 +333,52 @@ export function tooOldNote(servers: readonly TooOld[], others: boolean, check: U
     detail: how.detail,
     button: how.button,
     problem: how.button ? problem : null,
+    step: how.button && step ? progressLines(step) : null,
   };
 }
 
 /**
  * The foot's update lines (#772). Just installed: "You're on Linger 0.5.4",
  * once. A copy that installs by itself: a calm line once the update is on
- * this computer, and nothing before (it's on its day's wait, or downloading).
- * A copy that needs a password: the lamp's "is out" once it's downloaded, with
- * Update. A copy the system updates: the lamp's "is out", with how to get it.
+ * this computer and a day old, and nothing before (`offered`). A copy that
+ * needs a password: the lamp's "is out" from the same moment, with Update. A
+ * copy the system updates: the lamp's "is out", with how to get it.
  * The two "is out" lines can be put off until tomorrow.
+ *
+ * Pressed, here, in Settings or in the tray, how far it is takes that line's
+ * place until Linger closes or says why it didn't happen (#1097).
  *
  * A server that needs a newer app (#793) comes first, and while it shows,
  * the ready and "is out" lines don't: they'd say the same thing, less
- * urgently, with a second button for it.
+ * urgently, with a second button for it. How far the update is goes there.
  */
-export function updateNotes({ check, updated, putOff, problem, tooOld = [], others = false, phone = null }: UpdateState): ListNote[] {
+export function updateNotes({ check, updated, putOff, problem, step = null, now, tooOld = [], others = false, phone = null }: UpdateState): ListNote[] {
   const notes: ListNote[] = [];
-  const blocked = tooOldNote(tooOld, others, check, phone, problem);
+  const blocked = tooOldNote(tooOld, others, check, phone, problem, step);
   if (blocked) notes.push(blocked);
   if (updated) notes.push({ kind: "updated", version: updated.version, words: `You're on Linger ${updated.version}`, line: updated.line });
   if (blocked) return notes;
-  if (check?.kind === "newer" && check.downloaded) {
+  if (step) {
+    notes.push({ kind: "updating", ...progressLines(step) });
+    return notes;
+  }
+  // Why a press didn't work is always said, with the button to try again: also
+  // for one Settings offered on its first day, one that isn't downloaded, or
+  // one put off here and pressed in the tray.
+  const didNotWork = problem !== null;
+  if (check?.kind === "newer" && (offered(check, now) || didNotWork)) {
+    const ready = offered(check, now);
     if (check.silent) {
       notes.push({
         kind: "update",
         version: check.version,
-        words: `Linger ${check.version} is ready`,
-        detail: "It installs the next time Linger starts, or while you're away from your computer.",
+        words: `Linger ${check.version} is ${ready ? "ready" : "out"}`,
+        detail: ready
+          ? "It installs the next time Linger starts, or while you're away from your computer."
+          : "It installs by itself once it's downloaded and a day old.",
         problem,
       });
-    } else if (!putOff(check.version)) {
+    } else if (didNotWork || !putOff(check.version)) {
       notes.push({ kind: "release", version: check.version, words: `Linger ${check.version} is out`, line: check.line, detail: null, password: true, problem });
     }
   }

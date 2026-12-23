@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerHealth } from "../../generated/ServerHealth";
 import type { GatewayStatus } from "../../lib/gateway";
-import type { UpdateCheck } from "../../lib/updates";
+import { type UpdateCheck, WAIT_MS } from "../../lib/updates";
 import {
   type Connection,
   connectionNote,
@@ -62,7 +62,7 @@ describe("the foot", () => {
 
 /** A newer release, as the shell says it: a copy that installs it by itself, downloaded. */
 const ready: UpdateCheck = { kind: "newer", version: "0.5.4", line: "Screen sharing, and fixes for voice.", published: 0, downloaded: true, silent: true };
-const state = (check: UpdateCheck | null, more: Partial<UpdateState> = {}): UpdateState => ({ check, updated: null, putOff: () => false, problem: null, ...more });
+const state = (check: UpdateCheck | null, more: Partial<UpdateState> = {}): UpdateState => ({ check, updated: null, putOff: () => false, problem: null, now: WAIT_MS, ...more });
 
 describe("the foot's update lines (#772)", () => {
   it("say a downloaded update is ready, calmly, and when it installs", () => {
@@ -77,8 +77,31 @@ describe("the foot's update lines (#772)", () => {
     ]);
   });
 
-  it("say nothing while it's on its day's wait or still downloading", () => {
+  it("say nothing while it's still downloading, or here but on its day's wait (#1097)", () => {
     expect(updateNotes(state({ ...ready, downloaded: false }))).toEqual([]);
+    for (const silent of [true, false]) {
+      const early = { ...ready, silent, published: 1_000 };
+      expect(updateNotes(state(early, { now: 1_000 + WAIT_MS - 1 }))).toEqual([]);
+      expect(updateNotes(state(early, { now: 1_000 + WAIT_MS }))).toHaveLength(1);
+    }
+  });
+
+  it("say why a press didn't work, even on its day's wait, not downloaded, or put off (#1097)", () => {
+    const problem = "offline";
+    const early = { ...ready, published: 1_000, downloaded: false };
+    expect(updateNotes(state(early, { now: 2_000, problem }))).toEqual([
+      { kind: "update", version: "0.5.4", words: "Linger 0.5.4 is out", detail: "It installs by itself once it's downloaded and a day old.", problem },
+    ]);
+    expect(updateNotes(state({ ...ready, silent: false }, { putOff: () => true, problem }))).toMatchObject([{ kind: "release", problem }]);
+  });
+
+  it("say how far a pressed update is, in place of the line it was pressed on (#1097)", () => {
+    const step = { kind: "downloading", version: "0.5.4", percent: 40 } as const;
+    const updating = { kind: "updating", words: "Downloading Linger 0.5.4", detail: "Then Linger closes and opens again by itself.", percent: 40, waiting: false };
+    expect(updateNotes(state(ready, { step }))).toEqual([updating]);
+    expect(updateNotes(state({ ...ready, silent: false }, { step }))).toEqual([updating]);
+    // Pressed in Settings on its first day, when the foot had no line at all.
+    expect(updateNotes(state({ ...ready, published: 1_000, downloaded: false }, { now: 2_000, step }))).toEqual([updating]);
   });
 
   it("say nothing when there's nothing newer, or nothing to update with", () => {
@@ -151,6 +174,7 @@ describe("a server that needs a newer app (#793)", () => {
         detail: null,
         button: true,
         problem: null,
+        step: null,
       },
     ]);
     // A copy that needs a password installs with the same button, and one
@@ -158,6 +182,13 @@ describe("a server that needs a newer app (#793)", () => {
     for (const check of [ready, { ...ready, silent: false }, { kind: "failed", reason: "offline" }] as const) {
       expect(updateNotes(state(check, { tooOld: [casa] }))[0]).toMatchObject({ kind: "tooold", button: true });
     }
+  });
+
+  it("says how far Update now has got there, and nothing twice (#1097)", () => {
+    const step = { kind: "installing", version: "0.5.4", password: false } as const;
+    const notes = updateNotes(state(ready, { tooOld: [casa], step }));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ kind: "tooold", step: { words: "Installing Linger 0.5.4" } });
   });
 
   it("doesn't say the others still work when there are none", () => {

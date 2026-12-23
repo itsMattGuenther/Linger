@@ -18,6 +18,7 @@ export { NavList, type NavEntry } from "./NavList";
 export { OptionList, optionId, type OptionItem } from "./OptionList";
 export { Notice } from "./Notice";
 export { markerOf, markerStateOf, MARKER_WORDS, type MarkerState } from "./presence";
+export { Progress } from "./Progress";
 export { Row, RowList, type RowLead, type RowProps } from "./Row";
 export { SectionLabel, type SectionLabelProps } from "./SectionLabel";
 export { Select, type SelectOption, type SelectProps } from "./Select";

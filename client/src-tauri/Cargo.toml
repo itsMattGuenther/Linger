@@ -126,6 +126,9 @@ webkit2gtk-sys = "3"
 # it; named here so the message box can read an image off the clipboard,
 # which WebKitGTK never shows the page (#276, `clipboard.rs`).
 gtk = "0.19"
+# Already in the tree through the updater; named here for the folder a .rpm
+# update waits in while your computer asks for your password (#1097).
+tempfile = "3"
 # The talk key with another app in front (#500, `talk_key/portal.rs`): the
 # desktop's global shortcuts (the `GlobalShortcuts` portal). Over the zbus 5
 # the notifications already use, and through its async-io side as they do, so

@@ -5,8 +5,9 @@ import { type UpdateCheck, updateLead, updateLine } from "../../../lib/updates";
 import { ignoredLine, type StartAtSignIn } from "../../core/autostart";
 import { thisDevice } from "../../core/phone";
 import { HEADINGS } from "../../core/settings";
+import { progressLines, type UpdateProgress } from "../../core/updates";
 import type { User } from "../../../generated/User";
-import { Button, Checkbox, Name, SettingRow, Switch, TextField } from "../../kit";
+import { Button, Checkbox, Name, Progress, SettingRow, Switch, TextField } from "../../kit";
 import { NewPasswordFields } from "../NewPasswordFields";
 import { AddDevice, type DeviceCodes } from "./AddDevice";
 import { Actions, Block, Fields, Note, SaveLine, useSave } from "./parts";
@@ -55,9 +56,9 @@ export interface AccountProps {
   updates?: {
     check: UpdateCheck | null;
     looking: boolean;
-    /** Restart now (or Update) was pressed: the list window installs it. */
-    asked: boolean;
-    /** Why a check didn't work, in words. */
+    /** Restart now (or Update) was pressed, and where the list window has got with it (#1097). */
+    step: UpdateProgress | null;
+    /** Why the update didn't happen, in words. */
     problem: string | null;
     checkAgain: () => void;
     /**
@@ -439,17 +440,23 @@ function Blocked({ serverName, people, unblock }: { serverName: string } & NonNu
 /**
  * Updates (#772): how this copy updates, the version it's on, and a newer one
  * if there is: ready, on its day's wait, or out for a copy somebody has to
- * update. Restart now asks the list window, which waits while you're in voice.
+ * update. Restart now asks the list window, which waits while you're in voice;
+ * from then on this says where the update is, with a bar while it downloads
+ * (#1097), until Linger closes or it says why it didn't happen.
  */
 function Updates({ updates, version }: { updates: NonNullable<AccountProps["updates"]>; version: string | null }) {
-  const { check } = updates;
+  const { check, step } = updates;
+  const under = step ? progressLines(step) : null;
+  const problem = !under && updates.problem !== null ? `Couldn't update: ${updates.problem}` : null;
   const newer = check?.kind === "newer" ? { version: check.version, line: check.line } : check?.kind === "managed" ? check.newer : null;
   return (
     <Block heading={HEADINGS.updates} lead={updateLead(check)}>
       <Note tone="status">{version === null ? "Running outside the desktop app, so there's no version to update." : `You're on version ${version}.`}</Note>
-      <Note tone={updates.problem ? "problem" : "status"}>{updates.problem ?? (updateLine(check, updates.looking) || "Not checked yet.")}</Note>
+      <Note tone={problem ? "problem" : "status"}>
+        {under ? `${under.words}. ${under.detail}` : (problem ?? (updateLine(check, updates.looking) || "Not checked yet."))}
+      </Note>
+      {under && under.percent !== null ? <Progress label={under.words} percent={under.percent} /> : null}
       {newer?.line ? <Note tone="status">{newer.line}</Note> : null}
-      {updates.asked ? <Note tone="status">Linger restarts to finish. If you're in voice or sharing your screen, it waits until you've left.</Note> : null}
       <Actions start>
         <Button disabled={updates.looking} busy={updates.looking} onClick={updates.checkAgain}>
           Check again
@@ -460,7 +467,7 @@ function Updates({ updates, version }: { updates: NonNullable<AccountProps["upda
           </Button>
         ) : null}
         {check?.kind === "newer" ? (
-          <Button variant="primary" disabled={updates.asked} onClick={updates.install}>
+          <Button variant="primary" disabled={step !== null} onClick={updates.install}>
             {check.silent ? "Restart now" : "Update"}
           </Button>
         ) : null}

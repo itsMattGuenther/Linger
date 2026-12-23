@@ -39,6 +39,10 @@ export interface DesktopOptions {
   asks?: Record<string, (question: Record<string, unknown>) => unknown>;
   /** Server routes tried before the shared ones; null to fall through. */
   routes?: (method: string, path: string, url: URL, body: Record<string, unknown>) => Response | Promise<Response> | null;
+  /** What the owner does on an intent, by kind, besides it being written down. */
+  intents?: Record<string, () => void>;
+  /** Events the shell takes a moment to start listening for, as it can (#1097). */
+  slowToListen?: string[];
   /** Shell commands beyond events, gateway sends and window closing. */
   commands?: Record<string, (args: Record<string, unknown>) => unknown>;
 }
@@ -94,7 +98,7 @@ export function served(message: Message): Message {
   };
 }
 
-export function fakeDesktop({ label, ownerState, others = {}, waiting = [], infos = {}, query, asks = {}, routes, commands = {} }: DesktopOptions): Desktop {
+export function fakeDesktop({ label, ownerState, others = {}, waiting = [], infos = {}, query, asks = {}, intents = {}, slowToListen = [], routes, commands = {} }: DesktopOptions): Desktop {
   const did: string[] = [];
   const note = (what: string) => {
     did.push(what);
@@ -119,8 +123,12 @@ export function fakeDesktop({ label, ownerState, others = {}, waiting = [], info
       case "plugin:event|listen": {
         const event = String(a.event);
         const handler = Number(a.handler);
-        listeners.set(event, [...(listeners.get(event) ?? []), handler]);
-        return handler;
+        const listen = () => {
+          listeners.set(event, [...(listeners.get(event) ?? []), handler]);
+          return handler;
+        };
+        if (!slowToListen.includes(event)) return listen();
+        return new Promise((done) => window.setTimeout(() => done(listen()), 300));
       }
       case "plugin:event|unlisten": {
         const event = String(a.event);
@@ -193,6 +201,7 @@ export function fakeDesktop({ label, ownerState, others = {}, waiting = [], info
       case "next:intent": {
         const { v: _v, id: _id, from: _from, ...intent } = question;
         note(`intent:${JSON.stringify(intent)}`);
+        intents[String(intent.kind)]?.();
         return;
       }
       default: {

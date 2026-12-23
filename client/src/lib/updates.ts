@@ -61,6 +61,23 @@ export type ComeBack = "shown" | "behind" | "tray";
 /** How long a release is out before a copy installs it by itself (`WAIT_MS` in updates.rs). */
 export const WAIT_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Whether a release has had its day, so a copy may install it by itself. One
+ * whose date the feed doesn't say is taken as old enough, as the shell does.
+ */
+export function dayIsUp(published: number | null, now: number): boolean {
+  return published === null || now - published >= WAIT_MS;
+}
+
+/**
+ * How far an update has got, from the shell (`Step` in updates.rs, #1097).
+ * `percent` is null when the server didn't say how big the download is, and
+ * `password` is a copy whose installer asks for the computer's password.
+ */
+export type UpdateStep =
+  | { kind: "downloading"; version: string; percent: number | null }
+  | { kind: "installing"; version: string; password: boolean };
+
 /** The version this copy was built as, or `null` outside the shell. */
 export async function appVersion(): Promise<string | null> {
   if (!isTauri()) return null;
@@ -70,7 +87,8 @@ export async function appVersion(): Promise<string | null> {
 
 /**
  * Look for a newer release. A copy that installs updates starts downloading
- * one that's a day old; `onUpdateDownloaded` hears when it's in.
+ * one it doesn't have yet, so it's here when somebody presses Restart now
+ * (#1097); `onUpdateDownloaded` hears when it's in.
  */
 export async function checkForUpdate(): Promise<UpdateCheck> {
   if (!isTauri()) return { kind: "unconfigured" };
@@ -107,10 +125,24 @@ export async function installPendingUpdate(): Promise<UpdateInstall> {
 
 /** Hear when a background download is in: ask again, and it's ready. Returns the way to stop. */
 export function onUpdateDownloaded(listener: () => void): () => void {
+  return hear("next:update", listener);
+}
+
+/**
+ * Hear how far an update has got (#1097). A download in the background says
+ * so too, so whoever listens shows it only once somebody has pressed.
+ * Returns the way to stop.
+ */
+export function onUpdateStep(listener: (step: UpdateStep) => void): () => void {
+  return hear("next:update-step", listener);
+}
+
+/** Listen to one of the shell's update events, until the function returned is called. */
+function hear<T>(event: string, listener: (said: T) => void): () => void {
   if (!isTauri()) return () => undefined;
   let stop: (() => void) | null = null;
   let stopped = false;
-  void listen("next:update", () => listener())
+  void listen<T>(event, (said) => listener(said.payload))
     .then((unlisten) => {
       if (stopped) unlisten();
       else stop = unlisten;
@@ -150,10 +182,9 @@ export function updateLine(check: UpdateCheck | null, busy: boolean, now = Date.
     case "newer": {
       const out = `Linger ${check.version} is out.`;
       if (!check.silent) return `${out} Updating asks for your computer's password, so it waits for you to press Update.`;
+      // Its first day, downloaded or not (#1097): it doesn't go in by itself yet.
+      if (!dayIsUp(check.published, now)) return `${out} It installs by itself a day after it came out, or now with Restart now.`;
       if (check.downloaded) return `Linger ${check.version} is ready. It installs the next time Linger starts, or while you're away from your computer.`;
-      if (check.published !== null && now - check.published < WAIT_MS) {
-        return `${out} It installs by itself a day after it came out, or now with Restart now.`;
-      }
       return `${out} It's downloading, and installs the next time Linger starts.`;
     }
     case "current":

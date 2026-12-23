@@ -9,22 +9,77 @@
  * anybody runs to anybody (hard rule 4).
  */
 import release from "./release-line.json";
-import { isOlderVersion, type UpdateCheck, WAIT_MS } from "../../lib/updates";
+import { dayIsUp, isOlderVersion, type UpdateCheck, type UpdateStep } from "../../lib/updates";
+import type { ModeStore } from "./conversations";
 
 /**
- * What the list says about a Restart now another window asked for (#794
- * review): Settings can't see voice or the install, so the list tells it how
- * it went. `waiting`: you're in voice, and it happens once you've left.
- * `problem`: why it didn't happen. Neither: there was nothing to install.
+ * What the list says about an update somebody pressed for (#794 review,
+ * #1097): Settings can't see voice or the install, so the list tells it where
+ * the update is and how it went. `step`: under way, and how far. Null: it's
+ * over, with `problem` saying why it didn't happen, or nothing to install.
  */
 export const UPDATE_SAID = "next:update-said";
 
 export interface UpdateSaid {
   v: number;
+  step: UpdateProgress | null;
   problem: string | null;
+}
+
+/**
+ * Where an update somebody pressed for is (#1097): the shell's steps, and the
+ * two before them. `waiting`: you're in voice or sharing your screen, and it
+ * goes on once you've left. `starting`: pressed, and asking for the newest.
+ */
+export type UpdateProgress = UpdateStep | { kind: "starting" } | { kind: "waiting"; why: "voice" | "sharing" };
+
+/** Where an update is, ready to draw: what's happening, and what happens next. */
+export interface ProgressLines {
+  words: string;
+  detail: string;
+  /** How much of it is downloaded, for a bar; null when there's none to draw. */
+  percent: number | null;
+  /** Whether it's waiting for you, rather than doing something. */
   waiting: boolean;
 }
-import type { ModeStore } from "./conversations";
+
+/**
+ * Where an update is, in words. From the press until Linger closes, one of
+ * these is where the button was, so nobody has to guess whether to wait or
+ * press again (#1097). Pure, so each has words a test can read.
+ */
+export function progressLines(step: UpdateProgress): ProgressLines {
+  switch (step.kind) {
+    case "waiting":
+      return {
+        words: step.why === "voice" ? "Waiting until you've left voice" : "Waiting until you've stopped sharing your screen",
+        detail: "Then Linger updates by itself.",
+        percent: null,
+        waiting: true,
+      };
+    case "starting":
+      return { words: "Getting the update ready", detail: "Then Linger closes and opens again by itself.", percent: null, waiting: false };
+    case "downloading":
+      return { words: `Downloading Linger ${step.version}`, detail: "Then Linger closes and opens again by itself.", percent: step.percent, waiting: false };
+    case "installing":
+      return {
+        words: `Installing Linger ${step.version}`,
+        detail: step.password ? "Your computer asks for your password, then Linger closes and opens again by itself." : "Linger closes and opens again by itself.",
+        percent: null,
+        waiting: false,
+      };
+  }
+}
+
+/**
+ * Whether the list and the tray offer an update that's here: once it has had
+ * its day. It's downloaded sooner than that (#1097), for whoever goes looking
+ * in Settings, but a release's first day is for catching a bad one before
+ * everybody is asked to install it (#772).
+ */
+export function offered(check: UpdateCheck | null, now: number): boolean {
+  return check?.kind === "newer" && check.downloaded && dayIsUp(check.published, now);
+}
 
 /**
  * How long nobody has used Linger before it restarts by itself to install a
@@ -114,8 +169,7 @@ export interface Moment {
  * voice or while sharing a screen (#772).
  */
 export function restartWhileAway({ check, now, lastInputAt, inVoice, sharing }: Moment): boolean {
-  if (check?.kind !== "newer" || !check.silent || !check.downloaded) return false;
+  if (check?.kind !== "newer" || !check.silent || !offered(check, now)) return false;
   if (inVoice || sharing) return false;
-  if (check.published !== null && now - check.published < WAIT_MS) return false;
   return now - lastInputAt >= RESTART_AWAY_MS;
 }

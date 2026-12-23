@@ -614,7 +614,8 @@ test.describe("this app", () => {
     await expect(updates).toContainText("Screen sharing, and fixes for voice.");
     await updates.getByRole("button", { name: "Restart now" }).click();
     expect(await did(page)).toContain("install");
-    await expect(updates).toContainText("If you're in voice or sharing your screen, it waits until you've left.");
+    // Answered at once (#1097); the list says where it is from there.
+    await expect(updates).toContainText("Getting the update ready. Then Linger closes and opens again by itself.");
     await expect(updates.getByRole("button", { name: "Restart now" })).toBeDisabled();
   });
 

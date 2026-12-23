@@ -108,13 +108,14 @@ import {
   newerAppFor,
   newestVersion,
   onUpdateDownloaded,
+  onUpdateStep,
   releaseNotesUrl,
   thisVersion,
   type UpdateCheck,
   updateNow,
 } from "../../../lib/updates";
 import { openExternal } from "../../../lib/external";
-import { justUpdated, putOff, putOffNow, releaseLine, restartWhileAway, UPDATE_SAID, type UpdateSaid } from "../../core/updates";
+import { justUpdated, offered, putOff, putOffNow, releaseLine, restartWhileAway, UPDATE_SAID, type UpdateProgress, type UpdateSaid } from "../../core/updates";
 import { ListNotes, type UpdateActions } from "./ListNotes";
 import { UpdateGate } from "./UpdateGate";
 import { AgeGate } from "./AgeGate";
@@ -560,7 +561,8 @@ function Servers({
   const addingActions = useMemo(() => addingWith(accounts, setAdding, alreadyOn, setToKeep), [accounts, setToKeep]);
   const listNow = useRef<ListControls>({ addServer: () => undefined, setPrefs: () => undefined });
   // Restart now or Update from Settings (#772), once the list below has said how.
-  const updateAsked = useRef<() => void>(() => undefined);
+  const updateAsked = useRef<(fromTray?: boolean) => void>(() => undefined);
+  const updateWhere = useRef<() => void>(() => undefined);
   // Conversations beside the list (#337): the tabs, kept here so they
   // outlast folding, and whether the window is unfolded to show them.
   const [tabs, setTabs] = useState<Tabs<SideTab>>(() => loadTabs(stored(TABS_KEY)));
@@ -617,6 +619,7 @@ function Servers({
       setTabs(NO_TABS);
     },
     updateNow: () => updateAsked.current(),
+    updateWhere: () => updateWhere.current(),
   };
 
   // A link from an invite page (#607) opens the sign-in for another server,
@@ -747,6 +750,7 @@ function Servers({
       closeToTray: (on) => closeToTray(on),
       talkKey: (code) => setTalkKey(code),
       updateNow: () => listNow.current.updateNow?.(),
+      updateWhere: () => listNow.current.updateWhere?.(),
     };
     // What closing the list does, as kept on this computer (core/closing.ts).
     closeToTray(loadCloseList(localStore()) === "tray");
@@ -862,7 +866,7 @@ function Servers({
       setTabs((held) => (onPhone() ? pushTab(NO_TABS, tab) : preview ? previewTab(held, tab) : openTab(held, tab)));
       unfold(opening);
     }
-    bringForward();
+    void bringForward();
   };
   // Media or Search beside the list (#337): its tab, and Search's box ready
   // for typing whenever it's asked for again (Ctrl+K).
@@ -875,7 +879,7 @@ function Servers({
     setTabs((held) => (onPhone() ? pushTab(over ? held : NO_TABS, tab) : openTab(held, tab)));
     if (which === "search") setSearchAsk((count) => count + 1);
     if (!unfoldedNow.current) unfold(null);
-    bringForward();
+    void bringForward();
   };
   useEffect(() => {
     showBeside = (server, roomId, messageId, preview, watch) => openBeside.current(server, roomId, messageId, preview, watch);
@@ -1096,7 +1100,7 @@ function Servers({
   trayVoice.current = (action) => {
     // The tray's Restart to update Linger (#772): greyed out in voice.
     if (action === "update") {
-      updateAsked.current();
+      updateAsked.current(true);
       return;
     }
     if (voiceServer === null) return;
@@ -1228,84 +1232,158 @@ function Servers({
   }, []);
   // An "is out" line put off until tomorrow: drawn again without it.
   const [, putOffDrawn] = useState(0);
-  const [updateProblem, setUpdateProblem] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const notNow = voiceServer !== null ? "Not while you're in voice." : traySharing ? "Not while you're sharing your screen." : null;
   const notNowHeld = useRef(notNow);
   notNowHeld.current = notNow;
-  const updatingNow = useRef(false);
-  // Asked for in voice (Settings can't see voice, #772): done once you've left.
-  const updateWhenFree = useRef(false);
+  // The shell can find you in voice a moment before this window does: that's
+  // the one it means when there's neither here.
+  const whyNotHeld = useRef<"voice" | "sharing">("voice");
+  whyNotHeld.current = voiceServer === null && traySharing ? "sharing" : "voice";
+  const sharingHeld = useRef(traySharing);
+  sharingHeld.current = traySharing;
+  /** An update is being fetched or installed, pressed for or not. */
+  const running = useRef(false);
+  // A press on Restart now or Update that isn't over yet (#1097), from the
+  // foot, Settings or the tray. Kept until Linger closes or says why it
+  // didn't happen: through voice (Settings can't see voice, #772), and through
+  // a restart nobody pressed for that was already under way. Nothing else
+  // about it is kept: where it was pressed, or how the list was then, can be
+  // out of date by the time it matters.
+  const pressed = useRef(false);
+  // Where it is, or why it didn't happen, at the foot and in Settings alike.
+  // The ref is the same thing before React has drawn it.
+  const [progress, setProgress] = useState<{ step: UpdateProgress | null; problem: string | null }>({ step: null, problem: null });
+  const progressNow = useRef(progress);
+  const hold = useCallback((step: UpdateProgress | null, problem: string | null) => {
+    progressNow.current = { step, problem };
+    setProgress(progressNow.current);
+  }, []);
+  const stepTo = useCallback(
+    (step: UpdateProgress | null, problem: string | null = null) => {
+      hold(step, problem);
+      tellUpdate({ v: PROTOCOL, step, problem });
+    },
+    [hold],
+  );
+  const forgetProblem = useCallback(() => hold(progressNow.current.step, null), [hold]);
+  /** The press is over: the update didn't happen, for this reason, or there was nothing to install. */
+  const pressOver = useCallback(
+    (problem: string | null) => {
+      pressed.current = false;
+      stepTo(null, problem);
+      if (problem === null) return;
+      // The window it was pressed in can be closed by now, so the list comes
+      // up to say why if it's hidden.
+      void shownNow().then((shown) => (shown ? undefined : bringForward()));
+    },
+    [stepTo],
+  );
+  useEffect(() => {
+    if (!isTauri() || onPhone()) return;
+    return onUpdateStep((step) => {
+      // Shown only while one somebody pressed for is on its way: a download
+      // in the background says how far it is too, and so might one whose
+      // failure has been said already.
+      if (pressed.current && running.current) stepTo(step);
+    });
+  }, [stepTo]);
   const restartToUpdate = useCallback(
     (comeBack: ComeBack, automatic = false) => {
-      if (updatingNow.current) return;
-      updatingNow.current = true;
+      if (running.current) return;
+      running.current = true;
       setUpdating(true);
-      setUpdateProblem(null);
-      // Settings hears how a press went (#794 review); a restart nobody
-      // pressed says nothing.
-      const say = (problem: string | null, waiting = false) => {
-        if (!automatic) tellUpdate({ v: PROTOCOL, problem, waiting });
+      forgetProblem();
+      const failed = (reason: string) => {
+        if (!pressed.current) hold(null, reason);
+        // Pressed during a restart nobody pressed for: it gets a try of its
+        // own, below, which isn't held to the release's day.
+        else if (!automatic) pressOver(reason);
       };
       // On success this never returns: the new Linger takes over.
       void updateNow(comeBack, automatic)
         .then((outcome) => {
           switch (outcome.kind) {
             case "failed":
-              setUpdateProblem(outcome.reason);
-              say(outcome.reason);
+              failed(outcome.reason);
               return;
             case "busy":
               // The shell's last check found you in voice: once you've left.
-              if (!automatic) updateWhenFree.current = true;
-              say(null, true);
+              if (pressed.current) stepTo({ kind: "waiting", why: whyNotHeld.current });
               return;
             case "nothing":
               lookForUpdate();
-              say(null);
+              if (!automatic) pressOver(null);
               return;
             case "unconfigured":
             case "managed":
-              say("This copy of Linger doesn't update itself.");
+              failed("this copy of Linger doesn't update itself.");
               return;
           }
         })
-        .catch((error: unknown) => {
-          const reason = error instanceof Error ? error.message : String(error);
-          setUpdateProblem(reason);
-          say(reason);
-        })
+        .catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
         .finally(() => {
-          updatingNow.current = false;
+          running.current = false;
           setUpdating(false);
         });
     },
-    [lookForUpdate],
+    [forgetProblem, hold, lookForUpdate, pressOver, stepTo],
   );
-  updateAsked.current = () => {
+  /** Get on with the press, or wait until you're out of voice. */
+  const goOn = useCallback(() => {
+    if (!pressed.current || running.current) return;
     if (notNowHeld.current !== null) {
-      updateWhenFree.current = true;
-      tellUpdate({ v: PROTOCOL, problem: null, waiting: true });
+      stepTo({ kind: "waiting", why: whyNotHeld.current });
       return;
     }
-    // From the tray with the list hidden, it comes back hidden.
+    stepTo({ kind: "starting" });
+    // With the list hidden, it comes back hidden.
     void shownNow().then((shown) => restartToUpdate(shown ? "shown" : "tray"));
+  }, [restartToUpdate, stepTo]);
+  updateAsked.current = (fromTray = false) => {
+    if (pressed.current) {
+      // Pressed again, maybe in another window: that one hears where it is.
+      stepTo(progressNow.current.step);
+      if (fromTray) void bringForward();
+      return;
+    }
+    pressed.current = true;
+    // The press is answered at once, whatever else is going on.
+    stepTo({ kind: "starting" });
+    // Settings can know of a release this window hasn't heard of yet.
+    if (update?.kind !== "newer") lookForUpdate();
+    if (!fromTray) {
+      goOn();
+      return;
+    }
+    // The tray's menu closes as it's pressed and can't say how far it is, so
+    // the list comes up to.
+    void bringForward().then(goOn);
   };
-  // Looked at again when voice ends, and when an install comes back: a
-  // "busy" answer can arrive after you've already left (#794 review).
+  updateWhere.current = () => {
+    const { step, problem } = progressNow.current;
+    if (step !== null || problem !== null) tellUpdate({ v: PROTOCOL, step, problem });
+  };
+  // Looked at again when voice starts or ends, and when an install comes
+  // back: a "busy" answer can arrive after you've already left (#794 review),
+  // and any answer after you've joined.
   useEffect(() => {
-    if (notNow !== null || updating || !updateWhenFree.current) return;
-    updateWhenFree.current = false;
-    updateAsked.current();
-  }, [notNow, updating]);
+    if (!updating) goOn();
+  }, [notNow, updating, goOn]);
+  // Why one release didn't install says nothing about the next one.
+  const newerVersion = update?.kind === "newer" ? update.version : null;
+  const versionHeld = useRef(newerVersion);
+  useEffect(() => {
+    if (newerVersion === null) return;
+    if (versionHeld.current !== null && versionHeld.current !== newerVersion) forgetProblem();
+    versionHeld.current = newerVersion;
+  }, [forgetProblem, newerVersion]);
   // Nobody has used Linger for half an hour, and nobody's in voice or
   // sharing: it restarts by itself to install a waiting update, coming back
   // as it was without taking the focus (#772). Counted from this start at
   // the earliest, and tried at most once an hour if it doesn't work.
   const startedAt = useRef(Date.now());
   const triedAt = useRef(0);
-  const sharingHeld = useRef(traySharing);
-  sharingHeld.current = traySharing;
   useEffect(() => {
     if (update?.kind !== "newer" || !update.silent || !update.downloaded) return;
     const look = () => {
@@ -1325,19 +1403,22 @@ function Servers({
       whatsNew: (version) => openExternal(releaseNotesUrl(version)),
       putOff: (version) => {
         putOff(localStore(), version, Date.now());
+        forgetProblem();
         putOffDrawn((n) => n + 1);
       },
       closeUpdated: () => setUpdated(null),
       notNow,
       busy: updating,
     }),
-    [notNow, updating],
+    [forgetProblem, notNow, updating],
   );
   // The tray's item while an update waits (#772): Restart to update, or
   // Update for a copy that needs a password, greyed out in voice by the
   // shell. None for a copy the system updates: there's nothing to press.
-  const trayUpdateText = update?.kind === "newer" && update.downloaded ? (update.silent ? "Restart to update Linger" : "Update Linger") : null;
-  const trayUpdateTip = update?.kind === "newer" && update.downloaded ? `${update.version} ${update.silent ? "is ready" : "is out"}` : null;
+  // Like the foot's line, once the release is a day old (`offered`).
+  const trayUpdate = update?.kind === "newer" && offered(update, Date.now()) ? update : null;
+  const trayUpdateText = trayUpdate ? (trayUpdate.silent ? "Restart to update Linger" : "Update Linger") : null;
+  const trayUpdateTip = trayUpdate ? `${trayUpdate.version} ${trayUpdate.silent ? "is ready" : "is out"}` : null;
 
   // Which release each server you host runs, and the newest there is (#772):
   // apps update themselves now and servers only when their host runs
@@ -1566,7 +1647,9 @@ function Servers({
       check: update,
       updated,
       putOff: (version) => putOffNow(localStore(), version, drawnAt),
-      problem: updateProblem,
+      problem: progress.problem,
+      step: progress.step,
+      now: drawnAt,
       tooOld: blockedHere.map(({ baseUrl, oldest }) => ({ server: baseUrl, name: infos[baseUrl]?.name ?? hostOf(baseUrl), oldest })),
       others: ordered.length + waiting.length > 0,
       phone: onPhone() ? (onIPhone() ? "iphone" : "android") : null,
@@ -2109,7 +2192,7 @@ function editProfile(): void {
 function openSettings(): void {
   shell.settings();
 }
-/** Tell Settings how a Restart now it asked for went (#794 review). */
+/** Tell Settings where an update somebody pressed for is, or how it went (#794 review, #1097). */
 function tellUpdate(said: UpdateSaid): void {
   if (!isTauri()) return;
   void tauriBus()
@@ -2209,9 +2292,9 @@ function stored(key: string): string | null {
  * an app focuses (dont-fight-the-os, #226). The shell does it, as the tray's
  * Show Linger does, so the page is told it's seen again (#594).
  */
-function bringForward(): void {
+async function bringForward(): Promise<void> {
   if (!isTauri() || document.hasFocus()) return;
-  void invoke("next_show_list").catch(() => undefined);
+  await invoke("next_show_list").catch(() => undefined);
 }
 
 /**

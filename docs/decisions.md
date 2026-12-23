@@ -1984,6 +1984,52 @@ which was never a recorded decision, only the first build's default (T-701).
 
 ---
 
+## Decided: an update somebody pressed for always says where it is (#1097)
+
+**2026-12-23.** Matt's friends on Windows pressed Restart now and saw nothing
+happen, so they couldn't tell whether to wait, press again or give up. Matt
+asked for a fix on every system that updates itself, and the choices below were
+made while building it. Three quiet stretches were behind it: a download the window never mentioned, a button
+that only turned into a spinner, and Linger gone from the screen while a hidden
+installer ran. Linux had the first two, and there the download is the worst: the
+AppImage is about 100 MB, the setup.exe about 8.
+
+- **Downloaded as soon as it's out**, not after the day, so a press has it
+  already. Everything else about the day (#772) stays: nothing installs by
+  itself sooner, and the foot and the tray don't offer it sooner either. Offering
+  it on the first day would have most people on a bad release before anybody
+  could pull it. Settings says it's out from the first minute, as before. The
+  cost: a release that's pulled was downloaded for nothing.
+- **Every step is said where the button was**: getting ready, downloading with a
+  bar, installing, waiting for you to leave voice, or why it didn't happen. It's
+  at the foot of the list and in Settings whichever was pressed. Pressed in the
+  tray, the list comes up to say it, and it's there in the new version too: the
+  one thing kept about a press is that there was one. Keeping where it was
+  pressed and how the list was then went stale three times over in review.
+- **The setup.exe shows its window when somebody pressed**, and only then. It has
+  a progress bar, asks nothing and closes by itself. An update nobody pressed for
+  still shows none. The .msi always showed its own.
+- **A connection that dies says so.** A download that hears nothing for 30
+  seconds stops with "Check your internet connection, then try again." Before,
+  it waited for good.
+- **The .rpm installs on Fedora 45** (found while trying this): its rpm refuses
+  a package with no OpenPGP signature, so Update asked for the password and then
+  failed, every time. Linger checks the project's own signature and tells rpm
+  not to look for the other (`--nosignature`), as `dnf` does for a downloaded
+  file. Signing the .rpm with OpenPGP too would mean another key to keep, and
+  everybody adding it to their computer. The password is asked for with `pkexec`
+  alone, the desktop's own box. Tauri's updater has other ways to ask, but it
+  then runs the plain `rpm` that Fedora 45 refuses, after up to three more
+  password boxes. A desktop with no such box gets told to install it by hand.
+- **Arch copies are unchanged**: pacman updates them, and there's no button.
+- **Accepted limit:** a press in the few seconds Linger is already restarting by
+  itself is answered in the window, but that installer stays hidden, as it was
+  started before the press.
+- **Accepted limit:** the version somebody updates *from* is the one that shows
+  all this, so it's first seen on the update after the one that brings it.
+
+---
+
 ## Decided — a server says the oldest app it works with (#793)
 
 **Matt, 2026-10-31.** Split out of #772. The "this app needs one" half of

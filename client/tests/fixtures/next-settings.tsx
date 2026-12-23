@@ -60,6 +60,7 @@ import { type ExportPhase } from "../../src/lib/export";
 import { inviteUrl } from "../../src/lib/host";
 import { localTimeProblem } from "../../src/lib/localTime";
 import type { SignInsAnswer } from "../../src/next/core/signIns";
+import type { UpdateProgress } from "../../src/next/core/updates";
 import { DEFAULT_SOUND_PREFS, type SoundPrefs } from "../../src/lib/sound";
 import { DEFAULT_VOICE_PREFS, type VoicePrefs } from "../../src/lib/voice";
 import { serverVersionLine, type ServerVersion, type UpdateCheck } from "../../src/lib/updates";
@@ -220,7 +221,7 @@ function Fixture() {
   ]);
   const [archive, setArchive] = useState<ExportPhase>({ kind: "idle" });
   const [check, setCheck] = useState<UpdateCheck | null>(updateOf(query.get("update")));
-  const [asked, setAsked] = useState(false);
+  const [step, setStep] = useState<UpdateProgress | null>(null);
   const [looking, setLooking] = useState(false);
   const [rooms, setRooms] = useState<Room[]>(startRooms);
   const [invites, setInvites] = useState<Invite[]>(startInvites);
@@ -396,7 +397,7 @@ function Fixture() {
         updates: {
           check,
           looking,
-          asked,
+          step,
           problem: null,
           checkAgain: () => {
             note("check");
@@ -408,7 +409,7 @@ function Fixture() {
           },
           install: () => {
             note("install");
-            setAsked(true);
+            setStep({ kind: "starting" });
           },
           openNotes: (version) => note(`notes:${version}`),
         },

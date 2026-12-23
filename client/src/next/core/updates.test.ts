@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type UpdateCheck, WAIT_MS } from "../../lib/updates";
-import { justUpdated, putOff, putOffNow, releaseLine, RESTART_AWAY_MS, restartWhileAway, tomorrow } from "./updates";
+import { justUpdated, offered, progressLines, putOff, putOffNow, releaseLine, RESTART_AWAY_MS, restartWhileAway, tomorrow } from "./updates";
 
 /** A store like the page's, in memory. */
 function memory(): { getItem(key: string): string | null; setItem(key: string, value: string): void } {
@@ -14,6 +14,45 @@ describe("the one line about a release (#772)", () => {
     // Left over from the release before: says nothing true about this one.
     expect(releaseLine("0.5.4", { version: "0.5.3", line: "Fixes for voice." })).toBeNull();
     expect(releaseLine("0.5.4", { version: "0.5.4", line: "  " })).toBeNull();
+  });
+});
+
+describe("an update somebody pressed for (#1097)", () => {
+  it("says what's happening and what's next at every step", () => {
+    const closes = "Then Linger closes and opens again by itself.";
+    expect(progressLines({ kind: "starting" })).toEqual({ words: "Getting the update ready", detail: closes, percent: null, waiting: false });
+    expect(progressLines({ kind: "downloading", version: "0.5.8", percent: 40 })).toEqual({
+      words: "Downloading Linger 0.5.8",
+      detail: closes,
+      percent: 40,
+      waiting: false,
+    });
+    expect(progressLines({ kind: "downloading", version: "0.5.8", percent: null }).percent).toBeNull();
+    expect(progressLines({ kind: "installing", version: "0.5.8", password: false })).toMatchObject({
+      words: "Installing Linger 0.5.8",
+      detail: "Linger closes and opens again by itself.",
+    });
+  });
+
+  it("says a .deb, .rpm or .msi is about to ask for a password", () => {
+    expect(progressLines({ kind: "installing", version: "0.5.8", password: true }).detail).toBe(
+      "Your computer asks for your password, then Linger closes and opens again by itself.",
+    );
+  });
+
+  it("says what it's waiting for", () => {
+    expect(progressLines({ kind: "waiting", why: "voice" })).toMatchObject({ words: "Waiting until you've left voice", waiting: true });
+    expect(progressLines({ kind: "waiting", why: "sharing" })).toMatchObject({ words: "Waiting until you've stopped sharing your screen", waiting: true });
+  });
+
+  it("is offered once it's here and has had its day, and never sooner", () => {
+    const here: UpdateCheck = { kind: "newer", version: "0.5.8", line: null, published: 1_000, downloaded: true, silent: true };
+    expect(offered(here, 1_000 + WAIT_MS - 1)).toBe(false);
+    expect(offered(here, 1_000 + WAIT_MS)).toBe(true);
+    expect(offered({ ...here, silent: false }, 1_000 + WAIT_MS - 1)).toBe(false);
+    expect(offered({ ...here, downloaded: false }, 1_000 + WAIT_MS)).toBe(false);
+    expect(offered({ kind: "current", silent: true }, 1_000 + WAIT_MS)).toBe(false);
+    expect(offered(null, 1_000 + WAIT_MS)).toBe(false);
   });
 });
 

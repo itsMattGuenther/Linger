@@ -44,6 +44,7 @@ import {
   SettingRow,
   Sheet,
   Swatch,
+  Progress,
   Slider,
   Splitter,
   Switch,
@@ -835,6 +836,11 @@ function Gallery() {
             onChange={setVolume}
             onCommit={(at) => setLetGo((held) => [...held, at])}
           />
+        </div>
+        <div data-testid="progress" style={{ width: 280, display: "grid", gap: "var(--space-2)" }}>
+          <Progress label="Just started" percent={0} />
+          <Progress label="Downloading Linger 0.5.8" percent={40} />
+          <Progress label="All here" percent={100} />
         </div>
         <div className="g-fields" data-testid="checkboxes">
           <Checkbox checked={shownOn.home} onChange={(home) => setShownOn((s) => ({ ...s, home }))}>

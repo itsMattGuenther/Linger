@@ -37,7 +37,7 @@ import {
 import { loadVoicePrefs, onWindows, saveVoicePrefs, type VoicePrefs } from "../../../lib/voice";
 import { MIC_TEST_IDLE, type MicTester, micTestNext, micTestProblem, shellMicTester } from "../../core/micTest";
 import { ask, OWNER, PROTOCOL, tauriBus } from "../../core/bus";
-import { UPDATE_SAID, type UpdateSaid } from "../../core/updates";
+import { UPDATE_SAID, type UpdateProgress, type UpdateSaid } from "../../core/updates";
 import { loadArrivalCards, saveArrivalCards } from "../../core/arrivals";
 import { loadDmAlerts, saveDmAlerts } from "../../core/dmAlerts";
 import { refusal, setStartsAtSignIn, START_GUIDE_URL, type StartAtSignIn, startsAtSignIn, unanswered } from "../../core/autostart";
@@ -116,16 +116,20 @@ export interface SettingsHolder {
   appIcon?: AppIconShell;
 }
 
-/** Listen on the shell's events, and answer how to stop even before the listening has started. */
-function listening<T>(event: string, heard: (payload: T) => void): () => void {
+/** Listen on the shell's events, and answer how to stop even before the listening has started. `ready`: it has. */
+function listening<T>(event: string, heard: (payload: T) => void, ready?: () => void): () => void {
   if (!isTauri()) return () => undefined;
   let stop: (() => void) | null = null;
   let gone = false;
   void tauriBus()
     .listen<T>(event, heard)
     .then((unlisten) => {
-      if (gone) unlisten();
-      else stop = unlisten;
+      if (gone) {
+        unlisten();
+        return;
+      }
+      stop = unlisten;
+      ready?.();
     });
   return () => {
     gone = true;
@@ -452,7 +456,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   const [version, setVersion] = useState<string | null>(null);
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [looking, setLooking] = useState(false);
-  const [asked, setAsked] = useState(false);
+  const [updateStep, setUpdateStep] = useState<UpdateProgress | null>(null);
   const [updateProblem, setUpdateProblem] = useState<string | null>(null);
   const checkAgain = useCallback(() => {
     setLooking(true);
@@ -465,18 +469,27 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     // A phone app has no update check to ask (SPEC §4.15).
     if (!phone) checkAgain();
   }, [checkAgain, phone]);
-  // How a Restart now went, from the list window, which did it (#794
-  // review): waiting while you're in voice, or why it didn't happen, and
-  // the button back. Gone well, Linger restarts and there's nothing to say.
+  // Where an update is, from the list window, which does it (#794 review,
+  // #1097): waiting while you're in voice, downloading, installing; then why
+  // it didn't happen, and the button back. Gone well, Linger restarts and
+  // there's nothing to say.
   useEffect(
     () =>
-      listening<UpdateSaid>(UPDATE_SAID, (said) => {
-        if (said.v !== PROTOCOL || said.waiting) return;
-        setAsked(false);
-        setUpdateProblem(said.problem);
-        if (said.problem === null) checkAgain();
-      }),
-    [checkAgain],
+      listening<UpdateSaid>(
+        UPDATE_SAID,
+        (said) => {
+          if (said.v !== PROTOCOL) return;
+          setUpdateStep(said.step);
+          setUpdateProblem(said.problem);
+          if (said.step === null && said.problem === null) checkAgain();
+        },
+        // Pressed before this window opened: the list says again where it is.
+        // Asked once this is listening, or the answer could come too soon.
+        () => {
+          if (!phone) void intend({ kind: "updatestep" }).catch(() => undefined);
+        },
+      ),
+    [checkAgain, intend, phone],
   );
   // Starting at sign-in: what the computer says, asked when the window opens
   // and answered again after every change (core/autostart.ts).
@@ -864,15 +877,18 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
           : {
               check,
               looking,
-              asked,
+              step: updateStep,
               problem: updateProblem,
               checkAgain,
               // The list installs it (#772): it knows whether you're in voice,
-              // and says how it went (UPDATE_SAID).
+              // and says where it is and how it went (UPDATE_SAID).
               install: () => {
-                setAsked(true);
+                setUpdateStep({ kind: "starting" });
                 setUpdateProblem(null);
-                void intend({ kind: "update" }).catch(() => setAsked(false));
+                void intend({ kind: "update" }).catch(() => {
+                  setUpdateStep(null);
+                  setUpdateProblem("the list window didn't answer. Try again.");
+                });
               },
               openNotes: (wanted) => openExternal(releaseNotesUrl(wanted)),
             },

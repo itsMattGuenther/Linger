@@ -1,6 +1,7 @@
 import { memo } from "react";
-import { Button, Icon, IconButton, Spinner } from "../../kit";
+import { Button, Icon, IconButton, Progress, Spinner } from "../../kit";
 import type { ListNote } from "../../core/notes";
+import type { ProgressLines } from "../../core/updates";
 import "./ListNotes.css";
 
 /** What the update lines' buttons do (#772). */
@@ -18,15 +19,17 @@ export interface UpdateActions {
    * a screen, nothing restarts. Null when they can.
    */
   notNow: string | null;
-  /** Updating now: the button waits, and can't be pressed twice. */
+  /** Restarting to update by itself, with nobody pressing: the button waits. */
   busy: boolean;
 }
 
-type Line = Exclude<ListNote, { kind: "update" } | { kind: "release" } | { kind: "updated" } | { kind: "tooold" }>;
+type Line = Exclude<ListNote, { kind: "update" } | { kind: "release" } | { kind: "updated" } | { kind: "updating" } | { kind: "tooold" }>;
 type Block = Extract<ListNote, { kind: "update" } | { kind: "release" } | { kind: "updated" }>;
+type Updating = Extract<ListNote, { kind: "updating" }>;
 type TooOld = Extract<ListNote, { kind: "tooold" }>;
 
 const isBlock = (note: ListNote): note is Block => note.kind === "update" || note.kind === "release" || note.kind === "updated";
+const isUpdating = (note: ListNote): note is Updating => note.kind === "updating";
 const isTooOld = (note: ListNote): note is TooOld => note.kind === "tooold";
 
 /**
@@ -35,7 +38,8 @@ const isTooOld = (note: ListNote): note is TooOld => note.kind === "tooold";
  * computer that can't keep sign-ins, a server you host needing you (with
  * Server settings, #582) or behind (with How to update, #772), servers that
  * need a newer app (#793), and updates (#772): ready, calmly; out, in the
- * lamp, for a copy somebody has to update; and just installed, once. Only
+ * lamp, for a copy somebody has to update; how far one is, once somebody has
+ * pressed (#1097); and just installed, once. Only
  * while there is something to say; otherwise nothing is drawn at all.
  */
 export const ListNotes = memo(function ListNotes({
@@ -59,8 +63,9 @@ export const ListNotes = memo(function ListNotes({
   onForgetVoiceOut?: (server: string) => void;
 }) {
   if (notes.length === 0) return null;
-  const lines = notes.filter((note): note is Line => !isBlock(note) && !isTooOld(note));
+  const lines = notes.filter((note): note is Line => !isBlock(note) && !isUpdating(note) && !isTooOld(note));
   const blocks = notes.filter(isBlock);
+  const updating = notes.filter(isUpdating);
   const tooOld = notes.filter(isTooOld);
   return (
     <div className="nx-foot-notes" aria-live="polite" data-screen="list-notes">
@@ -104,6 +109,14 @@ export const ListNotes = memo(function ListNotes({
       ))}
       {blocks.map((note) => (
         <UpdateBlock key={`${note.kind} ${note.version}`} note={note} actions={updates} />
+      ))}
+      {updating.map((note) => (
+        <div key={note.kind} className="nx-update" data-note={note.kind}>
+          <StepMark step={note} />
+          <div className="nx-update-body">
+            <StepLines step={note} />
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -155,6 +168,30 @@ function UpdateBlock({ note, actions }: { note: Block; actions: UpdateActions })
   );
 }
 
+/** A block's mark while its update is on its way: something moving, unless it's waiting for you. */
+function StepMark({ step }: { step: ProgressLines | null }) {
+  return <span className="nx-note-mark nx-update-mark">{step === null || step.waiting ? <Icon name="download" size="sm" /> : <Spinner />}</span>;
+}
+
+/**
+ * Where an update somebody pressed for is (#1097): what's happening, a bar
+ * while it downloads, and what happens next. It stands where the button was,
+ * so whoever pressed it is looking right at it.
+ */
+function StepLines({ step }: { step: ProgressLines }) {
+  return (
+    <>
+      <p className="nx-update-title">{step.words}</p>
+      {step.percent !== null ? (
+        <span className="nx-update-bar">
+          <Progress label={step.words} percent={step.percent} />
+        </span>
+      ) : null}
+      <p className="nx-update-line nx-update-muted">{step.detail}</p>
+    </>
+  );
+}
+
 /**
  * Servers that need a newer app (#793): lit like an update that's out, since
  * it needs doing, with Update now on a copy that installs itself, or how the
@@ -165,9 +202,7 @@ function UpdateBlock({ note, actions }: { note: Block; actions: UpdateActions })
 function TooOldBlock({ note, actions }: { note: TooOld; actions: UpdateActions }) {
   return (
     <div className="nx-update" data-note={note.kind} data-lit="yes">
-      <span className="nx-note-mark nx-update-mark">
-        <Icon name="download" size="sm" />
-      </span>
+      <StepMark step={note.step} />
       <div className="nx-update-body">
         <p className="nx-update-title">{note.words}</p>
         <p className="nx-update-line">{note.line}</p>
@@ -177,8 +212,13 @@ function TooOldBlock({ note, actions }: { note: TooOld; actions: UpdateActions }
             {`Couldn't update: ${note.problem}`}
           </p>
         ) : null}
+        {note.step ? (
+          <div className="nx-update-step">
+            <StepLines step={note.step} />
+          </div>
+        ) : null}
         <div className="nx-update-actions">
-          {note.button ? (
+          {note.button && !note.step ? (
             <Button size="sm" variant="primary" busy={actions.busy} unavailable={actions.notNow ?? undefined} onClick={actions.update}>
               Update now
             </Button>

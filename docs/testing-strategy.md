@@ -632,7 +632,11 @@ it takes only an update signed with the release key, which only `main` and
 `v*` tags can use (#652). The Arch package comes from its own job once the
 release is published, so it's checked after that has run.
 `windows-update-check.ps1` installs over an old version with the installer,
-a different path from the updater. It matters most when Tauri's updater
+a different path from the updater. Nothing in CI updates a real copy from
+inside the app. On Linux it was done by hand for #1097: two versions signed
+with a throwaway key, a feed on this machine, and the older one updating
+itself on a virtual display in a container. That's how Fedora 45 refusing
+every `.rpm` was found. It matters most when Tauri's updater
 changes, as it does in 2.12 (#788): if updating from the version before
 fails, everybody stays on it.
 
