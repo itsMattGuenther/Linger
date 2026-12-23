@@ -1982,6 +1982,9 @@ shows a code, the new one uses it, and the first is asked.
   already on Linger has Add Another Device in its Settings, and for somebody without one at
   hand, that anybody on the server can say its address and its host can send a sign-in link.
   Add a Server says the same.
+- **With no invite, the first screen says where to go** (#1095): that a friend who runs a
+  server sends you one, with a link to linger.im, which opens in the browser. Linger names no
+  server to join. Add a Server leaves it out, since somebody there already has one.
 - **Making an account ends on a note to keep** (#1087): the server's name, its address and
   your username, with **Copy it** and a button on to the list. The password isn't in it, so
   it's safe to send to yourself. It comes once, after joining from an invite or setting a
