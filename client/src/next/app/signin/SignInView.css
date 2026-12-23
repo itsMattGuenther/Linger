@@ -55,6 +55,30 @@
   color: var(--text-muted);
 }
 
+/* A web address in the help (#1095): underlined and one step brighter than the
+   line, like the chat's quiet links. Not the accent, which means new. */
+.nx-signin-link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: var(--space-0-5);
+  cursor: pointer;
+}
+
+.nx-signin-link:hover {
+  color: var(--text-primary);
+}
+
+.nx-signin-link:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
 /* Under Continue: where else to look, for somebody with no link in hand (#1087). */
 .nx-signin-more {
   display: flex;

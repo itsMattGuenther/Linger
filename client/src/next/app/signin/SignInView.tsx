@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { openExternal } from "../../../lib/external";
 import { hostOf } from "../../../lib/link";
 import { isLinuxApp, onPhone, thisDevice } from "../../core/phone";
 import { HEADINGS } from "../../core/settings";
@@ -23,6 +24,13 @@ import { DeviceNumber } from "../DeviceNumber";
 import { LogoMark } from "../LogoMark";
 import { NewPasswordFields } from "../NewPasswordFields";
 import "./SignInView.css";
+
+/**
+ * What Linger is and how a server gets started, for somebody who found it with
+ * no invite (#1095). The website, never a server: the app names none
+ * (docs/decisions.md, "The Linger community server").
+ */
+const HOW_IT_WORKS_URL = "https://linger.im";
 
 export interface SignInViewProps {
   actions: SignInActions;
@@ -183,6 +191,19 @@ function Paste({
           </p>
         </section>
         <p className="nx-signin-help">Don't have it with you? Anybody on your server can tell you its address, and its host can send you a sign-in link.</p>
+        {/* Not on Add a Server: somebody adding one already has one. */}
+        {adding ? null : (
+          <p className="nx-signin-help">
+            No invite yet? A friend who runs a server sends you one. See how it works at{" "}
+            {/* A button, not an <a>: with no address on it, a middle-click or
+                the web view's own "Open Link" can't put the website where
+                Linger was. */}
+            <button type="button" className="nx-signin-link" title={HOW_IT_WORKS_URL} onClick={() => openExternal(HOW_IT_WORKS_URL)}>
+              linger.im
+            </button>
+            .
+          </p>
+        )}
         <p className="nx-signin-help">Setting up a new server? Paste the whole setup link from its logs, token and all.</p>
       </div>
     </form>

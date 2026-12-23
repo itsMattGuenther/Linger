@@ -104,20 +104,35 @@ for (const [where, use, shell] of [
   test.describe(where, () => {
     test.use(use);
 
-    test("the first screen says where to look when you're on Linger already, and who to ask, with a new server's line last", async ({ page }) => {
+    test("the first screen says where to look when you're on Linger already, who to ask, and where to go with no invite, with a new server's line last", async ({ page }) => {
       await open(page, `?one&signedout${shell}`);
       const form = page.getByRole("form", { name: "Where to go" });
       await expect(form.getByRole("region", { name: "On Linger somewhere else already?" })).toContainText(
         "On that computer or phone, open Settings, then Account & App, then Add Another Device. You won't need the address or your password.",
       );
+      const askSomebody = "Don't have it with you? Anybody on your server can tell you its address, and its host can send you a sign-in link.";
+      const newServer = "Setting up a new server? Paste the whole setup link from its logs, token and all.";
       await expect(form.locator(".nx-signin-more > p")).toHaveText([
-        "Don't have it with you? Anybody on your server can tell you its address, and its host can send you a sign-in link.",
-        "Setting up a new server? Paste the whole setup link from its logs, token and all.",
+        askSomebody,
+        "No invite yet? A friend who runs a server sends you one. See how it works at linger.im.",
+        newServer,
       ]);
-      // Adding one more server has it too: a code is for one server.
+      // The website opens in the browser, and Linger stays where it is (#1095).
+      // Nothing here is a real link, which a middle-click or the web view's
+      // own "Open Link" would follow inside Linger's window.
+      const at = page.url();
+      await expect(form.locator("a")).toHaveCount(0);
+      await button(form, "linger.im").click();
+      await expect.poll(() => did(page)).toContain("open https://linger.im");
+      expect(page.url()).toBe(at);
+      await expect(box(page)).toBeVisible();
+      // Adding one more server has it too: a code is for one server. Somebody
+      // adding one has had an invite, so the line about having none is left out.
       await open(page, `?one${shell}`);
       await addServer(page);
       await expect(page.getByRole("region", { name: "On Linger somewhere else already?" })).toBeVisible();
+      await expect(page.locator(".nx-signin-more > p")).toHaveText([askSomebody, newServer]);
+      await expect(button(signin(page), "linger.im")).toHaveCount(0);
     });
 
     test("joining ends on the note, already signed in, with the username as the server has it, and Go leads to the list for good", async ({ page }) => {

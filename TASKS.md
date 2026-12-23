@@ -35,6 +35,8 @@ empties the list (`docs/releasing.md`).
   Apple approves the first. Once it's live, the README and the user guide say
   a Mac gets Linger there, in place of "macOS builds from source" and "There
   are no macOS installers".
+- **The first screen says where to go without an invite** (#1095): a friend
+  who runs a server sends you one, and linger.im says how it works.
 
 ## Written down, not planned
 
