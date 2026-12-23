@@ -1044,7 +1044,7 @@ away. The words start on the lines' edge.
   doesn't happen, the block and its button are back, with why, even on the
   release's first day ("Linger 0.5.4 is out") or after "Not now". Pressed in the
   tray, the list comes up to say all this, since the tray's menu closes as it's
-  pressed; if it was hidden, the new version starts hidden too.
+  pressed. A press that fails brings the list up too, if it's hidden.
 - **Just installed**: lit, with the check mark: "You're on Linger 0.5.4", the
   one line, "What's new", and × ("Close"). Once, on the first start of a new
   version.

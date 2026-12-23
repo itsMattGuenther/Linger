@@ -116,16 +116,20 @@ export interface SettingsHolder {
   appIcon?: AppIconShell;
 }
 
-/** Listen on the shell's events, and answer how to stop even before the listening has started. */
-function listening<T>(event: string, heard: (payload: T) => void): () => void {
+/** Listen on the shell's events, and answer how to stop even before the listening has started. `ready`: it has. */
+function listening<T>(event: string, heard: (payload: T) => void, ready?: () => void): () => void {
   if (!isTauri()) return () => undefined;
   let stop: (() => void) | null = null;
   let gone = false;
   void tauriBus()
     .listen<T>(event, heard)
     .then((unlisten) => {
-      if (gone) unlisten();
-      else stop = unlisten;
+      if (gone) {
+        unlisten();
+        return;
+      }
+      stop = unlisten;
+      ready?.();
     });
   return () => {
     gone = true;
@@ -469,17 +473,24 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   // #1097): waiting while you're in voice, downloading, installing; then why
   // it didn't happen, and the button back. Gone well, Linger restarts and
   // there's nothing to say.
-  useEffect(() => {
-    const stop = listening<UpdateSaid>(UPDATE_SAID, (said) => {
-      if (said.v !== PROTOCOL) return;
-      setUpdateStep(said.step);
-      setUpdateProblem(said.problem);
-      if (said.step === null && said.problem === null) checkAgain();
-    });
-    // Pressed before this window opened: the list says again where it is.
-    if (!phone) void intend({ kind: "updatestep" }).catch(() => undefined);
-    return stop;
-  }, [checkAgain, intend, phone]);
+  useEffect(
+    () =>
+      listening<UpdateSaid>(
+        UPDATE_SAID,
+        (said) => {
+          if (said.v !== PROTOCOL) return;
+          setUpdateStep(said.step);
+          setUpdateProblem(said.problem);
+          if (said.step === null && said.problem === null) checkAgain();
+        },
+        // Pressed before this window opened: the list says again where it is.
+        // Asked once this is listening, or the answer could come too soon.
+        () => {
+          if (!phone) void intend({ kind: "updatestep" }).catch(() => undefined);
+        },
+      ),
+    [checkAgain, intend, phone],
+  );
   // Starting at sign-in: what the computer says, asked when the window opens
   // and answered again after every change (core/autostart.ts).
   const [startup, setStartup] = useState<StartAtSignIn | null>(null);

@@ -866,7 +866,7 @@ function Servers({
       setTabs((held) => (onPhone() ? pushTab(NO_TABS, tab) : preview ? previewTab(held, tab) : openTab(held, tab)));
       unfold(opening);
     }
-    bringForward();
+    void bringForward();
   };
   // Media or Search beside the list (#337): its tab, and Search's box ready
   // for typing whenever it's asked for again (Ctrl+K).
@@ -879,7 +879,7 @@ function Servers({
     setTabs((held) => (onPhone() ? pushTab(over ? held : NO_TABS, tab) : openTab(held, tab)));
     if (which === "search") setSearchAsk((count) => count + 1);
     if (!unfoldedNow.current) unfold(null);
-    bringForward();
+    void bringForward();
   };
   useEffect(() => {
     showBeside = (server, roomId, messageId, preview, watch) => openBeside.current(server, roomId, messageId, preview, watch);
@@ -1232,7 +1232,6 @@ function Servers({
   }, []);
   // An "is out" line put off until tomorrow: drawn again without it.
   const [, putOffDrawn] = useState(0);
-  const [updateProblem, setUpdateProblem] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const notNow = voiceServer !== null ? "Not while you're in voice." : traySharing ? "Not while you're sharing your screen." : null;
   const notNowHeld = useRef(notNow);
@@ -1248,30 +1247,35 @@ function Servers({
   // A press on Restart now or Update that isn't over yet (#1097), from the
   // foot, Settings or the tray. Kept until Linger closes or says why it
   // didn't happen: through voice (Settings can't see voice, #772), and through
-  // a restart nobody pressed for that was already under way. `comeBack`: how
-  // the list was when it was pressed in the tray, before it came up.
-  const pressed = useRef<{ fromTray: boolean; comeBack: ComeBack | null } | null>(null);
-  // Where it is, at the foot and in Settings alike, whichever was pressed.
-  const [updateStep, setUpdateStep] = useState<UpdateProgress | null>(null);
-  const updateStepNow = useRef(updateStep);
-  const stepTo = useCallback((step: UpdateProgress | null, problem: string | null = null) => {
-    updateStepNow.current = step;
-    setUpdateStep(step);
-    tellUpdate({ v: PROTOCOL, step, problem });
+  // a restart nobody pressed for that was already under way. Nothing else
+  // about it is kept: where it was pressed, or how the list was then, can be
+  // out of date by the time it matters.
+  const pressed = useRef(false);
+  // Where it is, or why it didn't happen, at the foot and in Settings alike.
+  // The ref is the same thing before React has drawn it.
+  const [progress, setProgress] = useState<{ step: UpdateProgress | null; problem: string | null }>({ step: null, problem: null });
+  const progressNow = useRef(progress);
+  const hold = useCallback((step: UpdateProgress | null, problem: string | null) => {
+    progressNow.current = { step, problem };
+    setProgress(progressNow.current);
   }, []);
+  const stepTo = useCallback(
+    (step: UpdateProgress | null, problem: string | null = null) => {
+      hold(step, problem);
+      tellUpdate({ v: PROTOCOL, step, problem });
+    },
+    [hold],
+  );
+  const forgetProblem = useCallback(() => hold(progressNow.current.step, null), [hold]);
   /** The press is over: the update didn't happen, for this reason, or there was nothing to install. */
   const pressOver = useCallback(
     (problem: string | null) => {
-      const fromTray = pressed.current?.fromTray === true;
-      pressed.current = null;
-      setUpdateProblem(problem);
+      pressed.current = false;
       stepTo(null, problem);
-      // Pressed in the tray, and the list closed again since: nowhere else
-      // says why.
-      if (problem === null || !fromTray) return;
-      void shownNow().then((shown) => {
-        if (!shown) bringForward();
-      });
+      if (problem === null) return;
+      // The window it was pressed in can be closed by now, so the list comes
+      // up to say why if it's hidden.
+      void shownNow().then((shown) => (shown ? undefined : bringForward()));
     },
     [stepTo],
   );
@@ -1281,7 +1285,7 @@ function Servers({
       // Shown only while one somebody pressed for is on its way: a download
       // in the background says how far it is too, and so might one whose
       // failure has been said already.
-      if (pressed.current !== null && running.current) stepTo(step);
+      if (pressed.current && running.current) stepTo(step);
     });
   }, [stepTo]);
   const restartToUpdate = useCallback(
@@ -1289,9 +1293,9 @@ function Servers({
       if (running.current) return;
       running.current = true;
       setUpdating(true);
-      setUpdateProblem(null);
+      forgetProblem();
       const failed = (reason: string) => {
-        if (pressed.current === null) setUpdateProblem(reason);
+        if (!pressed.current) hold(null, reason);
         // Pressed during a restart nobody pressed for: it gets a try of its
         // own, below, which isn't held to the release's day.
         else if (!automatic) pressOver(reason);
@@ -1305,7 +1309,7 @@ function Servers({
               return;
             case "busy":
               // The shell's last check found you in voice: once you've left.
-              if (pressed.current !== null) stepTo({ kind: "waiting", why: whyNotHeld.current });
+              if (pressed.current) stepTo({ kind: "waiting", why: whyNotHeld.current });
               return;
             case "nothing":
               lookForUpdate();
@@ -1323,29 +1327,27 @@ function Servers({
           setUpdating(false);
         });
     },
-    [lookForUpdate, pressOver, stepTo],
+    [forgetProblem, hold, lookForUpdate, pressOver, stepTo],
   );
   /** Get on with the press, or wait until you're out of voice. */
   const goOn = useCallback(() => {
-    const press = pressed.current;
-    if (press === null || running.current) return;
+    if (!pressed.current || running.current) return;
     if (notNowHeld.current !== null) {
       stepTo({ kind: "waiting", why: whyNotHeld.current });
       return;
     }
     stepTo({ kind: "starting" });
     // With the list hidden, it comes back hidden.
-    void shownNow().then((shown) => restartToUpdate(press.comeBack ?? (shown ? "shown" : "tray")));
+    void shownNow().then((shown) => restartToUpdate(shown ? "shown" : "tray"));
   }, [restartToUpdate, stepTo]);
   updateAsked.current = (fromTray = false) => {
-    if (pressed.current !== null) {
+    if (pressed.current) {
       // Pressed again, maybe in another window: that one hears where it is.
-      stepTo(updateStepNow.current);
-      if (fromTray) bringForward();
+      stepTo(progressNow.current.step);
+      if (fromTray) void bringForward();
       return;
     }
-    const press = { fromTray, comeBack: null as ComeBack | null };
-    pressed.current = press;
+    pressed.current = true;
     // The press is answered at once, whatever else is going on.
     stepTo({ kind: "starting" });
     // Settings can know of a release this window hasn't heard of yet.
@@ -1355,15 +1357,12 @@ function Servers({
       return;
     }
     // The tray's menu closes as it's pressed and can't say how far it is, so
-    // the list comes up to. Hidden before, it's hidden again in the new version.
-    void shownNow().then((shown) => {
-      if (!shown) press.comeBack = "tray";
-      bringForward();
-      goOn();
-    });
+    // the list comes up to.
+    void bringForward().then(goOn);
   };
   updateWhere.current = () => {
-    if (updateStep !== null || updateProblem !== null) tellUpdate({ v: PROTOCOL, step: updateStep, problem: updateProblem });
+    const { step, problem } = progressNow.current;
+    if (step !== null || problem !== null) tellUpdate({ v: PROTOCOL, step, problem });
   };
   // Looked at again when voice starts or ends, and when an install comes
   // back: a "busy" answer can arrive after you've already left (#794 review),
@@ -1376,9 +1375,9 @@ function Servers({
   const versionHeld = useRef(newerVersion);
   useEffect(() => {
     if (newerVersion === null) return;
-    if (versionHeld.current !== null && versionHeld.current !== newerVersion) setUpdateProblem(null);
+    if (versionHeld.current !== null && versionHeld.current !== newerVersion) forgetProblem();
     versionHeld.current = newerVersion;
-  }, [newerVersion]);
+  }, [forgetProblem, newerVersion]);
   // Nobody has used Linger for half an hour, and nobody's in voice or
   // sharing: it restarts by itself to install a waiting update, coming back
   // as it was without taking the focus (#772). Counted from this start at
@@ -1404,14 +1403,14 @@ function Servers({
       whatsNew: (version) => openExternal(releaseNotesUrl(version)),
       putOff: (version) => {
         putOff(localStore(), version, Date.now());
-        setUpdateProblem(null);
+        forgetProblem();
         putOffDrawn((n) => n + 1);
       },
       closeUpdated: () => setUpdated(null),
       notNow,
       busy: updating,
     }),
-    [notNow, updating],
+    [forgetProblem, notNow, updating],
   );
   // The tray's item while an update waits (#772): Restart to update, or
   // Update for a copy that needs a password, greyed out in voice by the
@@ -1648,8 +1647,8 @@ function Servers({
       check: update,
       updated,
       putOff: (version) => putOffNow(localStore(), version, drawnAt),
-      problem: updateProblem,
-      step: updateStep,
+      problem: progress.problem,
+      step: progress.step,
       now: drawnAt,
       tooOld: blockedHere.map(({ baseUrl, oldest }) => ({ server: baseUrl, name: infos[baseUrl]?.name ?? hostOf(baseUrl), oldest })),
       others: ordered.length + waiting.length > 0,
@@ -2293,9 +2292,9 @@ function stored(key: string): string | null {
  * an app focuses (dont-fight-the-os, #226). The shell does it, as the tray's
  * Show Linger does, so the page is told it's seen again (#594).
  */
-function bringForward(): void {
+async function bringForward(): Promise<void> {
   if (!isTauri() || document.hasFocus()) return;
-  void invoke("next_show_list").catch(() => undefined);
+  await invoke("next_show_list").catch(() => undefined);
 }
 
 /**

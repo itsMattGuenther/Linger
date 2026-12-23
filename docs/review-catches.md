@@ -1270,7 +1270,7 @@ on a world that has changed.
   so the Mac check's screenshots show only the sign-in window, never a
   conversation's window or the list unfolded. *Changed:* a conversation's bar
   has its own Mac rule (`ChatView.css`), and beside the list it starts at 0.
-- **#1101 (11 catches): a failed update that nobody was told about.** Who pressed
+- **#1101 (15 catches): a failed update that nobody was told about.** Who pressed
   Restart now was known only to the one try it started. It was forgotten when
   the try waited for voice, when Linger was already restarting by itself, and
   when the foot had no line to say it on (a release's first day, or after Not
@@ -1280,11 +1280,14 @@ on a world that has changed.
   open to others on the computer. A press in the tray with the list hidden
   showed nothing till the installer, and Settings opened partway offered the
   button again. The last, a press during Linger's own restart leaving the
-  installer hidden, was accepted. Caught by the fresh review in two rounds, then
-  Greptile. *Missed because* each test pressed
-  once, with the line there and nothing else going on. *Changed:* the press is
-  kept until it's answered, whatever happens in between, and why it failed is
-  always drawn, with a test for each that fails without it.
+  installer hidden, was accepted. The fixes for those brought four more: where it
+  was pressed and how the list was then, both kept and both gone stale, and
+  Settings asking before it was listening, or being told what was true a moment
+  ago. Caught by the fresh review in three rounds and by Greptile. *Missed
+  because* each test pressed once, with the line there and nothing else going on,
+  and each fix kept one more thing about the press. *Changed:* the one thing kept
+  is that somebody pressed, until it's answered. How the list is, and what was
+  last said, are read when they're needed.
 
 ## A copy in another language, tested where the two agree
 

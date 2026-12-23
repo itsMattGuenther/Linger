@@ -852,6 +852,13 @@ test.describe("the server's version, for its host (#314)", () => {
   });
 });
 
+test("opened while a pressed update waits, Settings says so, and offers no second press (#1097)", async ({ page }) => {
+  await open(page, "?section=account&update&pressed");
+  const updates = page.getByRole("region", { name: "Updates" });
+  await expect(updates).toContainText("Waiting until you've left voice. Then Linger updates by itself.");
+  await expect(updates.getByRole("button", { name: "Restart now" })).toBeDisabled();
+});
+
 // Restart now in Settings goes to the list window, which knows about voice and
 // does the install; Settings hears how it went (#772, the #794 review), so a
 // failure is said there and the button comes back.
@@ -859,8 +866,6 @@ test("Restart now goes to the list window, and Settings shows how it went (#772)
   await open(page, "?section=account&update");
   const updates = page.getByRole("region", { name: "Updates" });
   const restart = updates.getByRole("button", { name: "Restart now" });
-  // One pressed before this window opened is asked after (#1097).
-  await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "updatestep" });
   await restart.click();
   await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "update" });
   await expect(restart).toBeDisabled();

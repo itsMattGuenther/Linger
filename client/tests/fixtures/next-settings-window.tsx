@@ -119,6 +119,14 @@ const desktop = fakeDesktop({
   waiting: query.has("waiting") ? [GONE] : [],
   infos: query.has("servers") ? serverInfo : {},
   ownerState: { ...night, me, users: night.users.map((user) => (user.id === me.id ? me : cohost && user.id === people.eli.id ? { ...user, is_host: true } : user)), blocked, reports },
+  // `?pressed`: an update was pressed for before this window opened, and waits
+  // for you to leave voice (#1097). The list says so once, when it's asked.
+  slowToListen: query.has("pressed") ? ["next:update-said"] : [],
+  intents: {
+    updatestep: () => {
+      if (query.has("pressed")) desktop.deliver("next:update-said", { v: 1, step: { kind: "waiting", why: "voice" }, problem: null });
+    },
+  },
   asks: {
     "next:notify": (asked) => {
       if (query.has("refuse")) return { problem: "The server is busy." };

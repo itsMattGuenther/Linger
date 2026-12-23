@@ -1874,6 +1874,8 @@ test("why an update didn't happen is said on its line (#772)", async ({ page }) 
 // From the press until Linger closes, the foot says what's happening (#1097).
 /** What the list last told Settings about an update somebody pressed for. */
 const told = async (page: Page) => (await did(page)).filter((line) => line.startsWith("emit next:update-said")).at(-1) ?? "";
+/** How often the list was brought up from the tray. */
+const shows = async (page: Page) => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
 const starting = "Getting the update ready";
 const downloading = (percent: number | null) => ({ kind: "downloading", version: "0.4.1", percent }) as const;
 
@@ -1957,30 +1959,38 @@ test("an update asked for in Settings while you're in voice says at the foot tha
   await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
 });
 
-test("pressed in the tray with the list hidden, the list comes up to say how far it is, and goes back to the tray; pressed in Settings, it stays hidden (#1097)", async ({ page }) => {
+test("pressed in the tray, a hidden list comes up to say how far it is, and is there in the new version (#1097)", async ({ page }) => {
   await open(page, "?one&update&updatehold&intray");
   await expect(updates(page)).toHaveCount(1);
-  const shows = async () => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
   // The page has the focus in a test, which a hidden window never has.
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  await page.evaluate(() => window.core?.tray("update"));
+  await expect.poll(() => shows(page)).toBe(1);
+  await expect(updates(page)).toContainText(starting);
+  await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
+});
+
+test("pressed in Settings, a hidden list stays hidden, and comes up only to say why it didn't happen (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold&intray");
+  await expect(updates(page)).toHaveCount(1);
   await page.evaluate(() => {
     document.hasFocus = () => false;
   });
   await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
   await expect.poll(() => installs(page)).toEqual(["update_now tray"]);
-  await page.evaluate(() => window.core?.updateFails("offline."));
-  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
-  expect(await shows()).toBe(0);
+  expect(await shows(page)).toBe(0);
+  // Pressed again in the tray, and the list closed again: still said.
   await page.evaluate(() => window.core?.tray("update"));
-  await expect.poll(shows).toBe(1);
-  await expect(updates(page)).toContainText(starting);
-  await expect.poll(() => installs(page)).toEqual(["update_now tray", "update_now tray"]);
-  // Closed again by the time it fails: it comes up to say why.
+  await expect.poll(() => shows(page)).toBe(1);
   await page.evaluate(() => {
     window.core?.hide();
     window.core?.updateFails("offline.");
   });
   await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
-  await expect.poll(shows).toBe(2);
+  await expect.poll(() => shows(page)).toBe(2);
+  expect(await installs(page)).toHaveLength(1);
 });
 
 test("Settings opened partway hears where a pressed update is, and why it didn't happen, and nothing when there's none (#1097)", async ({ page }) => {
@@ -2020,21 +2030,20 @@ test("pressed in the tray after Not now, a failure is said on the line it brings
   await expect(updates(page)).toHaveCount(0);
 });
 
-test("a press in the tray that waits for voice says so in the list, and still goes back to the tray (#1097)", async ({ page }) => {
+test("a press in the tray that waits for voice says so in the list, which is still there afterwards (#1097)", async ({ page }) => {
   await open(page, "?one&update&updatehold&intray");
   const bar = await joinVoice(page);
   await page.evaluate(() => {
     document.hasFocus = () => false;
     window.core?.hide();
   });
-  const shows = async () => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
-  const before = await shows();
+  const before = await shows(page);
   await page.evaluate(() => window.core?.tray("update"));
   await expect(updates(page)).toContainText("Waiting until you've left voice");
-  await expect.poll(shows).toBe(before + 1);
+  await expect.poll(() => shows(page)).toBe(before + 1);
   await page.evaluate(() => window.core?.tray("leave"));
   await expect(bar).toHaveCount(0);
-  await expect.poll(() => installs(page)).toEqual(["update_now tray"]);
+  await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
 });
 
 test("pressed while Linger is restarting by itself, it's answered, and tried again if that comes to nothing (#1097)", async ({ page }) => {

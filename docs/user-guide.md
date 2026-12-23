@@ -1568,8 +1568,7 @@ day. From the moment you press it, Linger says what it's doing where the button
 was: downloading, with a bar, then installing. Then it closes and opens again
 by itself. On Windows, a small installer window shows while it's closed. If
 you pressed it in Settings while in voice, it waits until you've left. If you
-pressed it in the tray, the list opens to show you, and the new version starts
-back in the tray.
+pressed it in the tray, your list opens to show you.
 
 **The .deb, .rpm and .msi** need your computer's password to install, so they
 download by themselves but wait for you: the foot of your list says **Linger

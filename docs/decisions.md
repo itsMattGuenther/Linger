@@ -2003,7 +2003,9 @@ AppImage is about 100 MB, the setup.exe about 8.
 - **Every step is said where the button was**: getting ready, downloading with a
   bar, installing, waiting for you to leave voice, or why it didn't happen. It's
   at the foot of the list and in Settings whichever was pressed. Pressed in the
-  tray, the list comes up to say it, and the new version goes back to the tray.
+  tray, the list comes up to say it, and it's there in the new version too: the
+  one thing kept about a press is that there was one. Keeping where it was
+  pressed and how the list was then went stale three times over in review.
 - **The setup.exe shows its window when somebody pressed**, and only then. It has
   a progress bar, asks nothing and closes by itself. An update nobody pressed for
   still shows none. The .msi always showed its own.
