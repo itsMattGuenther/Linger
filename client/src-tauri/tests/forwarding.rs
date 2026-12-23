@@ -625,6 +625,7 @@ async fn heard_after(quiet: Quiet, minutes: u32) -> Result<(), String> {
         return Err(format!("{quiet:?}: B never heard A in the first place"));
     }
 
+    let paused_before = call.recorder.1.lock().unwrap().len();
     let controls = |muted, deafened| VoiceControls { muted, deafened };
     match quiet {
         Quiet::Muted => call.a.set_controls(controls(true, false)).await,
@@ -660,7 +661,8 @@ async fn heard_after(quiet: Quiet, minutes: u32) -> Result<(), String> {
         ));
     }
     // Told by A's own clock, which is what tells it from a late packet (#462).
-    if call.recorder.1.lock().unwrap().is_empty() {
+    // One told before the quiet, as the call started, doesn't count.
+    if call.recorder.1.lock().unwrap().len() == paused_before {
         return Err(format!("{quiet:?}: after {minutes} minutes, no pause told"));
     }
     call.a.leave().await;
