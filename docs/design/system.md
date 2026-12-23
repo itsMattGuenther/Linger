@@ -975,7 +975,7 @@ set once:
   not its press, so it never lands on what was under it (#704). Back is the
   caller's (`useBackButton`), since the kit doesn't know the shell.
 
-### Notice, VoiceGlyph, Swatch, Spinner
+### Notice, VoiceGlyph, Swatch, Spinner, Progress
 
 - **`Notice`** is a card that comes and goes on its own: "Callie came into
   #general". It is `role="status"`, and the text ends in "…".
@@ -986,6 +986,10 @@ set once:
   around a chosen one is drawn in its own color.
 - **`Spinner`** is the busy mark inside a `Button`, and the mark on a
   connection line at the list's foot.
+- **`Progress`** is how much of something is done, for a wait whose end is
+  known: a bar as wide as what holds it and as tall as the `Slider`'s track,
+  filled in `--text-secondary`. Never the lamp, which means new. The words
+  beside it say what's happening.
 
 ### The list's foot
 
@@ -1015,18 +1019,30 @@ Under the lines, an update (#772) is a block of its own: the mark, a title in
 buttons on a row under them, with an `sm` × at the end when it can be put
 away. The words start on the lines' edge.
 
-- **Ready** (a copy that installs by itself, downloaded): calm, on the foot's
+- **Ready** (a copy that installs by itself, downloaded and a day old): calm, on the foot's
   own ground, since there's nothing to do. "Linger 0.5.4 is ready", "It
   installs the next time Linger starts, or while you're away from your
   computer." in `--text-muted`, and an outlined "Restart now", `unavailable`
   in voice or while sharing ("Not while you're in voice."). Nothing is said
-  before the update is downloaded: on its day's wait, there's nothing to do.
+  before its day is up, though it's downloaded sooner (#1097): there's nothing
+  to do. The same goes for a copy that needs a password, and for the tray.
 - **Out** (a copy somebody has to update: one that needs a password, or one
   the system updates): lit, like a DM nobody has read, since it's news and
   needs doing. "Linger 0.5.4 is out", the release's one line, and for a
   system's copy "It comes with your next system update." in `--text-muted`. A
   `primary` "Update" for a copy that needs a password, an outlined "What's
   new", and × ("Not now") puts it off until tomorrow, on this computer.
+- **On its way** (#1097), once somebody has pressed, here, in Settings or in
+  the tray: calm, in place of the block it was pressed on, with a `Spinner` for
+  its mark and no button. What's happening is the title, and what's next is in
+  `--text-muted`. "Getting the update ready", "Downloading Linger 0.5.4" with a
+  `Progress` bar under it when the size is known, then "Installing Linger
+  0.5.4", each with "Then Linger closes and opens again by itself.", or that
+  the computer asks for your password first. Pressed in Settings while you're
+  in voice: "Waiting until you've left voice", with the download mark, since
+  nothing's moving. Settings → Updates says the same, with the same bar. If it
+  doesn't happen, the block and its button are back, with why; pressed in the
+  tray with the list hidden, the list comes up to say so.
 - **Just installed**: lit, with the check mark: "You're on Linger 0.5.4", the
   one line, "What's new", and × ("Close"). Once, on the first start of a new
   version.
@@ -1040,7 +1056,8 @@ away. The words start on the lines' edge.
   in `--text-muted`, a phone "Update Linger from Google Play." or "Update Linger
   from the App Store.", and a copy that can't update itself where to get a new one.
   No ×: the server can't be used until Linger's updated, so there's nothing to
-  put off. Several such servers share one block, named together ("Casa da
+  put off. Pressed, how far it is takes the button's place in this block.
+  Several such servers share one block, named together ("Casa da
   Ribeira and Pinecone need a newer Linger"). While it shows, the ready and out
   blocks don't: they'd say the same thing again, less urgently.
 

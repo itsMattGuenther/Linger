@@ -58,6 +58,7 @@ does.
 | A DM header's refused knock: on the line where their status was when it fits, in Knock's `note` bubble when it doesn't (420 and 360), each sentence whole, inside the window, announced, gone after eight seconds, and never "Knocked" | `next-chat-window.spec.ts` › a knock the server refuses; a refused knock's reason is in Knock's bubble |
 | A `Select` is named by its label, keeps the choice, links its help, and a disabled one refuses | `kit.spec.ts` › a drop-down is named by its label |
 | A `Slider` says it was let go of once per drag, click or key release, never per step, and never for a press that moved nothing | `kit.spec.ts` › a slider says once when it's let go of |
+| A `Progress` bar is as full as the percent it gives a screen reader | `kit.spec.ts` › a progress bar is as full as it says |
 | A `wide` `SettingRow` puts its control on a line of its own, as wide as the row | `kit.spec.ts` › a wide setting puts its slider on a line of its own |
 | Compact `ChoiceCards` sit side by side with their titles on one line | `kit.spec.ts` › compact choice cards sit side by side |
 | Settings: sections per scope (Hosting only for the host, Servers only with several), the sidebar's keyboard, every save saying how it went, Escape backing out to its button, and at 720 and 560 wide every control 24/32/40, nothing clipped or past the edge, labels and choices on one edge | `next-settings.spec.ts` |

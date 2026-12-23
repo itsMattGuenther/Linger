@@ -863,11 +863,22 @@ test("Restart now goes to the list window, and Settings shows how it went (#772)
   await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "update" });
   await expect(restart).toBeDisabled();
   // In voice: it waits for you to leave, and says so.
-  await page.evaluate(() => window.shell?.updateSaid({ problem: null, waiting: true }));
-  await expect(updates).toContainText("it waits until you've left");
+  await page.evaluate(() => window.shell?.updateSaid({ step: { kind: "waiting", why: "voice" }, problem: null }));
+  await expect(updates).toContainText("Waiting until you've left voice. Then Linger updates by itself.");
   await expect(restart).toBeDisabled();
+  // On its way: how far, with a bar (#1097).
+  const bar = updates.getByRole("progressbar", { name: "Downloading Linger 0.4.0" });
+  for (const percent of [0, 62]) {
+    await page.evaluate((at) => window.shell?.updateSaid({ step: { kind: "downloading", version: "0.4.0", percent: at }, problem: null }), percent);
+    await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
+  }
+  await expect(restart).toBeDisabled();
+  // No size from the server: the words, and no bar pretending to know.
+  await page.evaluate(() => window.shell?.updateSaid({ step: { kind: "downloading", version: "0.4.0", percent: null }, problem: null }));
+  await expect(bar).toHaveCount(0);
+  await expect(updates).toContainText("Downloading Linger 0.4.0. Then Linger closes and opens again by itself.");
   // It didn't happen: why, and the button back to try again.
-  await page.evaluate(() => window.shell?.updateSaid({ problem: "The network is down.", waiting: false }));
-  await expect(updates).toContainText("The network is down.");
+  await page.evaluate(() => window.shell?.updateSaid({ step: null, problem: "the network is down." }));
+  await expect(updates).toContainText("Couldn't update: the network is down.");
   await expect(restart).toBeEnabled();
 });

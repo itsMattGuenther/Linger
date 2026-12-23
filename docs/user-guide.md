@@ -1550,9 +1550,9 @@ apps. Everything below is about a computer.
 Linger updates itself. There's nothing to turn on, and nothing to do:
 
 1. It looks for a new version when it starts, and twice a day while it runs.
-2. A day after a new version comes out, it downloads it in the background and
-   checks it against the project's signing key. The foot of your list then
-   says **Linger 0.5.4 is ready**.
+2. It downloads a new version in the background and checks it against the
+   project's signing key. A day after the version came out, the foot of your
+   list says **Linger 0.5.4 is ready**.
 3. It installs it the next time Linger starts ("Updating to Linger 0.5.4…"
    for a few seconds), or, if you leave Linger running, after half an hour
    with nobody using it. It never restarts while you're in voice or sharing
@@ -1564,12 +1564,19 @@ Linger updates itself. There's nothing to turn on, and nothing to do:
 Don't want to wait? Press **Restart now** at the foot of the list, in the
 tray's menu (**Restart to update Linger**), or in **Settings → Account & App
 → Updates**, which also has **Check again**. Restart now doesn't wait the
-day.
+day. From the moment you press it, Linger says what it's doing where the button
+was: downloading, with a bar, then installing. Then it closes and opens again
+by itself. On Windows, a small installer window shows while it's closed. If
+you pressed it in Settings while in voice, it waits until you've left.
 
 **The .deb, .rpm and .msi** need your computer's password to install, so they
 download by themselves but wait for you: the foot of your list says **Linger
-0.5.4 is out**, with **Update**, which asks for the password. **Not now** puts
-it off until tomorrow.
+0.5.4 is out**, with **Update**, which asks for the password and then says how
+it's going in the same way. **Not now** puts it off until tomorrow.
+
+**On Fedora 45**, Linger 0.5.7 and older can't install an update: Update asks
+for the password and then fails. Install the newer `.rpm` by hand once
+([Linux packages](#linux-packages)). From then on, Update works.
 
 **Arch and Omarchy package:** there is nothing to do in the app. New versions
 arrive with your system updates. The foot of your list says when one is out,

@@ -105,6 +105,19 @@
   user-select: text;
 }
 
+/* How far an update is (#1097): the bar, with the same air above and below. */
+.nx-update-bar {
+  padding: var(--space-1) 0;
+}
+
+/* The same under a server that needs a newer app, where its button was. */
+.nx-update-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  margin-top: var(--space-2);
+}
+
 .nx-update-actions {
   display: flex;
   flex-wrap: wrap;

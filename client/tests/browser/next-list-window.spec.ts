@@ -1871,6 +1871,117 @@ test("why an update didn't happen is said on its line (#772)", async ({ page }) 
   await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: The network is down.");
 });
 
+// From the press until Linger closes, the foot says what's happening (#1097).
+/** What the list last told Settings about an update somebody pressed for. */
+const told = async (page: Page) => (await did(page)).filter((line) => line.startsWith("emit next:update-said")).at(-1) ?? "";
+const starting = "Getting the update ready";
+const downloading = (percent: number | null) => ({ kind: "downloading", version: "0.4.1", percent }) as const;
+
+test("Restart now says at once that it's under way, then how far the download is, then that it's installing (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold");
+  const block = updates(page);
+  await block.getByRole("button", { name: "Restart now" }).click();
+  // The button's place says it: one block, calm, with nothing to press.
+  await expect(block).toHaveCount(1);
+  await expect(block).toContainText(starting);
+  await expect(block).not.toHaveAttribute("data-lit", "yes");
+  await expect(block.getByRole("button")).toHaveCount(0);
+  const bar = block.getByRole("progressbar", { name: "Downloading Linger 0.4.1" });
+  for (const percent of [0, 40, 100]) {
+    await page.evaluate((step) => window.core?.updateStep(step), downloading(percent));
+    await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
+    // Settings hears the same, wherever it was pressed.
+    await expect.poll(() => told(page)).toContain(`"step":{"kind":"downloading","version":"0.4.1","percent":${percent}}`);
+  }
+  await expect(block).toContainText("Then Linger closes and opens again by itself.");
+  await page.evaluate(() => window.core?.updateStep({ kind: "installing", version: "0.4.1", password: false }));
+  await expect(block).toContainText("Installing Linger 0.4.1");
+  await expect(bar).toHaveCount(0);
+});
+
+test("a download in the background shows nothing until somebody presses, and nothing after a failure's been said (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold");
+  const block = updates(page);
+  await page.evaluate((step) => window.core?.updateStep(step), downloading(10));
+  await page.waitForTimeout(200);
+  await expect(block).toContainText("Linger 0.4.1 is ready");
+  // Pressed in the middle of one: that one's progress is what's shown.
+  await block.getByRole("button", { name: "Restart now" }).click();
+  await expect(block).toContainText(starting);
+  await page.evaluate((step) => window.core?.updateStep(step), downloading(11));
+  await expect(block.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "11");
+  await page.evaluate(() => window.core?.updateFails("the download stopped."));
+  await expect(block.getByRole("alert")).toHaveText("Couldn't update: the download stopped.");
+  await expect.poll(() => told(page)).toContain('"step":null,"problem":"the download stopped."');
+  await expect(block.getByRole("button", { name: "Restart now" })).toBeEnabled();
+  // One that arrives late changes nothing.
+  await page.evaluate((step) => window.core?.updateStep(step), downloading(12));
+  await page.waitForTimeout(200);
+  await expect(block.getByRole("alert")).toHaveText("Couldn't update: the download stopped.");
+  await expect(block.getByRole("progressbar")).toHaveCount(0);
+});
+
+test("on a release's first day the foot and the tray offer nothing, though it's here, and a press in Settings shows at the foot too (#1097)", async ({ page }) => {
+  await open(page, "?one&update=firstday&updatehold");
+  await expect.poll(() => did(page)).toContain("update_check");
+  await page.waitForTimeout(300);
+  await expect(page.locator("[data-screen='list-notes']")).toHaveCount(0);
+  expect(await trayUpdate(page)).not.toContain("update");
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
+  await expect(updates(page)).toContainText(starting);
+  await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
+});
+
+test("a copy that needs a password says the computer is about to ask for it (#1097)", async ({ page }) => {
+  await open(page, "?one&update=password&updatehold");
+  await updates(page).getByRole("button", { name: "Update", exact: true }).click();
+  await page.evaluate(() => window.core?.updateStep({ kind: "installing", version: "0.4.1", password: true }));
+  await expect(updates(page)).toContainText("Your computer asks for your password, then Linger closes and opens again by itself.");
+});
+
+test("an update asked for in Settings while you're in voice says at the foot that it's waiting (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold");
+  const bar = await joinVoice(page);
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
+  await expect(updates(page)).toContainText("Waiting until you've left voice");
+  await expect(updates(page)).toContainText("Then Linger updates by itself.");
+  expect(await told(page)).toContain('"step":{"kind":"waiting","why":"voice"}');
+  await page.evaluate(() => window.core?.tray("leave"));
+  await expect(bar).toHaveCount(0);
+  await expect(updates(page)).toContainText(starting);
+  await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
+});
+
+test("pressed in the tray with the list hidden, a failure brings the list up to say so; pressed in Settings, it doesn't (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold&intray");
+  await expect(updates(page)).toHaveCount(1);
+  const shows = async () => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
+  // The page has the focus in a test, which a hidden window never has.
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
+  await expect.poll(() => installs(page)).toEqual(["update_now tray"]);
+  await page.evaluate(() => window.core?.updateFails("offline."));
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
+  expect(await shows()).toBe(0);
+  await page.evaluate(() => window.core?.tray("update"));
+  await expect.poll(() => installs(page)).toEqual(["update_now tray", "update_now tray"]);
+  await page.evaluate(() => window.core?.updateFails("offline."));
+  await expect.poll(shows).toBe(1);
+});
+
+test("Update now for a server that needs a newer app says how far it is there, and only there (#1097)", async ({ page }) => {
+  await open(page, "?tooold&updatehold");
+  const block = tooOld(page);
+  await block.getByRole("button", { name: "Update now" }).click();
+  await page.evaluate((step) => window.core?.updateStep(step), downloading(70));
+  await expect(block.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "70");
+  await expect(block).toContainText("needs a newer Linger");
+  await expect(block.getByRole("button", { name: "Update now" })).toHaveCount(0);
+  await expect(updates(page)).toHaveCount(1);
+});
+
 test("left for half an hour, Linger restarts by itself to install it, without taking the focus (#772)", async ({ page }) => {
   await page.clock.install();
   await open(page, "?one&update");

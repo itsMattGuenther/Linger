@@ -49,6 +49,7 @@ import type { Report } from "../../src/generated/Report";
 import type { ServerInfo } from "../../src/generated/ServerInfo";
 import { serverState } from "../../src/lib/gateway";
 import { SettingsWindow } from "../../src/next/app/settings/SettingsWindow";
+import type { UpdateSaid } from "../../src/next/core/updates";
 import "../../src/next/styles/app.css";
 import { fakeDesktop, json } from "./next/desktop";
 import { NOW, SERVER, SERVER_NAME, evening, messages, people } from "./next/evening";
@@ -270,8 +271,8 @@ declare global {
       signedOut: (server: string) => void;
       /** The list window says your servers' order or Quiet changed. */
       prefs: (prefs: { order: string[]; quiet: string[] }) => void;
-      /** The list window says how a Restart now went (#794 review). */
-      updateSaid: (said: { problem: string | null; waiting: boolean }) => void;
+      /** The list window says where an update is, or how it went (#794 review, #1097). */
+      updateSaid: (said: Omit<UpdateSaid, "v">) => void;
       /** The list window says which saved servers it hasn't reached yet, the `n`th time that changed (#1040). */
       waiting: (servers: string[], n: number) => void;
       /** The person turns Linger on or off under macOS's Input Monitoring, in System Settings (#1061). */

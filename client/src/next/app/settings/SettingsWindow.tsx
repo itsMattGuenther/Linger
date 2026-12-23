@@ -37,7 +37,7 @@ import {
 import { loadVoicePrefs, onWindows, saveVoicePrefs, type VoicePrefs } from "../../../lib/voice";
 import { MIC_TEST_IDLE, type MicTester, micTestNext, micTestProblem, shellMicTester } from "../../core/micTest";
 import { ask, OWNER, PROTOCOL, tauriBus } from "../../core/bus";
-import { UPDATE_SAID, type UpdateSaid } from "../../core/updates";
+import { UPDATE_SAID, type UpdateProgress, type UpdateSaid } from "../../core/updates";
 import { loadArrivalCards, saveArrivalCards } from "../../core/arrivals";
 import { loadDmAlerts, saveDmAlerts } from "../../core/dmAlerts";
 import { refusal, setStartsAtSignIn, START_GUIDE_URL, type StartAtSignIn, startsAtSignIn, unanswered } from "../../core/autostart";
@@ -452,7 +452,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   const [version, setVersion] = useState<string | null>(null);
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [looking, setLooking] = useState(false);
-  const [asked, setAsked] = useState(false);
+  const [updateStep, setUpdateStep] = useState<UpdateProgress | null>(null);
   const [updateProblem, setUpdateProblem] = useState<string | null>(null);
   const checkAgain = useCallback(() => {
     setLooking(true);
@@ -465,16 +465,17 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     // A phone app has no update check to ask (SPEC §4.15).
     if (!phone) checkAgain();
   }, [checkAgain, phone]);
-  // How a Restart now went, from the list window, which did it (#794
-  // review): waiting while you're in voice, or why it didn't happen, and
-  // the button back. Gone well, Linger restarts and there's nothing to say.
+  // Where an update is, from the list window, which does it (#794 review,
+  // #1097): waiting while you're in voice, downloading, installing; then why
+  // it didn't happen, and the button back. Gone well, Linger restarts and
+  // there's nothing to say.
   useEffect(
     () =>
       listening<UpdateSaid>(UPDATE_SAID, (said) => {
-        if (said.v !== PROTOCOL || said.waiting) return;
-        setAsked(false);
+        if (said.v !== PROTOCOL) return;
+        setUpdateStep(said.step);
         setUpdateProblem(said.problem);
-        if (said.problem === null) checkAgain();
+        if (said.step === null && said.problem === null) checkAgain();
       }),
     [checkAgain],
   );
@@ -864,15 +865,18 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
           : {
               check,
               looking,
-              asked,
+              step: updateStep,
               problem: updateProblem,
               checkAgain,
               // The list installs it (#772): it knows whether you're in voice,
-              // and says how it went (UPDATE_SAID).
+              // and says where it is and how it went (UPDATE_SAID).
               install: () => {
-                setAsked(true);
+                setUpdateStep({ kind: "starting" });
                 setUpdateProblem(null);
-                void intend({ kind: "update" }).catch(() => setAsked(false));
+                void intend({ kind: "update" }).catch(() => {
+                  setUpdateStep(null);
+                  setUpdateProblem("the list window didn't answer. Try again.");
+                });
               },
               openNotes: (wanted) => openExternal(releaseNotesUrl(wanted)),
             },

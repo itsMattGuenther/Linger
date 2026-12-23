@@ -42,6 +42,16 @@ empties the list (`docs/releasing.md`).
   silent, nobody heard you until you left voice and joined again. It has been
   so since 0.4.9. Only the person who was quiet needs the new version, and
   servers don't need an update.
+- **Restart now says what it's doing** (#1097): on Windows and on Linux's
+  AppImage, .deb and .rpm, Linger says it's downloading, with a bar, then
+  installing, where the button was, and on Windows the installer's window shows
+  while Linger is closed. New versions are downloaded ahead, so there's less to
+  wait for. The version you update *from* is the one that shows it, so people
+  see it from the release after this one: say so in the notes.
+- **Update works on Fedora 45** (#1097): its `rpm` refused every update after
+  asking for the password. The fix is in the new version, so a copy already on
+  Fedora 45 installs this one by hand, once: download the .rpm and
+  `sudo dnf install` it. Older Fedoras update as before.
 
 ## Written down, not planned
 

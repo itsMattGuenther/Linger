@@ -60,7 +60,9 @@ then upgrades to the newly built package with the updater's installer mode
 (without app relaunch). Cases cover untouched, renamed, moved between personal
 and public desktops, and deleted shortcuts, plus a fresh install of the new
 package, and an NSIS update and uninstall that meet a program something else
-has open ([#568](#a-busy-program-during-an-update-568-2026-10-11)). It verifies shortcut identity, the installed executable's version,
+has open ([#568](#a-busy-program-during-an-update-568-2026-10-11)), and an NSIS
+update somebody pressed for, whose window has to show and close by itself
+(#1097; an update nobody pressed for must show none). It verifies shortcut identity, the installed executable's version,
 MSI uninstall-link validity and uninstall cleanup. Installer logs are uploaded
 with the workflow evidence. This isolates installer behavior; it does not
 repeat signature download verification or a real user's update session.

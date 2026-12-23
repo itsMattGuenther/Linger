@@ -198,16 +198,18 @@ won't go away on a re-run: look into it first.
 **4. Publish it.** Publishing is what makes installed copies see the update, and
 it is a person's click on purpose. Linger updates itself (#772): a day after you
 publish, every copy the setup.exe or the AppImage installed installs it on its
-own, at its next start or while nobody's using it. The day counts from
+own, at its next start or while nobody's using it. Copies download it before
+that, as soon as they see it (#1097), but install it only then. The day counts from
 publishing, not building: until then `latest.json` says it isn't published
 (a date in 2999, `updater-urls.mjs`), and `updater-date.yml` dates it when you
 click. Check that run went green: without it nothing installs by itself,
 though Restart now still works. Re-running `updater-json` after publishing
 is safe: it keeps the publishing date. **Use that day.** Press Restart now in your own Linger (Settings →
-Account & App, or the foot of the list once it's downloaded) and check the
-release in real use. If it's bad, mark it a pre-release before the day is
+Account & App; the foot of the list offers it only once the day is up) and
+check the release in real use. If it's bad, mark it a pre-release before the day is
 out: `releases/latest` then points at the release before, so no copy sees it
-any more (the copies that pressed Restart now keep it until a fixed release).
+any more, and one that has it downloaded lets it go (the copies that pressed
+Restart now keep it until a fixed release).
 Anybody who presses Restart now goes early by choice. It also starts the Arch package job (below),
 and it moves new servers on: `deploy/setup.sh` fetches its files from the
 newest release's tag (#507), and they go with that tag's image. So check the

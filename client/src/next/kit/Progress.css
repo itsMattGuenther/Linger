@@ -1,0 +1,31 @@
+/* A track the Slider's height, filled from the left in a plain ink. */
+.k-progress {
+  display: block;
+  width: 100%;
+  height: var(--slider-track);
+  border-radius: var(--radius-pill);
+  background: var(--surface-control);
+  box-shadow: inset 0 0 0 1px var(--surface-control-edge);
+  overflow: hidden;
+}
+
+.k-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-secondary);
+}
+
+/* High contrast: both parts in system colors, or they'd be repainted into the
+   background. */
+@media (forced-colors: active) {
+  .k-progress {
+    forced-color-adjust: none;
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+
+  .k-progress > span {
+    background: Highlight;
+  }
+}

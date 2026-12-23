@@ -41,12 +41,16 @@
  *
  * Updates (#772): `?update` has 0.4.1 downloaded and ready, on a copy that
  * installs by itself; `?update=waiting` has it on its day's wait until
- * `window.core.downloaded()`; `?update=password` is a copy that needs a
+ * `window.core.downloaded()`; `?update=firstday` has it downloaded a minute
+ * after it came out (#1097); `?update=password` is a copy that needs a
  * password to install; `?update=arch` one pacman owns. Otherwise this is the
  * newest. Installing is written down as `update_now <how it comes back>` and
  * never answers, as a restart wouldn't (`?updatefail` has it refused, and
  * `?updatebusy` has the shell find you in voice the first time, answered at
- * `window.core.answerBusy()`).
+ * `window.core.answerBusy()`; `?updatehold` holds each one until
+ * `window.core.updateFails(why)`, and `window.core.updateStep(step)` says how
+ * far it is, as the shell does, #1097). `?intray` has the list hidden in the
+ * tray, as far as the shell says.
  * `?pending` has 0.4.1 waiting for this start, whose install fails, as
  * offline, at `window.core.installFailed()`. `?updated` is the first start after an update, to the
  * version `release-line.json` names. `?behind` has The Good Company, which
@@ -138,6 +142,7 @@ import type { Message } from "../../src/generated/Message";
 import type { Report } from "../../src/generated/Report";
 import type { User } from "../../src/generated/User";
 import type { VoicePeer } from "../../src/generated/VoicePeer";
+import type { UpdateStep } from "../../src/lib/updates";
 import { json, served } from "./next/desktop";
 import { customEmoji, SERVER, SERVER_NAME, evening, messages, people, withLongWords } from "./next/evening";
 import { collections, fakeMedia, fakeSearch } from "./next/finds";
@@ -158,6 +163,8 @@ let updateDownloaded = query.get("update") !== "waiting";
 /** Whether `?updatebusy` has been asked yet, and how its busy answer is given. */
 let busyAnswered = false;
 let answerBusy: (() => void) | null = null;
+/** How the install `?updatehold` is holding fails (#1097). */
+let updateFails: ((reason: string) => void) | null = null;
 /** The start-up install `?pending` is waiting on, ended by `window.core.installFailed()`. */
 let installing: (() => void) | null = null;
 const did: string[] = [];
@@ -342,7 +349,7 @@ mockIPC((cmd, args) => {
       );
       return null;
     case "plugin:event|emit":
-      if (["next:signedout", "next:signedin", "next:serverprefs", "next:waiting"].includes(String(a.event))) note(`emit ${String(a.event)}:${JSON.stringify(a.payload)}`);
+      if (["next:signedout", "next:signedin", "next:serverprefs", "next:waiting", "next:update-said"].includes(String(a.event))) note(`emit ${String(a.event)}:${JSON.stringify(a.payload)}`);
       deliver(String(a.event), a.payload);
       return null;
     case "plugin:event|emit_to": {
@@ -441,7 +448,7 @@ mockIPC((cmd, args) => {
       const kind = query.get("update");
       if (kind === null) return { kind: "current", silent: true };
       if (kind === "arch") return { kind: "managed", by: "pacman", newer: { version: "0.4.1", line } };
-      return { kind: "newer", version: "0.4.1", line, published: 0, downloaded: updateDownloaded, silent: kind !== "password" };
+      return { kind: "newer", version: "0.4.1", line, published: kind === "firstday" ? Date.now() - 60_000 : 0, downloaded: updateDownloaded, silent: kind !== "password" };
     }
     case "update_now":
       note(`update_now ${String(a.comeBack)}${a.automatic === true ? " automatic" : ""}`);
@@ -452,6 +459,11 @@ mockIPC((cmd, args) => {
         busyAnswered = true;
         return new Promise((done) => {
           answerBusy = () => done({ kind: "busy" });
+        });
+      }
+      if (query.has("updatehold")) {
+        return new Promise((done) => {
+          updateFails = (reason) => done({ kind: "failed", reason });
         });
       }
       return query.has("updatefail") ? { kind: "failed", reason: "The network is down." } : new Promise(() => undefined);
@@ -466,7 +478,7 @@ mockIPC((cmd, args) => {
       return query.has("behind") ? "0.4.1" : null;
     // Whether the list window is on screen (#772: how Linger comes back after an update).
     case "plugin:window|is_visible":
-      return true;
+      return !query.has("intray");
     case "gateway_disconnect":
       note(`disconnect ${String(a.baseUrl)}`);
       return null;
@@ -580,6 +592,10 @@ declare global {
       tray: (action: string) => void;
       /** The update `?update=waiting` waits for finished downloading (#772). */
       downloaded: () => void;
+      /** The desktop shell says how far an update has got (#1097), pressed for or in the background. */
+      updateStep: (step: UpdateStep) => void;
+      /** The install `?updatehold` is waiting on fails, with this reason (#1097). */
+      updateFails: (reason: string) => void;
       /** The start-up install `?pending` waits on fails, as offline (#772). */
       installFailed: () => void;
       /** The shell's busy answer `?updatebusy` holds comes back (#794 review). */
@@ -661,6 +677,8 @@ window.core = {
     updateDownloaded = true;
     deliver("next:update", null);
   },
+  updateStep: (step) => deliver("next:update-step", step),
+  updateFails: (reason) => updateFails?.(reason),
   installFailed: () => installing?.(),
   answerBusy: () => answerBusy?.(),
   talkKey: (edge) => deliver("next:talkkey", edge),

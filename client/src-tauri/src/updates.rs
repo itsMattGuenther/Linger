@@ -1,13 +1,20 @@
 //! Linger updates itself (#772, T-701).
 //!
 //! A copy that can update finds a new release (the list window asks at launch
-//! and every 12 hours), waits until the release is a day old, downloads it in
-//! the background, checks it against the project's signing key and keeps it on
-//! disk. It installs it the next time Linger starts (`update_install_pending`),
-//! or when the list window says now is a good time (`update_now`): Restart now,
-//! the tray's item, or the computer unused for half an hour. The list decides
-//! when, since only it knows whether somebody is in voice or sharing their
-//! screen. Nothing here restarts anybody on its own.
+//! and every 12 hours), downloads it in the background as soon as it's out,
+//! checks it against the project's signing key and keeps it on disk (#1097).
+//! Once the release is a day old it installs it the next time Linger starts
+//! (`update_install_pending`), or when the list window says now is a good time
+//! (`update_now`): Restart now, the tray's item, or the computer unused for
+//! half an hour. Restart now doesn't wait the day. The list decides when, since
+//! only it knows whether somebody is in voice or sharing their screen. Nothing
+//! here restarts anybody on its own.
+//!
+//! **A press is never silent** (#1097). How far a download has got and when the
+//! installer takes over go to the list window as they happen (`Step`), and it
+//! shows them where the button was. On Windows Linger has to close for the
+//! installer, so an update somebody pressed for shows the installer's own small
+//! window; one nobody pressed shows none (`hides_installer`).
 //!
 //! What a copy does depends on how it was installed (`How`):
 //! - **silent**: the Windows setup.exe (NSIS, installed per user) and the
@@ -39,15 +46,17 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::async_runtime::Mutex;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
+use tauri_plugin_updater::{Error as UpdaterError, Update, Updater, UpdaterBuilder, UpdaterExt};
 
 /// The updater's key in `tauri.conf.json`'s `plugins` table.
 const PLUGIN: &str = "updater";
@@ -68,6 +77,12 @@ const LINE_MAX: usize = 140;
 /// downloads, so it's one every release has.
 #[cfg(target_os = "macos")]
 const MAC_READS: &str = "linux-x86_64";
+
+/// How long the release feed or a download may say nothing before Linger gives
+/// up on it (#1097). With no limit, a connection that died without a word left
+/// a download waiting for good, and Restart now waiting with it. It's the time
+/// between two pieces, not the whole download: a slow one still finishes.
+const STALLED: Duration = Duration::from_secs(30);
 
 /// How long installing at start-up waits for the release feed. Offline, Linger
 /// starts as it is and tries again next time.
@@ -163,10 +178,31 @@ pub enum ComeBack {
     Tray,
 }
 
-/// One download at a time, whoever asked.
+/// One download at a time, whoever asked: a Restart now pressed while one runs
+/// in the background waits for that one and installs it, rather than fetching
+/// the same hundred megabytes a second time beside it (#1097).
 #[derive(Default)]
-pub struct Downloads {
-    busy: AtomicBool,
+pub struct Downloads(Mutex<()>);
+
+/// How far an update has got, for the list window (`next:update-step`, #1097).
+/// The background download says it too: the list shows it only once somebody
+/// has pressed, and a press can land in the middle of one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Step {
+    /// `percent` is nothing when the server didn't say how big it is.
+    Downloading {
+        version: String,
+        percent: Option<u8>,
+    },
+    /// The last thing said: on Windows, Linger ends moments later. `password`
+    /// is a copy whose installer asks for the computer's password first.
+    Installing { version: String, password: bool },
+}
+
+/// Tell the list window how far an update has got.
+fn tell(app: &AppHandle, step: Step) {
+    let _ = app.emit_to("main", "next:update-step", step);
 }
 
 /// Whether somebody is in voice or sharing a screen, as the list window last
@@ -191,6 +227,11 @@ fn busy(app: &AppHandle) -> bool {
 struct Kept {
     version: String,
     signature: String,
+    /// When the release came out, as the feed last said, in milliseconds, so
+    /// a start in its first day doesn't say it's updating and then not do it
+    /// (`pending`). Only for that: an install nobody pressed asks the feed.
+    #[serde(default)]
+    published: Option<i64>,
 }
 
 fn configured(config: Option<&Value>) -> bool {
@@ -248,13 +289,22 @@ fn how(app: &AppHandle) -> How {
     )
 }
 
-/// The updater, set up for this copy. The setup.exe installs with no window
-/// of its own: `/S` on top of the config's passive mode, which the .msi keeps,
-/// since it needs Windows' admin prompt (#772). `/R` (from passive mode)
-/// starts the new Linger once it's in.
-fn updater(app: &AppHandle, timeout: Option<Duration>) -> Result<Updater, String> {
+/// Whether the installer runs with no window of its own. Only the setup.exe
+/// can: the .msi needs Windows' admin prompt, so it always shows its bar, and
+/// Linux's installers have no window. And only for an update nobody pressed
+/// (#1097): Linger closes while the setup.exe runs, so after Restart now its
+/// window is the only thing left saying that anything is happening.
+fn hides_installer(bundle: Option<BundleType>, pressed: bool) -> bool {
+    matches!(bundle, Some(BundleType::Nsis)) && !pressed
+}
+
+/// The updater, set up for this copy. The config's passive mode has the
+/// Windows installers show a progress bar, ask nothing and close by
+/// themselves, and `/R` (from passive mode) starts the new Linger once it's
+/// in. `/S` on top hides the setup.exe's window (`hides_installer`).
+fn updater(app: &AppHandle, timeout: Option<Duration>, pressed: bool) -> Result<Updater, String> {
     let mut builder = feed(app);
-    if matches!(bundle_type(), Some(BundleType::Nsis)) {
+    if hides_installer(bundle_type(), pressed) {
         builder = builder.installer_arg("/S");
     }
     if let Some(timeout) = timeout {
@@ -334,6 +384,23 @@ fn keep(dir: &Path, kept: &Kept, bytes: &[u8]) -> io::Result<()> {
     let part = dir.join(format!("{KEPT_BYTES}.part"));
     std::fs::write(&part, bytes)?;
     std::fs::rename(&part, dir.join(KEPT_BYTES))?;
+    write_about(dir, kept)
+}
+
+/// Take the feed's date for what's kept, when it has moved: a release is dated
+/// again when it's published (`updater-date.yml`).
+fn redate(dir: &Path, published: Option<i64>) -> io::Result<()> {
+    let Some(held) = kept(dir) else {
+        return Ok(());
+    };
+    if held.published == published {
+        return Ok(());
+    }
+    write_about(dir, &Kept { published, ..held })
+}
+
+/// Say what the kept bytes are, written beside and moved into place.
+fn write_about(dir: &Path, kept: &Kept) -> io::Result<()> {
     let about = serde_json::to_vec(kept).map_err(io::Error::other)?;
     let part = dir.join(format!("{KEPT_ABOUT}.part"));
     std::fs::write(&part, about)?;
@@ -400,10 +467,14 @@ impl Store {
             .flatten()
     }
 
-    async fn keep(&self, about: Kept, bytes: Vec<u8>) -> Result<(), String> {
+    async fn keep(&self, about: Kept, bytes: Arc<Vec<u8>>) -> Result<(), String> {
         self.run(move |dir| keep(dir, &about, &bytes).map_err(|problem| problem.to_string()))
             .await
             .unwrap_or_else(|| Err("the update couldn't be kept".to_owned()))
+    }
+
+    async fn redate(&self, published: Option<i64>) {
+        let _ = self.run(move |dir| redate(dir, published)).await;
     }
 
     async fn forget(&self) {
@@ -463,35 +534,81 @@ async fn kept_bytes(app: &AppHandle, update: &Update) -> Option<Vec<u8>> {
     }
 }
 
+/// How much of a download is in, in whole percent. Nothing when the server
+/// didn't say how big it is; never past 100 when it said wrong.
+fn percent(done: u64, total: Option<u64>) -> Option<u8> {
+    let total = total.filter(|total| *total > 0)?;
+    let percent = (done.saturating_mul(100) / total).min(100);
+    u8::try_from(percent).ok()
+}
+
+/// Why a download didn't work, in words for whoever pressed Restart now. A
+/// connection that failed says so; the updater's own words for that name
+/// neither the problem nor what to do about it.
+fn download_problem(problem: &UpdaterError) -> String {
+    match problem {
+        UpdaterError::Reqwest(_) | UpdaterError::Network(_) => {
+            "the download stopped. Check your internet connection, then try again.".to_owned()
+        }
+        other => other.to_string(),
+    }
+}
+
+/// Download an update and keep it, telling the list window how far it is, once
+/// per whole percent. `download` checks the signature before it hands the
+/// bytes back. An update that can't be kept can still be installed now, so
+/// that's said beside the bytes rather than instead of them. The caller holds
+/// `Downloads`.
+async fn fetch(
+    app: &AppHandle,
+    update: &Update,
+) -> Result<(Arc<Vec<u8>>, Result<(), String>), UpdaterError> {
+    let step = |percent| Step::Downloading {
+        version: update.version.clone(),
+        percent,
+    };
+    let mut done = 0_u64;
+    let mut told = None;
+    tell(app, step(None));
+    let bytes = update
+        .download(
+            |piece, total| {
+                done = done.saturating_add(piece as u64);
+                let now = percent(done, total);
+                if now != told {
+                    told = now;
+                    tell(app, step(now));
+                }
+            },
+            || {},
+        )
+        .await?;
+    let bytes = Arc::new(bytes);
+    let about = Kept {
+        version: update.version.clone(),
+        signature: update.signature.clone(),
+        published: published_ms(update),
+    };
+    let kept = match Store::of(app) {
+        Some(store) => store.keep(about, Arc::clone(&bytes)).await,
+        None => Err("there's no cache folder to keep it in".to_owned()),
+    };
+    Ok((bytes, kept))
+}
+
 /// Download an update in the background and keep it, then tell the list
 /// window, which asks again and finds it ready. One at a time.
 fn download(app: &AppHandle, update: Update) {
-    if app.state::<Downloads>().busy.swap(true, Ordering::AcqRel) {
-        return;
-    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        // `download` checks the signature before it hands the bytes back.
-        let outcome = match update.download(|_, _| {}, || {}).await {
-            Ok(bytes) => match Store::of(&app) {
-                Some(store) => {
-                    store
-                        .keep(
-                            Kept {
-                                version: update.version.clone(),
-                                signature: update.signature.clone(),
-                            },
-                            bytes,
-                        )
-                        .await
-                }
-                None => Err("there's no cache folder to keep it in".to_owned()),
-            },
+        let downloads = app.state::<Downloads>();
+        let Ok(_one) = downloads.0.try_lock() else {
+            return;
+        };
+        let outcome = match fetch(&app, &update).await {
+            Ok((_, kept)) => kept,
             Err(problem) => Err(problem.to_string()),
         };
-        app.state::<Downloads>()
-            .busy
-            .store(false, Ordering::Release);
         match outcome {
             Ok(()) => {
                 let _ = app.emit_to("main", "next:update", ());
@@ -499,6 +616,100 @@ fn download(app: &AppHandle, update: Update) {
             Err(problem) => eprintln!("linger: couldn't download the update: {problem}"),
         }
     });
+}
+
+/// The bytes for an update somebody pressed for: the ones kept here, the ones
+/// a background download is bringing in (it's waited for), or fetched now.
+/// Fetched now, they're kept too, so an install that then has to wait for
+/// voice to end doesn't fetch them again.
+async fn bytes_now(app: &AppHandle, update: &Update) -> Result<Arc<Vec<u8>>, String> {
+    let downloads = app.state::<Downloads>();
+    let _one = downloads.0.lock().await;
+    if let Some(bytes) = kept_bytes(app, update).await {
+        return Ok(Arc::new(bytes));
+    }
+    match fetch(app, update).await {
+        Ok((bytes, kept)) => {
+            if let Err(problem) = kept {
+                eprintln!("linger: couldn't keep the update: {problem}");
+            }
+            Ok(bytes)
+        }
+        Err(problem) => Err(download_problem(&problem)),
+    }
+}
+
+/// What `pkexec rpm` came back with, by its exit code.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RpmSaid {
+    Installed,
+    /// The password box was closed.
+    Dismissed,
+    /// Nobody could be asked: no `pkexec`, or a desktop with no password box
+    /// for it to show.
+    NobodyAsked,
+    Refused,
+}
+
+/// `pkexec` ends with 126 when the password box is closed and 127 when it
+/// couldn't ask or wasn't allowed. Anything else is rpm's own.
+#[cfg(target_os = "linux")]
+fn rpm_said(code: Option<i32>) -> RpmSaid {
+    match code {
+        Some(0) => RpmSaid::Installed,
+        Some(126) => RpmSaid::Dismissed,
+        Some(127) | None => RpmSaid::NobodyAsked,
+        Some(_) => RpmSaid::Refused,
+    }
+}
+
+/// The updater runs a plain `rpm -U`, which Fedora 45 turns down whatever the
+/// password: its rpm wants every package signed with an OpenPGP key it knows,
+/// and Linger's are signed with the project's own key instead (#1097). So rpm
+/// is told not to look for the other kind (`--nosignature`), as `dnf` does for
+/// a file somebody downloaded. It still checks the package is whole.
+#[cfg(target_os = "linux")]
+fn rpm_command(package: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("pkexec");
+    command.args(["rpm", "-U", "--nosignature"]).arg(package);
+    command
+}
+
+/// Install a .rpm, once the project's own signature is checked on these very
+/// bytes: `rpm_command` tells rpm not to ask for another. Where nobody can be
+/// asked for a password with `pkexec`, the updater tries the other ways it
+/// knows.
+#[cfg(target_os = "linux")]
+fn install_rpm(update: &Update, bytes: &[u8]) -> Result<(), String> {
+    update
+        .verify(bytes)
+        .map_err(|problem| problem.to_string())?;
+    // A folder only this person can open, gone again when this returns.
+    let folder = tempfile::Builder::new()
+        .prefix("linger-update")
+        .tempdir()
+        .map_err(|problem| problem.to_string())?;
+    let package = folder.path().join("linger.rpm");
+    std::fs::write(&package, bytes).map_err(|problem| problem.to_string())?;
+    let ran = rpm_command(&package).status();
+    match rpm_said(ran.ok().and_then(|status| status.code())) {
+        RpmSaid::Installed => Ok(()),
+        RpmSaid::Dismissed => {
+            Err("installing it needs your computer's password. Try again when you're ready.".into())
+        }
+        RpmSaid::NobodyAsked => update.install(bytes).map_err(|problem| problem.to_string()),
+        RpmSaid::Refused => Err("your computer wouldn't install the package.".into()),
+    }
+}
+
+/// Put the new version in place, the way this copy was installed.
+fn put_in_place(update: &Update, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if matches!(bundle_type(), Some(BundleType::Rpm)) {
+        return install_rpm(update, bytes);
+    }
+    update.install(bytes).map_err(|problem| problem.to_string())
 }
 
 /// Install an update and start the new Linger. On Windows the installer takes
@@ -509,24 +720,28 @@ fn download(app: &AppHandle, update: Update) {
 async fn install(
     app: &AppHandle,
     update: Update,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     come_back: ComeBack,
 ) -> UpdateInstall {
     if busy(app) {
         return UpdateInstall::Busy;
     }
+    tell(
+        app,
+        Step::Installing {
+            version: update.version.clone(),
+            password: how(app) == How::Password,
+        },
+    );
     let store = Store::of(app);
     if let Some(store) = &store {
         store.come_back(come_back).await;
     }
     // Writing the new files, and on Linux maybe waiting for a password.
-    let installed = tauri::async_runtime::spawn_blocking(move || {
-        update
-            .install(&bytes)
-            .map_err(|problem| problem.to_string())
-    })
-    .await
-    .unwrap_or_else(|problem| Err(problem.to_string()));
+    let installed =
+        tauri::async_runtime::spawn_blocking(move || put_in_place(&update, bytes.as_slice()))
+            .await
+            .unwrap_or_else(|problem| Err(problem.to_string()));
     if let Err(reason) = installed {
         if let Some(store) = &store {
             store.come_back(ComeBack::Shown).await;
@@ -555,15 +770,16 @@ pub fn take_come_back(app: &tauri::App) -> ComeBack {
 }
 
 /// Look for a newer release. A copy that installs updates starts downloading
-/// one that's a day old and not on disk yet; the list window hears when it's
-/// ready (`next:update`).
+/// one that isn't on disk yet, so it's there when somebody presses Restart now
+/// (#1097); the list window hears when it's in (`next:update`). Only the
+/// install waits for the release to be a day old.
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> UpdateCheck {
     let how = how(&app);
     match how {
         How::Unconfigured => UpdateCheck::Unconfigured,
         How::Managed(by) => {
-            let newer = match updater(&app, None) {
+            let newer = match updater(&app, None, false) {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => Some(Newer {
                         line: line_of(update.body.as_deref()),
@@ -576,7 +792,7 @@ pub async fn update_check(app: AppHandle) -> UpdateCheck {
             UpdateCheck::Managed { by, newer }
         }
         How::Silent | How::Password => {
-            let updater = match updater(&app, None) {
+            let updater = match updater(&app, None, false) {
                 Ok(updater) => updater,
                 Err(reason) => return UpdateCheck::Failed { reason },
             };
@@ -592,8 +808,10 @@ pub async fn update_check(app: AppHandle) -> UpdateCheck {
                     };
                     let line = line_of(update.body.as_deref());
                     let version = update.version.clone();
-                    if !downloaded && old_enough(published, now_ms()) {
+                    if !downloaded {
                         download(&app, update);
+                    } else if let Some(store) = Store::of(&app) {
+                        store.redate(published).await;
                     }
                     UpdateCheck::Newer {
                         version,
@@ -624,7 +842,9 @@ pub async fn update_check(app: AppHandle) -> UpdateCheck {
 /// (#1053), so a Mac only asks the feed which version is newest, from an
 /// entry every release has, and every entry names the same version.
 fn feed(app: &AppHandle) -> UpdaterBuilder {
-    let builder = app.updater_builder();
+    let builder = app
+        .updater_builder()
+        .configure_client(|client| client.connect_timeout(STALLED).read_timeout(STALLED));
     #[cfg(target_os = "macos")]
     let builder = builder.target(MAC_READS);
     builder
@@ -655,8 +875,9 @@ pub async fn newest_version(app: AppHandle) -> Option<String> {
 /// voice or sharing a screen, and that's checked again right before the
 /// install (`Busy`). Pressed, a kept download is used when it's this version
 /// and still passes its signature, and otherwise it's downloaded now, without
-/// the day's wait. Automatic, only the update kept here goes in, once its day
-/// is up (`may_install_unattended`).
+/// the day's wait (`bytes_now`), and the list window hears how far it is
+/// (`Step`). Automatic, only the update kept here goes in, once its day is up
+/// (`may_install_unattended`).
 ///
 /// The check is run here rather than carrying an `Update` across two IPC
 /// calls, so the thing installed is the thing the feed serves now.
@@ -674,7 +895,8 @@ pub async fn update_now(
     if busy(&app) {
         return UpdateInstall::Busy;
     }
-    let updater = match updater(&app, None) {
+    let automatic = automatic.unwrap_or(false);
+    let updater = match updater(&app, None, !automatic) {
         Ok(updater) => updater,
         Err(reason) => return UpdateInstall::Failed { reason },
     };
@@ -687,7 +909,7 @@ pub async fn update_now(
             }
         }
     };
-    if automatic.unwrap_or(false) {
+    if automatic {
         let kept = match Store::of(&app) {
             Some(store) => store.kept().await.map(|kept| kept.version),
             None => None,
@@ -701,23 +923,24 @@ pub async fn update_now(
             return UpdateInstall::Nothing;
         }
     }
-    let bytes = match kept_bytes(&app, &update).await {
-        Some(bytes) => bytes,
-        None if automatic.unwrap_or(false) => return UpdateInstall::Nothing,
-        None => match update.download(|_, _| {}, || {}).await {
+    let bytes = if automatic {
+        match kept_bytes(&app, &update).await {
+            Some(bytes) => Arc::new(bytes),
+            None => return UpdateInstall::Nothing,
+        }
+    } else {
+        match bytes_now(&app, &update).await {
             Ok(bytes) => bytes,
-            Err(problem) => {
-                return UpdateInstall::Failed {
-                    reason: problem.to_string(),
-                }
-            }
-        },
+            Err(reason) => return UpdateInstall::Failed { reason },
+        }
     };
     install(&app, update, bytes, come_back.unwrap_or_default()).await
 }
 
-/// The version kept for the next start, when this copy installs by itself and
-/// it's newer than this one. Anything not newer is let go: it's in.
+/// The version kept for the next start, when this copy installs by itself,
+/// it's newer than this one and its day is up, as far as is known here. Before
+/// that, saying "Updating" at every start would be a lie (#1097). Anything not
+/// newer is let go: it's in.
 async fn pending(app: &AppHandle) -> Option<String> {
     let store = Store::of(app)?;
     let kept = store.kept().await?;
@@ -726,7 +949,7 @@ async fn pending(app: &AppHandle) -> Option<String> {
         store.forget().await;
         return None;
     }
-    (how(app) == How::Silent).then_some(kept.version)
+    (how(app) == How::Silent && old_enough(kept.published, now_ms())).then_some(kept.version)
 }
 
 /// The version kept for the next start (`pending`), for the list window,
@@ -746,7 +969,7 @@ pub async fn update_install_pending(app: AppHandle) -> UpdateInstall {
     let Some(version) = pending(&app).await else {
         return UpdateInstall::Nothing;
     };
-    let updater = match updater(&app, Some(START_TIMEOUT)) {
+    let updater = match updater(&app, Some(START_TIMEOUT), false) {
         Ok(updater) => updater,
         Err(reason) => return UpdateInstall::Failed { reason },
     };
@@ -793,7 +1016,7 @@ pub async fn update_install_pending(app: AppHandle) -> UpdateInstall {
     } else {
         ComeBack::Shown
     };
-    install(&app, update, bytes, come_back).await
+    install(&app, update, Arc::new(bytes), come_back).await
 }
 
 #[cfg(test)]
@@ -919,6 +1142,7 @@ mod tests {
         let about = Kept {
             version: "0.5.4".into(),
             signature: TEST_SIGNATURE.into(),
+            published: Some(1_800_000_000_000),
         };
         assert_eq!(kept(&dir), None);
         keep(&dir, &about, TEST_BYTES).expect("keep");
@@ -941,6 +1165,108 @@ mod tests {
         forget(&dir);
         assert_eq!(kept(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_kept_update_takes_the_feeds_new_date_and_one_from_before_has_none() {
+        let dir = scratch("redate");
+        // Nothing kept: nothing to date, and nothing made up.
+        redate(&dir, Some(5)).expect("redate");
+        assert_eq!(kept(&dir), None);
+        // Fetched in the minute before publishing dated it (2999).
+        let about = Kept {
+            version: "0.5.4".into(),
+            signature: TEST_SIGNATURE.into(),
+            published: Some(32_503_680_000_000),
+        };
+        keep(&dir, &about, TEST_BYTES).expect("keep");
+        redate(&dir, Some(1_800_000_000_000)).expect("redate");
+        assert_eq!(
+            kept(&dir),
+            Some(Kept {
+                published: Some(1_800_000_000_000),
+                ..about
+            })
+        );
+        assert_eq!(
+            std::fs::read(dir.join(KEPT_BYTES)).expect("bytes"),
+            TEST_BYTES
+        );
+        // Kept by a Linger from before the date was: read, with no date.
+        std::fs::write(
+            dir.join(KEPT_ABOUT),
+            br#"{"version":"0.5.4","signature":"x"}"#,
+        )
+        .expect("write");
+        assert_eq!(kept(&dir).and_then(|kept| kept.published), None);
+        assert_eq!(kept(&dir).map(|kept| kept.version), Some("0.5.4".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_setup_exe_shows_its_window_only_when_somebody_pressed() {
+        assert!(hides_installer(Some(BundleType::Nsis), false));
+        assert!(!hides_installer(Some(BundleType::Nsis), true));
+        // The .msi takes no /S, and nothing on Linux has a window to hide.
+        for bundle in [
+            BundleType::Msi,
+            BundleType::AppImage,
+            BundleType::Deb,
+            BundleType::Rpm,
+        ] {
+            assert!(!hides_installer(Some(bundle.clone()), false));
+            assert!(!hides_installer(Some(bundle), true));
+        }
+        assert!(!hides_installer(None, false));
+    }
+
+    /// Without `--nosignature`, Fedora 45's rpm refuses every Linger update:
+    /// "does not verify: no signature" (#1097).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rpm_is_not_asked_for_a_signature_linger_has_not_got() {
+        let command = rpm_command(Path::new("/tmp/linger.rpm"));
+        let said: Vec<_> = command.get_args().collect();
+        assert_eq!(command.get_program(), "pkexec");
+        assert_eq!(said, ["rpm", "-U", "--nosignature", "/tmp/linger.rpm"]);
+    }
+
+    /// The codes `pkexec` documents. A closed password box isn't asked again
+    /// in another way, and only a desktop that can't ask is.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_an_rpm_install_came_back_with_is_told_apart() {
+        assert_eq!(rpm_said(Some(0)), RpmSaid::Installed);
+        assert_eq!(rpm_said(Some(126)), RpmSaid::Dismissed);
+        assert_eq!(rpm_said(Some(127)), RpmSaid::NobodyAsked);
+        assert_eq!(rpm_said(None), RpmSaid::NobodyAsked);
+        assert_eq!(rpm_said(Some(1)), RpmSaid::Refused);
+    }
+
+    #[test]
+    fn how_much_is_in_is_whole_percent_or_nothing() {
+        assert_eq!(percent(0, Some(200)), Some(0));
+        assert_eq!(percent(1, Some(200)), Some(0));
+        assert_eq!(percent(103, Some(200)), Some(51));
+        assert_eq!(percent(200, Some(200)), Some(100));
+        // More than the server said: full, not past it.
+        assert_eq!(percent(900, Some(200)), Some(100));
+        assert_eq!(percent(5, Some(0)), None);
+        assert_eq!(percent(5, None), None);
+    }
+
+    #[test]
+    fn a_download_that_failed_says_what_to_do_about_it() {
+        let stopped = download_problem(&UpdaterError::Network("status: 503".into()));
+        assert_eq!(
+            stopped,
+            "the download stopped. Check your internet connection, then try again."
+        );
+        // Anything else keeps its own words.
+        assert_eq!(
+            download_problem(&UpdaterError::InvalidUpdaterFormat),
+            UpdaterError::InvalidUpdaterFormat.to_string()
+        );
     }
 
     #[test]
@@ -1015,6 +1341,25 @@ mod tests {
         let current =
             serde_json::to_string(&UpdateCheck::Current { silent: false }).expect("serialize");
         assert_eq!(current, r#"{"kind":"current","silent":false}"#);
+
+        let downloading = serde_json::to_string(&Step::Downloading {
+            version: "0.5.4".into(),
+            percent: Some(40),
+        })
+        .expect("serialize");
+        assert_eq!(
+            downloading,
+            r#"{"kind":"downloading","version":"0.5.4","percent":40}"#
+        );
+        let installing = serde_json::to_string(&Step::Installing {
+            version: "0.5.4".into(),
+            password: false,
+        })
+        .expect("serialize");
+        assert_eq!(
+            installing,
+            r#"{"kind":"installing","version":"0.5.4","password":false}"#
+        );
 
         let back: ComeBack = serde_json::from_str(r#""behind""#).expect("deserialize");
         assert_eq!(back, ComeBack::Behind);

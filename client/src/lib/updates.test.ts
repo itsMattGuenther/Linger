@@ -17,13 +17,19 @@ describe("updateLine", () => {
   });
 
   it("says a downloaded update is ready, and when it installs (#772)", () => {
-    expect(updateLine({ ...newer, downloaded: true }, false)).toBe(
+    expect(updateLine({ ...newer, downloaded: true }, false, published + WAIT_MS)).toBe(
       "Linger 0.5.4 is ready. It installs the next time Linger starts, or while you're away from your computer.",
     );
   });
 
   it("says a release on its day's wait is out, and that Restart now doesn't wait", () => {
     expect(updateLine(newer, false, published + 60_000)).toBe("Linger 0.5.4 is out. It installs by itself a day after it came out, or now with Restart now.");
+  });
+
+  it("says the same on its first day when it's downloaded already (#1097): it doesn't go in by itself yet", () => {
+    const here = { ...newer, downloaded: true };
+    expect(updateLine(here, false, published + 60_000)).toBe(updateLine(newer, false, published + 60_000));
+    expect(updateLine(here, false, published + WAIT_MS)).toMatch(/^Linger 0\.5\.4 is ready\./);
   });
 
   it("says a release past its wait is downloading", () => {
