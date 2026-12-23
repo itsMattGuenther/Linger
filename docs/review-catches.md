@@ -538,6 +538,13 @@ on a world that has changed.
 
 ## Tests written from the case in mind, not from the ways things fail
 
+- **#1100: a pause from before the quiet would have done.** The test that a
+  voice comes back after a long mute (#1098) also checks that the listener was
+  told of the pause, but took any pause since the call began, so one while
+  the call was starting could have passed it. Caught by Greptile. *Missed
+  because* a call that starts cleanly has no such pause, so the test looked
+  right. *Changed:* it counts from just before the quiet starts, and fails
+  when silence doesn't move the clock on.
 - **#1093 (2 catches): the list offered after an `@`, kept above a phone's
   keyboard, and what else the rule reaches.** With too little room above the
   box, the list could reach under the status bar; and the iPhone's correction

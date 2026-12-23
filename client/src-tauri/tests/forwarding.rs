@@ -9,11 +9,14 @@
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use linger_client_lib::voice::audio::{Devices, Discard, Silence, Sink, Source, Tone};
+use linger_client_lib::voice::audio::{
+    Devices, Discard, Silence, Sink, Source, Tone, FRAME_MS, FRAME_SAMPLES,
+};
 use linger_client_lib::voice::{Engine, Signaller, Watcher};
 use linger_core::gateway::{ClientFrame, VoiceControls, VoiceTrack};
 use linger_core::RoomId;
@@ -575,6 +578,118 @@ impl Call {
             "B didn't hear A again after restarting"
         );
     }
+}
+
+/// How a microphone is quiet for a long while (#1098).
+#[derive(Debug, Clone, Copy)]
+enum Quiet {
+    Muted,
+    Deafened,
+    /// Push-to-talk, its key up.
+    KeyUp,
+    /// Nothing closed: a noise gate, or nobody making a sound.
+    Silent,
+}
+
+/// A tone that can be hurried through a stretch of silence: that many frames
+/// are handed over without waiting, so minutes of quiet pass in a second or
+/// two.
+#[derive(Default)]
+struct Hurried {
+    tone: Tone,
+    /// Quiet frames still to hand over at once.
+    left: AtomicU32,
+}
+
+#[async_trait]
+impl Source for Hurried {
+    async fn frame(&self) -> Option<Vec<i16>> {
+        if self.left.load(Ordering::SeqCst) == 0 {
+            return self.tone.frame().await;
+        }
+        self.left.fetch_sub(1, Ordering::SeqCst);
+        // Nothing else in the sending loop waits while it's quiet.
+        tokio::task::yield_now().await;
+        Some(vec![0; FRAME_SAMPLES])
+    }
+}
+
+/// Whether B hears A again within twenty seconds, once A has been quiet for
+/// `minutes` in the way `quiet` says, and was told it came after a pause.
+async fn heard_after(quiet: Quiet, minutes: u32) -> Result<(), String> {
+    let source = Arc::new(Hurried::default());
+    let mut call = Call::join(Arc::clone(&source) as Arc<dyn Source>).await;
+    call.until(Duration::from_secs(20), |call| call.heard_from_a() >= 10)
+        .await;
+    if call.heard_from_a() < 10 {
+        return Err(format!("{quiet:?}: B never heard A in the first place"));
+    }
+
+    let paused_before = call.recorder.1.lock().unwrap().len();
+    let controls = |muted, deafened| VoiceControls { muted, deafened };
+    match quiet {
+        Quiet::Muted => call.a.set_controls(controls(true, false)).await,
+        Quiet::Deafened => call.a.set_controls(controls(false, true)).await,
+        Quiet::KeyUp => call.a.set_push_to_talk_closed(true),
+        Quiet::Silent => {}
+    }
+    let frames = minutes * 60 * 1000 / FRAME_MS;
+    source.left.store(frames, Ordering::SeqCst);
+    call.until(Duration::from_secs(120), |_| {
+        source.left.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    if source.left.load(Ordering::SeqCst) > 0 {
+        return Err(format!("{quiet:?}: {minutes} minutes never passed"));
+    }
+    // A silent microphone is loud again by now. A closed one isn't until it's
+    // opened, and what it sent as it closed has long been played.
+    let before = call.heard_from_a();
+    call.a.set_controls(VoiceControls::default()).await;
+    call.a.set_push_to_talk_closed(false);
+
+    call.until(Duration::from_secs(20), |call| {
+        call.heard_from_a() >= before + 25
+    })
+    .await;
+    let after = heard(&call.recorder, A).split_off(before);
+    let loudest = after.iter().map(|frame| rms(frame)).fold(0.0, f64::max);
+    if after.len() < 25 || loudest < 2000.0 {
+        return Err(format!(
+            "{quiet:?}: after {minutes} minutes B heard {} frames, the loudest at {loudest}",
+            after.len()
+        ));
+    }
+    // Told by A's own clock, which is what tells it from a late packet (#462).
+    // One told before the quiet, as the call started, doesn't count.
+    if call.recorder.1.lock().unwrap().len() == paused_before {
+        return Err(format!("{quiet:?}: after {minutes} minutes, no pause told"));
+    }
+    call.a.leave().await;
+    call.b.leave().await;
+    Ok(())
+}
+
+/// A voice comes back after any length of quiet (#1098). It used to be lost
+/// for good after 11 to 21 minutes of it, until its owner rejoined: every
+/// quiet frame skipped a packet number, those run out at 65,535 and start
+/// over, and past half of that the server can't tell a skip forward from a
+/// step back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_comes_back_after_any_length_of_quiet() {
+    let mut lost = Vec::new();
+    for (quiet, minutes) in [
+        (Quiet::Muted, 10),
+        (Quiet::Muted, 12),
+        (Quiet::Muted, 20),
+        (Quiet::Muted, 23),
+        (Quiet::Deafened, 12),
+        (Quiet::KeyUp, 12),
+        (Quiet::Silent, 12),
+    ] {
+        lost.extend(heard_after(quiet, minutes).await.err());
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
 }
 
 /// The path under a call goes away mid-call, as it does when a laptop moves
