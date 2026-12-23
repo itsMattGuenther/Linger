@@ -469,16 +469,17 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   // #1097): waiting while you're in voice, downloading, installing; then why
   // it didn't happen, and the button back. Gone well, Linger restarts and
   // there's nothing to say.
-  useEffect(
-    () =>
-      listening<UpdateSaid>(UPDATE_SAID, (said) => {
-        if (said.v !== PROTOCOL) return;
-        setUpdateStep(said.step);
-        setUpdateProblem(said.problem);
-        if (said.step === null && said.problem === null) checkAgain();
-      }),
-    [checkAgain],
-  );
+  useEffect(() => {
+    const stop = listening<UpdateSaid>(UPDATE_SAID, (said) => {
+      if (said.v !== PROTOCOL) return;
+      setUpdateStep(said.step);
+      setUpdateProblem(said.problem);
+      if (said.step === null && said.problem === null) checkAgain();
+    });
+    // Pressed before this window opened: the list says again where it is.
+    if (!phone) void intend({ kind: "updatestep" }).catch(() => undefined);
+    return stop;
+  }, [checkAgain, intend, phone]);
   // Starting at sign-in: what the computer says, asked when the window opens
   // and answered again after every change (core/autostart.ts).
   const [startup, setStartup] = useState<StartAtSignIn | null>(null);

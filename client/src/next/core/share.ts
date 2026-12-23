@@ -275,7 +275,9 @@ export type Intent =
    * (#772): the list installs it, since only it knows whether you're in voice
    * or sharing a screen; pressed then, it waits until you've left.
    */
-  | { kind: "update" };
+  | { kind: "update" }
+  /** Settings has just opened, and asks where a pressed update is (#1097): it may have been pressed before. */
+  | { kind: "updatestep" };
 
 /** The list window's own choices another window may ask it to make. */
 export interface ListControls {
@@ -293,6 +295,8 @@ export interface ListControls {
   conversations?(mode: ConversationsMode): void;
   /** Restart now or Update in Settings (#772): install the update, once nobody's in voice. */
   updateNow?(): void;
+  /** Settings has just opened (#1097): say again where a pressed update is, or why it didn't happen. */
+  updateWhere?(): void;
 }
 
 /**
@@ -583,6 +587,9 @@ export async function shareAsOwner(
         return;
       case "update":
         list?.updateNow?.();
+        return;
+      case "updatestep":
+        list?.updateWhere?.();
         return;
       case "conversations": {
         if (!isMode(intent.mode)) return;

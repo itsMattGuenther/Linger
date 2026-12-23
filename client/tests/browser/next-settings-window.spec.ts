@@ -859,6 +859,8 @@ test("Restart now goes to the list window, and Settings shows how it went (#772)
   await open(page, "?section=account&update");
   const updates = page.getByRole("region", { name: "Updates" });
   const restart = updates.getByRole("button", { name: "Restart now" });
+  // One pressed before this window opened is asked after (#1097).
+  await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "updatestep" });
   await restart.click();
   await expect.poll(async () => intents(await did(page))).toContainEqual({ kind: "update" });
   await expect(restart).toBeDisabled();

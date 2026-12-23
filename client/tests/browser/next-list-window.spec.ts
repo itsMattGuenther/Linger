@@ -1957,7 +1957,7 @@ test("an update asked for in Settings while you're in voice says at the foot tha
   await expect.poll(() => installs(page)).toEqual(["update_now shown"]);
 });
 
-test("pressed in the tray with the list hidden, a failure brings the list up to say so; pressed in Settings, it doesn't (#1097)", async ({ page }) => {
+test("pressed in the tray with the list hidden, the list comes up to say how far it is, and goes back to the tray; pressed in Settings, it stays hidden (#1097)", async ({ page }) => {
   await open(page, "?one&update&updatehold&intray");
   await expect(updates(page)).toHaveCount(1);
   const shows = async () => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
@@ -1971,9 +1971,39 @@ test("pressed in the tray with the list hidden, a failure brings the list up to 
   await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
   expect(await shows()).toBe(0);
   await page.evaluate(() => window.core?.tray("update"));
-  await expect.poll(() => installs(page)).toEqual(["update_now tray", "update_now tray"]);
-  await page.evaluate(() => window.core?.updateFails("offline."));
   await expect.poll(shows).toBe(1);
+  await expect(updates(page)).toContainText(starting);
+  await expect.poll(() => installs(page)).toEqual(["update_now tray", "update_now tray"]);
+  // Closed again by the time it fails: it comes up to say why.
+  await page.evaluate(() => {
+    window.core?.hide();
+    window.core?.updateFails("offline.");
+  });
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
+  await expect.poll(shows).toBe(2);
+});
+
+test("Settings opened partway hears where a pressed update is, and why it didn't happen, and nothing when there's none (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatehold");
+  await expect(updates(page)).toHaveCount(1);
+  const says = async () => (await did(page)).filter((line) => line.startsWith("emit next:update-said"));
+  const ask = () => page.evaluate(() => window.core?.ask("next:intent", { kind: "updatestep" }));
+  await ask();
+  await page.waitForTimeout(200);
+  expect(await says()).toEqual([]);
+  await updates(page).getByRole("button", { name: "Restart now" }).click();
+  await page.evaluate((step) => window.core?.updateStep(step), downloading(40));
+  await expect(updates(page).getByRole("progressbar")).toHaveCount(1);
+  let before = (await says()).length;
+  await ask();
+  await expect.poll(async () => (await says()).length).toBe(before + 1);
+  expect(await told(page)).toContain('"percent":40');
+  await page.evaluate(() => window.core?.updateFails("offline."));
+  await expect(updates(page).getByRole("alert")).toHaveCount(1);
+  before = (await says()).length;
+  await ask();
+  await expect.poll(async () => (await says()).length).toBe(before + 1);
+  expect(await told(page)).toContain('"step":null,"problem":"offline."');
 });
 
 test("pressed in the tray after Not now, a failure is said on the line it brings back; Not now again puts both away (#1097)", async ({ page }) => {
@@ -1990,22 +2020,21 @@ test("pressed in the tray after Not now, a failure is said on the line it brings
   await expect(updates(page)).toHaveCount(0);
 });
 
-test("a press in the tray that waited for voice still brings the list up if it fails (#1097)", async ({ page }) => {
+test("a press in the tray that waits for voice says so in the list, and still goes back to the tray (#1097)", async ({ page }) => {
   await open(page, "?one&update&updatehold&intray");
   const bar = await joinVoice(page);
   await page.evaluate(() => {
     document.hasFocus = () => false;
+    window.core?.hide();
   });
   const shows = async () => (await did(page)).filter((line) => line.startsWith("next_show_list")).length;
   const before = await shows();
   await page.evaluate(() => window.core?.tray("update"));
   await expect(updates(page)).toContainText("Waiting until you've left voice");
+  await expect.poll(shows).toBe(before + 1);
   await page.evaluate(() => window.core?.tray("leave"));
   await expect(bar).toHaveCount(0);
   await expect.poll(() => installs(page)).toEqual(["update_now tray"]);
-  await page.evaluate(() => window.core?.updateFails("offline."));
-  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: offline.");
-  await expect.poll(shows).toBe(before + 1);
 });
 
 test("pressed while Linger is restarting by itself, it's answered, and tried again if that comes to nothing (#1097)", async ({ page }) => {

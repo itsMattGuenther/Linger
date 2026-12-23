@@ -562,6 +562,7 @@ function Servers({
   const listNow = useRef<ListControls>({ addServer: () => undefined, setPrefs: () => undefined });
   // Restart now or Update from Settings (#772), once the list below has said how.
   const updateAsked = useRef<(fromTray?: boolean) => void>(() => undefined);
+  const updateWhere = useRef<() => void>(() => undefined);
   // Conversations beside the list (#337): the tabs, kept here so they
   // outlast folding, and whether the window is unfolded to show them.
   const [tabs, setTabs] = useState<Tabs<SideTab>>(() => loadTabs(stored(TABS_KEY)));
@@ -618,6 +619,7 @@ function Servers({
       setTabs(NO_TABS);
     },
     updateNow: () => updateAsked.current(),
+    updateWhere: () => updateWhere.current(),
   };
 
   // A link from an invite page (#607) opens the sign-in for another server,
@@ -748,6 +750,7 @@ function Servers({
       closeToTray: (on) => closeToTray(on),
       talkKey: (code) => setTalkKey(code),
       updateNow: () => listNow.current.updateNow?.(),
+      updateWhere: () => listNow.current.updateWhere?.(),
     };
     // What closing the list does, as kept on this computer (core/closing.ts).
     closeToTray(loadCloseList(localStore()) === "tray");
@@ -1245,8 +1248,9 @@ function Servers({
   // A press on Restart now or Update that isn't over yet (#1097), from the
   // foot, Settings or the tray. Kept until Linger closes or says why it
   // didn't happen: through voice (Settings can't see voice, #772), and through
-  // a restart nobody pressed for that was already under way.
-  const pressed = useRef<{ fromTray: boolean } | null>(null);
+  // a restart nobody pressed for that was already under way. `comeBack`: how
+  // the list was when it was pressed in the tray, before it came up.
+  const pressed = useRef<{ fromTray: boolean; comeBack: ComeBack | null } | null>(null);
   // Where it is, at the foot and in Settings alike, whichever was pressed.
   const [updateStep, setUpdateStep] = useState<UpdateProgress | null>(null);
   const updateStepNow = useRef(updateStep);
@@ -1262,7 +1266,8 @@ function Servers({
       pressed.current = null;
       setUpdateProblem(problem);
       stepTo(null, problem);
-      // Pressed in the tray with the list hidden: nowhere else says why.
+      // Pressed in the tray, and the list closed again since: nowhere else
+      // says why.
       if (problem === null || !fromTray) return;
       void shownNow().then((shown) => {
         if (!shown) bringForward();
@@ -1322,28 +1327,43 @@ function Servers({
   );
   /** Get on with the press, or wait until you're out of voice. */
   const goOn = useCallback(() => {
-    if (pressed.current === null || running.current) return;
+    const press = pressed.current;
+    if (press === null || running.current) return;
     if (notNowHeld.current !== null) {
       stepTo({ kind: "waiting", why: whyNotHeld.current });
       return;
     }
     stepTo({ kind: "starting" });
-    // From the tray with the list hidden, it comes back hidden.
-    void shownNow().then((shown) => restartToUpdate(shown ? "shown" : "tray"));
+    // With the list hidden, it comes back hidden.
+    void shownNow().then((shown) => restartToUpdate(press.comeBack ?? (shown ? "shown" : "tray")));
   }, [restartToUpdate, stepTo]);
   updateAsked.current = (fromTray = false) => {
     if (pressed.current !== null) {
       // Pressed again, maybe in another window: that one hears where it is.
-      pressed.current = { fromTray: pressed.current.fromTray || fromTray };
       stepTo(updateStepNow.current);
+      if (fromTray) bringForward();
       return;
     }
-    pressed.current = { fromTray };
+    const press = { fromTray, comeBack: null as ComeBack | null };
+    pressed.current = press;
     // The press is answered at once, whatever else is going on.
     stepTo({ kind: "starting" });
     // Settings can know of a release this window hasn't heard of yet.
     if (update?.kind !== "newer") lookForUpdate();
-    goOn();
+    if (!fromTray) {
+      goOn();
+      return;
+    }
+    // The tray's menu closes as it's pressed and can't say how far it is, so
+    // the list comes up to. Hidden before, it's hidden again in the new version.
+    void shownNow().then((shown) => {
+      if (!shown) press.comeBack = "tray";
+      bringForward();
+      goOn();
+    });
+  };
+  updateWhere.current = () => {
+    if (updateStep !== null || updateProblem !== null) tellUpdate({ v: PROTOCOL, step: updateStep, problem: updateProblem });
   };
   // Looked at again when voice starts or ends, and when an install comes
   // back: a "busy" answer can arrive after you've already left (#794 review),

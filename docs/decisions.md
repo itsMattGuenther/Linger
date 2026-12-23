@@ -2002,7 +2002,8 @@ AppImage is about 100 MB, the setup.exe about 8.
   cost: a release that's pulled was downloaded for nothing.
 - **Every step is said where the button was**: getting ready, downloading with a
   bar, installing, waiting for you to leave voice, or why it didn't happen. It's
-  at the foot of the list and in Settings whichever was pressed.
+  at the foot of the list and in Settings whichever was pressed. Pressed in the
+  tray, the list comes up to say it, and the new version goes back to the tray.
 - **The setup.exe shows its window when somebody pressed**, and only then. It has
   a progress bar, asks nothing and closes by itself. An update nobody pressed for
   still shows none. The .msi always showed its own.
@@ -2019,6 +2020,9 @@ AppImage is about 100 MB, the setup.exe about 8.
   then runs the plain `rpm` that Fedora 45 refuses, after up to three more
   password boxes. A desktop with no such box gets told to install it by hand.
 - **Arch copies are unchanged**: pacman updates them, and there's no button.
+- **Accepted limit:** a press in the few seconds Linger is already restarting by
+  itself is answered in the window, but that installer stays hidden, as it was
+  started before the press.
 - **Accepted limit:** the version somebody updates *from* is the one that shows
   all this, so it's first seen on the update after the one that brings it.
 

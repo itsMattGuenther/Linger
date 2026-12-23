@@ -160,6 +160,8 @@ const query = new URLSearchParams(location.search);
 if (query.has("updated")) localStorage.setItem("linger.next.update.seen", "0.0.1");
 /** Whether the update `?update=waiting` waits for is downloaded yet (`window.core.downloaded()`). */
 let updateDownloaded = query.get("update") !== "waiting";
+/** Whether the list is in the tray: from the start with `?intray`, until something shows it. */
+let hidden = query.has("intray");
 /** The newest release, until `window.core.nextRelease()` brings out one a minute old (#1097). */
 let newestRelease = "0.4.1";
 /** Whether `?updatebusy` has been asked yet, and how its busy answer is given. */
@@ -338,6 +340,7 @@ let opened: string | null = query.get("opened");
 mockWindows("main");
 mockIPC((cmd, args) => {
   const a = (args ?? {}) as Record<string, unknown>;
+  if (cmd === "next_show_list") hidden = false;
   switch (cmd) {
     case "plugin:event|listen": {
       const event = String(a.event);
@@ -480,7 +483,7 @@ mockIPC((cmd, args) => {
       return query.has("behind") ? "0.4.1" : null;
     // Whether the list window is on screen (#772: how Linger comes back after an update).
     case "plugin:window|is_visible":
-      return !query.has("intray");
+      return !hidden;
     case "gateway_disconnect":
       note(`disconnect ${String(a.baseUrl)}`);
       return null;
@@ -596,6 +599,8 @@ declare global {
       downloaded: () => void;
       /** The desktop shell says how far an update has got (#1097), pressed for or in the background. */
       updateStep: (step: UpdateStep) => void;
+      /** The list is closed to the tray again (#1097). */
+      hide: () => void;
       /** 0.4.2 came out a minute ago, and is here (#1097). */
       nextRelease: () => void;
       /** The install `?updatehold` is waiting on fails, with this reason (#1097). */
@@ -680,6 +685,9 @@ window.core = {
   downloaded: () => {
     updateDownloaded = true;
     deliver("next:update", null);
+  },
+  hide: () => {
+    hidden = true;
   },
   nextRelease: () => {
     newestRelease = "0.4.2";

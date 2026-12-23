@@ -1270,14 +1270,18 @@ on a world that has changed.
   so the Mac check's screenshots show only the sign-in window, never a
   conversation's window or the list unfolded. *Changed:* a conversation's bar
   has its own Mac rule (`ChatView.css`), and beside the list it starts at 0.
-- **#1101 (8 catches): a failed update that nobody was told about.** Who pressed
+- **#1101 (11 catches): a failed update that nobody was told about.** Who pressed
   Restart now was known only to the one try it started. It was forgotten when
   the try waited for voice, when Linger was already restarting by itself, and
   when the foot had no line to say it on (a release's first day, or after Not
   now). Joining voice at the wrong moment left it saying it was under way, and
   one release's failure was said of the next. A full temporary folder also ended
   a .rpm update that would have fitted elsewhere, and the folder it went in was
-  open to others on the computer. Caught by the fresh review, in two rounds. *Missed because* each test pressed
+  open to others on the computer. A press in the tray with the list hidden
+  showed nothing till the installer, and Settings opened partway offered the
+  button again. The last, a press during Linger's own restart leaving the
+  installer hidden, was accepted. Caught by the fresh review in two rounds, then
+  Greptile. *Missed because* each test pressed
   once, with the line there and nothing else going on. *Changed:* the press is
   kept until it's answered, whatever happens in between, and why it failed is
   always drawn, with a test for each that fails without it.
