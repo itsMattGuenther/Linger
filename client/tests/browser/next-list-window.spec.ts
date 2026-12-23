@@ -2029,6 +2029,36 @@ test("pressed while Linger is restarting by itself, it's answered, and tried aga
   expect(await installs(page)).toHaveLength(2);
 });
 
+test("a press that comes to nothing after you've joined voice says it's waiting, not that it's under way (#1097)", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "?one&update&updatehold");
+  await expect(updates(page)).toHaveCount(1);
+  await page.clock.runFor(31 * 60 * 1000);
+  await expect.poll(() => installs(page)).toEqual(["update_now behind automatic"]);
+  await page.evaluate(() => window.core?.ask("next:intent", { kind: "update" }));
+  await expect(updates(page)).toContainText(starting);
+  const bar = await joinVoice(page);
+  await page.evaluate(() => window.core?.updateFails("offline."));
+  await expect(updates(page)).toContainText("Waiting until you've left voice");
+  await page.evaluate(() => window.core?.tray("leave"));
+  await expect(bar).toHaveCount(0);
+  await expect.poll(() => installs(page)).toEqual(["update_now behind automatic", "update_now shown"]);
+});
+
+test("why one release didn't install isn't said of the next, which waits its own day (#1097)", async ({ page }) => {
+  await open(page, "?one&update&updatefail");
+  await updates(page).getByRole("button", { name: "Restart now" }).click();
+  await expect(updates(page).getByRole("alert")).toHaveText("Couldn't update: The network is down.");
+  // Looked for again, the same release: still said.
+  const checks = async () => (await did(page)).filter((line) => line === "update_check").length;
+  const before = await checks();
+  await page.evaluate(() => window.core?.downloaded());
+  await expect.poll(checks).toBe(before + 1);
+  await expect(updates(page).getByRole("alert")).toHaveCount(1);
+  await page.evaluate(() => window.core?.nextRelease());
+  await expect(updates(page)).toHaveCount(0);
+});
+
 test("Update now for a server that needs a newer app says how far it is there, and only there (#1097)", async ({ page }) => {
   await open(page, "?tooold&updatehold");
   const block = tooOld(page);

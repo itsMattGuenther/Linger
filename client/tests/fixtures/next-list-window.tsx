@@ -160,6 +160,8 @@ const query = new URLSearchParams(location.search);
 if (query.has("updated")) localStorage.setItem("linger.next.update.seen", "0.0.1");
 /** Whether the update `?update=waiting` waits for is downloaded yet (`window.core.downloaded()`). */
 let updateDownloaded = query.get("update") !== "waiting";
+/** The newest release, until `window.core.nextRelease()` brings out one a minute old (#1097). */
+let newestRelease = "0.4.1";
 /** Whether `?updatebusy` has been asked yet, and how its busy answer is given. */
 let busyAnswered = false;
 let answerBusy: (() => void) | null = null;
@@ -448,7 +450,7 @@ mockIPC((cmd, args) => {
       const kind = query.get("update");
       if (kind === null) return { kind: "current", silent: true };
       if (kind === "arch") return { kind: "managed", by: "pacman", newer: { version: "0.4.1", line } };
-      return { kind: "newer", version: "0.4.1", line, published: kind === "firstday" ? Date.now() - 60_000 : 0, downloaded: updateDownloaded, silent: kind !== "password" };
+      return { kind: "newer", version: newestRelease, line, published: kind === "firstday" || newestRelease !== "0.4.1" ? Date.now() - 60_000 : 0, downloaded: updateDownloaded, silent: kind !== "password" };
     }
     case "update_now":
       note(`update_now ${String(a.comeBack)}${a.automatic === true ? " automatic" : ""}`);
@@ -594,6 +596,8 @@ declare global {
       downloaded: () => void;
       /** The desktop shell says how far an update has got (#1097), pressed for or in the background. */
       updateStep: (step: UpdateStep) => void;
+      /** 0.4.2 came out a minute ago, and is here (#1097). */
+      nextRelease: () => void;
       /** The install `?updatehold` is waiting on fails, with this reason (#1097). */
       updateFails: (reason: string) => void;
       /** The start-up install `?pending` waits on fails, as offline (#772). */
@@ -675,6 +679,10 @@ window.core = {
   tray: (action) => deliver("next:tray", action),
   downloaded: () => {
     updateDownloaded = true;
+    deliver("next:update", null);
+  },
+  nextRelease: () => {
+    newestRelease = "0.4.2";
     deliver("next:update", null);
   },
   updateStep: (step) => deliver("next:update-step", step),

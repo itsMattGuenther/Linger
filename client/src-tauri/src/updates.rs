@@ -682,10 +682,12 @@ fn rpm_command(package: &Path) -> std::process::Command {
 /// gone again when what this returns is dropped.
 #[cfg(target_os = "linux")]
 fn write_package(places: &[PathBuf], bytes: &[u8]) -> Result<(tempfile::TempDir, PathBuf), String> {
+    use std::os::unix::fs::PermissionsExt;
     let mut said = String::from("there's nowhere to put the package.");
     for place in places {
         let written = tempfile::Builder::new()
             .prefix("linger-update")
+            .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(place)
             .and_then(|folder| {
                 let package = folder.path().join("linger.rpm");
@@ -1264,12 +1266,19 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_package_goes_where_there_is_room_and_leaves_nothing_behind() {
+        use std::os::unix::fs::PermissionsExt;
         let cache = tempfile::tempdir().unwrap();
         let gone = cache.path().join("not-here");
         let places = [gone.clone(), cache.path().to_path_buf()];
         let (folder, package) = write_package(&places, b"a package").unwrap();
         assert!(package.starts_with(cache.path()));
         assert_eq!(std::fs::read(&package).unwrap(), b"a package");
+        // Nobody else on this computer gets near what's about to be installed.
+        let mode = std::fs::metadata(folder.path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
         drop(folder);
         assert!(!package.exists());
         assert!(write_package(&[gone], b"a package").is_err());

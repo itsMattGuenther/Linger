@@ -1345,11 +1345,20 @@ function Servers({
     if (update?.kind !== "newer") lookForUpdate();
     goOn();
   };
-  // Looked at again when voice ends, and when an install comes back: a
-  // "busy" answer can arrive after you've already left (#794 review).
+  // Looked at again when voice starts or ends, and when an install comes
+  // back: a "busy" answer can arrive after you've already left (#794 review),
+  // and any answer after you've joined.
   useEffect(() => {
-    if (notNow === null && !updating) goOn();
+    if (!updating) goOn();
   }, [notNow, updating, goOn]);
+  // Why one release didn't install says nothing about the next one.
+  const newerVersion = update?.kind === "newer" ? update.version : null;
+  const versionHeld = useRef(newerVersion);
+  useEffect(() => {
+    if (newerVersion === null) return;
+    if (versionHeld.current !== null && versionHeld.current !== newerVersion) setUpdateProblem(null);
+    versionHeld.current = newerVersion;
+  }, [newerVersion]);
   // Nobody has used Linger for half an hour, and nobody's in voice or
   // sharing: it restarts by itself to install a waiting update, coming back
   // as it was without taking the focus (#772). Counted from this start at
