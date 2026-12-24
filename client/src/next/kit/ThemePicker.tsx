@@ -13,24 +13,30 @@ export interface ThemeGroup {
   themes: readonly Theme[];
 }
 
+const chosen = (box: HTMLElement) => box.querySelector<HTMLElement>('[aria-selected="true"]');
+
 /**
- * Where the row that's on starts and ends in the list: with the heading over a
- * group's first, and the list's own edge under the last.
+ * Whether all of the row that's on shows in the list. Give or take a pixel: at
+ * 125% or 150% the screen's pixels aren't the page's, so where the list is
+ * scrolled to is never quite what was asked.
  */
-function chosen(box: HTMLElement): { top: number; bottom: number } | null {
-  const row = box.querySelector<HTMLElement>('[aria-selected="true"]');
-  if (!row) return null;
-  const above = row.previousElementSibling;
-  const top = above instanceof HTMLElement && above.getAttribute("role") !== "option" ? above.offsetTop : row.offsetTop;
-  return { top, bottom: row.offsetTop + row.offsetHeight + Number.parseFloat(getComputedStyle(box).paddingBottom) };
+function inSight(box: HTMLElement): boolean {
+  const row = chosen(box);
+  return row !== null && row.offsetTop >= box.scrollTop - 1 && row.offsetTop + row.offsetHeight <= box.scrollTop + box.clientHeight + 1;
 }
 
-/** Scroll the list as little as it takes to show the row that's on. */
+/**
+ * Scroll the list as little as it takes to show the row that's on: with the
+ * heading over a group's first, and the list's own edge under the last.
+ */
 function reveal(box: HTMLElement): void {
   const row = chosen(box);
   if (!row) return;
-  if (row.top < box.scrollTop) box.scrollTop = row.top;
-  else if (row.bottom > box.scrollTop + box.clientHeight) box.scrollTop = row.bottom - box.clientHeight;
+  const above = row.previousElementSibling;
+  const top = above instanceof HTMLElement && above.getAttribute("role") !== "option" ? above.offsetTop : row.offsetTop;
+  const bottom = row.offsetTop + row.offsetHeight + Number.parseFloat(getComputedStyle(box).paddingBottom);
+  if (top < box.scrollTop) box.scrollTop = top;
+  else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
 }
 
 /**
@@ -97,8 +103,7 @@ export function ThemePicker({
         return;
       }
       const at = box.scrollTop;
-      const row = chosen(box);
-      const seen = row !== null && row.top >= at && row.bottom <= at + box.clientHeight;
+      const seen = inSight(box);
       box.style.maxHeight = "";
       const height = box.offsetHeight;
       const { top, left, room } = placeBeside(from, { width: from.width, height }, "start");

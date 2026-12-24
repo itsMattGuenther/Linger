@@ -1305,7 +1305,9 @@ on a world that has changed.
   because* the test scrolled the page, which changes the room each time, and never
   placed the list twice with the same room. *Changed:* what's taken off to measure
   is put back in the same step, and the test makes the window wider and nothing
-  else.
+  else. The fix for less room then asked whether the chosen theme had been in
+  sight to the exact pixel, which at 125% or 150% scaling says no to one that was:
+  it's given a pixel either way, and the test starts a few pixels off.
 
 ## A copy in another language, tested where the two agree
 

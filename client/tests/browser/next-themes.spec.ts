@@ -238,7 +238,11 @@ test.describe("on a computer", () => {
     const wider = (await boxes()).list;
     expect(wider.y + wider.height).toBeLessThanOrEqual(480);
     await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
-    // Less room, and the one that's on is still there to see.
+    // Less room, and the one that's on is still there to see, even from a few
+    // pixels short of the list's end, as fractional scaling can leave it.
+    await themes(page).evaluate((list) => {
+      list.scrollTop -= 4;
+    });
     await page.setViewportSize({ width: 600, height: 400 });
     await expect.poll(async () => Math.round((await boxes()).list.height)).toBeLessThan(Math.round(wider.height));
     await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
