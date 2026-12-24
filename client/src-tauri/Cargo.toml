@@ -113,6 +113,9 @@ tauri-plugin-deep-link = "2.6.3"
 #   no-wallet case the client is required to handle honestly.
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+# A folder of its own for a test that writes files, on every system. The app
+# itself uses it on Linux alone, below.
+tempfile = "3"
 # The real forwarding server, in-process, for the end-to-end voice test (#197).
 linger-sfu = { path = "../../crates/linger-sfu" }
 

@@ -1396,6 +1396,14 @@ Also in settings:
     Enter to keep it, or Escape to go back to the one you had.
   - **On a phone**, the list stays open while you tap through them. Tap above it
     when you're done.
+  - **One from a friend**: *Open a theme file*, just under the list, on a computer
+    or a phone. You see how it looks first, and nothing changes until you press
+    *Keep it*. If some of its colors are too hard to read, Linger says which and
+    offers the closest shades that work. It's listed under *Yours* from then on,
+    and *Remove* takes it away again.
+  - **Sending one**: on a computer, pick the theme and press *Save as a file*. It
+    goes in your Downloads folder, to send like any other file. A theme's file
+    only has a name and colors in it, so it can't do anything but color the app.
 
   Only the colors change, and nobody's name changes color. On a phone, the icons in
   its status bar follow too. The choice is kept on this computer or phone and isn't

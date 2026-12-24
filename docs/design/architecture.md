@@ -374,7 +374,14 @@ styles load follows it too. Most themes are worked out from eleven colors
 (#1102, `core/themeColors.ts`), which that script can't do, so what's saved for
 one of those is its id and its colors together. They're one write to storage, so
 they can't disagree.
-It's a file of Linger's own rather than a script written into the page,
+
+A person's own themes (#1106) are kept on the computer or phone too, in a list
+of their own (`linger.next.themes`): each one's file, word for word, read again
+as strictly as when it was opened. So nothing in storage is trusted, and one
+that stopped being readable as a file just isn't there. Removing the theme
+that's on puts The door on.
+
+The script is a file of Linger's own rather than a script written into the page,
 because the page's content security policy runs nothing else
 (`script-src 'self'`).
 

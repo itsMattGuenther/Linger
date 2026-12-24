@@ -57,6 +57,10 @@ empties the list (`docs/releasing.md`).
   Kanagawa, with light versions of five of them, plus Matt's Omarchy Raiders,
   Omarchy Things and Ozark. Thank **@Gleasonmt** for Thunder Tassels. The arrow
   keys try each one on, and nobody's theme changes unless they pick another.
+- **Send a friend your theme** (#1106): Save as a file, under the Theme list on a
+  computer, puts it in Downloads. Open a theme file, on a computer or a phone,
+  shows how it looks before you keep it, and offers readable shades for any
+  colors that are too hard to read.
 
 ## Written down, not planned
 

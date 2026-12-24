@@ -33,8 +33,7 @@ export function layer(hex: string, alpha: number): string {
 }
 
 /** Lightness, and the two axes the strength and hue are measured on (Björn Ottosson's OKLab). */
-function labOf(hex: string): Rgb {
-  const [red, green, blue] = rgbOf(hex);
+function labOf([red, green, blue]: Rgb): Rgb {
   const [r, g, b] = [toLinear(red), toLinear(green), toLinear(blue)];
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
@@ -49,7 +48,7 @@ function labOf(hex: string): Rgb {
 const lchOfLab = ([l, a, b]: Rgb): Lch => [l, Math.hypot(a, b), (Math.atan2(b, a) * 180) / Math.PI];
 
 export function lchOf(hex: string): Lch {
-  return lchOfLab(labOf(hex));
+  return lchOfLab(labOf(rgbOf(hex)));
 }
 
 function linearOf([lightness, strength, hue]: Lch): Rgb {
@@ -81,6 +80,12 @@ export function fromLch([lightness, strength, hue]: Lch): string {
   return hexOf([toGamma(clamp(r)), toGamma(clamp(g)), toGamma(clamp(b))]);
 }
 
+/** An OKLCH color as a screen draws one it's handed: cut off at the edge of what it can show, and not rounded. */
+export function shown(color: Lch): Rgb {
+  const [r, g, b] = linearOf(color);
+  return [toGamma(clamp(r)), toGamma(clamp(g)), toGamma(clamp(b))];
+}
+
 /** The same color, lighter by `by` (darker below zero). */
 export function lighter(hex: string, by: number): string {
   const [l, c, h] = lchOf(hex);
@@ -89,10 +94,17 @@ export function lighter(hex: string, by: number): string {
 
 /** The color `part` of the way from one to the other, 0 to 1. */
 export function between(from: string, to: string, part: number): string {
-  const a = labOf(from);
-  const b = labOf(to);
+  return fromLch(lchOfLab(partWay(labOf(rgbOf(from)), labOf(rgbOf(to)), part)));
+}
+
+const partWay = (a: Rgb, b: Rgb, part: number): Rgb => {
   const at = (i: 0 | 1 | 2) => a[i] + (b[i] - a[i]) * part;
-  return fromLch(lchOfLab([at(0), at(1), at(2)]));
+  return [at(0), at(1), at(2)];
+};
+
+/** What the page draws for `color-mix(in oklab, top part, under)`. */
+export function mixed(top: Rgb, part: number, under: Rgb): Rgb {
+  return shown(lchOfLab(partWay(labOf(under), labOf(top), part)));
 }
 
 /** A see-through color laid over a solid one. */

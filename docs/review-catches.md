@@ -551,6 +551,16 @@ on a world that has changed.
   request. Caught by the fresh review. *Missed because* the rule (docs in the
   same commit) is followed by memory, and a design that changed four times
   outran it. *Changed:* each rewritten in the commit after.
+- **#1109: a theme file could hide the words on the main button.** A file may
+  set the color a button turns while it's pointed at, and the words on it were
+  checked only on the color it has at rest. Caught by the fresh review. *Missed
+  because* the rules were written from the colors Linger works out, where the
+  two are never far apart; a file sets each by itself. Going through every other
+  color a file can set found one more: whose screen you're watching was written
+  on the color for behind windows, checked by nothing, and in the light themes
+  already a little too faint. *Changed:* the button is checked pointed at too,
+  the watched screen sits on a surface words are checked on, and the test reads
+  both from the stylesheets.
 
 ## Tests written from the case in mind, not from the ways things fail
 
@@ -1308,6 +1318,16 @@ on a world that has changed.
   else. The fix for less room then asked whether the chosen theme had been in
   sight to the exact pixel, which at 125% or 150% scaling says no to one that was:
   it's given a pixel either way, and the test starts a few pixels off.
+- **#1109 (2 catches): a theme kept under a second name.** Where "Lake" is taken,
+  a theme is kept as "Lake 2". A long name was cut to make room for the number by
+  characters, which could leave half of a joined emoji: a name the reader
+  refuses, so the theme had vanished as soon as it was kept. And a file opened
+  again was looked for by the name in the file only, so "Lake 2" never knew its
+  own and each time added another. Caught by the fresh review. *Missed because*
+  the tests cut a name of 32 x's, and opened a file again only where it had kept
+  its name. *Changed:* a name is cut a whole letter at a time until it's one that
+  can be read back, tested with emoji and joined letters cut at every place, and
+  a theme is known by the name it was given here too.
 
 ## A copy in another language, tested where the two agree
 
@@ -1511,6 +1531,15 @@ it, or another program, runs at the same time.
   a time, in the order they came, so the newest is also the one the phone
   ends on. Tests of two changes answered in either order, and of the asks
   taking turns (`core/appIcon.test.ts`).
+- **#1109: a save that never stopped waiting.** One number said which file or save
+  was the latest, so a slow one couldn't answer over a newer one. A save that
+  finished after a file was opened gave up on seeing the newer number, before
+  putting its own button back, and Save stayed busy. Caught by the fresh review.
+  *Missed because* the tests saved, then opened, never both at once. *Changed:*
+  the number only guards what's said, the button follows the save, and a test
+  opens a file while one is still saving. The next round found the same number
+  hiding a save that failed meanwhile, so a failure waits and is said after, by
+  the theme's name, with a test of its own.
 
 ## Counted after the work it limits
 

@@ -63,7 +63,8 @@ const PHONE: &[&str] = &["android", "iOS"];
 /// phone's runs in its page, #429), no desktop notifications (a phone's come
 /// from its servers, `phone_push.rs`, and the call bar is `phone_call.rs`),
 /// no in-app updates, no other windows, no tray, nothing
-/// started at sign-in, no Linux clipboard workaround. Its chimes it does play
+/// started at sign-in, no Linux clipboard workaround, no saving a theme as a
+/// file (it opens one, SPEC §5.3). Its chimes it does play
 /// (`phone_sound.rs`), and it reads its own version (`app_version`), which
 /// installs nothing.
 fn never_on_a_phone(command: &str) -> bool {
@@ -73,7 +74,7 @@ fn never_on_a_phone(command: &str) -> bool {
         || command.starts_with("autostart_")
         || matches!(
             command,
-            "show_notification" | "newest_version" | "clipboard_image"
+            "show_notification" | "newest_version" | "clipboard_image" | "theme_save"
         )
 }
 
@@ -214,6 +215,22 @@ fn only_settings_and_the_list_window_change_what_starts_at_sign_in() {
         .flat_map(|(_, _, commands)| commands)
         .collect();
     assert!(settings.contains("autostart_state") && settings.contains("autostart_set"));
+}
+
+#[test]
+fn only_settings_and_the_list_window_save_a_theme() {
+    // It writes a file in Downloads (#1106): a theme's colors and nothing
+    // else (`theme_file.rs`), from the button in Settings. A window that
+    // renders other people's words has no reason to.
+    let who: BTreeSet<String> = granted()
+        .into_iter()
+        .filter(|(_, _, commands)| commands.contains("theme_save"))
+        .flat_map(|(_, windows, _)| windows)
+        .collect();
+    assert_eq!(
+        who,
+        BTreeSet::from(["main".to_string(), "settings".to_string()])
+    );
 }
 
 #[test]

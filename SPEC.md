@@ -2086,16 +2086,20 @@ friend: its name, and eleven main colors.
 Linger works every other color out from those. A file can set some of the others itself too.
 Whether a theme is light or dark is read from its background, never said by the file.
 
-- **Opening one** shows how it looks before you keep it. A file holds a name and colors, and
-  anything else in it is refused, so a stranger's theme can't do anything but color the app.
-- **Saving one** writes the same file, for a friend or another computer. Files are the only
-  way a theme travels: nothing is uploaded, and there's no gallery.
+- **Opening one** (#1106) shows how it looks before you keep it, and nothing changes until
+  you do. A file holds a name and colors, and anything else in it is refused, so a stranger's
+  theme can't do anything but color the app. One you keep is listed under Yours, on that
+  computer or phone, and can be removed again.
+- **Saving one**, on a computer, writes the same file into Downloads, for a friend or another
+  computer, and never over a file that's there. Files are the only way a theme travels:
+  nothing is uploaded, and there's no gallery.
 - **Making one**, on a computer, starts from any theme. The whole app changes as you change a
   color. Save keeps it under a name, and Cancel puts the old theme back.
 - **It has to be readable.** A color that breaks the contrast rules is said right beside it,
   with the closest shade that works one press away, and a theme isn't kept until it reads.
   That goes for a file that's opened, too.
-- **Phones** get every built-in theme and can open a file. Making one is for the desktop.
+- **Phones** get every built-in theme and can open a file. Making one, and saving one as a
+  file, is for the desktop.
 
 What bounds every theme:
 

@@ -4,8 +4,10 @@
  * Every text role must reach 4.5:1 on every surface text can sit on; icons and
  * other marks that are not text must reach 3:1; and all 16 name colors, read
  * out of the generated palette and converted from OKLCH, must reach 4.5:1 on
- * every surface a name can sit on. The test reads `tokens.css`, so changing a
- * value re-checks it; the fix for a failure is a token, never this file.
+ * every surface a name can sit on. What has to be readable on what is
+ * `core/readability.ts`, which the app also holds a person's own theme to
+ * (#1106). The test reads `tokens.css`, so changing a value re-checks it; the
+ * fix for a failure is a token, never this file.
  *
  * In every theme Linger comes with (#964, #1102): The door is what `:root`
  * declares, and each other theme tuned by hand is its `[data-theme="<id>"]`
@@ -17,8 +19,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { NAME_COLORS } from "../../generated/palette.generated";
 import { ageOpacity } from "../../lib/time";
+import { between } from "../core/color";
+import { CARD_WASH, DRAWN_FROM, missesIn, type Painted, RULES as KEPT_READABLE, SHIMMER, unreadable } from "../core/readability";
 import { lookOf, THEMES, TUNED } from "../core/theme";
+import { MAIN_TOKENS, MORE_COLORS, tokensOf } from "../core/themeColors";
+import { readThemeFile } from "../core/themeFile";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOKENS = readFileSync(resolve(HERE, "tokens.css"), "utf8");
@@ -123,6 +130,8 @@ const NAME = readFileSync(resolve(HERE, "../kit/Name.css"), "utf8");
 const ROW = readFileSync(resolve(HERE, "../kit/Row.css"), "utf8");
 const LIST = readFileSync(resolve(HERE, "../app/list/ListView.css"), "utf8");
 const REACTIONS = readFileSync(resolve(HERE, "../app/chat/Reactions.css"), "utf8");
+const BUTTON = readFileSync(resolve(HERE, "../kit/Button.css"), "utf8");
+const STAGE = readFileSync(resolve(HERE, "../app/screen/ScreenStage.css"), "utf8");
 
 /**
  * The token the first rule naming `selector` (alone or in a list) sets
@@ -227,19 +236,6 @@ function ratio(a: Rgba, b: Rgba): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-/** Opaque surfaces that text, icons and names are drawn on. */
-const SURFACES = [
-  "--surface-sunken",
-  "--surface-window",
-  "--surface-popover",
-  "--surface-raised",
-  "--surface-hover",
-  "--surface-titlebar",
-  "--surface-titlebar-end",
-];
-
-const TEXT = ["--text-primary", "--text-secondary", "--text-muted", "--text-away", "--text-accent", "--text-danger", "--text-success", "--text-offline"];
-const NON_TEXT = ["--icon-default", "--icon-muted", "--icon-faint", "--accent", "--focus", "--danger", "--success"];
 const PALETTE_KEYS = [...NAMES.keys()].filter((key) => key.startsWith("--name-"));
 
 describe("the themes in tokens.css (#964)", () => {
@@ -330,136 +326,29 @@ describe("the themes worked out from their files (#1102)", () => {
   });
 });
 
+/** What a role is painted with in a theme, worked out from the stylesheet as the page would. */
+function paintedIn(vars: Vars): Painted {
+  return (role) => {
+    const [r, g, b, alpha] = resolveVar(vars, role).startsWith("color-mix(") ? mixed(vars, role) : parseColor(resolveVar(vars, role));
+    return { rgb: [r, g, b], alpha };
+  };
+}
+
+// The rules are `core/readability.ts`'s, one copy, which the app runs over a
+// person's own theme too (#1106). Here they're run over every theme Linger
+// comes with, on the colors read out of the stylesheets.
 describe.each(THEMES.map((theme) => theme.id))("contrast of the new client's tokens, in %s", (theme) => {
   const vars = themeVars(theme);
-  const color = (name: string) => parseColor(resolveVar(vars, name));
+  const painted = paintedIn(vars);
+  const names = PALETTE_KEYS.map((name) => [name, painted(name).rgb] as const);
+  const misses = missesIn(painted, names, vars.get("color-scheme") === "light");
 
-  function failures(foregrounds: string[], backgrounds: string[], floor: number): string[] {
-    const out: string[] = [];
-    for (const fg of foregrounds) {
-      for (const bg of backgrounds) {
-        const value = ratio(color(fg), color(bg));
-        if (value < floor) out.push(`${fg} on ${bg}: ${value.toFixed(2)}:1, needs ${floor}:1`);
-      }
-    }
-    return out;
-  }
-
-  it("reads the tokens and all 16 names", () => {
-    expect(SURFACES.every((s) => vars.has(s))).toBe(true);
-    expect(PALETTE_KEYS).toHaveLength(16);
+  it("reads all 16 names", () => {
+    expect(names).toHaveLength(16);
   });
 
-  it("keeps every text role at 4.5:1 on every surface", () => {
-    const bad = failures(TEXT, SURFACES, 4.5);
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("keeps icons, the accent and the focus ring at 3:1 on every surface", () => {
-    const bad = failures(NON_TEXT, SURFACES, 3);
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  it("keeps all 16 name colors at 4.5:1 on every surface a name sits on", () => {
-    const bad = failures(PALETTE_KEYS, SURFACES, 4.5);
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  // A person's card is washed faintly in their color (kit/Card.css). The wash
-  // is kept away from the name at the card's head (#272), but a name must stay
-  // readable even where the wash is strongest, whoever's color it is.
-  it("keeps all 16 name colors at 4.5:1 on a card washed in any of them, where the wash is strongest", () => {
-    const washes: Array<[string, string, number]> = [
-      ["a person's card (a Popover)", "--surface-popover", washOf('.k-popover[data-tinted="yes"]')],
-      ["a Card", "--surface-raised", washOf('.k-card[data-tinted="yes"]')],
-    ];
-    const bad: string[] = [];
-    for (const [where, surface, strength] of washes) {
-      for (const tint of PALETTE_KEYS) {
-        const [r, g, b] = color(tint);
-        const behind = over([r, g, b, strength], color(surface));
-        for (const name of PALETTE_KEYS) {
-          const value = ratio(color(name), behind);
-          if (value < 4.5) bad.push(`${name} on ${where} washed in ${tint}: ${value.toFixed(2)}:1, needs 4.5:1`);
-        }
-      }
-    }
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  // A DM you haven't read is lit in the lamp (#291): its row and a folded
-  // heading in the list, and its tab on the title bar. The words on it are
-  // text, so they keep 4.5:1 on the fill, and on the fill a hover makes.
-  // Only the primary and secondary greys are drawn on it: muted text there
-  // is drawn secondary instead (kit/SectionLabel.css), since muted falls
-  // under 4.5:1 on the lamp.
-  it("keeps text at 4.5:1 on a lit row, heading or tab, hovered or not (#291)", () => {
-    const bad: string[] = [];
-    for (const wash of ["--lit-wash", "--lit-wash-hover"]) {
-      for (const surface of ["--surface-window", "--surface-sunken", "--surface-titlebar", "--surface-titlebar-end"]) {
-        const behind = over(color(wash), color(surface));
-        for (const fg of ["--text-primary", "--text-secondary"]) {
-          const value = ratio(color(fg), behind);
-          if (value < 4.5) bad.push(`${fg} on ${wash} over ${surface}: ${value.toFixed(2)}:1, needs 4.5:1`);
-        }
-      }
-    }
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  // While you're away your own card takes on the away warm, and I'm back is
-  // filled with it (#392). Your name, in any of the 16 colors, every grey on
-  // the card and the away message stay readable on the card, and the words on
-  // the button on it, hovered or not.
-  it("keeps your card readable while you're away, and I'm back's words on its fill (#392)", () => {
-    const list = color(tokenIn(LIST, ".nx-list", "background", "app/list/ListView.css"));
-    const card = over(color("--away-wash"), list);
-    const bad: string[] = [];
-    for (const fg of [...PALETTE_KEYS, "--text-primary", "--text-secondary", "--text-muted", "--text-away"]) {
-      const value = ratio(color(fg), card);
-      if (value < 4.5) bad.push(`${fg} on --away-wash over the list: ${value.toFixed(2)}:1, needs 4.5:1`);
-    }
-    for (const fill of ["--away-fill", "--away-fill-hover"]) {
-      const value = ratio(color("--text-on-away"), color(fill));
-      if (value < 4.5) bad.push(`--text-on-away on ${fill}: ${value.toFixed(2)}:1, needs 4.5:1`);
-      const edge = ratio(color(fill), card);
-      if (edge < 3) bad.push(`${fill} against the card: ${edge.toFixed(2)}:1, needs 3:1`);
-    }
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  // Somebody offline has their name drawn in a dim grey in the list, with
-  // none of their own color (#274). Dim, but still text: it must read at
-  // 4.5:1 on the list and on a row that's hovered or has its card open. The
-  // colors are read from the stylesheets that paint them.
-  it("keeps an offline name at 4.5:1 on the list, and on a hovered or selected row", () => {
-    const offline = tokenIn(NAME, ':root .name.k-name[data-dim="yes"]', "color", "kit/Name.css");
-    const behind: Array<[string, string]> = [
-      ["the list", tokenIn(LIST, ".nx-list", "background", "app/list/ListView.css")],
-      ["a hovered or selected row", tokenIn(ROW, ".k-row-main:hover:not(:disabled)", "background", "kit/Row.css")],
-    ];
-    const bad = behind
-      .map(([where, surface]) => [where, surface, ratio(color(offline), color(surface))] as const)
-      .filter(([, , value]) => value < 4.5)
-      .map(([where, surface, value]) => `${offline} on ${where} (${surface}): ${value.toFixed(2)}:1, needs 4.5:1`);
-    expect(offline).toBe("--text-offline");
-    expect(bad, bad.join("\n")).toEqual([]);
-  });
-
-  // A Shimmer name's band (kit/Name.css) repaints the letters it crosses
-  // in `--name-shimmer` laid over the name's own color. On night it lifts
-  // them toward white; on paper a white band would lift L 0.50 letters
-  // nearly into the paper (#965), so they must keep 4.5:1 under it too.
-  it("keeps all 16 name colors at 4.5:1 under a shimmer's band, on every surface", () => {
-    const band = color("--name-shimmer");
-    const bad: string[] = [];
-    for (const name of PALETTE_KEYS) {
-      const lit = over(band, color(name));
-      for (const surface of SURFACES) {
-        const value = ratio(lit, color(surface));
-        if (value < 4.5) bad.push(`${name} under the band on ${surface}: ${value.toFixed(2)}:1, needs 4.5:1`);
-      }
-    }
+  it.each(KEPT_READABLE)("keeps %s readable", (rule) => {
+    const bad = misses.filter((miss) => miss.rule === rule).map((miss) => miss.what);
     expect(bad, bad.join("\n")).toEqual([]);
   });
 
@@ -487,33 +376,81 @@ describe.each(THEMES.map((theme) => theme.id))("contrast of the new client's tok
       expect(Math.abs(here - door), `at ${step}, ${theme} keeps ${here.toFixed(3)} of its words' contrast, The door ${door.toFixed(3)}`).toBeLessThan(0.035);
     }
   });
+});
 
-  // A reaction's count is small words on a fill of its own (#485), not on any
-  // of the surfaces above: everyone else's, that pointed at, and yours.
-  it("keeps the count on a reaction readable, anybody's and yours", () => {
-    const bad: string[] = [];
-    for (const pill of [".nx-react-pill", ".nx-react-pill:hover", '.nx-react-pill[data-mine="yes"]']) {
-      const words = tokenIn(REACTIONS, pill, "color", "app/chat/Reactions.css");
-      const fill = tokenIn(REACTIONS, pill, "background", "app/chat/Reactions.css");
-      const value = ratio(color(words), pill.includes("mine") ? mixed(vars, fill) : color(fill));
-      if (value < 4.5) bad.push(`${words} on ${fill}: ${value.toFixed(2)}:1, needs 4.5:1`);
-    }
-    expect(bad, bad.join("\n")).toEqual([]);
+// The rules name roles and strengths that stylesheets choose. Each of these
+// is read from the sheet that chooses it, so a change there fails here until
+// the rule follows.
+describe("what the readability rules are about", () => {
+  it("is what the stylesheets draw", () => {
+    // Whoever's color a person's card is washed in (`kit/Card.css`).
+    expect(washOf('.k-popover[data-tinted="yes"]')).toBe(CARD_WASH.popover);
+    expect(washOf('.k-card[data-tinted="yes"]')).toBe(CARD_WASH.card);
+    // The list your own card sits on while you're away, and an offline name (#274).
+    expect(tokenIn(LIST, ".nx-list", "background", "app/list/ListView.css")).toBe("--surface-window");
+    expect(tokenIn(NAME, ':root .name.k-name[data-dim="yes"]', "color", "kit/Name.css")).toBe("--text-offline");
+    expect(tokenIn(ROW, ".k-row-main:hover:not(:disabled)", "background", "kit/Row.css")).toBe("--surface-hover");
+    // Whose screen you're watching is written on it, so it's one of the
+    // surfaces words are checked on (#1106).
+    expect(tokenIn(STAGE, ".nx-stage", "background", "app/screen/ScreenStage.css")).toBe("--surface-sunken");
+    // The main button, and pointed at.
+    expect(tokenIn(BUTTON, '.k-button[data-variant="primary"]', "color", "kit/Button.css")).toBe("--text-on-accent");
+    expect(tokenIn(BUTTON, '.k-button[data-variant="primary"]:hover:not(:disabled, [aria-disabled="true"])', "background", "kit/Button.css")).toBe("--accent-hover");
+    // A reaction's count: anybody's, one pointed at, and yours (#485).
+    const pill = (selector: string) => ["color", "background"].map((property) => tokenIn(REACTIONS, selector, property, "app/chat/Reactions.css"));
+    expect(pill(".nx-react-pill")).toEqual(["--text-secondary", "--surface-control"]);
+    expect(pill(".nx-react-pill:hover")).toEqual(["--text-primary", "--surface-control-hover"]);
+    expect(pill('.nx-react-pill[data-mine="yes"]')).toEqual(["--text-primary", "--react-mine-wash"]);
   });
 
-  it("keeps text readable on the accent and on filled controls", () => {
-    const window = color("--surface-window");
-    const pairs: Array<[string, Rgba, Rgba, number]> = [
-      ["--text-on-accent on --accent", color("--text-on-accent"), color("--accent"), 4.5],
-      ["--text-on-danger on --danger-wash over a window", color("--text-on-danger"), over(color("--danger-wash"), window), 4.5],
-      ["--text-primary on --accent-wash-strong over a window", color("--text-primary"), over(color("--accent-wash-strong"), window), 4.5],
-      ["--text-accent on --accent-wash-stronger over a window", color("--text-accent"), over(color("--accent-wash-stronger"), window), 4.5],
-      ["--icon-default on --surface-control", color("--icon-default"), color("--surface-control"), 3],
-      ["a switch's thumb on its track, off", color("--text-secondary"), color("--surface-control"), 3],
-      ["a switch's thumb on its track, on", color("--text-on-accent"), color("--accent"), 3],
-      ["a switch's track, on, on a window", color("--accent"), window, 3],
-    ];
-    const bad = pairs.filter(([, fg, bg, floor]) => ratio(fg, bg) < floor).map(([what, fg, bg, floor]) => `${what}: ${ratio(fg, bg).toFixed(2)}:1, needs ${floor}:1`);
-    expect(bad, bad.join("\n")).toEqual([]);
+  // The app checks a theme from its file's colors, without a page: which
+  // primitive each role is, and the two shimmers, are copies of `tokens.css`.
+  it("is drawn from the primitives the app thinks it is", () => {
+    const last = (name: string): string => {
+      const ref = /^var\((--[\w-]+)\)$/.exec(DOOR.get(name) ?? "");
+      return ref?.[1] ? last(ref[1]) : name;
+    };
+    for (const [role, primitive] of Object.entries(DRAWN_FROM)) expect(last(role), role).toBe(primitive);
+    expect(DOOR.get("--name-shimmer")).toBe(SHIMMER.dark);
+    expect(OWN.get("daylight")?.get("--name-shimmer")).toBe(SHIMMER.light);
+    const generated = Object.entries(NAME_COLORS).map(([set, names]) => [set, Object.entries(names).map(([key, lch]) => [`--name-${key}`, `oklch(${lch.join(" ")})`])]);
+    expect(generated).toEqual([
+      ["dark", [...NAMES]],
+      ["light", PALETTE_KEYS.map((name) => [name, OWN.get("daylight")?.get(name)])],
+    ]);
+  });
+
+  // The same answer from a file's colors as from the stylesheet, for themes
+  // that pass and ones that don't: every theme from a file as it is, and with
+  // its words faded toward its background until some can't be read.
+  it("comes to the same from a theme's file as from the stylesheet", () => {
+    let bad = 0;
+    for (const { id, light, colors } of THEMES) {
+      if (!colors) continue;
+      for (const part of [0, 0.15, 0.3]) {
+        const faded = { ...colors, text: between(colors.text, colors.background, part), button: between(colors.button, colors.text, part) };
+        const vars = new Map([...themeVars(light ? "daylight" : "door"), ...Object.entries(tokensOf(faded))]);
+        const painted = paintedIn(vars);
+        const names = PALETTE_KEYS.map((name) => [name, painted(name).rgb] as const);
+        const sheet = missesIn(painted, names, light, faded);
+        expect([...unreadable(faded).keys()].sort(), `${id}, ${part} faded`).toEqual([...new Set(sheet.map((miss) => miss.color))].sort());
+        bad += sheet.length > 0 ? 1 : 0;
+      }
+    }
+    expect(bad).toBeGreaterThan(20);
+  });
+
+  // One of the six tuned by hand can be saved as a file too, or started from:
+  // its block gives every color a file has, and what comes of them is it again.
+  it("lets each of the six become a file that reads, and is still that theme", () => {
+    for (const { id } of TUNED) {
+      const vars = themeVars(id);
+      const at = (tokens: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(tokens).map(([name, token]) => [name, (vars.get(token) ?? "").toLowerCase()]));
+      const file = readThemeFile(JSON.stringify({ "linger-theme": 1, name: id, colors: { ...at(MAIN_TOKENS), ...at(MORE_COLORS) } }));
+      if (!file.ok) throw new Error(`${id}: ${file.words}`);
+      expect([...unreadable(file.colors)], id).toEqual([]);
+      const tokens = tokensOf(file.colors);
+      for (const token of [...Object.values(MAIN_TOKENS), ...Object.values(MORE_COLORS)]) expect(tokens[token], `${id} ${token}`).toBe(vars.get(token)?.toLowerCase());
+    }
   });
 });

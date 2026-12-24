@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "show_notification",
     "app_version",
     "app_theme",
+    "theme_save",
     "link_offered",
     "update_check",
     "newest_version",

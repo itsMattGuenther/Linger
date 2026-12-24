@@ -19,7 +19,7 @@ import { ageOpacity } from "../../lib/time";
 import { between, contrast, fromLch, laidOver, layer, lchOf, lighter, rgbOf } from "./color";
 
 /** The main colors, as a theme file names them: what each one paints is in SPEC §5.3. */
-export interface ThemeColors {
+export interface MainColors {
   /** A window. */
   background: string;
   /** Lists beside a conversation, and boxes to type in. */
@@ -41,6 +41,85 @@ export interface ThemeColors {
   /** The edge of the window you're using, and the logo's sign. */
   edge: string;
 }
+
+/** The main colors in the order a file has them and the app shows them. */
+export const MAIN_COLORS = ["background", "sidebar", "card", "selected", "button", "text", "quiet", "new", "good", "problem", "edge"] as const satisfies ReadonlyArray<keyof MainColors>;
+
+/** The primitive in `tokens.css` each main color is, as it stands. */
+export const MAIN_TOKENS = {
+  background: "--night-2",
+  sidebar: "--night-1",
+  card: "--night-6",
+  selected: "--night-7",
+  button: "--night-8",
+  text: "--ink-1",
+  quiet: "--ink-3",
+  new: "--lamp-1",
+  good: "--green-1",
+  problem: "--red-1",
+  edge: "--sign-1",
+} as const satisfies Record<keyof MainColors, `--${string}`>;
+
+/**
+ * The others a file may set itself, when what's worked out isn't quite it.
+ * Each is one primitive in `tokens.css`.
+ */
+export const MORE_COLORS = {
+  /** Behind everything: a slide-over's back, the far side of a window. */
+  backdrop: "--night-0",
+  /** Menus and people's cards. */
+  menu: "--night-4",
+  "title-top": "--night-5",
+  "title-bottom": "--night-3",
+  "button-hover": "--night-9",
+  /** Words a step quieter than the text: the rows of a list, and most icons. */
+  "second-text": "--ink-2",
+  "faint-icons": "--ink-4",
+  /** An away message, and your own card while you're away. */
+  away: "--ink-warm",
+  line: "--hair-1",
+  outline: "--hair-2",
+  "outline-hover": "--hair-3",
+  "new-hover": "--lamp-2",
+  /** The words on the main button. */
+  "on-new": "--lamp-ink",
+  "on-problem": "--red-ink",
+} as const satisfies Record<string, `--${string}`>;
+
+export type MoreColor = keyof typeof MORE_COLORS;
+export type ColorName = keyof MainColors | MoreColor;
+
+/** A theme's colors: the main ones, and any others it sets itself. */
+export type ThemeColors = MainColors & Partial<Record<MoreColor, string>>;
+
+/** What each color is called, to a person: the main ones as in SPEC §5.3. */
+export const COLOR_LABELS: Readonly<Record<ColorName, string>> = {
+  background: "Background",
+  sidebar: "Sidebar and text boxes",
+  card: "Cards and menus",
+  selected: "Selected row",
+  button: "Buttons",
+  text: "Text",
+  quiet: "Quiet text",
+  new: "New for you",
+  good: "Good",
+  problem: "Problem",
+  edge: "Window edge",
+  backdrop: "Behind windows",
+  menu: "Menus",
+  "title-top": "Title bar, top",
+  "title-bottom": "Title bar, bottom",
+  "button-hover": "Button, pointed at",
+  "second-text": "Second text",
+  "faint-icons": "Faint icons",
+  away: "Away message",
+  line: "Thin lines",
+  outline: "Box edges",
+  "outline-hover": "Edges, pointed at",
+  "new-hover": "New, pointed at",
+  "on-new": "Words on New",
+  "on-problem": "Words on Problem",
+};
 
 /** Custom properties by name, as they go on an element's style. */
 export type Tokens = Readonly<Record<`--${string}`, string>>;
@@ -70,8 +149,12 @@ function readable(hex: string, grounds: readonly string[], floor: number, light:
  * `--lamp-a06` to `--lamp-a45`. Laid over a ground with a color of its own,
  * amber turns grey, or green on teal, so there it's a deeper orange and laid
  * on thicker, as in Dusk; and on paper it's a brighter one than the ink.
+ *
+ * An unread row's words sit on two of them, so where these words couldn't be
+ * read there the layers are thinner, down to half: nobody chose them, so
+ * nobody could put that right.
  */
-function lampLayers(fresh: string, background: string, light: boolean): Tokens {
+function lampLayers(fresh: string, background: string, light: boolean, words: readonly string[], rows: readonly string[]): Tokens {
   const hue = lchOf(fresh)[2];
   const colored = lchOf(background)[1] > 0.04;
   const [wash, strengths] = light
@@ -79,9 +162,18 @@ function lampLayers(fresh: string, background: string, light: boolean): Tokens {
     : colored
       ? [fromLch([0.78, 0.17, 46]), [0.12, 0.16, 0.27, 0.33, 0.55, 0.8]]
       : [fromLch([0.78, 0.17, Math.min(hue, 66)]), [0.081, 0.108, 0.162, 0.216, 0.378, 0.608]];
+  const reads = (thin: number) =>
+    rows.every((row) => {
+      const lit = laidOver(rgbOf(wash), (strengths[3] ?? 0) * thin, rgbOf(row));
+      return words.every((word) => contrast(rgbOf(word), lit) >= 4.5);
+    }) && contrast(rgbOf(fresh), laidOver(rgbOf(wash), (strengths[3] ?? 0) * thin, rgbOf(background))) >= 4.5;
+  const thin = [1, 0.9, 0.8, 0.7, 0.6].find(reads) ?? 0.5;
   const names = ["06", "08", "12", "16", "28", "45"];
-  return Object.fromEntries(names.map((name, at) => [`--lamp-a${name}`, layer(wash, strengths[at] ?? 0)]));
+  return Object.fromEntries(names.map((name, at) => [`--lamp-a${name}`, layer(wash, (strengths[at] ?? 0) * (at === 2 || at === 3 ? thin : 1))]));
 }
+
+/** How much of your own reaction's fill is blue, 0 to 1; the rest is the window. */
+export const mineShare = (light: boolean): number => (light ? 0.3 : 0.34);
 
 /** The faintest a message gets, a long time later (SPEC §5.6). */
 const OLDEST = ageOpacity(0, Number.MAX_SAFE_INTEGER);
@@ -115,22 +207,23 @@ export function tokensOf(colors: ThemeColors): Tokens {
   const light = isLight(colors);
 
   const night = {
-    "--night-0": lighter(sidebar, light ? -0.035 : -0.03),
+    "--night-0": colors.backdrop ?? lighter(sidebar, light ? -0.035 : -0.03),
     "--night-1": sidebar,
     "--night-2": background,
-    "--night-3": light ? between(sidebar, background, 0.25) : between(background, card, 0.35),
-    "--night-4": light ? card : between(background, card, 0.75),
-    "--night-5": light ? between(sidebar, background, 0.5) : card,
+    "--night-3": colors["title-bottom"] ?? (light ? between(sidebar, background, 0.25) : between(background, card, 0.35)),
+    "--night-4": colors.menu ?? (light ? card : between(background, card, 0.75)),
+    "--night-5": colors["title-top"] ?? (light ? between(sidebar, background, 0.5) : card),
     "--night-6": card,
     "--night-7": selected,
   };
   const grounds = Object.values(night).slice(1);
 
+  const second = colors["second-text"] ?? between(text, quiet, 0.45);
   // An away message, and your own card while you're away: the text, warmed a
   // little by the color for something new, never that color itself (#392).
-  const warm = readable(between(text, fresh, light ? 0.32 : 0.2), grounds, 4.6, light);
+  const warm = colors.away ?? readable(between(text, fresh, light ? 0.32 : 0.2), grounds, 4.6, light);
   // The words on the main button: dark or light, whichever reads better on it.
-  const onFresh = [fromLch([0.19, 0.03, 70]), "#fffaf2"].sort((a, b) => contrast(rgbOf(b), rgbOf(fresh)) - contrast(rgbOf(a), rgbOf(fresh)))[0] ?? text;
+  const onFresh = colors["on-new"] ?? [fromLch([0.19, 0.03, 70]), "#fffaf2"].sort((a, b) => contrast(rgbOf(b), rgbOf(fresh)) - contrast(rgbOf(a), rgbOf(fresh)))[0] ?? text;
   // The ink's side of the scale lifts a fill or draws an edge; the other side
   // is the shade under a sheet or a shadow.
   const ink = light ? text : "#ffffff";
@@ -140,28 +233,28 @@ export function tokensOf(colors: ThemeColors): Tokens {
   return {
     ...night,
     "--night-8": button,
-    "--night-9": lighter(button, light ? -0.08 : 0.06),
+    "--night-9": colors["button-hover"] ?? lighter(button, light ? -0.08 : 0.06),
 
     "--ink-1": text,
-    "--ink-2": between(text, quiet, 0.45),
+    "--ink-2": second,
     "--ink-3": quiet,
-    "--ink-4": readable(between(quiet, background, 0.42), grounds, 3.08, light),
+    "--ink-4": colors["faint-icons"] ?? readable(between(quiet, background, 0.42), grounds, 3.08, light),
     "--ink-warm": warm,
     "--ink-warm-2": lighter(warm, light ? -0.05 : 0.04),
 
-    "--hair-1": between(background, button, 0.5),
-    "--hair-2": between(background, button, light ? 0.9 : 0.85),
-    "--hair-3": lighter(button, light ? -0.13 : 0.1),
+    "--hair-1": colors.line ?? between(background, button, 0.5),
+    "--hair-2": colors.outline ?? between(background, button, light ? 0.9 : 0.85),
+    "--hair-3": colors["outline-hover"] ?? lighter(button, light ? -0.13 : 0.1),
 
     "--lamp-1": fresh,
-    "--lamp-2": lighter(fresh, light ? -0.04 : 0.05),
+    "--lamp-2": colors["new-hover"] ?? lighter(fresh, light ? -0.04 : 0.05),
     "--lamp-ink": onFresh,
     "--sign-1": edge,
     "--red-1": problem,
-    "--red-ink": light ? fromLch([0.4, 0.13, lchOf(problem)[2]]) : fromLch([0.88, 0.06, lchOf(problem)[2]]),
+    "--red-ink": colors["on-problem"] ?? fromLch([light ? 0.4 : 0.88, light ? 0.13 : 0.06, lchOf(problem)[2]]),
     "--green-1": good,
 
-    ...lampLayers(fresh, background, light),
+    ...lampLayers(fresh, background, light, [text, second], [background, sidebar, night["--night-3"], night["--night-5"]]),
     "--warm-a06": layer(warm, 0.06),
     "--warm-a24": layer(warm, 0.24),
     "--red-a16": layer(problem, 0.16),
@@ -183,7 +276,7 @@ export function tokensOf(colors: ThemeColors): Tokens {
     // that isn't blue it would be lost, as in Porch light. Laid over the
     // window's color, not a button's as there: a button is nearer the words,
     // and with this much blue in it the count couldn't be read.
-    "--react-mine-wash": `color-mix(in oklab, var(--name-azure) ${light ? 30 : 34}%, var(--surface-window))`,
+    "--react-mine-wash": `color-mix(in oklab, var(--name-azure) ${mineShare(light) * 100}%, var(--surface-window))`,
     "--age-fade": ageFade(text, background),
   };
 }
