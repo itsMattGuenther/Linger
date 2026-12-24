@@ -262,6 +262,9 @@ describe("how the new client looks, in every window", () => {
       for (const background of ["#101010", "#111111", "#121212", "#131313"]) settings.tryTheme({ ...COLORS, background });
       expect(ground()).toBe("#131313");
       expect(storage.has("linger.next.theme")).toBe(false);
+      // It hears its own words too, by then an older color than it's on.
+      settings.say("next:trying", { v: 1, theme: await words("#101010") });
+      expect(ground()).toBe("#131313");
       // A drag is many changes: the first is told, then only what it came to.
       await vi.waitFor(() => expect(tried()).toHaveLength(2));
       expect(tried().map(({ theme }) => JSON.parse(theme ?? "").colors.background)).toEqual(["#101010", "#131313"]);

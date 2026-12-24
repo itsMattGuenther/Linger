@@ -71,6 +71,14 @@ test.describe("on a computer", () => {
     const dragged = await code(page, "Background").inputValue();
     await expect(told(page)).toHaveAttribute("data-trying", dragged);
 
+    // A grey typed in has no hue of its own, so the strip stays where it was.
+    const hue = page.getByRole("slider", { name: "Hue" });
+    const turned = await hue.getAttribute("aria-valuetext");
+    await code(page, "Background").fill("#202020");
+    await expect(area).toHaveAttribute("aria-valuetext", /strength 0%$/);
+    await expect(hue).toHaveAttribute("aria-valuetext", String(turned));
+    await code(page, "Background").fill(dragged);
+
     // One at a time: opening another closes this one.
     await well(page, "Text").click();
     await expect(area).toHaveCount(1);
@@ -107,13 +115,17 @@ test.describe("on a computer", () => {
   test("a color that can't be read says so beside it, with the closest shade that can, and Save waits", async ({ page }) => {
     await make(page);
     const save = button(page, "Save theme");
+    await page.getByRole("combobox", { name: "Start from" }).selectOption("Nord");
+    const words = () => page.getByText("Quiet text", { exact: true }).evaluate((word) => getComputedStyle(word).color);
+    const ink = await words();
     await code(page, "Text").fill("#101418");
     await expect(page.getByText("Hard to read on the background.").first()).toBeVisible();
     await expect(page.getByRole("status")).toContainText("hard to read");
     await expect(save).toBeDisabled();
-    // The page itself stays in the last colors that could be read.
-    const ink = await page.getByText("Quiet text", { exact: true }).evaluate((word) => getComputedStyle(word).color);
-    expect(ink).not.toBe("rgb(16, 20, 24)");
+    // The page itself stays in the last colors that could be read, and the
+    // window round it wears the ones chosen.
+    expect(await words()).toBe(ink);
+    expect(await page.getByRole("heading", { name: "Make a theme" }).evaluate((title) => getComputedStyle(title).color)).toBe("rgb(16, 20, 24)");
 
     await expect(async () => {
       const better = button(page, "Use the closest that works").first();
@@ -172,8 +184,10 @@ test.describe("on a computer", () => {
     expect(await ground(page)).toBe(DOOR);
     await code(page, "Background").blur();
     await expect(code(page, "Background")).toHaveValue("#131a28");
-    // The short way of writing one is taken once it's done.
+    // The short way of writing one is also the start of a long one, so it's
+    // taken once it's done.
     await code(page, "Background").fill("123");
+    expect(await ground(page)).toBe(DOOR);
     await code(page, "Background").press("Enter");
     await expect(code(page, "Background")).toHaveValue("#112233");
   });
