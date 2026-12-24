@@ -2093,8 +2093,10 @@ Whether a theme is light or dark is read from its background, never said by the 
 - **Saving one**, on a computer, writes the same file into Downloads, for a friend or another
   computer, and never over a file that's there. Files are the only way a theme travels:
   nothing is uploaded, and there's no gallery.
-- **Making one**, on a computer, starts from any theme. The whole app changes as you change a
-  color. Save keeps it under a name, and Cancel puts the old theme back.
+- **Making one** (#1107), on a computer, starts from any theme. The whole app, every window of
+  it, changes as you change a color, and nothing is saved until you say so. Save keeps it
+  under a name, listed under Yours, and it can be changed again later. Cancel, or closing
+  Settings, puts the old theme back.
 - **It has to be readable.** A color that breaks the contrast rules is said right beside it,
   with the closest shade that works one press away, and a theme isn't kept until it reads.
   That goes for a file that's opened, too.

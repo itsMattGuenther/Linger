@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import monokai from "../themes/monokai.json";
 
 // The desktop shell: a window that remembers its zoom, size and smallest size, on a 1920 by 1080 screen with a 40 px panel.
 const shell = vi.hoisted(() => ({
   zoom: 1,
   size: { width: 340, height: 820 },
   least: null as { width: number; height: number } | null,
-  label: "main",
   broadcast: [] as unknown[],
+  /** Which window this is. */
+  label: "main",
   /** What each window hears on the bus, by event. */
   heard: new Map<string, (message: { v: number }) => void>(),
 }));
@@ -38,9 +40,9 @@ vi.mock("@tauri-apps/api/window", () => ({
     },
   }),
 }));
-vi.mock("./bus", () => ({
-  PROTOCOL: 1,
-  tauriBus: () => ({ broadcast: async (event: string, payload: unknown) => void shell.broadcast.push([event, payload]), listen: async (event: string, handler: (message: { v: number }) => void) => {
+vi.mock("./bus", async (whole) => ({
+  ...(await whole<typeof import("./bus")>()),
+  tauriBus: () => ({ label: shell.label, broadcast: async (event: string, payload: unknown) => void shell.broadcast.push([event, payload]), listen: async (event: string, handler: (message: { v: number }) => void) => {
       shell.heard.set(event, handler);
       return () => undefined;
     },
@@ -61,7 +63,12 @@ beforeEach(() => {
     screen: { availWidth: 1920, availHeight: 1040 },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value) },
   });
-  const style = { setProperty: () => undefined, removeProperty: () => undefined };
+  const tokens = new Map<string, string>();
+  const style = {
+    setProperty: (name: string, value: string) => void tokens.set(name, value),
+    removeProperty: (name: string) => void tokens.delete(name),
+    getPropertyValue: (name: string) => tokens.get(name) ?? "",
+  };
   vi.stubGlobal("document", { documentElement: { dataset: {} as Record<string, string>, style } });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -226,6 +233,102 @@ describe("how the new client looks, in every window", () => {
     expect(root.dataset.theme).toBe("door");
     hear({ v: 1 });
     await vi.waitFor(() => expect(root.dataset.theme).toBe("after-dark"));
+  });
+
+  // Making a theme (#1107): every window wears it as it changes, and nothing
+  // is saved, so whatever ends the making leaves the theme that was on.
+  describe("a theme being made", () => {
+    const COLORS = monokai.colors;
+    const root = () => document.documentElement as unknown as { dataset: Record<string, string>; style: { getPropertyValue: (name: string) => string } };
+    const ground = () => root().style.getPropertyValue("--night-2");
+    const tried = () => shell.broadcast.flatMap((each) => (Array.isArray(each) && each[0] === "next:trying" ? [each[1] as { v: number; theme: string | null }] : []));
+    const heardIn = async (label: string) => {
+      vi.resetModules();
+      shell.label = label;
+      const window = await import("./appearance");
+      window.followAppearance();
+      await window.applyAppearance();
+      const say = (event: string, message: unknown) => {
+        const hear = shell.heard.get(event) as ((message: unknown) => void) | undefined;
+        if (!hear) throw new Error(`${label} isn't listening for ${event}`);
+        hear(message);
+      };
+      return { ...window, say };
+    };
+    const words = async (background: string) => (await import("./themeFile")).themeFileText({ name: "Trying", colors: { ...COLORS, background } });
+
+    it("is on here at once, told to the others in order with the latest colors, and gone when it's over", async () => {
+      const settings = await heardIn("settings");
+      for (const background of ["#101010", "#111111", "#121212", "#131313"]) settings.tryTheme({ ...COLORS, background });
+      expect(ground()).toBe("#131313");
+      expect(storage.has("linger.next.theme")).toBe(false);
+      // A drag is many changes: the first is told, then only what it came to.
+      await vi.waitFor(() => expect(tried()).toHaveLength(2));
+      expect(tried().map(({ theme }) => JSON.parse(theme ?? "").colors.background)).toEqual(["#101010", "#131313"]);
+      settings.tryTheme(null);
+      expect(ground()).toBe("");
+      expect(root().dataset.theme).toBe("door");
+      await vi.waitFor(() => expect(tried().at(-1)?.theme).toBeNull());
+    });
+
+    it("is worn by another window until it's over, whatever else Settings announces", async () => {
+      const chat = await heardIn("chat-1");
+      const { saveTheme } = await import("./theme");
+      const heard: string[] = [];
+      chat.onAppearance(() => heard.push(ground()));
+      chat.say("next:trying", { v: 1, theme: await words("#101010") });
+      expect(ground()).toBe("#101010");
+      expect(heard).toEqual(["#101010"]);
+      saveTheme("dusk");
+      chat.say(chat.APPEARANCE, { v: 1 });
+      await vi.waitFor(() => expect(heard).toHaveLength(2));
+      expect(ground()).toBe("#101010");
+      chat.say("next:trying", { v: 1, theme: null });
+      expect(root().dataset.theme).toBe("dusk");
+      expect(ground()).toBe("");
+    });
+
+    it("is only ever colors: anything else sent as one is no theme at all", async () => {
+      const chat = await heardIn("chat-1");
+      const good = await words("#101010");
+      for (const stray of [good.replace("#101010", "url(x)"), "{}", 7, undefined]) {
+        chat.say("next:trying", { v: 1, theme: good });
+        chat.say("next:trying", { v: 1, theme: stray });
+        expect(ground(), String(stray)).toBe("");
+      }
+      chat.say("next:trying", { v: 2, theme: good });
+      expect(ground()).toBe("");
+    });
+
+    it("is asked for by a window that opens meanwhile, and Settings tells it again", async () => {
+      await heardIn("chat-1");
+      expect(shell.broadcast).toContainEqual(["next:trying:asked", { v: 1 }]);
+      const settings = await heardIn("settings");
+      settings.say("next:trying:asked", { v: 1 });
+      expect(tried()).toHaveLength(0);
+      settings.tryTheme(COLORS);
+      await vi.waitFor(() => expect(tried()).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      settings.say("next:trying:asked", { v: 1 });
+      await vi.waitFor(() => expect(tried()).toHaveLength(2));
+      expect(tried()[1]).toEqual(tried()[0]);
+      settings.tryTheme(null);
+    });
+
+    it("is taken off every window by the list when Settings is gone without a word", async () => {
+      const list = await heardIn("main");
+      list.say("next:closed", "settings");
+      expect(tried()).toEqual([]);
+      list.say("next:trying", { v: 1, theme: await words("#101010") });
+      list.say("next:closed", "chat-1");
+      expect(tried()).toEqual([]);
+      list.say("next:closed", "settings");
+      expect(tried()).toEqual([{ v: 1, theme: null }]);
+      // Only the list listens for it: every window would tell them otherwise.
+      shell.heard.clear();
+      await heardIn("chat-1");
+      expect(shell.heard.has("next:closed")).toBe(false);
+    });
   });
 
   it("changes nothing when storage refuses a choice, and says so, for Settings to tell (#782)", async () => {

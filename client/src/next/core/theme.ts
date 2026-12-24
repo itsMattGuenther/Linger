@@ -28,6 +28,7 @@
  * holds the two together.
  */
 import { displayNameProblem } from "../../lib/account";
+import { settle } from "./readability";
 import { isLight, MAIN_COLORS, MAIN_TOKENS, MORE_COLORS, type ThemeColors, type Tokens, tokensOf } from "./themeColors";
 import { type NamedColors, readThemeFile, sameColors, themeFileText } from "./themeFile";
 import catppuccinLatte from "../themes/catppuccin-latte.json";
@@ -175,7 +176,7 @@ function numbered(name: string, n: number): string {
 }
 
 /** A name nothing in the list has: "Lake", then "Lake 2". */
-function freeName(name: string, taken: ReadonlySet<string>): string {
+export function freeName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(name)) return name;
   for (let n = 2; ; n += 1) {
     const tried = numbered(name, n);
@@ -203,6 +204,14 @@ export function keepTheme(theme: NamedColors): ThemeId | null {
   return saveYours([...yours(), fromFile(id, { name, colors: theme.colors })]) ? id : null;
 }
 
+/**
+ * Put a theme made here back in its place, changed (#1107): the same theme
+ * under the same id, so it stays on if it was. Says whether storage took it.
+ */
+export function changeTheme(id: ThemeId, { name, colors }: NamedColors): boolean {
+  return saveYours(yours().map((theme) => (theme.id === id ? fromFile(id, { name, colors }) : theme)));
+}
+
 /** Take a theme kept here away. Says whether storage took it. If it was on, choose another after: `loadTheme` already says The door. */
 export function removeTheme(id: ThemeId): boolean {
   return saveYours(yours().filter((theme) => theme.id !== id));
@@ -227,6 +236,21 @@ export function colorsOf(theme: Theme): ThemeColors {
   const file = readThemeFile(JSON.stringify({ "linger-theme": 1, name: theme.name, colors: { ...main, ...more } }));
   if (!file.ok) throw new Error(`${theme.id} in tokens.css isn't a theme: ${file.words}`);
   return file.colors;
+}
+
+/**
+ * The colors making a theme starts with, from any theme (#1107). One of the
+ * six tuned by hand gives only its main ones: all the others are set in its
+ * block, so handed over they'd stay put, a navy title bar over a window made
+ * green. Worked out instead, they follow. What's worked out may miss by a
+ * hair what was tuned to pass, so it's put right before anybody starts.
+ */
+export function startingColors(theme: Theme): ThemeColors {
+  if (theme.colors) return theme.colors;
+  const all = colorsOf(theme);
+  const main = Object.fromEntries(MAIN_COLORS.map((name) => [name, all[name]]));
+  const file = readThemeFile(JSON.stringify({ "linger-theme": 1, name: theme.name, colors: main }));
+  return (file.ok && settle(file.colors)?.colors) || all;
 }
 
 /** The theme with this id, or The door for one that's gone. */
@@ -310,16 +334,16 @@ export function renewTheme(): void {
 }
 
 /** The theme this page has on, once the app has put one on. */
-let worn: ThemeId | null = null;
+let worn: Theme | null = null;
 
 /** Put a theme on the page: every color token follows `<html>`. */
-export function applyTheme(id: ThemeId): void {
-  const { base, tokens } = lookOf(themeOf(id));
+export function applyTheme(theme: Theme): void {
+  const { base, tokens } = lookOf(theme);
   const root = document.documentElement;
   root.dataset.theme = base;
   for (const name of TOKEN_NAMES) if (!(name in tokens)) root.style.removeProperty(name);
   for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
-  worn = id;
+  worn = theme;
 }
 
 type Call = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -345,7 +369,7 @@ export function followThemeInShell(hear: (listener: () => void) => () => void, c
   let told: string | null = null;
   let turn: Promise<void> = Promise.resolve();
   const tell = () => {
-    const { window: ground, light } = themeOf(worn ?? loadTheme());
+    const { window: ground, light } = worn ?? themeOf(loadTheme());
     const says = `${ground} ${light ? "light" : "dark"}`;
     if (says === told) return;
     told = says;

@@ -1401,6 +1401,13 @@ Also in settings:
     *Keep it*. If some of its colors are too hard to read, Linger says which and
     offers the closest shades that work. It's listed under *Yours* from then on,
     and *Remove* takes it away again.
+  - **Your own**: on a computer, *Make your own*, just under the list. Start from
+    any theme and change its colors, by picking them or typing a code like
+    `#1b2434`. All of Linger changes as you go, and only for you. If a color gets
+    too hard to read, Linger says so right under it, with a button for the closest
+    shade that works. *All colors* has the smaller ones, which Linger works out
+    for you until you change them. Press *Save theme* to keep it, or *Cancel* to
+    go back to the theme you had. *Change* opens it again later.
   - **Sending one**: on a computer, pick the theme and press *Save as a file*. It
     goes in your Downloads folder, to send like any other file. A theme's file
     only has a name and colors in it, so it can't do anything but color the app.

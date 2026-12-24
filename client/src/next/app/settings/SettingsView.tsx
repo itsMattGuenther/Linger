@@ -4,6 +4,7 @@ import { minimizer } from "../../core/windowControls";
 import { Icon, IconButton, type IconName, type NavEntry, NavList, Select, TitleBar } from "../../kit";
 import { type AccountProps, AccountSection } from "./AccountSection";
 import { type AppearanceProps, AppearanceSection } from "./AppearanceSection";
+import { makerPage } from "./ThemeMaker";
 import {
   type HostInvitesProps,
   type HostPeopleProps,
@@ -129,11 +130,15 @@ export function SettingsView(props: SettingsViewProps) {
     { slide: () => root.current },
   );
   const main = useRef<HTMLDivElement | null>(null);
+  // A theme being made is a page of its own, in Appearance's place (#1107).
+  const making = section === "appearance" ? (props.appearance.maker?.making ?? null) : null;
+  const page = making ? makerPage(making, props.appearance.themeFiles?.yours ?? []) : { title: sectionLabel(section, scope), lead: sectionLead(section, scope) };
+  const onPage = making !== null;
 
   // A section starts at its top, not where the last one was scrolled to.
   useLayoutEffect(() => {
     if (main.current) main.current.scrollTop = 0;
-  }, [section]);
+  }, [section, onPage]);
 
   const entries: NavEntry<SettingsKey>[] = settingsEntries(scope).map((entry) =>
     entry.kind === "group" ? entry : { kind: "item", key: entry.key, label: entry.label, icon: ICONS[entry.key] },
@@ -168,9 +173,9 @@ export function SettingsView(props: SettingsViewProps) {
           <section id="nx-set-panel" className="nx-set-panel" role="tabpanel" aria-labelledby="nx-set-title">
             <header className="nx-set-head">
               <h2 id="nx-set-title" className="nx-set-title">
-                {sectionLabel(section, scope)}
+                {page.title}
               </h2>
-              <p className="nx-set-intro">{sectionLead(section, scope)}</p>
+              <p className="nx-set-intro">{page.lead}</p>
             </header>
             {/* Keyed by section and server, so each opens with fresh drafts
                 (#719), and one that can't be drawn leaves the others to be

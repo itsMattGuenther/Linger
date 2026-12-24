@@ -381,6 +381,22 @@ as strictly as when it was opened. So nothing in storage is trusted, and one
 that stopped being readable as a file just isn't there. Removing the theme
 that's on puts The door on.
 
+**A theme being made is on every window too, and isn't saved** (#1107). Settings
+sends its colors as they change (`next:trying`, `tryTheme` in
+`core/appearance.ts`), and each window wears them in place of the saved theme
+until it's sent none. So whatever ends the making, there's nothing to undo:
+what's in storage is still the theme that was on. Three things follow from it:
+
+- They're sent one at a time, the latest colors each time, no more than about
+  twelve a second: a drag is a change every frame, and each one has every window
+  draw itself again.
+- A window opened meanwhile asks (`next:trying:asked`) and is told.
+- Settings may be gone before it can say it's over, closed or crashed. The shell
+  tells the list a window has gone (`next:closed`), and the list says it for it.
+
+What's sent is a theme file's words, and a window reads them as strictly as a
+file: only colors ever reach the page.
+
 The script is a file of Linger's own rather than a script written into the page,
 because the page's content security policy runs nothing else
 (`script-src 'self'`).

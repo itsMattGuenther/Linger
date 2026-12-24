@@ -1253,3 +1253,40 @@ test("a splitter moves with the pointer and the keys, stays between its ends, an
   await expect(line).toHaveAttribute("aria-valuenow", "200");
 });
 
+test("a color is picked by hand or with the keys, and keeps its hue through grey and black (#1107)", async ({ page }) => {
+  const at = page.getByTestId("color");
+  const color = () => at.getAttribute("data-color");
+  const area = at.getByRole("slider", { name: "Lightness and strength" });
+  const hue = at.getByRole("slider", { name: "Hue" });
+  await expect(area).toHaveAttribute("aria-valuetext", /^Lightness 7\d%, strength 4\d%$/);
+  const green = await hue.getAttribute("aria-valuetext");
+
+  // Up is lighter, down darker, and the hue strip turns both ways past its ends.
+  await area.focus();
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(area).toHaveAttribute("aria-valuetext", /^Lightness 7\d%|^Lightness 6\d%/);
+  await hue.focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await hue.getAttribute("aria-valuetext")).not.toBe(green);
+  await page.keyboard.press("ArrowLeft");
+  await expect(hue).toHaveAttribute("aria-valuetext", String(green));
+
+  // Dragged to the corner it's black, which has no hue; back up, it's green again.
+  await area.scrollIntoViewIfNeeded();
+  const box = await area.boundingBox();
+  if (!box) throw new Error("the area isn't drawn");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 40, box.y + box.height + 40, { steps: 5 });
+  expect(await color()).toBe("#000000");
+  await expect(hue).toHaveAttribute("aria-valuetext", String(green));
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.3, { steps: 5 });
+  await page.mouse.up();
+  await expect(hue).toHaveAttribute("aria-valuetext", String(green));
+  const [red = 0, middle = 0, blue = 0] = ((await color()) ?? "").match(/[0-9a-f]{2}/g)?.map((part) => Number.parseInt(part, 16)) ?? [];
+  expect(middle).toBeGreaterThan(Math.max(red, blue));
+  // Let go, moving over it changes nothing more.
+  const left = await color();
+  await page.mouse.move(box.x + 5, box.y + 5);
+  expect(await color()).toBe(left);
+});

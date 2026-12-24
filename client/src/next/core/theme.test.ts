@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import monokai from "../themes/monokai.json";
 import { readThemeFile, themeFileText } from "./themeFile";
-import { applyTheme, DEFAULT_THEME, followThemeInShell, isYours, keepTheme, loadTheme, lookOf, removeTheme, renewTheme, saveTheme, THEME_KEY, themeOf, THEMES, TUNED, yours } from "./theme";
+import { applyTheme, changeTheme, DEFAULT_THEME, followThemeInShell, isYours, keepTheme, loadTheme, lookOf, removeTheme, renewTheme, saveTheme, startingColors, THEME_KEY, themeOf, THEMES, TUNED, yours } from "./theme";
 
 const BOOT = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../public/theme.js"), "utf8");
 
@@ -88,22 +88,22 @@ describe("the theme chosen on this computer or phone (#964)", () => {
   });
 
   it("goes on the page as data-theme, which every color token follows", () => {
-    applyTheme("porch-light");
+    applyTheme(themeOf("porch-light"));
     expect(root.dataset.theme).toBe("porch-light");
-    applyTheme("door");
+    applyTheme(themeOf("door"));
     expect(root.dataset.theme).toBe("door");
   });
 
   it("goes on with its own colors when it came from a file, over the block it stands on, and takes them all off again (#1102)", () => {
-    applyTheme("dracula");
+    applyTheme(themeOf("dracula"));
     expect(root.dataset.theme).toBe("door");
     expect(Object.fromEntries(root.tokens)).toEqual(lookOf(themeOf("dracula")).tokens);
     expect(root.tokens.get("--night-2")).toBe("#282a36");
     // A light one next: Daylight's block, and nothing of Dracula's left.
-    applyTheme("solarized-light");
+    applyTheme(themeOf("solarized-light"));
     expect(root.dataset.theme).toBe("daylight");
     expect(Object.fromEntries(root.tokens)).toEqual(lookOf(themeOf("solarized-light")).tokens);
-    applyTheme("dusk");
+    applyTheme(themeOf("dusk"));
     expect(root.dataset.theme).toBe("dusk");
     expect(root.tokens.size).toBe(0);
   });
@@ -231,9 +231,25 @@ describe("a person's own themes (#1106)", () => {
     expect(storage.get(THEME_KEY)).toBe("door");
   });
 
+  it("can be changed in place, and one that's on stays on (#1107)", () => {
+    const id = keep(lake);
+    const pond = keep({ ...lake, name: "Pond" });
+    saveTheme(id);
+    expect(changeTheme(id, { name: "Loch", colors: { ...lake.colors, background: "#101010" } })).toBe(true);
+    expect(yours().map((theme) => [theme.id, theme.name])).toEqual([
+      [id, "Loch"],
+      [pond, "Pond"],
+    ]);
+    expect(loadTheme()).toBe(id);
+    expect(themeOf(id).window).toBe("#101010");
+    // Starting from one of them starts from every color it has.
+    expect(startingColors(themeOf(id))).toEqual({ ...lake.colors, background: "#101010" });
+  });
+
   it("stay as they were when storage refuses, and it says so", () => {
     const id = keep(lake);
     refuseSaves = true;
+    expect(changeTheme(id, { ...lake, name: "Loch" })).toBe(false);
     expect(keepTheme({ ...lake, name: "Pond" })).toBeNull();
     expect(removeTheme(id)).toBe(false);
     expect(yours().map((theme) => theme.name)).toEqual(["Lake"]);
@@ -319,7 +335,7 @@ describe("a theme from a file, put on before the page draws (#1102)", () => {
       new Function("window", "document", BOOT)(window, document);
       const first = { base: root.attributes.get("data-theme"), tokens: Object.fromEntries(root.tokens) };
       expect(first, id).toEqual(lookOf(themeOf(id)));
-      applyTheme(loadTheme());
+      applyTheme(themeOf(loadTheme()));
       expect({ base: root.dataset.theme, tokens: Object.fromEntries(root.tokens) }, id).toEqual(first);
     }
   });
@@ -345,7 +361,7 @@ describe("the shell told the theme (followThemeInShell)", () => {
       },
     );
     const apply = (theme: string) => {
-      applyTheme(theme);
+      applyTheme(themeOf(theme));
       applied?.();
     };
     return { calls, apply, stop, listening: () => applied !== null };
@@ -360,7 +376,7 @@ describe("the shell told the theme (followThemeInShell)", () => {
   const DOOR = { ground: [0x13, 0x1a, 0x28], light: false };
 
   it("tells the theme on the page at once, then each different one the page applies, once", async () => {
-    applyTheme("dusk");
+    applyTheme(themeOf("dusk"));
     const { calls, apply } = shell();
     await settle();
     expect(calls).toEqual([["app_theme", DUSK]]);
@@ -377,7 +393,7 @@ describe("the shell told the theme (followThemeInShell)", () => {
   });
 
   it("tells a theme from a file by its own window color, dark or light (#1102)", async () => {
-    applyTheme("monokai");
+    applyTheme(themeOf("monokai"));
     const { calls, apply } = shell();
     apply("gruvbox-light");
     await settle();
@@ -388,7 +404,7 @@ describe("the shell told the theme (followThemeInShell)", () => {
   });
 
   it("tells The door for a theme that's gone", async () => {
-    applyTheme("light");
+    applyTheme(themeOf("light"));
     const { calls } = shell();
     await settle();
     expect(calls).toEqual([["app_theme", DOOR]]);
@@ -396,7 +412,7 @@ describe("the shell told the theme (followThemeInShell)", () => {
 
   it("tells one theme at a time, each once the shell has answered the one before", async () => {
     const answers: Array<() => void> = [];
-    applyTheme("door");
+    applyTheme(themeOf("door"));
     const { calls, apply } = shell(
       () => false,
       () => new Promise((done) => answers.push(() => done(null))),
@@ -416,7 +432,7 @@ describe("the shell told the theme (followThemeInShell)", () => {
 
   it("tells it again at the next look when the shell didn't take it", async () => {
     let refusing = true;
-    applyTheme("daylight");
+    applyTheme(themeOf("daylight"));
     const { calls, apply } = shell(() => refusing);
     await settle();
     refusing = false;

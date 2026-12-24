@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import { NAME_COLORS } from "../../generated/palette.generated";
 import { ageOpacity } from "../../lib/time";
 import { between } from "../core/color";
-import { CARD_WASH, DRAWN_FROM, missesIn, type Painted, RULES as KEPT_READABLE, SHIMMER, unreadable } from "../core/readability";
+import { CARD_WASH, DRAWN_FROM, missesIn, type Painted, RULES as KEPT_READABLE, settle, SHIMMER, unreadable } from "../core/readability";
 import { lookOf, THEMES, TUNED } from "../core/theme";
 import { MAIN_TOKENS, MORE_COLORS, tokensOf } from "../core/themeColors";
 import { readThemeFile } from "../core/themeFile";
@@ -451,6 +451,12 @@ describe("what the readability rules are about", () => {
       expect([...unreadable(file.colors)], id).toEqual([]);
       const tokens = tokensOf(file.colors);
       for (const token of [...Object.values(MAIN_TOKENS), ...Object.values(MORE_COLORS)]) expect(tokens[token], `${id} ${token}`).toBe(vars.get(token)?.toLowerCase());
+      // Making a theme from one starts with its main colors and works out the
+      // rest (`startingColors`, #1107). That has to begin readable, with no
+      // more than a color or two moved to get there.
+      const main = readThemeFile(JSON.stringify({ "linger-theme": 1, name: id, colors: at(MAIN_TOKENS) }));
+      if (!main.ok) throw new Error(`${id}: ${main.words}`);
+      expect(settle(main.colors)?.changed.size, `${id}, from its main colors`).toBeLessThanOrEqual(2);
     }
   });
 });

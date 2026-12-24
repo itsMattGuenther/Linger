@@ -3,6 +3,7 @@
  * they do not style their own buttons, rows or markers. See docs/design/system.md.
  */
 export { Button, type ButtonProps, type ButtonVariant, type ControlSize } from "./Button";
+export { ColorPicker } from "./ColorPicker";
 export { Card, Popover } from "./Card";
 export { Checkbox } from "./Checkbox";
 export { ChoiceCards, type Choice } from "./ChoiceCard";

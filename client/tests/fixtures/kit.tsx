@@ -22,6 +22,7 @@ import {
   Checkbox,
   ChoiceCards,
   Chip,
+  ColorPicker,
   GroupMarker,
   HashMark,
   Icon,
@@ -422,6 +423,7 @@ function Gallery() {
   const [theme, setTheme] = useState<"dark" | "light" | "system">("dark");
   const [look, setLook] = useState<ThemeId>("door");
   const [themesOpen, setThemesOpen] = useState(false);
+  const [mixed, setMixed] = useState("#7cc98f");
   const [scale, setScale] = useState("100");
   const [mic, setMic] = useState("");
   const [place, setPlace] = useState<"profile" | "appearance" | "sound" | "rooms" | "people">("appearance");
@@ -903,6 +905,10 @@ function Gallery() {
             open={themesOpen}
             onOpen={setThemesOpen}
           />
+        </div>
+        {/* Any color at all, for a theme being made (#1107). */}
+        <div className="g-fields" data-testid="color" data-color={mixed}>
+          <ColorPicker label="A color" value={mixed} onChange={setMixed} />
         </div>
       </Section>
 

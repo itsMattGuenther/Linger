@@ -1,0 +1,57 @@
+/* Choosing a color (#1107). The colors themselves are painted by the
+   component; everything here is the frame round them. */
+
+.k-color {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.k-color-area,
+.k-color-hue {
+  position: relative;
+  touch-action: none;
+}
+
+.k-color-area {
+  height: var(--color-area-h);
+  border-radius: var(--radius-md);
+  cursor: crosshair;
+}
+
+/* As tall as anything you press; the strip is drawn thinner, in its middle. */
+.k-color-hue {
+  display: flex;
+  align-items: center;
+  height: var(--control-sm);
+  border-radius: var(--radius-pill);
+  cursor: ew-resize;
+}
+
+.k-color .k-color-hue canvas {
+  height: var(--color-hue-h);
+}
+
+.k-color canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.k-color :is(.k-color-area, .k-color-hue):focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* Where you are, on whatever color that is. */
+.k-color-ring {
+  position: absolute;
+  width: var(--color-ring);
+  height: var(--color-ring);
+  border: var(--color-ring-line) solid var(--color-ring-ink);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--color-ring-edge);
+  translate: -50% -50%;
+  pointer-events: none;
+}

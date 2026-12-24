@@ -30,7 +30,18 @@ type Doing = { kind: "opened"; theme: NamedColors } | { kind: "removing" } | { k
  * remove one kept here. An opened theme is shown first, and nothing about the
  * app changes until it's kept.
  */
-export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: ThemeFilesProps; phone: boolean }) {
+export function ThemeFiles({
+  theme,
+  files,
+  make,
+  phone,
+}: {
+  theme: Theme;
+  files: ThemeFilesProps;
+  /** Make a new theme from the one that's on, or change one of yours (#1107). Left out on a phone, as saving is. */
+  make?: (theme: Theme, changing: boolean) => void;
+  phone: boolean;
+}) {
   const [doing, setDoing] = useState<Doing>(null);
   const [saving, setSaving] = useState(false);
   /** A save that failed while something else was being looked at: said after, until something's opened or saved again. */
@@ -130,6 +141,13 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
         </div>
       ) : (
         <div className="nx-set-theme-buttons" ref={buttons}>
+          {make ? (
+            <span data-do="make">
+              <Button icon="pencil" onClick={() => make(theme, false)}>
+                Make your own
+              </Button>
+            </span>
+          ) : null}
           <span data-do="open">
             <Button icon="file" onClick={() => input.current?.click()}>
               Open a theme file
@@ -138,6 +156,11 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
           {files.save ? (
             <Button icon="download" variant="quiet" busy={saving} onClick={() => files.save && void save(files.save)}>
               Save as a file
+            </Button>
+          ) : null}
+          {make && isYours(theme) ? (
+            <Button variant="quiet" onClick={() => make(theme, true)}>
+              Change
             </Button>
           ) : null}
           {isYours(theme) ? (
