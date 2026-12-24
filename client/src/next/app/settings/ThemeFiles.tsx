@@ -37,6 +37,8 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
   const buttons = useRef<HTMLDivElement | null>(null);
   /** The latest thing asked for, so a slow file or save can't answer over a newer one. */
   const turn = useRef(0);
+  /** The latest save, so its button stops waiting when it's over, whatever was asked for since. */
+  const saves = useRef(0);
 
   // What was said, or asked, was about the theme that was on.
   useEffect(() => {
@@ -76,6 +78,7 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
 
   const save = async (put: NonNullable<ThemeFilesProps["save"]>) => {
     const mine = ++turn.current;
+    const mySave = ++saves.current;
     setDoing(null);
     setSaving(true);
     let answer: [string, "status" | "problem"];
@@ -85,9 +88,8 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
     } catch (why: unknown) {
       answer = [typeof why === "string" ? why : "Couldn't save the file.", "problem"];
     }
-    if (mine !== turn.current) return;
-    setSaving(false);
-    say(...answer);
+    if (mySave === saves.current) setSaving(false);
+    if (mine === turn.current) say(...answer);
   };
 
   return (

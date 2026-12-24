@@ -159,6 +159,7 @@ export function missesIn(painted: Painted, names: ReadonlyArray<readonly [string
 
   const window = solid("--surface-window");
   check("controls", "--text-on-accent on --accent", solid("--text-on-accent"), solid("--accent"), TEXT, own("on-new", "new"), "The words on the main button are hard to read.");
+  check("controls", "--text-on-accent on --accent-hover", solid("--text-on-accent"), solid("--accent-hover"), TEXT, own("new-hover", own("on-new", "new")), "The words on the main button are hard to read while it's pointed at.");
   check("controls", "--text-on-danger on --danger-wash over a window", solid("--text-on-danger"), washed("--danger-wash", window), TEXT, own("on-problem", "problem"), "The words on its button are hard to read.");
   check("controls", "--text-primary on --accent-wash-strong over a window", solid("--text-primary"), washed("--accent-wash-strong", window), TEXT, "text", "Hard to read on something new.");
   check("controls", "--text-accent on --accent-wash-stronger over a window", solid("--text-accent"), washed("--accent-wash-stronger", window), TEXT, "new", "Hard to read on its own tint.");
@@ -195,6 +196,7 @@ export const DRAWN_FROM: Readonly<Record<string, `--${string}`>> = {
   "--icon-muted": "--ink-3",
   "--icon-faint": "--ink-4",
   "--accent": "--lamp-1",
+  "--accent-hover": "--lamp-2",
   "--focus": "--lamp-1",
   "--danger": "--red-1",
   "--success": "--green-1",

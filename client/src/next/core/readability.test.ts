@@ -40,6 +40,14 @@ describe("whether a theme can be read (#1106)", () => {
     expect(changes({ quiet: "#5a6374", problem: "#7a3238" }).sort()).toEqual(["problem", "quiet"]);
   });
 
+  it("reads the words on the main button while it's pointed at, too", () => {
+    const hidden = { ...NORD, "on-new": "#101010", "new-hover": "#101010" };
+    expect([...unreadable(hidden)]).toEqual([["new-hover", "The words on the main button are hard to read while it's pointed at."]]);
+    const put = settle(hidden);
+    expect([...(put?.changed.keys() ?? [])]).toEqual(["new-hover"]);
+    expect(unreadable(put?.colors ?? hidden).size).toBe(0);
+  });
+
   it("blames the surface, not the names: a friend's color can't change", () => {
     expect(unreadable({ ...NORD, selected: "#7b88a1" }).get("selected")).toBe("People's names are hard to read on a selected row.");
   });

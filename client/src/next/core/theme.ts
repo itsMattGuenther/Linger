@@ -27,8 +27,9 @@
  * disagree. The script repeats the key and the six ids, and `theme.test.ts`
  * holds the two together.
  */
+import { displayNameProblem } from "../../lib/account";
 import { isLight, MAIN_COLORS, MAIN_TOKENS, MORE_COLORS, type ThemeColors, type Tokens, tokensOf } from "./themeColors";
-import { type NamedColors, readThemeFile, sameTheme, themeFileText } from "./themeFile";
+import { type NamedColors, readThemeFile, sameColors, themeFileText } from "./themeFile";
 import catppuccinLatte from "../themes/catppuccin-latte.json";
 import catppuccinMocha from "../themes/catppuccin-mocha.json";
 import dracula from "../themes/dracula.json";
@@ -158,13 +159,34 @@ function saveYours(themes: readonly Theme[]): boolean {
   }
 }
 
-/** A name nothing in the list has: "Lake", then "Lake 2". Cut to leave room for the number. */
+/**
+ * "Lake 2", for "Lake" and 2. A long name is cut to make room for the number,
+ * a whole letter or emoji at a time and until it's a name that can be used:
+ * half of a joined emoji isn't one, and a theme kept under it couldn't be read
+ * back.
+ */
+function numbered(name: string, n: number): string {
+  const letters = Array.from(new Intl.Segmenter().segment(name), ({ segment }) => segment);
+  for (; letters.length > 0; letters.pop()) {
+    const tried = `${letters.join("").trim()} ${n}`;
+    if (displayNameProblem(tried) === null) return tried;
+  }
+  return `Theme ${n}`;
+}
+
+/** A name nothing in the list has: "Lake", then "Lake 2". */
 function freeName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(name)) return name;
   for (let n = 2; ; n += 1) {
-    const tried = `${[...name].slice(0, 28).join("").trim()} ${n}`;
+    const tried = numbered(name, n);
     if (!taken.has(tried)) return tried;
   }
+}
+
+/** Whether a theme listed as `listed` may be one that came in as `name`: "Lake 2" is what a second "Lake" is called here. */
+function cameAs(listed: string, name: string): boolean {
+  const n = / (\d{1,4})$/.exec(listed)?.[1];
+  return listed === name || (n !== undefined && listed === numbered(name, Number(n)));
 }
 
 /**
@@ -174,7 +196,7 @@ function freeName(name: string, taken: ReadonlySet<string>): string {
  */
 export function keepTheme(theme: NamedColors): ThemeId | null {
   const all = [...THEMES, ...yours()];
-  const same = all.find((each) => each.name === theme.name && sameTheme(theme, { name: each.name, colors: colorsOf(each) }));
+  const same = all.find((each) => cameAs(each.name, theme.name) && sameColors(theme.colors, colorsOf(each)));
   if (same) return same.id;
   const id = `${YOURS}${crypto.randomUUID()}`;
   const name = freeName(theme.name, new Set(all.map((each) => each.name)));

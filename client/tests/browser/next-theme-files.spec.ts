@@ -162,6 +162,22 @@ test.describe("on a computer", () => {
     await expect(page.getByRole("status").filter({ hasText: "There's no room left to save it." })).toBeVisible();
   });
 
+  test("a slow save stops waiting when it's over, whatever was opened meanwhile", async ({ page }) => {
+    await settings(page, "&slowsave");
+    const save = button(page, "Save as a file");
+    await save.click();
+    await expect(save).toHaveAttribute("aria-busy", "true");
+    await open(page, LAKE);
+    await expect(opened(page)).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("themesaved")));
+    await expect(page.locator("body")).toHaveAttribute("data-themefile", /The door/);
+    // The file is still what's being looked at: the save says nothing over it.
+    await expect(opened(page)).toBeVisible();
+    await button(page, "Not now").click();
+    await expect(save).toBeVisible();
+    await expect(save).not.toHaveAttribute("aria-busy", "true");
+  });
+
   test("storage that refuses keeps nothing, and says so", async ({ page }) => {
     await settings(page);
     await open(page, LAKE);

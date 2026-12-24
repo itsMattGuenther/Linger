@@ -954,8 +954,9 @@ A shared screen above a conversation (#360, `app/screen/ScreenStage.tsx`): a
 40px bar like the voice line, with the `screen` glyph, whose screen it is by
 their styled name, who else is watching in muted words (names, never a
 number), and Full screen (F, or a double-click on the picture) and Stop
-watching on the right; then the picture on
-`--surface-backdrop`, as big as there's room for with its shape kept. Until
+watching on the right; then the picture, as big as there's room for with its
+shape kept. All of it is on `--surface-sunken`: words sit there, so it's a
+surface they're checked on, which `--surface-backdrop` isn't. Until
 the picture comes, and when it can't or has stopped, a muted line says so in
 its place; stopped, while you're still in that voice, it adds that their next
 share opens here. It is `--screen-stage-min` tall at least and leaves the

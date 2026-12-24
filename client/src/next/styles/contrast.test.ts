@@ -130,6 +130,8 @@ const NAME = readFileSync(resolve(HERE, "../kit/Name.css"), "utf8");
 const ROW = readFileSync(resolve(HERE, "../kit/Row.css"), "utf8");
 const LIST = readFileSync(resolve(HERE, "../app/list/ListView.css"), "utf8");
 const REACTIONS = readFileSync(resolve(HERE, "../app/chat/Reactions.css"), "utf8");
+const BUTTON = readFileSync(resolve(HERE, "../kit/Button.css"), "utf8");
+const STAGE = readFileSync(resolve(HERE, "../app/screen/ScreenStage.css"), "utf8");
 
 /**
  * The token the first rule naming `selector` (alone or in a list) sets
@@ -388,6 +390,12 @@ describe("what the readability rules are about", () => {
     expect(tokenIn(LIST, ".nx-list", "background", "app/list/ListView.css")).toBe("--surface-window");
     expect(tokenIn(NAME, ':root .name.k-name[data-dim="yes"]', "color", "kit/Name.css")).toBe("--text-offline");
     expect(tokenIn(ROW, ".k-row-main:hover:not(:disabled)", "background", "kit/Row.css")).toBe("--surface-hover");
+    // Whose screen you're watching is written on it, so it's one of the
+    // surfaces words are checked on (#1106).
+    expect(tokenIn(STAGE, ".nx-stage", "background", "app/screen/ScreenStage.css")).toBe("--surface-sunken");
+    // The main button, and pointed at.
+    expect(tokenIn(BUTTON, '.k-button[data-variant="primary"]', "color", "kit/Button.css")).toBe("--text-on-accent");
+    expect(tokenIn(BUTTON, '.k-button[data-variant="primary"]:hover:not(:disabled, [aria-disabled="true"])', "background", "kit/Button.css")).toBe("--accent-hover");
     // A reaction's count: anybody's, one pointed at, and yours (#485).
     const pill = (selector: string) => ["color", "background"].map((property) => tokenIn(REACTIONS, selector, property, "app/chat/Reactions.css"));
     expect(pill(".nx-react-pill")).toEqual(["--text-secondary", "--surface-control"]);

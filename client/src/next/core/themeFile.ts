@@ -104,10 +104,10 @@ function whole(colors: Partial<Record<ColorName, string>>): ThemeColors {
   };
 }
 
-/** Whether two themes are the same one: what they're called, and every color. */
-export function sameTheme(a: NamedColors, b: NamedColors): boolean {
-  const keys = new Set([...Object.keys(a.colors), ...Object.keys(b.colors)]);
-  return a.name === b.name && [...keys].every((key) => (isMain(key) || isMore(key)) && a.colors[key] === b.colors[key]);
+/** Whether two themes have the same colors, every one. */
+export function sameColors(a: ThemeColors, b: ThemeColors): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((key) => (isMain(key) || isMore(key)) && a[key] === b[key]);
 }
 
 /** A theme as the words of a file, as `readThemeFile` reads it back. */

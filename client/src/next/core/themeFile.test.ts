@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import monokai from "../themes/monokai.json";
 import { COLOR_LABELS, MAIN_COLORS, MORE_COLORS } from "./themeColors";
-import { FILE_LIMIT_BYTES, readThemeFile, sameTheme, themeFileText } from "./themeFile";
+import { FILE_LIMIT_BYTES, readThemeFile, sameColors, themeFileText } from "./themeFile";
 
 const THEMES = resolve(dirname(fileURLToPath(import.meta.url)), "../themes");
 const { colors } = monokai;
@@ -76,12 +76,11 @@ describe("a theme file (#1106)", () => {
     for (const good of ["x".repeat(32), "Rosé Pine", "夜の湖", "🏳️‍🌈 night"]) expect(readThemeFile(file({ name: good })).ok, good).toBe(true);
   });
 
-  it("is the same theme only with the same name and every color the same", () => {
-    const one = { name: "Lake", colors };
-    expect(sameTheme(one, { name: "Lake", colors: { ...colors } })).toBe(true);
-    expect(sameTheme(one, { name: "Lake 2", colors })).toBe(false);
-    expect(sameTheme(one, { name: "Lake", colors: { ...colors, edge: "#000000" } })).toBe(false);
-    expect(sameTheme(one, { name: "Lake", colors: { ...colors, menu: "#000000" } })).toBe(false);
+  it("has the same colors as another only when every one is", () => {
+    expect(sameColors(colors, { ...colors })).toBe(true);
+    expect(sameColors(colors, { ...colors, edge: "#000000" })).toBe(false);
+    expect(sameColors(colors, { ...colors, menu: "#000000" })).toBe(false);
+    expect(sameColors({ ...colors, menu: "#000000" }, colors)).toBe(false);
   });
 
   it("calls each color what the spec does", () => {

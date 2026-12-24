@@ -23,7 +23,8 @@
  * turning it on or off in System Settings; `?macinput=on` starts allowed.
  * Without it the shell says nothing about the talk key's reach.
  * A theme saved as a file is on `body[data-themefile]`; `?nosave` has the
- * computer refuse it (#1106).
+ * computer refuse it, and `?slowsave` take until a `themesaved` event on the
+ * window (#1106).
  * The server runs 0.4.4 and so does the newest release; `?serverVersion=0.4.3`
  * has the server answer an older one (#314).
  * `window.shell.prefs(prefs)` is the list window saying your servers'
@@ -163,8 +164,9 @@ const desktop = fakeDesktop({
     },
     // A theme saved as a file (#1106): the words are kept for the spec to
     // read. `?nosave` is a computer that won't have it.
-    theme_save: (args) => {
+    theme_save: async (args) => {
       if (query.has("nosave")) throw "There's no room left to save it.";
+      if (query.has("slowsave")) await new Promise((saved) => window.addEventListener("themesaved", saved, { once: true }));
       document.body.dataset.themefile = String(args.text);
       return { name: `${String(JSON.parse(String(args.text)).name)} - Linger theme.json`, folder: "Downloads" };
     },

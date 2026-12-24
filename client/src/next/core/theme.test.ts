@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import monokai from "../themes/monokai.json";
+import { readThemeFile, themeFileText } from "./themeFile";
 import { applyTheme, DEFAULT_THEME, followThemeInShell, isYours, keepTheme, loadTheme, lookOf, removeTheme, renewTheme, saveTheme, THEME_KEY, themeOf, THEMES, TUNED, yours } from "./theme";
 
 const BOOT = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../public/theme.js"), "utf8");
@@ -174,6 +175,40 @@ describe("a person's own themes (#1106)", () => {
     expect(yours()).toHaveLength(1);
   });
 
+  it("aren't kept twice under the name they were given here either", () => {
+    keep(lake);
+    const other = { ...lake, colors: monokai.colors };
+    const second = keep(other);
+    expect(themeOf(second).name).toBe("Lake 2");
+    expect(keep(other)).toBe(second);
+    // Still that one with the first Lake gone, and its own name free again.
+    removeTheme(keep(lake));
+    expect(keep(other)).toBe(second);
+    expect(yours()).toHaveLength(1);
+    // The same colors under a name of their own are another theme.
+    expect(keep({ ...other, name: "Lake 3" })).not.toBe(second);
+    expect(keep({ ...other, name: "Pond" })).not.toBe(second);
+  });
+
+  // A name is cut between letters, never inside one: half of a joined emoji
+  // ends in a character nobody sees, and a theme under that name wouldn't be
+  // read back, though it had just been kept.
+  it("can all be read back, whatever their name is cut to", () => {
+    const names = ["👨‍👩‍👧", "🏳️‍🌈", "👩🏽‍💻", "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", "\u{06CC}\u{200C}\u{0631}", "e\u{0301}"].flatMap((letter) =>
+      Array.from({ length: 32 }, (_, before) => [..."x".repeat(before) + letter.repeat(16)].slice(0, 32).join("")),
+    );
+    const usable = names.filter((name) => readThemeFile(themeFileText({ ...lake, name })).ok);
+    expect(usable.length).toBeGreaterThan(100);
+    for (const name of [...usable, "👩‍".repeat(15) + "👩"]) {
+      storage.clear();
+      keep({ ...lake, name });
+      const second = keep({ name, colors: monokai.colors });
+      expect(themeOf(second).id, name).toBe(second);
+      expect(themeOf(second).name, name).toMatch(/. 2$/u);
+      expect(keep({ name, colors: monokai.colors }), name).toBe(second);
+    }
+  });
+
   it("get a name of their own when another has it", () => {
     keep(lake);
     keep({ ...lake, colors: monokai.colors });
@@ -182,7 +217,7 @@ describe("a person's own themes (#1106)", () => {
     const long = "x".repeat(32);
     keep({ name: long, colors: monokai.colors });
     keep({ name: long, colors: lake.colors });
-    expect(yours().map((theme) => theme.name)).toEqual(["Lake", "Lake 2", "Lake 3", "Monokai 2", long, `${"x".repeat(28)} 2`]);
+    expect(yours().map((theme) => theme.name)).toEqual(["Lake", "Lake 2", "Lake 3", "Monokai 2", long, `${"x".repeat(30)} 2`]);
   });
 
   it("can be removed, the one that's on too, which leaves The door", () => {
