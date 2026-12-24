@@ -43,6 +43,7 @@ export function ThemeFiles({
   phone: boolean;
 }) {
   const [doing, setDoing] = useState<Doing>(null);
+  /** One save at a time: the button waits for the one that's going, whatever theme is on by then. */
   const [saving, setSaving] = useState(false);
   /** A save that failed while something else was being looked at: said after, until something's opened or saved again. */
   const [unsaved, setUnsaved] = useState<string | null>(null);
@@ -50,13 +51,10 @@ export function ThemeFiles({
   const buttons = useRef<HTMLDivElement | null>(null);
   /** The latest thing asked for, so a slow file or save can't answer over a newer one. */
   const turn = useRef(0);
-  /** The latest save, so its button stops waiting when it's over, whatever was asked for since. */
-  const saves = useRef(0);
 
   // What was said, or asked, was about the theme that was on.
   useEffect(() => {
     turn.current += 1;
-    setSaving(false);
     setDoing((now) => (now?.kind === "opened" ? now : null));
   }, [theme.id]);
   useEffect(
@@ -92,7 +90,6 @@ export function ThemeFiles({
 
   const save = async (put: NonNullable<ThemeFilesProps["save"]>) => {
     const mine = ++turn.current;
-    const mySave = ++saves.current;
     setDoing(null);
     setUnsaved(null);
     setSaving(true);
@@ -103,7 +100,7 @@ export function ThemeFiles({
     } catch (why: unknown) {
       answer = [typeof why === "string" ? why : "Couldn't save the file.", "problem"];
     }
-    if (mySave === saves.current) setSaving(false);
+    setSaving(false);
     if (mine === turn.current) say(...answer);
     else if (answer[1] === "problem") setUnsaved(`${theme.name} wasn't saved as a file. ${answer[0]}`);
   };
