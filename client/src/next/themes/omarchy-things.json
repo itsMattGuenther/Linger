@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Omarchy Things",
+  "colors": {
+    "background": "#0a0909",
+    "sidebar": "#070606",
+    "card": "#1b1414",
+    "selected": "#271c1c",
+    "button": "#3d2a2a",
+    "text": "#d2c8be",
+    "quiet": "#918282",
+    "new": "#c9973f",
+    "good": "#66a893",
+    "problem": "#ee4d48",
+    "edge": "#de3d3a"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Tokyo Night",
+  "colors": {
+    "background": "#1a1b26",
+    "sidebar": "#16161e",
+    "card": "#1f2335",
+    "selected": "#292e42",
+    "button": "#3b4261",
+    "text": "#c0caf5",
+    "quiet": "#8c94bd",
+    "new": "#e0af68",
+    "good": "#9ece6a",
+    "problem": "#f7768e",
+    "edge": "#7aa2f7"
+  }
+}

@@ -370,7 +370,10 @@ later would otherwise show The door's colors for a moment, until the app's
 code had loaded and put its theme on. So a small plain script in
 `next.html`'s head (`client/public/theme.js`) reads the saved theme and puts
 `data-theme` on `<html>` first, and the color the page shows before its
-styles load follows it too.
+styles load follows it too. Most themes are worked out from eleven colors
+(#1102, `core/themeColors.ts`), which that script can't do, so what's saved for
+one of those is its id and its colors together. They're one write to storage, so
+they can't disagree.
 It's a file of Linger's own rather than a script written into the page,
 because the page's content security policy runs nothing else
 (`script-src 'self'`).
@@ -379,13 +382,14 @@ because the page's content security policy runs nothing else
 window itself, which the shell draws: a Daylight window opened dark until its
 page painted, and a phone's status bar drew its icons for the phone's own
 dark mode, not for the page under it. So the list window tells the shell the
-theme each time it puts one on (`followThemeInShell`, `core/theme.ts`), by its
-id (`src-tauri/src/theme.rs`). Linger opens on The door's navy everywhere,
+theme each time it puts one on (`followThemeInShell`, `core/theme.ts`): its
+window color, and whether it's light (`src-tauri/src/theme.rs`). The shell has
+no list of themes, since people can have their own. Linger opens on The door's navy everywhere,
 then its page draws the theme: what's drawn before the page runs can't know
 it, and the shell keeps nothing for the next start. After that, on a computer
 every window opened later is built in the theme's window color and every open
 one takes a new one; on a phone the status and navigation bars take dark
-icons on Daylight and light ones otherwise (`SystemBars.kt` on Android, the
+icons on a light theme and light ones otherwise (`SystemBars.kt` on Android, the
 window's light or dark style on an iPhone).
 
 **Sound preferences need no message.** Mute, quiet hours, the chime switches

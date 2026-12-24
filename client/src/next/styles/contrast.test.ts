@@ -7,16 +7,18 @@
  * every surface a name can sit on. The test reads `tokens.css`, so changing a
  * value re-checks it; the fix for a failure is a token, never this file.
  *
- * In every theme (#964): The door is what `:root` declares, and each other
- * theme is its `[data-theme="<id>"]` block laid over that, as the page does.
- * Every check below runs against each, at the same floors.
+ * In every theme Linger comes with (#964, #1102): The door is what `:root`
+ * declares, and each other theme tuned by hand is its `[data-theme="<id>"]`
+ * block laid over that, as the page does. The rest are worked out from a file
+ * in `themes/` (`core/themeColors.ts`) and laid over The door's block or
+ * Daylight's. Every check below runs against each, at the same floors.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ageOpacity } from "../../lib/time";
-import { THEMES } from "../core/theme";
+import { lookOf, THEMES, TUNED } from "../core/theme";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOKENS = readFileSync(resolve(HERE, "tokens.css"), "utf8");
@@ -94,11 +96,18 @@ for (const rule of [...RULES, ...topRules(PALETTE)]) {
     OWN.set(id, vars);
   }
 }
-const THEME_IDS = [...OWN.keys()];
+const TUNED_IDS = [...OWN.keys()];
 
-/** A theme's tokens as the page has them, names included: its own laid over The door's. */
+/**
+ * A theme's tokens as the page has them, names included: its block laid over
+ * The door's, and for one worked out from a file, its own colors over the
+ * block it stands on (`lookOf`).
+ */
 function themeVars(id: string): Vars {
-  return new Map([...NAMES, ...DOOR, ...(OWN.get(id) ?? [])]);
+  const theme = THEMES.find((each) => each.id === id);
+  if (!theme) throw new Error(`no theme ${id}`);
+  const { base, tokens } = lookOf(theme);
+  return new Map([...NAMES, ...DOOR, ...(OWN.get(base) ?? []), ...Object.entries(tokens)]);
 }
 
 const CARD = readFileSync(resolve(HERE, "../kit/Card.css"), "utf8");
@@ -206,8 +215,12 @@ const NON_TEXT = ["--icon-default", "--icon-muted", "--icon-faint", "--accent", 
 const PALETTE_KEYS = [...NAMES.keys()].filter((key) => key.startsWith("--name-"));
 
 describe("the themes in tokens.css (#964)", () => {
-  it("are the ones Settings offers, The door on :root", () => {
-    expect([...THEME_IDS].sort()).toEqual(THEMES.map((theme) => theme.id).sort());
+  it("are the six tuned by hand, The door on :root, each as light and with the window color the app has for it", () => {
+    expect([...TUNED_IDS].sort()).toEqual(TUNED.map((theme) => theme.id).sort());
+    for (const theme of TUNED) {
+      expect(resolveVar(themeVars(theme.id), "--surface-window"), theme.id).toBe(theme.window);
+      expect(themeVars(theme.id).get("color-scheme"), theme.id).toBe(theme.light ? "light" : "dark");
+    }
     const door = RULES.find((rule) => rule.selectors.includes('[data-theme="door"]'));
     expect(door?.selectors).toContain(":root");
   });
@@ -227,9 +240,9 @@ describe("the themes in tokens.css (#964)", () => {
   // linger-core's darker set from the generated palette; every dark theme
   // says dark and keeps The door's 16.
   it("say whether they're light, and the light one alone has its own 16 names, from the palette", () => {
-    const light = THEME_IDS.filter((id) => themeVars(id).get("color-scheme") === "light");
+    const light = TUNED_IDS.filter((id) => themeVars(id).get("color-scheme") === "light");
     expect(light).toEqual(["daylight"]);
-    for (const id of THEME_IDS) {
+    for (const id of TUNED_IDS) {
       expect(themeVars(id).get("color-scheme"), id).toBe(light.includes(id) ? "light" : "dark");
       const own = PALETTE_KEYS.filter((name) => OWN.get(id)?.has(name));
       expect(own, id).toEqual(light.includes(id) ? PALETTE_KEYS : []);
@@ -249,15 +262,47 @@ describe("the themes in tokens.css (#964)", () => {
   it("paint the page before its styles load in each theme's own window color (next.html)", () => {
     const style = /<style>([\s\S]*?)<\/style>/.exec(PAGE)?.[1] ?? "";
     const painted = new Map<string, string>();
-    for (const found of style.matchAll(/html(?:\[data-theme="([\w-]+)"\])?\s*\{\s*background:\s*(#[0-9a-f]{6});\s*\}/gi)) {
+    for (const found of style.matchAll(/html(?:\[data-theme="([\w-]+)"\])?\s*\{\s*background:\s*var\(--night-2, (#[0-9a-f]{6})\);\s*\}/gi)) {
       painted.set(found[1] ?? "door", (found[2] ?? "").toLowerCase());
     }
-    const wanted = new Map(THEME_IDS.map((id) => [id, resolveVar(themeVars(id), "--surface-window").toLowerCase()]));
+    const wanted = new Map(TUNED_IDS.map((id) => [id, resolveVar(themeVars(id), "--surface-window").toLowerCase()]));
     expect(painted).toEqual(wanted);
+    // Any other theme brings its window color as the token the page reads.
+    expect(resolveVar(DOOR, "--surface-window")).toBe(DOOR.get("--night-2"));
+    for (const theme of THEMES.filter((each) => each.colors)) expect(themeVars(theme.id).get("--night-2"), theme.id).toBe(theme.window);
+  });
+
+  // People chose these six and are used to them: what works the other themes
+  // out must never reach them (#1102).
+  it("wear their own block and nothing worked out", () => {
+    for (const theme of TUNED) expect(lookOf(theme), theme.id).toEqual({ base: theme.id, tokens: {} });
   });
 });
 
-describe.each(THEME_IDS)("contrast of the new client's tokens, in %s", (theme) => {
+describe("the themes worked out from their files (#1102)", () => {
+  const FROM_FILES = THEMES.filter((theme) => theme.colors);
+
+  it("set every primitive The door's block does, and only tokens it has", () => {
+    const door = RULES.find((rule) => rule.selectors.includes('[data-theme="door"]'));
+    const primitives = [...(door?.vars.keys() ?? [])];
+    expect(FROM_FILES.length).toBeGreaterThan(15);
+    for (const theme of FROM_FILES) {
+      const set = Object.keys(lookOf(theme).tokens);
+      expect(primitives.filter((name) => !set.includes(name)), theme.id).toEqual([]);
+      expect(set.filter((name) => !DOOR.has(name)), theme.id).toEqual([]);
+    }
+  });
+
+  it("change no name's color: a dark one draws The door's 16, a light one Daylight's", () => {
+    for (const theme of FROM_FILES) {
+      const like = themeVars(theme.light ? "daylight" : "door");
+      const here = themeVars(theme.id);
+      for (const name of [...PALETTE_KEYS, "color-scheme"]) expect(here.get(name), `${theme.id} ${name}`).toBe(like.get(name));
+    }
+  });
+});
+
+describe.each(THEMES.map((theme) => theme.id))("contrast of the new client's tokens, in %s", (theme) => {
   const vars = themeVars(theme);
   const color = (name: string) => parseColor(resolveVar(vars, name));
 

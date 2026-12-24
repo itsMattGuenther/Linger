@@ -365,7 +365,7 @@ linger/
 ├─ push-relay/                # the push relay at push.linger.im: a Cloudflare
 │                             #   Worker (#887), deployed by hand, not by CI
 ├─ packaging/arch/            # the Arch and Omarchy package and its repository
-├─ assets/                    # logos and fonts' licenses
+├─ assets/                    # logos, and the fonts' and themes' licenses
 ├─ agents/                    # skills for contributors' own agents (#147)
 ├─ docs/                      # guides, decisions, design, release notes, the
 │                             #   handbook (checks, commits, pull requests);

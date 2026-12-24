@@ -50,6 +50,7 @@ import {
   Switch,
   TabStrip,
   TextField,
+  ThemePicker,
   TitleBar,
   VoiceGlyph,
   type MarkerState,
@@ -420,6 +421,7 @@ function Gallery() {
   const [swatch, setSwatch] = useState<string>("azure");
   const [theme, setTheme] = useState<"dark" | "light" | "system">("dark");
   const [look, setLook] = useState<ThemeId>("door");
+  const [themesOpen, setThemesOpen] = useState(false);
   const [scale, setScale] = useState("100");
   const [mic, setMic] = useState("");
   const [place, setPlace] = useState<"profile" | "appearance" | "sound" | "rooms" | "people">("appearance");
@@ -888,15 +890,18 @@ function Gallery() {
             ]}
           />
         </div>
-        {/* The Theme picker's cards (#964): each a window in its theme's own colors. */}
-        <div className="g-compact" data-testid="themes">
-          <ChoiceCards
-            legend="Theme"
-            name="look"
-            compact
+        {/* The Theme picker (#1102): a picture of each theme in its own colors. */}
+        <div className="g-fields" data-testid="themes">
+          <ThemePicker
+            label="Theme"
             value={look}
+            groups={[
+              { heading: "Dark", themes: THEMES.filter((each) => !each.light) },
+              { heading: "Light", themes: THEMES.filter((each) => each.light) },
+            ]}
             onChange={setLook}
-            choices={THEMES.map((each) => ({ value: each.id, title: each.name, theme: each.id }))}
+            open={themesOpen}
+            onOpen={setThemesOpen}
           />
         </div>
       </Section>

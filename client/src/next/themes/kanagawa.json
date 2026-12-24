@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Kanagawa",
+  "colors": {
+    "background": "#1f1f28",
+    "sidebar": "#16161d",
+    "card": "#2a2a37",
+    "selected": "#363646",
+    "button": "#54546d",
+    "text": "#dcd7ba",
+    "quiet": "#a2a198",
+    "new": "#ff9e3b",
+    "good": "#98bb6c",
+    "problem": "#fd7877",
+    "edge": "#7e9cd8"
+  }
+}

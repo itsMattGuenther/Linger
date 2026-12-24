@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Everforest light",
+  "colors": {
+    "background": "#fdf6e3",
+    "sidebar": "#f4f0d9",
+    "card": "#fffbef",
+    "selected": "#efebd4",
+    "button": "#e0dcc7",
+    "text": "#424f57",
+    "quiet": "#5f6e5e",
+    "new": "#845f10",
+    "good": "#62700f",
+    "problem": "#cb252c",
+    "edge": "#3a94c5"
+  }
+}

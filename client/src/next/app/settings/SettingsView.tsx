@@ -208,7 +208,7 @@ function Section({ section, onScreen, ...props }: SettingsViewProps & { section:
     case "profile":
       return <ProfileSection {...props.profile} />;
     case "appearance":
-      return <AppearanceSection {...props.appearance} />;
+      return <AppearanceSection {...props.appearance} phone={props.phone} />;
     case "windows":
       return props.windows ? <WindowsSection {...props.windows} /> : null;
     case "sound":

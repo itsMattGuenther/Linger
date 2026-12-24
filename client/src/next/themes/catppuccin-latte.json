@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Catppuccin Latte",
+  "colors": {
+    "background": "#eff1f5",
+    "sidebar": "#e6e9ef",
+    "card": "#fbfcfe",
+    "selected": "#e3e7ef",
+    "button": "#ccd0da",
+    "text": "#454862",
+    "quiet": "#63667c",
+    "new": "#8d5603",
+    "good": "#23770b",
+    "problem": "#ce0436",
+    "edge": "#8839ef"
+  }
+}

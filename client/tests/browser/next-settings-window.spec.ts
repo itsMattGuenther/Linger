@@ -261,7 +261,9 @@ test("interface size and plain names are saved here and take effect at once", as
   await open(page, "?section=appearance");
   // Daylight, the light theme, is one of the themes (#965), and there's no
   // evening warmth: the colors have no evening version.
-  await expect(page.getByRole("group", { name: "Theme" }).getByRole("radio", { name: "Daylight" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Theme: The door" }).click();
+  await expect(page.getByRole("option", { name: "Daylight" })).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("switch", { name: "Evening warmth" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Interface size" }).selectOption("125");
   await expect.poll(() => page.evaluate(() => window.localStorage.getItem("linger.interface.scale"))).toBe("125");
@@ -295,11 +297,11 @@ test("an Appearance choice storage won't save says so under it, and the setting 
   const under = (control: Locator) => page.locator(".nx-set-block", { has: control }).getByRole("status");
 
   // The theme (#964): picked, refused, and still The door, on the page too.
-  const themes = page.getByRole("group", { name: "Theme" });
-  await themes.getByRole("radio", { name: "Dusk", exact: true }).click();
-  await expect(under(themes)).toHaveText("Couldn't save that here.");
-  await expect(themes.getByRole("radio", { name: "The door", exact: true })).toBeChecked();
-  await expect(themes.getByRole("radio", { name: "Dusk", exact: true })).not.toBeChecked();
+  const theme = page.getByRole("button", { name: /^Theme: / });
+  await theme.click();
+  await page.getByRole("option", { name: "Dusk", exact: true }).click();
+  await expect(under(theme)).toHaveText("Couldn't save that here.");
+  await expect(theme).toHaveAccessibleName("Theme: The door");
 
   const size = page.getByRole("combobox", { name: "Interface size" });
   await size.selectOption("125");

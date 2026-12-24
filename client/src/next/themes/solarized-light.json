@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Solarized light",
+  "colors": {
+    "background": "#fdf6e3",
+    "sidebar": "#eee8d5",
+    "card": "#fffcf2",
+    "selected": "#ece5d0",
+    "button": "#d8d1bb",
+    "text": "#073642",
+    "quiet": "#546a71",
+    "new": "#816000",
+    "good": "#5e6d01",
+    "problem": "#ca1a1e",
+    "edge": "#268bd2"
+  }
+}

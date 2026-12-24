@@ -149,10 +149,16 @@ wire (AGENTS rules 8 and 12). It becomes a color only in the generated
 
 ### Themes
 
-Six themes (#963): five dark ones (#964) and Daylight, a light one
-(#965), picked per device in Settings › Appearance › Theme (SPEC §5.3).
-Each is a set of values for the color tokens above, and nothing else: no
-size, face, radius or rule changes with one.
+Picked per device in Settings › Appearance › Theme (SPEC §5.3). Each is a set
+of values for the color tokens above, and nothing else: no size, face, radius
+or rule changes with one. There are two kinds:
+
+- **Six tuned by hand** (#963): five dark ones (#964) and Daylight, a light one
+  (#965). Each is a block in `tokens.css`, below.
+- **Every other one is worked out from eleven main colors** (#1102): a file in
+  `client/src/next/themes/`, and "From eleven colors", below.
+
+The six:
 
 | Theme | id | A window | What changes |
 |---|---|---|---|
@@ -163,17 +169,31 @@ size, face, radius or rule changes with one.
 | The original | `original` | `#011333` | The pixel porch's night blue, with wood and brick in the title bar, the lines, cards and menus; filled controls and a hovered or selected row stay blue, so nothing calm looks new; the lamp's washes deeper and 1.45 times as strong |
 | Daylight | `daylight` | `#f6f8fb` | The light one: paper grounds with a little of the Daylight icon's blue (`#dbe2f5` behind everything), navy text (`#1d2538`), and every color flipped: lines, `--ink-aNN` and the shadows dark on light. The lamp is a deep ochre (`#935200`) for words and marks, and its washes a bright amber laid on by eye, so the voice you're in stays a tint and an unread row gets a clear wash. The 16 names are a darker set (below), and the three effects made for night have their own amounts (below) |
 
-- **The door is `:root`.** Every other theme is one block of values under
-  `[data-theme="<id>"]`, in `tokens.css` like every other color. The one
-  other place a theme's color is written is `next.html`, which paints each
-  theme's window color before the styles load; `contrast.test.ts` holds it to
-  `tokens.css`. A theme block sets nothing The door lacks.
+- **The door is `:root`.** Each other one of the six is one block of values
+  under `[data-theme="<id>"]`, in `tokens.css` like every other color. Two other
+  places write its window color: `next.html`, which paints it before the styles
+  load, and `core/theme.ts`, which tells the shell. `contrast.test.ts` holds
+  both to `tokens.css`. A theme block sets nothing The door lacks.
 - **Every primitive.** A theme sets all the night, ink, hairline, lamp, sign
   and status colors and their see-through layers, even one the same as The
   door's, so a theme on one element takes none of its colors from the
   page's theme; the roles follow. It sets
   a role only where a mix needs another strength, as `--react-mine-wash`
   does in After dark and Porch light.
+- **From eleven colors** (#1102). A theme's file has a name and eleven main
+  colors (SPEC §5.3), and `tokensOf` (`core/themeColors.ts`) works out every
+  primitive from them: the title bar between the window and a card, a border
+  from the buttons, a wash from the color for something new.
+  - **It stands on a block.** The page wears The door's block for a dark theme
+    and Daylight's for a light one, as its `data-theme`, with the theme's own
+    primitives over it on its `style` (`lookOf`, `core/theme.ts`). So its names,
+    shadows and effects are that block's, and it can't change a name's color.
+  - **Light or dark is read from the background**, never said by the file.
+  - **The lamp's washes** are a deeper orange, laid on thicker, over a ground
+    with a color of its own, as in Dusk, and `--age-fade` is worked out so old
+    words lose about the share of their contrast they lose in The door.
+  - **The colors in a file are the ones that pass**, so a scheme's published
+    shade was moved where words weren't readable on it.
 - **A see-through token's number is The door's strength.** A theme may lay
   the lamp on thicker than `--lamp-a08` says, make it from a deeper amber,
   or tint `--ink-aNN` and `--black-aNN` toward its own ground.
@@ -188,19 +208,23 @@ size, face, radius or rule changes with one.
 - **The theme is on `<html>` before anything draws**, in every window and on
   the phone: `client/public/theme.js`, a plain script `next.html` runs before
   anything else, reads the choice and puts `data-theme` on, and `next.html`
-  paints each theme's window color before the styles load. A window opened
+  paints each theme's window color before the styles load. That script can't
+  work colors out, so a theme from a file is saved with its look, id and
+  colors in one write, and the script puts both on. An update that works a
+  shade out differently has the list save it again as it starts
+  (`renewTheme`). A window opened
   later never shows another theme's colors for a moment. A change in
   Settings applies in every open window at once, through the same
   announcement as the interface size (`core/theme.ts`,
   `core/appearance.ts`).
 - **Contrast holds in every theme.** `contrast.test.ts` lays each theme's
-  block over `:root` and runs every list on this page against it, at the
-  same floors. A theme that misses one is fixed in its values, never in the
-  test.
+  block, and what's worked out from a file, over `:root` and runs every list on
+  this page against it, at the same floors. A theme that misses one is fixed in
+  its values, never in the test.
 - **A light theme says so.** Daylight's block sets `color-scheme: light`,
-  which the engine's own parts (scrollbars, a field's caret) follow; every
-  other theme is dark. `contrast.test.ts` checks only a light theme says
-  light.
+  which the engine's own parts (scrollbars, a field's caret) follow, and a
+  light theme from a file stands on that block. `contrast.test.ts` checks only
+  a light theme says light.
 - **The 16 name colors are the same in every dark theme.** Daylight draws
   the same 16 keys in a darker set from `linger-core::PALETTE` (SPEC §5.4):
   the same hues at lightness 0.50, with the chroma of seven hues capped at
@@ -225,8 +249,9 @@ size, face, radius or rule changes with one.
     `contrast.test.ts` holds each theme's steps to about the contrast The
     door's take.
 - **The shell follows the theme** (#965). The list window tells the shell
-  each theme it puts on (`followThemeInShell`, `core/theme.ts`), by its
-  id (`src-tauri/src/theme.rs`).
+  each theme it puts on (`followThemeInShell`, `core/theme.ts`): its window
+  color and whether it's light (`src-tauri/src/theme.rs`). The shell keeps no
+  list of themes, since people can have their own (#1102).
   - **Linger opens on The door's navy everywhere**, then its page draws
     the theme (Matt, 2026-11-27): what's drawn before the page runs
     can't know the theme, and the page's own saved choice is the only
@@ -241,7 +266,7 @@ size, face, radius or rule changes with one.
     window opened later is built in the theme's window color and every
     open one takes a new one, so none shows another theme's for a moment
     before its page draws. On a phone the status and navigation bars draw
-    their icons dark on Daylight and light on the dark themes
+    their icons dark on a light theme and light on a dark one
     (`SystemBars.kt` on Android, the window's light or dark style on an
     iPhone), and the page's ground takes the theme's window color.
 
@@ -794,14 +819,31 @@ or "Each in its own window".
 - The selected card takes the lamp's wash and edge, and keyboard focus rings
   the whole card.
 - **`compact`** puts the art over the words, for short choices that should sit
-  three or four across, like the theme. A card's contents always start
-  at its top, so titles line up across a row whatever the descriptions' length.
-- **A theme's card** (`theme` in place of `art`, #964) shows the theme in
-  miniature: a title bar and three rows (one lit for something new, one
-  selected, one plain), drawn with the roles inside the picture's own
-  `data-theme`, so it's that theme's colors whatever the page's. The
-  picture is hidden from screen readers; the title names it, and a card
-  with a picture may go without a description.
+  three or four across. A card's contents always start at its top, so titles
+  line up across a row whatever the descriptions' length.
+
+### ThemePicker and ThemeSample
+
+The theme, as a drop-down with a small picture of each (#1102): one line in
+Settings however many themes there are.
+
+- **`ThemeSample`** is a theme in miniature, `--theme-sample-w` by
+  `--theme-sample-h` (44×30): a title bar and three rows (one lit for something
+  new, one selected, one plain), drawn with the roles inside the theme's own
+  look, so it's that theme's colors whatever the page's. It's hidden from
+  screen readers: the name beside it says which.
+- **The button** is a `Select`'s box, 40px tall for the picture, at most
+  `--theme-picker-w` (340) wide, and as wide as the page on a phone. Its name is
+  "Theme: Monokai".
+- **The list** is a `listbox` of rows with a picture and a name, in groups with
+  a small heading (Dark, Light), about eight and a half showing. It's placed by
+  the menus' rule (`place.ts`) and stays by its button as the page scrolls.
+- **Choosing is trying.** The arrows, Home and End put each theme on the app as
+  they reach it. Escape goes back to the one that was on when the list opened,
+  and only closes the list. Enter, Tab, a click on a row or a press outside
+  keeps the one that's on.
+- **On a phone** it rises in a `clear` `Sheet` over no more than 60% of the
+  screen, and stays up after a tap, so several can be tried in a row.
 
 ### NavList
 
@@ -974,6 +1016,8 @@ set once:
 - **A tap on the dimmed page closes it.** The scrim takes the tap's click,
   not its press, so it never lands on what was under it (#704). Back is the
   caller's (`useBackButton`), since the kit doesn't know the shell.
+- **`clear`** dims the page only a little (35% of `--scrim`), for a sheet whose
+  choices show on the page behind it: the themes (#1102).
 
 ### Notice, VoiceGlyph, Swatch, Spinner, Progress
 

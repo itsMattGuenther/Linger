@@ -1,7 +1,8 @@
 //! The theme a person picked (#963, #965, SPEC §5.3), for what the shell
 //! draws itself. The page holds the choice and draws everything inside a
-//! window; the list window tells the shell the theme each time it puts one
-//! on (`followThemeInShell` in core/theme.ts), by its id.
+//! window; the list window tells the shell each time it puts one on
+//! (`followThemeInShell` in core/theme.ts): its window color, and whether
+//! it's light.
 //!
 //! - **On a computer**, the color a window shows before its page draws:
 //!   every open window takes it at once, and a window opened later is built
@@ -11,46 +12,20 @@
 //!   page runs, and a phone's launch screen is fixed, so nothing the shell
 //!   draws first can know the theme. The page's own saved choice is the
 //!   only copy; the shell keeps nothing for the next start.
-//! - **On a phone**, the status bar's and navigation bar's icons: dark on
-//!   Daylight's paper, light on every dark theme. The page is drawn under
+//! - **On a phone**, the status bar's and navigation bar's icons: dark on a
+//!   light theme's paper, light on every dark theme. The page is drawn under
 //!   both bars, so their icons have to read on its ground rather than follow
 //!   the phone's own dark mode. Android draws them from `SystemBars.kt`; an
 //!   iPhone's follow the window's light or dark style.
 //!
-//! A theme crosses as its id, never as a color, and one the shell doesn't
-//! know is The door, as in `public/theme.js`.
+//! Nothing here knows which themes there are (#1102): a person can bring
+//! their own, and a list in the shell would be a second one to keep. What
+//! crosses is three bytes and a yes or no, so nothing else can.
 
-/// Every theme: its id, its window color (`--surface-window`, as next.html
-/// paints it before the styles load; the tests hold the two together), and
-/// whether it's light (`color-scheme: light` in tokens.css).
-const THEMES: [(&str, [u8; 3], bool); 6] = [
-    ("door", [0x13, 0x1a, 0x28], false),
-    ("after-dark", [0x09, 0x0a, 0x0d], false),
-    ("porch-light", [0x1c, 0x17, 0x14], false),
-    ("dusk", [0x21, 0x2f, 0x58], false),
-    ("original", [0x01, 0x13, 0x33], false),
-    ("daylight", [0xf6, 0xf8, 0xfb], true),
-];
-
-/// One theme, as the shell draws it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Look {
-    #[cfg_attr(mobile, allow(dead_code))]
-    id: &'static str,
-    window: [u8; 3],
-    #[cfg_attr(not(mobile), allow(dead_code))]
-    light: bool,
-}
-
-/// The theme with this id, or The door for one it doesn't know.
-fn look(id: &str) -> Look {
-    let (id, window, light) = THEMES
-        .iter()
-        .find(|(known, _, _)| *known == id)
-        .copied()
-        .unwrap_or(THEMES[0]);
-    Look { id, window, light }
-}
+/// The door's window color (`--surface-window`), which Linger opens on
+/// everywhere. The tests hold every copy of it together.
+#[cfg_attr(mobile, allow(dead_code))]
+const DOOR: [u8; 3] = [0x13, 0x1a, 0x28];
 
 #[cfg(desktop)]
 pub use desktop::window_color;
@@ -64,9 +39,9 @@ pub use desktop::window_color;
 pub fn app_theme(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    theme: String,
+    ground: [u8; 3],
 ) -> Result<(), String> {
-    desktop::put_on(&app, &window, &theme)
+    desktop::put_on(&app, &window, ground)
 }
 
 #[cfg(desktop)]
@@ -76,15 +51,14 @@ mod desktop {
     use tauri::window::Color;
     use tauri::{AppHandle, Manager, WebviewWindow};
 
-    use super::{look, Look};
+    use super::DOOR;
 
-    /// The theme the list last told, which windows opened from now on are
-    /// built in. The door until the list says, so the list itself opens on
-    /// The door's navy at start (`window::create`).
-    static SHOWN: Mutex<&str> = Mutex::new("door");
+    /// The window color the list last told, which windows opened from now on
+    /// are built in. The door's until the list says, so the list itself
+    /// opens on The door's navy at start (`window::create`).
+    static SHOWN: Mutex<[u8; 3]> = Mutex::new(DOOR);
 
-    fn color(look: Look) -> Color {
-        let [r, g, b] = look.window;
+    fn color([r, g, b]: [u8; 3]) -> Color {
         Color(r, g, b, 255)
     }
 
@@ -92,24 +66,23 @@ mod desktop {
     /// it, so a window opened later never shows another theme's for a
     /// moment before its page draws; The door's navy before.
     pub fn window_color() -> Color {
-        color(look(
-            &SHOWN
+        color(
+            *SHOWN
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
-        ))
+        )
     }
 
     /// `app_theme` on a computer, on the app's main thread.
-    pub fn put_on(app: &AppHandle, window: &WebviewWindow, theme: &str) -> Result<(), String> {
+    pub fn put_on(app: &AppHandle, window: &WebviewWindow, ground: [u8; 3]) -> Result<(), String> {
         if window.label() != crate::window::OWNER {
             return Err("only the list window says the theme".into());
         }
-        let now = look(theme);
         *SHOWN
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = now.id;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ground;
         for open in app.webview_windows().values() {
-            let _ = open.set_background_color(Some(color(now)));
+            let _ = open.set_background_color(Some(color(ground)));
         }
         Ok(())
     }
@@ -119,15 +92,14 @@ mod desktop {
 /// light theme and light on a dark one, and the page's ground takes its
 /// window color. A phone opens on The door's navy whatever the theme (its
 /// launch screen, and the ground before the page draws), with light icons
-/// on it, so that's what the ground leaves: nothing navy shows under
-/// Daylight's paper once the page has said.
+/// on it, so that's what the ground leaves: nothing navy shows under a
+/// light theme's paper once the page has said.
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn app_theme(webview: tauri::Webview, theme: String) {
-    let theme = look(&theme);
-    let [r, g, b] = theme.window;
+pub async fn app_theme(webview: tauri::Webview, ground: [u8; 3], light: bool) {
+    let [r, g, b] = ground;
     let _ = webview.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
-    platform::follow(&webview, theme.light).await;
+    platform::follow(&webview, light).await;
 }
 
 #[cfg(target_os = "android")]
@@ -202,57 +174,22 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::{look, THEMES};
+    use super::DOOR;
 
-    /// The color next.html paints each theme's window before the styles
-    /// load: the page's own `<style>`, read the way contrast.test.ts reads it.
-    fn painted() -> Vec<(String, [u8; 3])> {
+    fn hex([r, g, b]: [u8; 3]) -> String {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// The door's in tokens.css, and what next.html paints a page with no
+    /// other theme before the styles load.
+    #[test]
+    fn the_doors_navy_is_the_pages() {
+        let navy = hex(DOOR);
         let page = include_str!("../../next.html");
-        let style = &page[page.find("<style>").expect("next.html's <style>")..];
-        let style = &style[..style.find("</style>").expect("its end")];
-        style
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim();
-                let rest = line.strip_prefix("html")?;
-                let id = match rest.strip_prefix("[data-theme=\"") {
-                    Some(named) => named[..named.find('"')?].to_string(),
-                    None => "door".to_string(),
-                };
-                let hex = &line[line.find('#')? + 1..];
-                let hex = &hex[..6];
-                let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
-                Some((id, [byte(0)?, byte(2)?, byte(4)?]))
-            })
-            .collect()
-    }
-
-    #[test]
-    fn every_theme_is_the_color_the_page_paints_before_it_draws() {
-        let mut page = painted();
-        let mut shell: Vec<(String, [u8; 3])> = THEMES
-            .iter()
-            .map(|(id, window, _)| ((*id).to_string(), *window))
-            .collect();
-        page.sort();
-        shell.sort();
-        assert_eq!(page.len(), 6, "next.html paints six themes");
-        assert_eq!(shell, page);
-    }
-
-    #[test]
-    fn only_a_theme_tokens_css_calls_light_is_light() {
+        assert!(page.contains(&format!("html {{ background: var(--night-2, {navy}); }}")));
         let tokens = include_str!("../../src/next/styles/tokens.css");
-        for (id, _, light) in THEMES {
-            let says_light = tokens
-                .find(&format!("[data-theme=\"{id}\"] {{"))
-                .map(|at| &tokens[at..])
-                .and_then(|block| block.get(..block.find('}')?))
-                .is_some_and(|block| block.contains("color-scheme: light"));
-            assert_eq!(light, says_light, "{id}");
-        }
-        assert!(look("daylight").light);
-        assert!(!look("door").light);
+        let first = tokens.find("--night-2:").expect("The door's block");
+        assert!(tokens[first..].starts_with(&format!("--night-2: {navy};")));
     }
 
     /// A phone opens on The door's navy before its page draws, whatever the
@@ -260,8 +197,8 @@ mod tests {
     /// bar icons on it (`app_theme` on a phone). Every copy is The door's.
     #[test]
     fn a_phone_opens_on_the_doors_navy() {
-        let [r, g, b] = look("door").window;
-        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        let [r, g, b] = DOOR;
+        let hex = hex(DOOR);
         for config in [
             include_str!("../tauri.ios.conf.json"),
             include_str!("../tauri.android.conf.json"),
@@ -320,13 +257,5 @@ mod tests {
         // Every page starts on the navy with light icons, a rebuilt screen's
         // too: wry builds its web view afresh, and the page says again.
         assert!(activity.contains("SystemBars.draw(this, false)"));
-    }
-
-    #[test]
-    fn a_theme_it_does_not_know_is_the_door() {
-        for stray in ["", "Daylight", "light", "sunrise", "door "] {
-            assert_eq!(look(stray), look("door"), "{stray:?}");
-        }
-        assert_eq!(look("dusk").id, "dusk");
     }
 }

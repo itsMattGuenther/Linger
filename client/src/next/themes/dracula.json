@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Dracula",
+  "colors": {
+    "background": "#282a36",
+    "sidebar": "#21222c",
+    "card": "#2e313f",
+    "selected": "#3c3f52",
+    "button": "#4f526a",
+    "text": "#f8f8f2",
+    "quiet": "#98aae0",
+    "new": "#ffb86c",
+    "good": "#50fa7b",
+    "problem": "#fe8983",
+    "edge": "#bd93f9"
+  }
+}

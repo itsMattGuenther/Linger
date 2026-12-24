@@ -8,6 +8,11 @@
   background: var(--scrim);
 }
 
+/* The page behind is what's being chosen: dimmed enough to say it's behind. */
+.k-sheet-scrim[data-clear="yes"] {
+  opacity: 0.35;
+}
+
 /* Never taller than the screen, held sideways too, with the page still
    showing above it. */
 .k-sheet {

@@ -1388,12 +1388,18 @@ changes** returns to your saved look; **Save your look** publishes it.
 
 Also in settings:
 
-- **Theme**: Settings › Appearance › Theme. Six color themes, each shown as
-  a small window in its own colors: The door (the usual), After dark, Porch
-  light, Dusk, The original and Daylight, the light one. Only the colors
-  change; on a phone, the icons in its status bar follow too. The choice is kept on
-  this computer or phone and isn't sent anywhere, so each device can have its
-  own.
+- **Theme**: Settings › Appearance › Theme. Open the list and pick one: each has
+  a small picture in its own colors. The first few are Linger's own, starting with
+  The door (the usual). The rest are ones you may know from other apps, like
+  Monokai, Dracula, Nord, Gruvbox and Solarized. The light ones are at the end.
+  - **On a computer**, the up and down arrows try each one on as you go. Press
+    Enter to keep it, or Escape to go back to the one you had.
+  - **On a phone**, the list stays open while you tap through them. Tap above it
+    when you're done.
+
+  Only the colors change, and nobody's name changes color. On a phone, the icons in
+  its status bar follow too. The choice is kept on this computer or phone and isn't
+  sent anywhere, so each device can have its own.
 - **Interface Size**: enlarge text and controls from 100% to 200%. The default
   layout is comfortable, and conversations have no density modes to choose
   between.
@@ -1406,9 +1412,8 @@ Also in settings:
   two, so more fit. Point at somebody to read their status. Off unless you turn
   it on; the phone always keeps two lines.
 
-Daylight is the one light theme; the other five are dark. The evening warmth
-of earlier versions comes back once the new look has an evening version of
-its own.
+The evening warmth of earlier versions comes back once the new look has an
+evening version of its own.
 
 ## Being interrupted, or not
 

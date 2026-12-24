@@ -3,7 +3,8 @@ import { type AppIconShell, ICON_LOOKS, type IconLook, keepChoice } from "../../
 import { HEADINGS } from "../../core/settings";
 import { THEMES, type ThemeId } from "../../core/theme";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Button, ChoiceCards, Select, SettingRow, Switch } from "../../kit";
+import { Button, Select, SettingRow, Switch, type ThemeGroup, ThemePicker } from "../../kit";
+import { useBackButton } from "../useBackButton";
 import { Block, Note, Plain } from "./parts";
 
 /** A setting that takes effect at once: its value and how to change it. */
@@ -18,6 +19,8 @@ export interface AppearanceProps {
    * kept on this computer or phone.
    */
   theme: Live<ThemeId>;
+  /** The phone app (SPEC §4.15): the themes rise from the bottom, and Back closes them. */
+  phone?: boolean;
   /**
    * The phone's home screen icon (#961): the look on it now, how to change
    * it, and which phone, for the icons' shape and what a change does. Left
@@ -140,20 +143,26 @@ function IconPicker({ value, onChange, phone, refused, children }: NonNullable<A
   );
 }
 
-/** Appearance: how Linger looks on this computer or phone (LOOK-1, LOOK-2, NAME-4, #197, #690, #961, #964). */
-export function AppearanceSection({ theme, appIcon, scale, textSize, warmth, plainNames, oneLine, reactions, unsaved = null }: AppearanceProps) {
+/** The themes, the dark ones and then the light. */
+const THEME_GROUPS: readonly ThemeGroup[] = [
+  { heading: "Dark", themes: THEMES.filter((theme) => !theme.light) },
+  { heading: "Light", themes: THEMES.filter((theme) => theme.light) },
+];
+
+/** The Theme picker (#1102), and on a phone what Back does while its list is up. */
+function ThemeChoice({ value, onChange, phone }: Live<ThemeId> & { phone: boolean }) {
+  const [open, setOpen] = useState(false);
+  useBackButton(phone && open, () => setOpen(false));
+  return <ThemePicker label={HEADINGS.theme} value={value} groups={THEME_GROUPS} onChange={onChange} open={open} onOpen={setOpen} sheet={phone} />;
+}
+
+/** Appearance: how Linger looks on this computer or phone (LOOK-1, LOOK-2, NAME-4, #197, #690, #961, #964, #1102). */
+export function AppearanceSection({ theme, phone = false, appIcon, scale, textSize, warmth, plainNames, oneLine, reactions, unsaved = null }: AppearanceProps) {
   return (
     <>
       <Plain>
-        {/* Each theme in its own colors: a picture only, the title names it. */}
-        <ChoiceCards
-          legend={HEADINGS.theme}
-          name="theme"
-          compact
-          value={theme.value}
-          onChange={theme.onChange}
-          choices={THEMES.map((each) => ({ value: each.id, title: each.name, theme: each.id }))}
-        />
+        <h3 className="nx-set-heading">{HEADINGS.theme}</h3>
+        <ThemeChoice {...theme} phone={phone} />
         {unsaved === "theme" ? <Unsaved /> : null}
         {warmth ? (
           <SettingRow title="Evening warmth" description="Softer colors after sunset." control={<Switch label="Evening warmth" checked={warmth.value} onChange={warmth.onChange} />} />

@@ -52,6 +52,11 @@ empties the list (`docs/releasing.md`).
   asking for the password. The fix is in the new version, so a copy already on
   Fedora 45 installs this one by hand, once: download the .rpm and
   `sudo dnf install` it. Older Fedoras update as before.
+- **20 more themes, in a drop-down** (#1105): Monokai, Dracula, Nord, Gruvbox,
+  Solarized, One Dark, Tokyo Night, Catppuccin, Rosé Pine, Everforest and
+  Kanagawa, with light versions of five of them, plus Matt's Omarchy Raiders,
+  Omarchy Things and Ozark. Thank **@Gleasonmt** for Thunder Tassels. The arrow
+  keys try each one on, and nobody's theme changes unless they pick another.
 
 ## Written down, not planned
 

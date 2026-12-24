@@ -15,14 +15,15 @@
     <script src="/theme.js"></script>
     <!-- Paint the window surface before CSS loads, so no white flash: this is
          --surface-window from src/next/styles/tokens.css, in each theme.
-         contrast.test.ts checks the two agree. -->
+         A theme that isn't one of these six brings its own --night-2
+         (public/theme.js). contrast.test.ts checks they agree. -->
     <style>
-      html { background: #131a28; }
-      html[data-theme="after-dark"] { background: #090a0d; }
-      html[data-theme="porch-light"] { background: #1c1714; }
-      html[data-theme="dusk"] { background: #212f58; }
-      html[data-theme="original"] { background: #011333; }
-      html[data-theme="daylight"] { background: #f6f8fb; }
+      html { background: var(--night-2, #131a28); }
+      html[data-theme="after-dark"] { background: var(--night-2, #090a0d); }
+      html[data-theme="porch-light"] { background: var(--night-2, #1c1714); }
+      html[data-theme="dusk"] { background: var(--night-2, #212f58); }
+      html[data-theme="original"] { background: var(--night-2, #011333); }
+      html[data-theme="daylight"] { background: var(--night-2, #f6f8fb); }
     </style>
   </head>
   <body>

@@ -30,6 +30,8 @@ export { Slider } from "./Slider";
 export { Splitter } from "./Splitter";
 export { Switch } from "./Switch";
 export { TabStrip, type TabItem, type TabLead, type TabStripProps } from "./Tabs";
+export { ThemePicker, type ThemeGroup } from "./ThemePicker";
+export { ThemeSample } from "./ThemeSample";
 export { TextField, type TextFieldProps } from "./TextField";
 export { TitleBar, type TitleBarProps } from "./TitleBar";
 export { TooltipBubble, useTooltip } from "./Tooltip";
