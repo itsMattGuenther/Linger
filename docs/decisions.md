@@ -2526,8 +2526,8 @@ the desktop and on phones.
 - **Readability holds in every theme**, at the same floors as today: text
   4.5:1 on every surface, icons and marks 3:1, and all 16 name colors 4.5:1.
   The contrast test checks each theme.
-- **Not part of this:** themes people make themselves (still "V3 or never",
-  SPEC §6), and evening warmth that follows the clock. Porch light is the
+- **Not part of this:** themes people make themselves (still "V3 or never" then,
+  SPEC §6; moved up in #1102), and evening warmth that follows the clock. Porch light is the
   warm look, chosen by hand.
 
 ## Decided: Linger opens on The door's navy, then the theme (#965)
@@ -3169,3 +3169,50 @@ the first asks before it lets the second in.
   them: the phone's own camera does, so Linger asks for no camera.
 - **The password stays the way in without another device**, as a sign-in link
   from the host is for a password nobody remembers (#581).
+
+---
+
+## Decided: many more themes, theme files, and making your own (#1102)
+
+**Matt, 2026-12-23:** "I want to create a bunch of new themes that people can
+select", "popular themes too like Monokai", and "allow people to upload their
+own theme so that they can style it how they want", with "a page where they can
+make their own theme". Custom themes were "V3 or never" (SPEC §6) until then.
+Matt picked from working mockups on 2026-12-24. What it does is in SPEC §5.3;
+this is why.
+
+- **A drop-down with small pictures**, not cards. Six cards filled a screen of
+  Settings, and there are 26 themes now. It takes one line however many there
+  are. A list that's always open and a grid of pictures were mocked up beside it:
+  both make Settings longer with every theme.
+- **On a phone the list stays open after a tap.** Closing at each tap meant
+  opening it five times to try five themes. The page behind it is dimmed less
+  than behind other sheets, since looking at the page is the point.
+- **A theme can't change the 16 name colors.** A color is how you know who's
+  talking, and it's their choice, not the reader's. A light theme gets Daylight's
+  set and a dark one The door's, so those colors are proven once, not per theme.
+- **A theme that can't be read isn't kept.** The app offers the closest shade
+  that works instead of only refusing. A warning people can skip would mean
+  somebody opens a pretty file and can't read an away message a week later.
+- **Eleven main colors, and Linger works out the rest.** The app uses about 50.
+  Nobody wants to pick 50, and most follow from the main ones: a border from the
+  buttons, a tint from the amber. The others can still be set one at a time,
+  under "All colors".
+- **Files are the only way to share.** A file a friend sends needs no server, no
+  account and nobody to moderate it. A gallery would need all three.
+- **The six themes Linger already had keep their exact colors.** They were tuned
+  by hand and people use them. The new ones go through the same calculation as a
+  person's own.
+- **Making a theme is for the desktop first.** It needs the app beside the
+  colors, and a phone shows one screen at a time.
+- **Amber's job stays amber's.** In Omarchy Things the scheme's own accent is
+  red, and in Linger red means a problem. So its amber marks what's new, and its
+  red colors the window's edge.
+- **Where the schemes come from.** Nine of the eleven publish their colors under an
+  open license (MIT, or Apache 2.0 for Tokyo Night). Gruvbox says MIT/X11 in its README,
+  with no license file. Monokai's first version, from 2006, came with no
+  license at all, so Linger starts from the copy in VS Code, which is MIT. Omarchy
+  Raiders, Omarchy Things and Ozark are Matt's own Omarchy themes, and Thunder
+  Tassels is by @Gleasonmt, whom Matt asked for by name. All four are MIT.
+  They're called by the names people know them by, which is how every editor
+  lists them, and nothing says their makers have anything to do with Linger.
