@@ -2033,8 +2033,11 @@ Every color is a token in `client/src/next/styles/tokens.css`; `system.md` lists
 with their contrast. Text meets 4.5:1 on every background it sits on, icons 3:1, and
 the test suite checks it.
 
-**Themes** (#963). Six, each named after one of the app icon's looks (#961), picked in
-Settings › Appearance › Theme on the desktop and on phones:
+**Themes** (#963, #1102). Picked in Settings › Appearance › Theme, on the desktop and on
+phones, from a drop-down that shows each one as a small picture of a window. There are
+three kinds: Linger's own, well-known color schemes, and ones people make or are given.
+
+**Linger's own.** Six, each named after one of the app icon's looks (#961):
 
 | Theme | What it is |
 |---|---|
@@ -2045,7 +2048,56 @@ Settings › Appearance › Theme on the desktop and on phones:
 | **The original** | The pixel porch's deep night blue, with wood-toned bars, cards and menus |
 | **Daylight** | The light one: paper grounds with a little of the Daylight icon's blue, and navy text |
 
-What bounds them:
+**Well-known color schemes** (#1102), the ones people already use in their editors and
+desktops:
+
+- **Dark:** Monokai, Dracula, Nord, Gruvbox dark, Solarized dark, One Dark, Tokyo Night,
+  Catppuccin Mocha, Rosé Pine, Everforest dark, Kanagawa, Omarchy Raiders, Omarchy Things,
+  Ozark and Thunder Tassels.
+- **Light:** Solarized light, Gruvbox light, Catppuccin Latte, Rosé Pine Dawn and
+  Everforest light.
+
+Each starts from its scheme's published colors, and moves a shade only where Linger's
+contrast rules need it: most often the grey for quiet text and the red. Where they come
+from, and their licenses, are kept in `assets/`, beside the fonts'.
+
+**The drop-down.** The arrow keys try each theme on as they reach it, and Escape goes back
+to the one you had. On a phone the list rises from the bottom and stays up after a tap, with
+the page behind it dimmed only a little, so you can try several and see each one. It closes
+with a tap outside it, or Back.
+
+**A theme is one small file** (#1102), the same whether it came with Linger or from a
+friend: its name, and eleven main colors.
+
+| Color | What it paints |
+|---|---|
+| Background | A window |
+| Sidebar and text boxes | Lists beside a conversation, and boxes to type in |
+| Cards and menus | Whatever floats or stands out from the window |
+| Selected row | The row you're on, or pointing at |
+| Buttons | Filled controls |
+| Text | What people wrote |
+| Quiet text | Times, notes and labels |
+| New for you | Amber's job: something new, and the main button |
+| Good | It worked |
+| Problem | It didn't |
+| Window edge | The edge of the window you're using, and the logo's sign |
+
+Linger works every other color out from those. A file can set some of the others itself too.
+Whether a theme is light or dark is read from its background, never said by the file.
+
+- **Opening one** shows how it looks before you keep it. A file holds a name and colors, and
+  anything else in it is refused, so a stranger's theme can't do anything but color the app.
+- **Saving one** writes the same file, for a friend or another computer. Files are the only
+  way a theme travels: nothing is uploaded, and there's no gallery.
+- **Making one**, on a computer, starts from any theme. The whole app changes as you change a
+  color. Save keeps it under a name, and Cancel puts the old theme back.
+- **It has to be readable.** A color that breaks the contrast rules is said right beside it,
+  with the closest shade that works one press away, and a theme isn't kept until it reads.
+  That goes for a file that's opened, too.
+- **Phones** get every built-in theme and can open a file. Making one is for the desktop.
+
+What bounds every theme:
 
 - **Per device**, like the interface size. The choice isn't sent to the server or
   synced between devices.
@@ -2054,11 +2106,13 @@ What bounds them:
 - **Amber still means something new for you**, in every theme. A theme changes grounds,
   text and lines and, only where readability needs it, the exact shade of a semantic
   color, never what a color means.
-- **Contrast holds in every theme**, at the same floors, and the test suite checks each
-  one. The five dark themes keep the 16 name colors of §5.4; Daylight draws the same 16
-  keys in a darker set from the same palette, so they read on paper.
-- **Linger's own.** Themes people make and share themselves are still "V3 or never"
-  (§6).
+- **Contrast holds in every theme**, at the same floors. The test suite checks each
+  built-in one, and the app checks a person's own.
+- **Nobody's name color changes.** A theme can't set the 16 name colors of §5.4. Every dark
+  theme draws them as The door does, and every light one in Daylight's darker set of the
+  same 16 keys, so they read on paper and a friend's color still looks like theirs.
+- **Colors only, never a stylesheet.** A theme is a list of values.
+- **No gallery and no store** (§2).
 
 **Daylight** (#965) reverses the decision of 2026-09-28 that Linger is dark only. On
 paper every color flips: lines, see-through layers and shadows are dark on light, and the
@@ -2074,8 +2128,8 @@ appears at once in navy, and on a phone the launch screen and the page's ground 
 draws are navy, with light icons, whatever the phone's own mode (an iPhone allows one
 fixed launch screen). After that, on a computer every window opened later is in the
 theme's window color, so none shows another theme's for a moment before its page draws;
-on a phone the status bar's and navigation bar's icons are dark on Daylight and light on
-the dark themes, whatever the phone's own dark mode says.
+on a phone the status bar's and navigation bar's icons are dark on a light theme and light
+on a dark one, whatever the phone's own dark mode says.
 
 Evening warmth still waits for an evening version of these colors: Porch light is the
 warm look, chosen by hand.
@@ -2206,6 +2260,8 @@ says what replaced it: a status somebody typed.
 - Boards: a kind of room for keeping things, with posts and flat replies (§4.21, #987)
 - Seeing where you're signed in, and signing one device out (§4.22, #1085)
 - Adding another of your own devices with a code, and no password to type (§4.23, #1086)
+- Well-known color schemes as themes, and a person's own: made in the app, and shared as a
+  file (§5.3, #1102)
 
 **Ambient voice used to be on this list and is gone** (Matt, 2026-10-11 —
 `docs/decisions.md`). It was "a room you leave running, not a call you join",
@@ -2217,17 +2273,10 @@ being in a room's voice is being in the room) stays, as part of §4.14.
 - Opt-in public directory (must never be load-bearing)
 - Sandboxed client scripting (the real mIRC nostalgia answer; also a real security
   surface)
-- **Custom themes** — a person's own colour scheme for the whole app, shared as a file
-  (Matt, 2026-08-31). It is the personalization thesis one size up from a styled name.
-  Three things bound it and none of them is settled: a theme is **a list of values, not
-  a stylesheet**, because the tokens in §5.3 are already that shape and a stylesheet is
-  the client-scripting security surface above wearing a different hat; §5.1's hard
-  visual rules are **not themeable**, because a design system a theme can switch off is
-  advice rather than a product; and if a theme can repaint the 16 name colours, the
-  4.5:1 contrast guarantee has to move with it, live, in front of whoever is making it.
-  A gallery inside the app is out — that is a store without prices, and §2 rules out
-  every payment surface. Six built-in themes shipped (#964, #965); the three
-  questions for a person's own are in `docs/tasks/queue-2026-11-27.md`, M14.
+
+**Custom themes used to be on this list** and moved up on 2026-12-23 (Matt, #1102): §5.3
+says what a person's own theme can and can't change. A gallery of them inside the app is
+still out. That's a store without prices, and §2 rules out every payment surface.
 
 ---
 

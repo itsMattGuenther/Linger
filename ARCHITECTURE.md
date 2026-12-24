@@ -1606,7 +1606,7 @@ is gone (#306).
 | **M13** | Ambient voice | A room left running all day costs almost no CPU, and nobody joined anything | **Cut 2026-10-11, never started** (`docs/decisions.md`). What voice work built toward it stays as voice: silence isn't sent (#430), being in a room's voice is being in the room (#420). Notes in `docs/tasks/m13.md` |
 | **M15** | The Buddy list client (#198) | The new client does everything in `docs/design/parity.md` and becomes the default; the old client is deleted | Several weeks — **the app from 0.4.0; the old client deleted after 0.4.3 (#306).** Closed 2026-11-27 (`docs/decisions.md`); its notes are in `docs/tasks/m15.md`, the plan in `docs/design/architecture.md` |
 | **M16** | Screen sharing (SPEC §4.20, #360) | A Windows share is watched at 30 and 60 frames a second on Linux, Windows, Android and an iPhone through a real server for half an hour | Days — **started 2026-10-25, shipped in 0.5.2 (2026-10-27).** Closed 2026-11-27 by daily use, without T-1908 run as written (`docs/decisions.md`); notes in `docs/tasks/m16.md` |
-| **M14** | Custom themes | Somebody makes a colour scheme, it survives a restart, and a file carries it to another computer | **V3, not V2.** Built-in themes shipped (#964, #965); a person's own theme waits on three decisions (`docs/tasks/queue-2026-11-27.md`, M14) |
+| **M14** | Custom themes | Somebody makes a colour scheme, it survives a restart, and a file carries it to another computer | **Started 2026-12-24 (#1102).** Six built-in themes shipped first (#964, #965). The three decisions are made (`docs/decisions.md`) |
 
 **A mobile client is not in this sequence** (Matt, 2026-08-28). It was going to
 be M14 and went to the backburner, because the desktop app had to be
@@ -1619,13 +1619,12 @@ the same Tauri 2 crate. It started text only and with no push, got voice on
 and the iPhone (#889). It has been on Android since 0.4.8, on friends'
 iPhones through TestFlight since 0.5.1, and in the App Store since 0.5.5
 (2026-11-25). **M14 is now custom themes** (Matt,
-2026-08-31), which is V3 rather than V2: SPEC §6 carries the scope line, and
-three things have to be decided before any of it starts (written up in
-`docs/tasks/queue-2026-11-27.md`, M14). Six built-in themes shipped first
-(#964, #965), as color token values only. The short version is that a theme
-is a list of token values rather than a stylesheet, §5.1's visual rules are not themeable, and if a theme can repaint
-the 16 name colours then the 4.5:1 contrast test has to move out of CI and into
-the app.
+2026-08-31). It was V3 until 2026-12-23, when Matt moved it into the next
+release (#1102). Six built-in themes shipped first (#964, #965), as color
+token values only. A person's own theme is a small file with eleven main
+colors, never a stylesheet (SPEC §5.3). §5.1's visual rules and the 16 name
+colors aren't themeable, and the contrast rules CI checks for the built-in
+themes are checked in the app for a person's own.
 
 Where search lives in the layout was Matt's and was answered on 2026-08-30 —
 a destination in the rail next to `media`, covering what people typed and the

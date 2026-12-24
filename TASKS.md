@@ -59,10 +59,6 @@ Known work with no issue yet. Starting one begins with an issue, and anything
 from V2, V3 or the anti-goals needs Matt's word first (AGENTS hard rule 10).
 The full text of each is in its archive.
 
-- **Themes people make themselves** (M14, SPEC §6 "V3 or never"). Six built-in
-  themes shipped (#964, #965): only color tokens change, and the contrast test
-  checks each. Making your own and sharing it as a file waits on three of
-  Matt's decisions, written up in `docs/tasks/queue-2026-11-27.md`, "M14".
 - **Gateway frames on a private channel** (T-1811). Any window can send any
   event, so the list window can't tell a frame the Rust core sent from one a
   viewer made up. The fix is a Tauri `Channel` in place of the broadcast
