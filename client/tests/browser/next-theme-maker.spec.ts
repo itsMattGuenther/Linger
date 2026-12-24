@@ -91,8 +91,10 @@ test.describe("on a computer", () => {
     await expect(told(page)).toHaveAttribute("data-trying", nord.colors.background.toLowerCase());
     // Looking at another section leaves it being made.
     await page.getByRole("tab", { name: "Windows" }).click();
-    await page.getByRole("tab", { name: "Appearance" }).click();
+    await page.keyboard.press("ArrowUp");
     await expect(code(page, "Background")).toHaveValue(nord.colors.background.toLowerCase());
+    // Arrowing past it leaves you among the sections, not in its first box.
+    await expect(page.getByRole("tab", { name: "Appearance" })).toBeFocused();
 
     await button(page, "Cancel").click();
     await expect(picker(page)).toHaveAccessibleName("Theme: The door");

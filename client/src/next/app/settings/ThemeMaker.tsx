@@ -84,7 +84,7 @@ function useWrong(colors: ThemeColors): { wrong: Wrong; reads: boolean } {
  * and the whole app wearing them as they change. Nothing is saved until Save,
  * and Save waits until everything reads.
  */
-export function ThemeMaker({ making, onChange, save, cancel, yours }: Omit<MakerProps, "making" | "start"> & { making: Making; yours: readonly Theme[] }) {
+export function ThemeMaker({ begun, making, onChange, save, cancel, yours }: Omit<MakerProps, "making" | "start"> & { begun: boolean; making: Making; yours: readonly Theme[] }) {
   const { colors, name, changing } = making;
   const [open, setOpen] = useState<ColorName | null>(null);
   const [all, setAll] = useState(() => MORE.some((color) => colors[color] !== undefined));
@@ -162,7 +162,7 @@ export function ThemeMaker({ making, onChange, save, cancel, yours }: Omit<Maker
       }}
     >
       <div className="nx-make-top">
-        <TextField label="Name" value={name} maxLength={32} autoFocus onChange={(next) => (setRefused(false), onChange({ ...making, name: next }))} error={nameWrong ?? undefined} />
+        <TextField label="Name" value={name} maxLength={32} autoFocus={begun} onChange={(next) => (setRefused(false), onChange({ ...making, name: next }))} error={nameWrong ?? undefined} />
         {changing === null ? (
           <Select
             label="Start from"

@@ -173,7 +173,9 @@ export function AppearanceSection({ theme, themeFiles, maker, phone = false, app
     if (wasMaking.current && making === null) themeBlock.current?.querySelector<HTMLElement>("[data-do='make'] button")?.focus();
     wasMaking.current = making !== null;
   }, [making]);
-  if (maker && making) return <ThemeMaker making={making} onChange={maker.onChange} save={maker.save} cancel={maker.cancel} yours={themeFiles?.yours ?? []} />;
+  // Pressed for here, the first box is where you go on. Come back to from
+  // another section, the keyboard stays among the sections.
+  if (maker && making) return <ThemeMaker begun={!wasMaking.current} making={making} onChange={maker.onChange} save={maker.save} cancel={maker.cancel} yours={themeFiles?.yours ?? []} />;
   return (
     <>
       <Plain>
