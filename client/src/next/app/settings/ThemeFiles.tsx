@@ -33,6 +33,8 @@ type Doing = { kind: "opened"; theme: NamedColors } | { kind: "removing" } | { k
 export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: ThemeFilesProps; phone: boolean }) {
   const [doing, setDoing] = useState<Doing>(null);
   const [saving, setSaving] = useState(false);
+  /** A save that failed while something else was being looked at: said after, until something's opened or saved again. */
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
   const buttons = useRef<HTMLDivElement | null>(null);
   /** The latest thing asked for, so a slow file or save can't answer over a newer one. */
@@ -67,6 +69,7 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
 
   const open = async (file: File) => {
     const mine = ++turn.current;
+    setUnsaved(null);
     const words = file.size > FILE_LIMIT_BYTES ? null : await file.text().catch(() => undefined);
     if (mine !== turn.current) return;
     if (words === undefined) return say("Couldn't read that file.");
@@ -80,6 +83,7 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
     const mine = ++turn.current;
     const mySave = ++saves.current;
     setDoing(null);
+    setUnsaved(null);
     setSaving(true);
     let answer: [string, "status" | "problem"];
     try {
@@ -90,6 +94,7 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
     }
     if (mySave === saves.current) setSaving(false);
     if (mine === turn.current) say(...answer);
+    else if (answer[1] === "problem") setUnsaved(`${theme.name} wasn't saved as a file. ${answer[0]}`);
   };
 
   return (
@@ -159,6 +164,7 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
         }}
       />
       {doing?.kind === "said" ? <Note tone={doing.tone}>{doing.words}</Note> : null}
+      {unsaved && doing?.kind !== "opened" && doing?.kind !== "removing" ? <Note tone="problem">{unsaved}</Note> : null}
     </>
   );
 }

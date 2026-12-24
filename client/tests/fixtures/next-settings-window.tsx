@@ -165,8 +165,8 @@ const desktop = fakeDesktop({
     // A theme saved as a file (#1106): the words are kept for the spec to
     // read. `?nosave` is a computer that won't have it.
     theme_save: async (args) => {
-      if (query.has("nosave")) throw "There's no room left to save it.";
       if (query.has("slowsave")) await new Promise((saved) => window.addEventListener("themesaved", saved, { once: true }));
+      if (query.has("nosave")) throw "There's no room left to save it.";
       document.body.dataset.themefile = String(args.text);
       return { name: `${String(JSON.parse(String(args.text)).name)} - Linger theme.json`, folder: "Downloads" };
     },

@@ -178,6 +178,23 @@ test.describe("on a computer", () => {
     await expect(save).not.toHaveAttribute("aria-busy", "true");
   });
 
+  test("a save that fails while something else is open says so after, by its name", async ({ page }) => {
+    await settings(page, "&slowsave&nosave");
+    const failed = page.getByText("The door wasn't saved as a file. There's no room left to save it.");
+    await button(page, "Save as a file").click();
+    await open(page, LAKE);
+    await expect(opened(page)).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("themesaved")));
+    // Kept, so another theme is on by the time it's said.
+    await button(page, "Keep it").click();
+    await expect(picker(page)).toHaveAccessibleName("Theme: Lake");
+    await expect(failed).toBeVisible();
+    await open(page, LAKE);
+    await button(page, "Not now").click();
+    await expect(button(page, "Open a theme file")).toBeVisible();
+    await expect(failed).toHaveCount(0);
+  });
+
   test("storage that refuses keeps nothing, and says so", async ({ page }) => {
     await settings(page);
     await open(page, LAKE);

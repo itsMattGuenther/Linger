@@ -1537,7 +1537,9 @@ it, or another program, runs at the same time.
   putting its own button back, and Save stayed busy. Caught by the fresh review.
   *Missed because* the tests saved, then opened, never both at once. *Changed:*
   the number only guards what's said, the button follows the save, and a test
-  opens a file while one is still saving.
+  opens a file while one is still saving. The next round found the same number
+  hiding a save that failed meanwhile, so a failure waits and is said after, by
+  the theme's name, with a test of its own.
 
 ## Counted after the work it limits
 
