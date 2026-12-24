@@ -322,9 +322,14 @@ function wearTrying(colors: ThemeColors | null): void {
   for (const listener of listeners) listener();
 }
 
-/** What this window is making, as a theme file's words, and what the others last heard of it. */
+/**
+ * What this window is making, as a theme file's words, and what the others last
+ * heard of it: undefined when somebody may not have heard, a window that has
+ * just opened, or all of them when this page is new. Settings loaded again with
+ * a theme half made says it's over, since the page that was making it can't.
+ */
 let making: string | null = null;
-let told: string | null = null;
+let told: string | null | undefined;
 let telling = false;
 
 /**
@@ -336,8 +341,9 @@ async function tellTrying(): Promise<void> {
   telling = true;
   try {
     while (told !== making) {
-      told = making;
-      await tauriBus().broadcast(TRYING, { v: PROTOCOL, theme: told });
+      const theme = making;
+      told = theme;
+      await tauriBus().broadcast(TRYING, { v: PROTOCOL, theme });
       await new Promise((resolve) => setTimeout(resolve, TELL_EVERY_MS));
     }
   } catch {
@@ -366,7 +372,7 @@ function followTrying(): void {
   });
   void bus.listen<{ v: number }>(TRYING_ASKED, () => {
     if (making === null) return;
-    told = null;
+    told = undefined;
     void tellTrying();
   });
   // Settings, closed or crashed with a theme half made, can't take it off

@@ -316,6 +316,30 @@ describe("how the new client looks, in every window", () => {
       await vi.waitFor(() => expect(tried()).toHaveLength(2));
       expect(tried()[1]).toEqual(tried()[0]);
       settings.tryTheme(null);
+      await vi.waitFor(() => expect(tried()).toHaveLength(3));
+    });
+
+    it("is over for everyone, though a window asked just before it ended", async () => {
+      const settings = await heardIn("settings");
+      settings.tryTheme(COLORS);
+      await vi.waitFor(() => expect(tried()).toHaveLength(1));
+      // Both inside the wait between two tellings.
+      settings.say("next:trying:asked", { v: 1 });
+      settings.tryTheme(null);
+      await vi.waitFor(() => expect(tried()).toHaveLength(2));
+      expect(tried().at(-1)?.theme).toBeNull();
+    });
+
+    it("is taken off by Settings when its page is loaded again, and said once", async () => {
+      const list = await heardIn("main");
+      list.say("next:trying", { v: 1, theme: await words("#101010") });
+      const settings = await heardIn("settings");
+      expect(tried()).toEqual([]);
+      settings.tryTheme(null);
+      await vi.waitFor(() => expect(tried()).toEqual([{ v: 1, theme: null }]));
+      settings.tryTheme(null);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(tried()).toHaveLength(1);
     });
 
     it("is taken off every window by the list when Settings is gone without a word", async () => {

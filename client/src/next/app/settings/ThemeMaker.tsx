@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
 import { settle, unreadable } from "../../core/readability";
-import { lookOf, previewOf, startingColors, THEMES, type Theme, type ThemeId } from "../../core/theme";
+import { lookOf, previewOf, startingColors, themeOf, THEMES, type Theme, type ThemeId } from "../../core/theme";
 import { COLOR_LABELS, type ColorName, isLight, MORE_COLORS, type MoreColor, type ThemeColors, tokensOf } from "../../core/themeColors";
 import { type NamedColors, themeNameProblem } from "../../core/themeFile";
 import { Button, ColorPicker, Icon, Select, TextField } from "../../kit";
@@ -96,11 +96,14 @@ export function ThemeMaker({ begun, making, onChange, save, cancel, yours }: Omi
   const nameWrong = themeNameProblem(name, taken);
   // This page stays in the last colors that could be read: words made as dark
   // as what's under them would otherwise hide the way back. Everything else
-  // wears them as they are.
-  const [readable, setReadable] = useState(colors);
+  // wears them as they are. Come back to from another section with colors that
+  // can't be read, it starts from the closest ones that can.
+  const [readable, setReadable] = useState(() => (reads ? colors : (settle(colors)?.colors ?? startingColors(themeOf(making.from)))));
   if (reads && readable !== colors) setReadable(colors);
   const wearing = useMemo(() => (reads ? null : lookOf(previewOf(readable))), [reads, readable]);
-  const moreWrong = MORE.some((color) => wrong.words.has(color));
+  // Opened for a color that can't be read, the fold stays open once it can: it
+  // would shut under the hand that's putting it right.
+  if (!all && MORE.some((color) => wrong.words.has(color))) setAll(true);
 
   const set = (color: ColorName, hex: string) => {
     setRefused(false);
@@ -182,11 +185,11 @@ export function ThemeMaker({ begun, making, onChange, save, cancel, yours }: Omi
         </section>
       ))}
       <section className="nx-make-group" aria-label="All colors">
-        <button type="button" className="nx-make-fold" aria-expanded={all || moreWrong} onClick={() => setAll(!all)}>
+        <button type="button" className="nx-make-fold" aria-expanded={all} onClick={() => setAll(!all)}>
           <Icon name="caret" size="sm" />
           All colors
         </button>
-        {all || moreWrong ? (
+        {all ? (
           <>
             <Note>Worked out from the ones above, until you change one.</Note>
             {MORE.map(row)}
@@ -240,6 +243,17 @@ function ColorRow({
   useEffect(() => {
     if (open) whole.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
+  /** Chosen some other way, so what was typed is over: leaving the box would put it back. */
+  const choose = (hex: string) => {
+    setTyped(null);
+    onChange(hex);
+  };
+  // Both buttons go once they're pressed, and the keyboard would go with them.
+  const wellAt = useRef<HTMLButtonElement | null>(null);
+  const andBack = (act: () => void) => () => {
+    act();
+    wellAt.current?.focus();
+  };
   const take = () => {
     const hex = typed === null ? null : typedColor(typed);
     if (hex && hex !== value) onChange(hex);
@@ -249,6 +263,7 @@ function ColorRow({
     <div className="nx-make-color" ref={whole}>
       <div className="nx-make-line">
         <button
+          ref={wellAt}
           type="button"
           className="nx-make-well"
           aria-expanded={open}
@@ -260,7 +275,7 @@ function ColorRow({
           <span className="nx-make-name">{label}</span>
         </button>
         {reset ? (
-          <Button size="sm" variant="quiet" onClick={reset}>
+          <Button size="sm" variant="quiet" onClick={andBack(reset)}>
             Reset
           </Button>
         ) : null}
@@ -287,7 +302,7 @@ function ColorRow({
         <div className="nx-make-wrong">
           <span id={why}>{wrong}</span>
           {better ? (
-            <Button size="sm" onClick={better}>
+            <Button size="sm" onClick={andBack(better)}>
               Use the closest that works
             </Button>
           ) : null}
@@ -295,7 +310,7 @@ function ColorRow({
       ) : null}
       {open ? (
         <div className="nx-make-picker">
-          <ColorPicker label={label} value={value} onChange={onChange} />
+          <ColorPicker label={label} value={value} onChange={choose} />
         </div>
       ) : null}
     </div>

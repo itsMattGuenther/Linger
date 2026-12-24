@@ -88,6 +88,8 @@ export function ColorPicker({ label, value, onChange }: { label: string; value: 
   const lightness = Math.round(light * 100);
   const strength = Math.round((within(strong, STRONGEST) / STRONGEST) * 100);
   const degrees = Math.round(around(hue)) % 360;
+  // The strip's two ends are one hue: held at the right one, the ring stays there.
+  const along = hue === 360 ? 1 : around(hue) / 360;
   return (
     <div className="k-color" data-kit="ColorPicker" role="group" aria-label={label}>
       <div
@@ -120,7 +122,7 @@ export function ColorPicker({ label, value, onChange }: { label: string; value: 
         onKeyDown={(event) => onKey(event, (x, y) => [light, strong, around(hue + (x + y) * 2)])}
       >
         <canvas ref={strip} aria-hidden="true" />
-        <span className="k-color-ring" style={{ left: `${(around(hue) / 360) * 100}%`, top: "50%", background: drawn(stripAt(hue)) }} />
+        <span className="k-color-ring" style={{ left: `${along * 100}%`, top: "50%", background: drawn(stripAt(hue)) }} />
       </div>
     </div>
   );

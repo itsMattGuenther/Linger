@@ -393,6 +393,8 @@ what's in storage is still the theme that was on. Three things follow from it:
 - A window opened meanwhile asks (`next:trying:asked`) and is told.
 - Settings may be gone before it can say it's over, closed or crashed. The shell
   tells the list a window has gone (`next:closed`), and the list says it for it.
+  Loaded again, only its page is gone and the shell says nothing, so Settings
+  says it's over each time it starts.
 
 What's sent is a theme file's words, and a window reads them as strictly as a
 file: only colors ever reach the page.

@@ -136,6 +136,57 @@ test.describe("on a computer", () => {
     await expect(code(page, "Text")).not.toHaveValue("#101418");
   });
 
+  test("the page can still be read after looking at another section with colors that can't be", async ({ page }) => {
+    await make(page);
+    await code(page, "Text").fill("#131a28");
+    await expect(page.getByRole("status")).toContainText("hard to read");
+    await page.getByRole("tab", { name: "Windows" }).click();
+    await page.getByRole("tab", { name: "Appearance" }).click();
+    await expect(code(page, "Text")).toHaveValue("#131a28");
+    const [words, title] = await Promise.all(
+      [page.getByText("Quiet text", { exact: true }), page.getByRole("heading", { name: "Make a theme" })].map((each) => each.evaluate((it) => getComputedStyle(it).color)),
+    );
+    // The window round it wears what was chosen; the page's own words don't.
+    expect(title).toBe("rgb(19, 26, 40)");
+    expect(words).not.toBe(title);
+    const light = (color: string | undefined) => Math.max(...(color?.match(/\d+/g) ?? []).map(Number));
+    expect(light(words)).toBeGreaterThan(140);
+  });
+
+  test("a click in the picker is kept after a code was typed", async ({ page }) => {
+    await make(page);
+    await well(page, "Background").click();
+    await code(page, "Background").fill(PINE);
+    await page.getByRole("slider", { name: "Lightness and strength" }).click({ position: { x: 30, y: 60 } });
+    await expect(code(page, "Background")).not.toHaveValue(PINE);
+    const clicked = await code(page, "Background").inputValue();
+    await well(page, "Text").click();
+    await expect(code(page, "Background")).toHaveValue(clicked);
+  });
+
+  test("All colors, opened by one that can't be read, stays open once it can, with the keyboard where it was", async ({ page }) => {
+    await make(page);
+    await button(page, "All colors").click();
+    // Just readable, until the row it's on is a little lighter.
+    await code(page, "Second text").fill("#96a0b6");
+    await expect(page.getByRole("status")).toContainText("Everything reads.");
+    await button(page, "All colors").click();
+    await expect(code(page, "Second text")).toHaveCount(0);
+    await code(page, "Selected row").fill("#2c3853");
+    await expect(code(page, "Second text")).toBeVisible();
+    await code(page, "Second text").fill("#dfe4ee");
+    await expect(page.getByText("Hard to read on a selected row.")).toHaveCount(2);
+    await expect(code(page, "Second text")).toBeFocused();
+    await code(page, "Second text").fill("#565f74");
+    const row = page.locator(".nx-make-color", { has: well(page, "Second text") });
+    await expect(row.getByRole("button", { name: "Use the closest that works" })).toBeVisible();
+    await row.getByRole("button", { name: "Use the closest that works" }).press("Enter");
+    await expect(row.getByRole("button", { name: "Use the closest that works" })).toHaveCount(0);
+    await expect(well(page, "Second text")).toBeFocused();
+    await row.getByRole("button", { name: "Reset" }).press("Enter");
+    await expect(well(page, "Second text")).toBeFocused();
+  });
+
   test("All colors shows the ones Linger works out, and one set by hand can be let go again", async ({ page }) => {
     await make(page);
     await expect(code(page, "Menus")).toHaveCount(0);

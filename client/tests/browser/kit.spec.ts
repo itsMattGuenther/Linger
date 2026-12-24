@@ -1285,6 +1285,15 @@ test("a color is picked by hand or with the keys, and keeps its hue through grey
   await expect(hue).toHaveAttribute("aria-valuetext", String(green));
   const [red = 0, middle = 0, blue = 0] = ((await color()) ?? "").match(/[0-9a-f]{2}/g)?.map((part) => Number.parseInt(part, 16)) ?? [];
   expect(middle).toBeGreaterThan(Math.max(red, blue));
+  // The strip's ends are one hue, and the ring stays at the one it's held at.
+  const strip = await hue.boundingBox();
+  if (!strip) throw new Error("the strip isn't drawn");
+  await page.mouse.move(strip.x + strip.width * 0.8, strip.y + strip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(strip.x + strip.width + 20, strip.y + strip.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const ring = await hue.locator(".k-color-ring").boundingBox();
+  expect((ring?.x ?? 0) + (ring?.width ?? 0) / 2).toBeGreaterThan(strip.x + strip.width - 4);
   // Let go, moving over it changes nothing more.
   const left = await color();
   await page.mouse.move(box.x + 5, box.y + 5);
