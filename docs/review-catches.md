@@ -1288,6 +1288,15 @@ on a world that has changed.
   and each fix kept one more thing about the press. *Changed:* the one thing kept
   is that somebody pressed, until it's answered. How the list is, and what was
   last said, are read when they're needed.
+- **#1108: a list that lost its height limit the second time it was placed.** The
+  theme list takes its limit off to measure itself, then asks React to put it
+  back. React writes a style only when its value changes, so placed again with the
+  same room (the window made wider, or a scroll elsewhere) the limit stayed off and
+  the last themes hung below the window. Caught by the fresh review. *Missed
+  because* the test scrolled the page, which changes the room each time, and never
+  placed the list twice with the same room. *Changed:* what's taken off to measure
+  is put back in the same step, and the test makes the window wider and nothing
+  else.
 
 ## A copy in another language, tested where the two agree
 

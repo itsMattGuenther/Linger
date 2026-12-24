@@ -80,10 +80,17 @@ export function ThemePicker({
         button.current?.focus({ preventScroll: true });
         return;
       }
+      const at = box.scrollTop;
       box.style.maxHeight = "";
       const height = box.offsetHeight;
       const { top, left, room } = placeBeside(from, { width: from.width, height }, "start");
-      setPlace({ top, left, width: from.width, maxHeight: room < height ? room : undefined });
+      const maxHeight = room < height ? room : undefined;
+      // Put back here, not only through the state: React writes a style only
+      // when its value changes, so the same room again would leave it off,
+      // and the list's end under the window's.
+      box.style.maxHeight = maxHeight === undefined ? "" : `${maxHeight}px`;
+      box.scrollTop = at;
+      setPlace({ top, left, width: from.width, maxHeight });
     };
     put();
     window.addEventListener("resize", put);

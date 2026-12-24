@@ -229,6 +229,18 @@ test.describe("on a computer", () => {
     expect(list.y + list.height).toBeLessThanOrEqual(480);
     expect(list.x).toBeCloseTo(button.x, 0);
     expect(list.width).toBeCloseTo(button.width, 0);
+
+    // Placed again with the same room, it keeps inside: only the width
+    // changes here, and the room under the picker doesn't.
+    await page.keyboard.press("End");
+    await page.setViewportSize({ width: 600, height: 480 });
+    await expect.poll(async () => Math.round((await boxes()).list.width)).toBeGreaterThan(Math.round(list.width));
+    const wider = (await boxes()).list;
+    expect(wider.y + wider.height).toBeLessThanOrEqual(480);
+    await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Home");
+    await page.setViewportSize({ width: 560, height: 480 });
+    await expect.poll(async () => Math.round((await boxes()).list.width)).toBe(Math.round(list.width));
     await page.mouse.move(400, 100);
     await page.mouse.wheel(0, 60);
     await expect.poll(async () => (await boxes()).button.y).toBeLessThan(button.y);
