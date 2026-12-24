@@ -178,6 +178,24 @@ test.describe("on a computer", () => {
     await expect(save).not.toHaveAttribute("aria-busy", "true");
   });
 
+  test("only one save goes at a time, whichever theme is on", async ({ page }) => {
+    await settings(page, "&slowsave");
+    const save = button(page, "Save as a file");
+    await save.click();
+    await picker(page).click();
+    await page.getByRole("option", { name: "Nord", exact: true }).click();
+    await expect(picker(page)).toHaveAccessibleName("Theme: Nord");
+    await expect(save).toHaveAttribute("aria-busy", "true");
+    await save.click();
+    await page.evaluate(() => window.dispatchEvent(new Event("themesaved")));
+    await expect(save).not.toHaveAttribute("aria-busy", "true");
+    // The one that was going, and nothing for the press that waited.
+    await expect(page.locator("body")).toHaveAttribute("data-themefile", /The door/);
+    await save.click();
+    await page.evaluate(() => window.dispatchEvent(new Event("themesaved")));
+    await expect(page.getByText("Saved in Downloads, as Nord - Linger theme.json")).toBeVisible();
+  });
+
   test("a save that fails while something else is open says so after, by its name", async ({ page }) => {
     await settings(page, "&slowsave&nosave");
     const failed = page.getByText("The door wasn't saved as a file. There's no room left to save it.");

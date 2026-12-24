@@ -217,6 +217,22 @@ The six:
   of one that doesn't, and `settle` puts a whole theme right, changing only what
   has to. A new place that lays words on a color belongs in those rules, or a
   person's own theme can hide it.
+- **Making one** (#1107, `app/settings/ThemeMaker.tsx`) is a page of its own in
+  Settings: a row for each color, with its swatch, its name and its code, the
+  `ColorPicker` under the row that's open, and one open at a time. The rows are
+  in three groups, Backgrounds, Words and Signals, and "All colors" folds out the
+  fourteen more, each with Reset once it's set by hand.
+  - **What's wrong is said under its color**, with the closest shade that works
+    one press away. While a color is dragged, the words keep their place, and
+    they're worked out again once it has stood still for a moment.
+  - **Save and Cancel stay at the bottom of the window**, with a line that says
+    whether everything reads. Save waits until it does.
+  - **The page itself stays in the last colors that could be read**, so nobody
+    can hide the way back from themselves. Everything round it wears the theme as
+    it is.
+  - **Starting from one of the six tuned themes** takes its eleven main colors
+    and works out the rest, so a new color carries through. It begins readable
+    whatever that moves by a hair (`startingColors`, `core/theme.ts`).
 - **A see-through token's number is The door's strength.** A theme may lay
   the lamp on thicker than `--lamp-a08` says, make it from a deeper amber,
   or tint `--ink-aNN` and `--black-aNN` toward its own ground.
@@ -868,6 +884,22 @@ Settings however many themes there are.
   keeps the one that's on.
 - **On a phone** it rises in a `clear` `Sheet` over no more than 60% of the
   screen, and stays up after a tap, so several can be tried in a row.
+
+### ColorPicker
+
+Any color at all, for a theme being made (#1107). It's never how a person picks
+their name's color: those are the 16, and a `Swatch` each.
+
+- **The area** is how strong a color is across and how light it is up; **the
+  strip** under it is the hue. Both are OKLCH, which is even to the eye, so
+  changing the hue doesn't also make the color look lighter. Where a screen
+  can't show a color that strong, the area shows the strongest it can.
+- **Each is a slider** to the keyboard and a screen reader, and says where it is
+  in words ("Lightness 77%, strength 44%"). The arrows move it a step, and five
+  with Shift.
+- **The hue is kept through black, white and grey**, which have none of their
+  own, so dragging into a corner and back isn't a different color.
+- The strip is drawn thinner than the 24px it can be pressed in.
 
 ### NavList
 

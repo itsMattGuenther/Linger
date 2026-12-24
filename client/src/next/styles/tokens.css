@@ -349,6 +349,18 @@
   --theme-sample-bar: 5px;
   --theme-sample-dot: 3px;
   --theme-picker-w: 340px;
+  /* Making a theme (#1107): a color's swatch beside its name, its code, and
+     the picker under it. The ring round where you are has to show on every
+     color there is, so it's white with a dark edge in every theme. */
+  --theme-field-w: 200px;
+  --color-well-w: 32px;
+  --color-code-w: 92px;
+  --color-area-h: 132px;
+  --color-hue-h: 14px;
+  --color-ring: 16px;
+  --color-ring-line: 2px;
+  --color-ring-ink: #ffffff;
+  --color-ring-edge: rgb(0 0 0 / 0.5);
 
   /* Settings (docs/design/buddy-list.md, "Settings"). */
   --settings-nav: 196px; /* the sidebar of sections */

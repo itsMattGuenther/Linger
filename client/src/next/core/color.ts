@@ -80,6 +80,17 @@ export function fromLch([lightness, strength, hue]: Lch): string {
   return hexOf([toGamma(clamp(r)), toGamma(clamp(g)), toGamma(clamp(b))]);
 }
 
+/** The strongest a color this light, of this hue, can be on a screen: `fromLch` keeps anything up to it as it is. */
+export function strongest(lightness: number, hue: number): number {
+  let [fits, too] = [0, 0.4];
+  for (let halves = 0; halves < 12; halves += 1) {
+    const tried = (fits + too) / 2;
+    if (linearOf([clamp(lightness), tried, hue]).every((v) => v >= -0.0005 && v <= 1.0005)) fits = tried;
+    else too = tried;
+  }
+  return fits;
+}
+
 /** An OKLCH color as a screen draws one it's handed: cut off at the edge of what it can show, and not rounded. */
 export function shown(color: Lch): Rgb {
   const [r, g, b] = linearOf(color);

@@ -87,8 +87,9 @@ This is not an attempt to build a better platform. It's an attempt to not need o
   away messages; and, if you turn it on, your local time on your card.
 - **26 color themes.** Six are Linger's own, and the rest are ones people know
   from their editors and desktops, like Monokai, Dracula, Nord and Solarized,
-  light ones too. Save one as a small file to send to a friend, or open theirs.
-  Each computer or phone keeps its own.
+  light ones too. Or make your own, with the app changing as you pick the
+  colors, and send it to a friend as a small file. Each computer or phone keeps
+  its own.
 - **Files and media.** 500 MB uploads, with where a photo or video was taken
   always stripped. Media, a tab
   beside your list, keeps everything ever shared; star things to keep them forever.

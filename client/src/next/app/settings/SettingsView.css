@@ -1251,8 +1251,170 @@
   color: var(--text-danger);
 }
 
+/* Making a theme (#1107): a page of its own in Appearance's place. Its
+   colors in three groups, the rest under a fold, and what it all comes to at
+   the bottom, always in sight. */
+.nx-make {
+  /* To the window's edges, so a page that stays in other colors than the
+     app's while they can't be read is a whole one. */
+  margin: var(--space-3) calc(var(--space-6) * -1) calc(var(--space-6) * -1);
+  padding: 0 var(--space-6);
+  background: var(--surface-window);
+  color: var(--text-secondary);
+}
+
+/* What's scrolled to, a picker just opened or a box tabbed to, stops above
+   the bar with Save in it. */
+.nx-set-main:has(.nx-make) {
+  scroll-padding-bottom: calc(var(--control-lg) + 2 * var(--space-6));
+}
+
+.nx-make-top {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--theme-field-w)), 1fr));
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-1) 0 var(--space-2);
+}
+
+.nx-make-group {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) 0;
+}
+
+.nx-make-group > .nx-set-heading {
+  margin-bottom: var(--space-1-5);
+}
+
+.nx-make-group > .nx-set-note {
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.nx-make-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-1);
+}
+
+.nx-make-well {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: var(--control-md);
+  border-radius: var(--radius-sm);
+  text-align: start;
+}
+
+.nx-make-well:focus-visible,
+.nx-make-fold:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.nx-make-swatch {
+  flex: none;
+  width: var(--color-well-w);
+  height: var(--control-sm);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--edge-hover);
+}
+
+.nx-make-name {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+}
+
+.nx-make-code {
+  flex: none;
+  width: var(--color-code-w);
+}
+
+/* Under the color it's about, in line with its name. */
+.nx-make-wrong,
+.nx-make-picker {
+  padding: var(--space-1) 0 var(--space-3) calc(var(--color-well-w) + var(--space-3));
+}
+
+.nx-make-wrong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1-5) var(--space-3);
+  color: var(--text-danger);
+  font-size: var(--text-meta);
+  line-height: var(--leading-body);
+}
+
+.nx-make-fold {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2);
+  min-height: var(--control-md);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  font-weight: 500;
+}
+
+.nx-make-fold .k-icon {
+  color: var(--icon-muted);
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast);
+}
+
+.nx-make-fold[aria-expanded="true"] .k-icon {
+  transform: none;
+}
+
+.nx-make-foot {
+  position: sticky;
+  z-index: var(--z-sticky);
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-2) calc(var(--space-6) * -1) 0;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-window);
+}
+
+.nx-make-says {
+  flex: 1 1 var(--theme-field-w);
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-meta);
+  line-height: var(--leading-body);
+}
+
+/* Together, whether beside the line that says how it's going or under it. */
+.nx-make-ends {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.nx-make-says[data-tone="problem"] {
+  color: var(--text-danger);
+}
+
 /* Themes as files (#1106), under the picker: open one, save one, remove one
    kept here. */
+.nx-set-theme {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 .nx-set-theme-buttons {
   display: flex;
   flex-wrap: wrap;

@@ -104,6 +104,14 @@ function whole(colors: Partial<Record<ColorName, string>>): ThemeColors {
   };
 }
 
+/** What's wrong with a theme's name as it's typed, or null (#1107). An empty one isn't wrong yet, only not done. */
+export function themeNameProblem(typed: string, taken: ReadonlySet<string>): string | null {
+  const name = typed.trim();
+  if (name === "") return null;
+  if (displayNameProblem(name) !== null) return "A name is up to 32 ordinary characters.";
+  return taken.has(name) ? "There's already a theme with that name." : null;
+}
+
 /** Whether two themes have the same colors, every one. */
 export function sameColors(a: ThemeColors, b: ThemeColors): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);

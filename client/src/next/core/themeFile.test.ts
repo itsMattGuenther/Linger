@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import monokai from "../themes/monokai.json";
 import { COLOR_LABELS, MAIN_COLORS, MORE_COLORS } from "./themeColors";
-import { FILE_LIMIT_BYTES, readThemeFile, sameColors, themeFileText } from "./themeFile";
+import { FILE_LIMIT_BYTES, readThemeFile, sameColors, themeFileText, themeNameProblem } from "./themeFile";
 
 const THEMES = resolve(dirname(fileURLToPath(import.meta.url)), "../themes");
 const { colors } = monokai;
@@ -81,6 +81,13 @@ describe("a theme file (#1106)", () => {
     expect(sameColors(colors, { ...colors, edge: "#000000" })).toBe(false);
     expect(sameColors(colors, { ...colors, menu: "#000000" })).toBe(false);
     expect(sameColors({ ...colors, menu: "#000000" }, colors)).toBe(false);
+  });
+
+  it("says what's wrong with a name as it's typed, and nothing about one not begun (#1107)", () => {
+    const taken = new Set(["Nord", "Lake"]);
+    for (const good of ["", "  ", "Loch", "nord", "x".repeat(32)]) expect(themeNameProblem(good, taken), good).toBeNull();
+    for (const has of ["Nord", " Lake "]) expect(themeNameProblem(has, taken), has).toBe("There's already a theme with that name.");
+    for (const bad of ["x".repeat(33), "a\u202eb"]) expect(themeNameProblem(bad, taken), bad).toBe("A name is up to 32 ordinary characters.");
   });
 
   it("calls each color what the spec does", () => {

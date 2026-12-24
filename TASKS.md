@@ -61,6 +61,10 @@ empties the list (`docs/releasing.md`).
   computer, puts it in Downloads. Open a theme file, on a computer or a phone,
   shows how it looks before you keep it, and offers readable shades for any
   colors that are too hard to read.
+- **Make your own theme** (#1107), on a computer: Make your own, under the Theme
+  list. Start from any theme and change the colors, and the whole app changes as
+  you do. Linger says when one is too hard to read and offers the closest that
+  isn't. Save it under a name, and change it again whenever you like.
 
 ## Written down, not planned
 

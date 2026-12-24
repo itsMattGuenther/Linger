@@ -7,6 +7,7 @@ import { Button, Select, SettingRow, Switch, type ThemeGroup, ThemePicker } from
 import { useBackButton } from "../useBackButton";
 import { Block, Note, Plain } from "./parts";
 import { ThemeFiles, type ThemeFilesProps } from "./ThemeFiles";
+import { type MakerProps, ThemeMaker } from "./ThemeMaker";
 
 /** A setting that takes effect at once: its value and how to change it. */
 export interface Live<T> {
@@ -22,6 +23,8 @@ export interface AppearanceProps {
   theme: Live<ThemeId>;
   /** Themes as files (#1106): opening one, the ones kept here, and saving one. */
   themeFiles?: ThemeFilesProps;
+  /** Making a theme (#1107), on a computer. While one is being made it's all this section shows. */
+  maker?: MakerProps;
   /** The phone app (SPEC §4.15): the themes rise from the bottom, and Back closes them. */
   phone?: boolean;
   /**
@@ -161,14 +164,27 @@ function ThemeChoice({ value, onChange, phone, yours }: Live<ThemeId> & { phone:
 }
 
 /** Appearance: how Linger looks on this computer or phone (LOOK-1, LOOK-2, NAME-4, #197, #690, #961, #964, #1102). */
-export function AppearanceSection({ theme, themeFiles, phone = false, appIcon, scale, textSize, warmth, plainNames, oneLine, reactions, unsaved = null }: AppearanceProps) {
+export function AppearanceSection({ theme, themeFiles, maker, phone = false, appIcon, scale, textSize, warmth, plainNames, oneLine, reactions, unsaved = null }: AppearanceProps) {
+  const making = maker?.making ?? null;
+  // Done making: back on the button it began from.
+  const themeBlock = useRef<HTMLDivElement | null>(null);
+  const wasMaking = useRef(making !== null);
+  useEffect(() => {
+    if (wasMaking.current && making === null) themeBlock.current?.querySelector<HTMLElement>("[data-do='make'] button")?.focus();
+    wasMaking.current = making !== null;
+  }, [making]);
+  // Pressed for here, the first box is where you go on. Come back to from
+  // another section, the keyboard stays among the sections.
+  if (maker && making) return <ThemeMaker begun={!wasMaking.current} making={making} onChange={maker.onChange} save={maker.save} cancel={maker.cancel} yours={themeFiles?.yours ?? []} />;
   return (
     <>
       <Plain>
-        <h3 className="nx-set-heading">{HEADINGS.theme}</h3>
-        <ThemeChoice {...theme} phone={phone} yours={themeFiles?.yours ?? []} />
-        {themeFiles ? <ThemeFiles theme={themeOf(theme.value)} files={themeFiles} phone={phone} /> : null}
-        {unsaved === "theme" ? <Unsaved /> : null}
+        <div className="nx-set-theme" ref={themeBlock}>
+          <h3 className="nx-set-heading">{HEADINGS.theme}</h3>
+          <ThemeChoice {...theme} phone={phone} yours={themeFiles?.yours ?? []} />
+          {themeFiles ? <ThemeFiles theme={themeOf(theme.value)} files={themeFiles} make={maker?.start} phone={phone} /> : null}
+          {unsaved === "theme" ? <Unsaved /> : null}
+        </div>
         {warmth ? (
           <SettingRow title="Evening warmth" description="Softer colors after sunset." control={<Switch label="Evening warmth" checked={warmth.value} onChange={warmth.onChange} />} />
         ) : null}

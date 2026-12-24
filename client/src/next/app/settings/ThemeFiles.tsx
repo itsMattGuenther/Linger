@@ -30,8 +30,20 @@ type Doing = { kind: "opened"; theme: NamedColors } | { kind: "removing" } | { k
  * remove one kept here. An opened theme is shown first, and nothing about the
  * app changes until it's kept.
  */
-export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: ThemeFilesProps; phone: boolean }) {
+export function ThemeFiles({
+  theme,
+  files,
+  make,
+  phone,
+}: {
+  theme: Theme;
+  files: ThemeFilesProps;
+  /** Make a new theme from the one that's on, or change one of yours (#1107). Left out on a phone, as saving is. */
+  make?: (theme: Theme, changing: boolean) => void;
+  phone: boolean;
+}) {
   const [doing, setDoing] = useState<Doing>(null);
+  /** One save at a time: the button waits for the one that's going, whatever theme is on by then. */
   const [saving, setSaving] = useState(false);
   /** A save that failed while something else was being looked at: said after, until something's opened or saved again. */
   const [unsaved, setUnsaved] = useState<string | null>(null);
@@ -39,13 +51,10 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
   const buttons = useRef<HTMLDivElement | null>(null);
   /** The latest thing asked for, so a slow file or save can't answer over a newer one. */
   const turn = useRef(0);
-  /** The latest save, so its button stops waiting when it's over, whatever was asked for since. */
-  const saves = useRef(0);
 
   // What was said, or asked, was about the theme that was on.
   useEffect(() => {
     turn.current += 1;
-    setSaving(false);
     setDoing((now) => (now?.kind === "opened" ? now : null));
   }, [theme.id]);
   useEffect(
@@ -81,7 +90,6 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
 
   const save = async (put: NonNullable<ThemeFilesProps["save"]>) => {
     const mine = ++turn.current;
-    const mySave = ++saves.current;
     setDoing(null);
     setUnsaved(null);
     setSaving(true);
@@ -92,7 +100,7 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
     } catch (why: unknown) {
       answer = [typeof why === "string" ? why : "Couldn't save the file.", "problem"];
     }
-    if (mySave === saves.current) setSaving(false);
+    setSaving(false);
     if (mine === turn.current) say(...answer);
     else if (answer[1] === "problem") setUnsaved(`${theme.name} wasn't saved as a file. ${answer[0]}`);
   };
@@ -130,6 +138,13 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
         </div>
       ) : (
         <div className="nx-set-theme-buttons" ref={buttons}>
+          {make ? (
+            <span data-do="make">
+              <Button icon="pencil" onClick={() => make(theme, false)}>
+                Make your own
+              </Button>
+            </span>
+          ) : null}
           <span data-do="open">
             <Button icon="file" onClick={() => input.current?.click()}>
               Open a theme file
@@ -138,6 +153,11 @@ export function ThemeFiles({ theme, files, phone }: { theme: Theme; files: Theme
           {files.save ? (
             <Button icon="download" variant="quiet" busy={saving} onClick={() => files.save && void save(files.save)}>
               Save as a file
+            </Button>
+          ) : null}
+          {make && isYours(theme) ? (
+            <Button variant="quiet" onClick={() => make(theme, true)}>
+              Change
             </Button>
           ) : null}
           {isYours(theme) ? (

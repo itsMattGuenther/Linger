@@ -24,7 +24,8 @@
  * Without it the shell says nothing about the talk key's reach.
  * A theme saved as a file is on `body[data-themefile]`; `?nosave` has the
  * computer refuse it, and `?slowsave` take until a `themesaved` event on the
- * window (#1106).
+ * window (#1106). What the other windows are told of a theme being made
+ * (#1107) is on `body[data-trying]`: its window color, or `none`.
  * The server runs 0.4.4 and so does the newest release; `?serverVersion=0.4.3`
  * has the server answer an older one (#314).
  * `window.shell.prefs(prefs)` is the list window saying your servers'
@@ -46,6 +47,7 @@
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { listen } from "@tauri-apps/api/event";
 import type { Invite } from "../../src/generated/Invite";
 import type { NotifyRule } from "../../src/generated/NotifyRule";
 import type { Report } from "../../src/generated/Report";
@@ -309,6 +311,11 @@ window.shell = {
     macAllows = on;
   },
 };
+
+// What every other window hears while a theme is being made (#1107).
+void listen<{ theme: string | null }>("next:trying", ({ payload }) => {
+  document.body.dataset.trying = payload.theme === null ? "none" : String(JSON.parse(payload.theme).colors.background);
+});
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

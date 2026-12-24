@@ -26,10 +26,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { validScale, validTextSize } from "../../lib/interface";
 import { applyNormalize, loadNormalize } from "../../lib/normalize";
-import { PROTOCOL, tauriBus } from "./bus";
+import { OWNER, PROTOCOL, tauriBus } from "./bus";
 import { onPhone } from "./phone";
 import { pageScreen } from "./screen";
-import { applyTheme, loadTheme } from "./theme";
+import { CLOSED } from "./share";
+import { applyTheme, loadTheme, previewOf, type Theme, themeOf } from "./theme";
+import type { ThemeColors } from "./themeColors";
+import { readThemeFile, themeFileText } from "./themeFile";
 
 /** Settings changed how things look; every window applies it. */
 export const APPEARANCE = "next:appearance";
@@ -232,7 +235,7 @@ export function applyAppearance(): Promise<void> {
 }
 
 async function applyOnce(): Promise<void> {
-  applyTheme(loadTheme());
+  wear();
   applyNormalize(loadNormalize());
   for (const listener of listeners) listener();
   const scale = loadScale();
@@ -288,6 +291,100 @@ async function keepMinimum(label: string, scale: number): Promise<void> {
   }
 }
 
+/**
+ * A theme being made (#1107): its colors go to every window as they change, and
+ * nothing is saved, so whatever ends the making (Cancel, closing Settings, a
+ * crash) leaves the theme that was on. `trying` is what this window wears in
+ * place of the saved one, whichever window is making it.
+ */
+const TRYING = "next:trying";
+/** A window that has just opened asks what's being made, to open in it too. */
+const TRYING_ASKED = "next:trying:asked";
+/** The window it's made in, as the shell labels it. */
+const SETTINGS = "settings";
+/**
+ * The least time between two tellings. A drag changes a color with every
+ * frame, and each telling has every window draw itself again.
+ */
+const TELL_EVERY_MS = 80;
+
+let trying: Theme | null = null;
+
+/** Put on the theme being made, or the saved one. */
+function wear(): void {
+  applyTheme(trying ?? themeOf(loadTheme()));
+}
+
+function wearTrying(colors: ThemeColors | null): void {
+  if (colors === null && trying === null) return;
+  trying = colors && previewOf(colors);
+  wear();
+  for (const listener of listeners) listener();
+}
+
+/**
+ * What this window is making, as a theme file's words, and what the others last
+ * heard of it: undefined when somebody may not have heard, a window that has
+ * just opened, or all of them when this page is new. Settings loaded again with
+ * a theme half made says it's over, since the page that was making it can't.
+ */
+let making: string | null = null;
+let told: string | null | undefined;
+let telling = false;
+
+/**
+ * One telling at a time, each after the shell has taken the one before, so
+ * they can't land the other way round; and always the latest colors.
+ */
+async function tellTrying(): Promise<void> {
+  if (telling || !isTauri()) return;
+  telling = true;
+  try {
+    while (told !== making) {
+      const theme = making;
+      told = theme;
+      await tauriBus().broadcast(TRYING, { v: PROTOCOL, theme });
+      await new Promise((resolve) => setTimeout(resolve, TELL_EVERY_MS));
+    }
+  } catch {
+    // Not told: the next change tells them.
+  } finally {
+    telling = false;
+  }
+}
+
+/** Wear these colors in every window without saving them, or, for null, what's saved again. */
+export function tryTheme(colors: ThemeColors | null): void {
+  making = colors && themeFileText({ name: "Trying", colors });
+  wearTrying(colors);
+  void tellTrying();
+}
+
+/** Follow a theme being made in another window. */
+function followTrying(): void {
+  const bus = tauriBus();
+  void bus.listen<{ v: number; theme: unknown }>(TRYING, ({ v, theme }) => {
+    // The window making it has it on already, and maybe a newer color by now.
+    if (v !== PROTOCOL || making !== null) return;
+    // Read as strictly as a file: only colors ever reach the page.
+    const read = typeof theme === "string" ? readThemeFile(theme) : null;
+    wearTrying(read?.ok ? read.colors : null);
+  });
+  void bus.listen<{ v: number }>(TRYING_ASKED, () => {
+    if (making === null) return;
+    told = undefined;
+    void tellTrying();
+  });
+  // Settings, closed or crashed with a theme half made, can't take it off
+  // the others itself. The shell tells the list a window has gone.
+  if (bus.label === OWNER) {
+    void bus.listen<string>(CLOSED, (label) => {
+      if (label === SETTINGS && trying !== null) void bus.broadcast(TRYING, { v: PROTOCOL, theme: null });
+    });
+  }
+  void bus.broadcast(TRYING_ASKED, { v: PROTOCOL });
+}
+
 /** Tell every window, this one included, to apply what's now saved. */
 export function announceAppearance(): void {
   void applyAppearance();
@@ -301,4 +398,5 @@ export function followAppearance(): void {
   void tauriBus().listen<{ v: number }>(APPEARANCE, (message) => {
     if (message.v === PROTOCOL) void applyAppearance();
   });
+  followTrying();
 }

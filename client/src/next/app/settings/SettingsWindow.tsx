@@ -54,8 +54,8 @@ import { CHIMES, type SettingsKey, settingsKeys } from "../../core/settings";
 import { askSignIns, endSignIn } from "../../core/signIns";
 import { presenceOf } from "../../core/chat/conversation";
 import { Button, Spinner } from "../../kit";
-import { announceAppearance, loadHideReactions, loadOneLine, loadScale, loadTextSize, saveHideReactions, saveOneLine, saveScale, saveTextSize } from "../../core/appearance";
-import { keepTheme, loadTheme, removeTheme, saveTheme, type ThemeId, yours } from "../../core/theme";
+import { announceAppearance, loadHideReactions, loadOneLine, loadScale, loadTextSize, saveHideReactions, saveOneLine, saveScale, saveTextSize, tryTheme } from "../../core/appearance";
+import { changeTheme, freeName, keepTheme, loadTheme, removeTheme, saveTheme, startingColors, type ThemeId, THEMES, yours } from "../../core/theme";
 import { themeFileText } from "../../core/themeFile";
 import { type Reporter, startReporting, windowTarget } from "../../core/report";
 import { useFollowing } from "../useFollowing";
@@ -65,6 +65,7 @@ import type { DeviceCodes } from "./AddDevice";
 import type { AppearanceChoice } from "./AppearanceSection";
 import type { ServerEntry } from "./ServersSection";
 import { SettingsView } from "./SettingsView";
+import type { Making } from "./ThemeMaker";
 
 /** A scope with every section in it, to check a section key against. */
 const EVERY_SECTION = { hosting: "any", severalServers: true, windows: true };
@@ -288,6 +289,16 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
     [holder],
   );
 
+  // A theme being made (#1107): every window wears it, and nothing's saved.
+  // Kept here, so looking at another section leaves it as it was.
+  const [making, setMaking] = useState<Making | null>(null);
+  const makingNow = useRef(false);
+  useEffect(() => {
+    makingNow.current = making !== null;
+    tryTheme(making?.colors ?? null);
+  }, [making]);
+  useEffect(() => () => tryTheme(null), []);
+
   // Escape closes Settings when nothing inside it wanted Escape first, and
   // never from inside a text box, where it means "never mind this edit" and
   // closing would throw away what you typed. Ctrl+, (which opens it) does
@@ -302,6 +313,8 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
         focused.blur();
         return;
       }
+      // Nor with a theme half made: Cancel is there for that.
+      if (makingNow.current) return;
       closeWindow();
     };
     window.addEventListener("keydown", onKey);
@@ -696,6 +709,25 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
           },
           save: phone || !isTauri() ? undefined : (chosen) => invoke<{ name: string; folder: string }>("theme_save", { text: themeFileText(chosen) }),
         },
+        maker: phone
+          ? undefined
+          : {
+              making,
+              start: (from, changing) =>
+                setMaking({ from: from.id, changing: changing ? from.id : null, name: changing ? from.name : freeName("My theme", new Set([...THEMES, ...yours()].map((each) => each.name))), colors: startingColors(from) }),
+              onChange: setMaking,
+              save: () => {
+                if (!making) return false;
+                const made = { name: making.name.trim(), colors: making.colors };
+                const id = making.changing === null ? keepTheme(made) : changeTheme(making.changing, made) ? making.changing : null;
+                if (id === null) return false;
+                setThemesKept(yours());
+                if (appearanceSaved("theme", saveTheme(id))) setTheme(id);
+                setMaking(null);
+                return true;
+              },
+              cancel: () => setMaking(null),
+            },
         appIcon:
           appIcon && icon
             ? {

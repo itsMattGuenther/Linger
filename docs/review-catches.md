@@ -1328,6 +1328,17 @@ on a world that has changed.
   its name. *Changed:* a name is cut a whole letter at a time until it's one that
   can be read back, tested with emoji and joined letters cut at every place, and
   a theme is known by the name it was given here too.
+- **#1110 (4 catches): the theme maker, away from the way it was tried.** Its page
+  stays in the last colors that could be read, so there's always a way back, but
+  forgot them when you looked at another section and came back, and wore the
+  unreadable ones. A click in the color picker was put back to the code typed
+  just before it, as the box was left. The fold with the smaller colors opened
+  itself for one that couldn't be read and shut the moment it could, under the
+  hand dragging it. And the hue ring jumped to the left end when held at the
+  right. Caught by the fresh review. *Missed because* each test did one thing
+  from a fresh page: typed or dragged, made a color unreadable or left the
+  section, never one and then the other. *Changed:* each has a test that does
+  the two in a row.
 
 ## A copy in another language, tested where the two agree
 
@@ -1540,6 +1551,14 @@ it, or another program, runs at the same time.
   opens a file while one is still saving. The next round found the same number
   hiding a save that failed meanwhile, so a failure waits and is said after, by
   the theme's name, with a test of its own.
+- **#1110 (2 catches): other windows left wearing a theme that was given up.** Two
+  meanings shared one value: "the others have heard it's over" and "a new window
+  hasn't heard yet" were both null, so a window that asked just as you pressed
+  Cancel kept the message from being sent. For the same reason Settings loaded
+  again with a theme half made never said it was over. Caught by the fresh
+  review. *Missed because* the tests let each message land before the next.
+  *Changed:* not heard yet is a value of its own, which a new page starts with,
+  and a test puts both inside one wait.
 
 ## Counted after the work it limits
 
