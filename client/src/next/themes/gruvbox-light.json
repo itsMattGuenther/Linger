@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Gruvbox light",
+  "colors": {
+    "background": "#fbf1c7",
+    "sidebar": "#f2e5bc",
+    "card": "#fffceb",
+    "selected": "#f5e5bc",
+    "button": "#d5c4a1",
+    "text": "#3c3836",
+    "quiet": "#706459",
+    "new": "#895807",
+    "good": "#6d6807",
+    "problem": "#9d0006",
+    "edge": "#076678"
+  }
+}

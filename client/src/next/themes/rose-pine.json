@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Rosé Pine",
+  "colors": {
+    "background": "#191724",
+    "sidebar": "#16141f",
+    "card": "#1f1d2e",
+    "selected": "#26233a",
+    "button": "#403d52",
+    "text": "#e0def4",
+    "quiet": "#908caa",
+    "new": "#f6c177",
+    "good": "#9ccfd8",
+    "problem": "#eb6f92",
+    "edge": "#c4a7e7"
+  }
+}

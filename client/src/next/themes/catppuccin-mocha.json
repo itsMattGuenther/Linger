@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Catppuccin Mocha",
+  "colors": {
+    "background": "#1e1e2e",
+    "sidebar": "#181825",
+    "card": "#27283a",
+    "selected": "#313244",
+    "button": "#45475a",
+    "text": "#cdd6f4",
+    "quiet": "#959bb4",
+    "new": "#fab387",
+    "good": "#a6e3a1",
+    "problem": "#f38ba8",
+    "edge": "#cba6f7"
+  }
+}

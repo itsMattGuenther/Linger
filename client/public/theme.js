@@ -6,16 +6,27 @@
 // security policy runs only Linger's own files (script-src 'self'), so this
 // is a file rather than a script written into the page.
 //
-// The key and the themes are core/theme.ts's; theme.test.ts checks they
-// match. Anything else, or storage that won't answer, is The door.
+// The six themes below are in tokens.css, and only their id is saved. Any
+// other is saved with its colors (#1102): which of the six it stands on, and
+// the tokens over it, which core/theme.ts worked out. The key and the six are
+// core/theme.ts's; theme.test.ts checks they match. Anything else, or
+// storage that won't answer, is The door.
 (function () {
-  var THEMES = ["door", "after-dark", "porch-light", "dusk", "original", "daylight"];
+  var TUNED = ["door", "after-dark", "porch-light", "dusk", "original", "daylight"];
+  var root = document.documentElement;
   var theme = "door";
   try {
     var saved = window.localStorage.getItem("linger.next.theme");
-    if (THEMES.indexOf(saved) >= 0) theme = saved;
+    if (TUNED.indexOf(saved) >= 0) theme = saved;
+    else if (saved && saved.charAt(0) === "{") {
+      var look = JSON.parse(saved);
+      if (TUNED.indexOf(look.base) >= 0 && look.tokens) {
+        for (var name in look.tokens) if (name.indexOf("--") === 0) root.style.setProperty(name, look.tokens[name]);
+        theme = look.base;
+      }
+    }
   } catch (refused) {
-    // Storage switched off: The door.
+    // Storage switched off, or not a theme: The door.
   }
-  document.documentElement.setAttribute("data-theme", theme);
+  root.setAttribute("data-theme", theme);
 })();

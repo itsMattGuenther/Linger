@@ -25,8 +25,10 @@
   -webkit-touch-callout: none;
 }
 
+/* The lighter fill takes from the words, so they step up with it. */
 .nx-react-pill:hover {
   background: var(--surface-control-hover);
+  color: var(--text-primary);
 }
 
 .nx-react-pill[data-mine="yes"] {

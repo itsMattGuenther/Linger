@@ -61,7 +61,8 @@ beforeEach(() => {
     screen: { availWidth: 1920, availHeight: 1040 },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value) },
   });
-  vi.stubGlobal("document", { documentElement: { dataset: {} as Record<string, string> } });
+  const style = { setProperty: () => undefined, removeProperty: () => undefined };
+  vi.stubGlobal("document", { documentElement: { dataset: {} as Record<string, string>, style } });
 });
 afterEach(() => vi.unstubAllGlobals());
 

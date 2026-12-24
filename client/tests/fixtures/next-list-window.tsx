@@ -573,10 +573,11 @@ mockIPC((cmd, args) => {
       return null;
     }
     case "app_theme": {
-      // The theme the list told the shell (#965, src-tauri/src/theme.rs),
-      // every time, in order.
+      // What the list told the shell of its theme (#965,
+      // src-tauri/src/theme.rs), every time, in order: "33 47 88 dark".
+      const says = `${(a.ground as number[]).join(" ")} ${a.light ? "light" : "dark"}`;
       const told = document.body.dataset.shelltheme;
-      document.body.dataset.shelltheme = told ? `${told},${String(a.theme)}` : String(a.theme);
+      document.body.dataset.shelltheme = told ? `${told},${says}` : says;
       return null;
     }
     default:

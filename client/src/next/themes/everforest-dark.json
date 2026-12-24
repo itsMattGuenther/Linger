@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Everforest dark",
+  "colors": {
+    "background": "#2d353b",
+    "sidebar": "#232a2e",
+    "card": "#253034",
+    "selected": "#374146",
+    "button": "#444c52",
+    "text": "#e0d3b7",
+    "quiet": "#a2aea5",
+    "new": "#dbbc7f",
+    "good": "#a7c080",
+    "problem": "#f68c8e",
+    "edge": "#7fbbb3"
+  }
+}

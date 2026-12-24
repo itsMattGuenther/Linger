@@ -13,7 +13,7 @@ import "./styles/app.css";
 import { followAppearance, loadTextSize, onAppearance } from "./core/appearance";
 import { OWNER } from "./core/bus";
 import { followInputMode } from "./core/inputMode";
-import { followThemeInShell } from "./core/theme";
+import { followThemeInShell, renewTheme } from "./core/theme";
 import { macButtons } from "./core/windowControls";
 import { closeKeyboardOnTouch, followKeyboard, followTextSize, onIPhone, onPhone, typingIn } from "./core/phone";
 import { refuseStrayDrops } from "../lib/drops";
@@ -33,8 +33,12 @@ followAppearance();
 
 // The shell draws in the theme too (#965): a computer's windows before
 // their pages draw, a phone's status and navigation bars. The list tells it,
-// on a computer and a phone (core/theme.ts).
-if (isTauri() && (onPhone() || getCurrentWindow().label === OWNER)) followThemeInShell(onAppearance, invoke);
+// on a computer and a phone (core/theme.ts). It also keeps the saved theme's
+// colors this version's, for the windows opened after it (#1102).
+if (isTauri() && (onPhone() || getCurrentWindow().label === OWNER)) {
+  renewTheme();
+  followThemeInShell(onAppearance, invoke);
+}
 
 // The phone app's one window (SPEC §4.15, core/phone.ts): its styles keep
 // clear of the phone's own bars and cutouts, and of the keyboard

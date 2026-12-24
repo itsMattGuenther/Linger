@@ -485,6 +485,15 @@ on a world that has changed.
 
 ## A rule nothing checks
 
+- **#1108: the count on a reaction, too faint in the new themes.** The design
+  asks 4.5:1 of all text, and the contrast test held every text role to it on a
+  list of surfaces: windows, cards, menus, rows. A reaction's count is words on a
+  button's fill, which was on the test's list for icons only, at 3:1, so in
+  Everforest dark your own count came to 3.1:1 and nothing said so. Caught by
+  Greptile. *Missed because* the list was written from what the six older themes
+  draw, where the fill is far enough from the words not to matter. *Changed:* the
+  test reads which words sit on which fill from `Reactions.css`, for anybody's
+  reaction, one pointed at and yours, in every theme.
 - **#1075 (4 catches): a rule about time limits, half checked.** The testing
   doc said each test step's limit sits over Playwright's own and that a test
   checks it, and the test didn't look at Playwright's. And
@@ -1288,6 +1297,17 @@ on a world that has changed.
   and each fix kept one more thing about the press. *Changed:* the one thing kept
   is that somebody pressed, until it's answered. How the list is, and what was
   last said, are read when they're needed.
+- **#1108: a list that lost its height limit the second time it was placed.** The
+  theme list takes its limit off to measure itself, then asks React to put it
+  back. React writes a style only when its value changes, so placed again with the
+  same room (the window made wider, or a scroll elsewhere) the limit stayed off and
+  the last themes hung below the window. Caught by the fresh review. *Missed
+  because* the test scrolled the page, which changes the room each time, and never
+  placed the list twice with the same room. *Changed:* what's taken off to measure
+  is put back in the same step, and the test makes the window wider and nothing
+  else. The fix for less room then asked whether the chosen theme had been in
+  sight to the exact pixel, which at 125% or 150% scaling says no to one that was:
+  it's given a pixel either way, and the test starts a few pixels off.
 
 ## A copy in another language, tested where the two agree
 

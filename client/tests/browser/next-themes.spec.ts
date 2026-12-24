@@ -1,14 +1,18 @@
 import { expect, type Page, test } from "@playwright/test";
 
-// The themes (#964, SPEC §5.3): picked in Settings › Appearance › Theme,
-// applied at once, kept on this computer or phone, and on the page before
+// The themes (#964, #1102, SPEC §5.3): picked in Settings › Appearance ›
+// Theme, from a drop-down with a picture of each, applied at once, kept on this computer or phone, and on the page before
 // anything draws in every window opened afterwards. The Settings window with
 // its wiring (tests/fixtures/next-settings-window.tsx), the phone's list
 // (next-list-window.tsx?shell=phone) and the app's own page (next.html).
 // Storage refusing a theme is in next-settings-window.spec.ts with the other
 // Appearance choices (#782).
 
-/** Each theme's window color (`--surface-window`, styles/tokens.css), as the page computes it. */
+/**
+ * Each theme's window color (`--surface-window`), as the page computes it:
+ * the six in styles/tokens.css, and one dark and one light of those worked
+ * out from a file (src/next/themes/), which take the same way (#1102).
+ */
 const WINDOW = {
   door: "rgb(19, 26, 40)",
   "after-dark": "rgb(9, 10, 13)",
@@ -16,6 +20,8 @@ const WINDOW = {
   dusk: "rgb(33, 47, 88)",
   original: "rgb(1, 19, 51)",
   daylight: "rgb(246, 248, 251)",
+  monokai: "rgb(39, 40, 34)",
+  "gruvbox-light": "rgb(251, 241, 199)",
 } as const;
 type Theme = keyof typeof WINDOW;
 
@@ -27,6 +33,8 @@ const LAMP: Record<Theme, string> = {
   dusk: "rgb(249, 188, 102)",
   original: "rgb(243, 181, 92)",
   daylight: "rgb(147, 82, 0)",
+  monokai: "rgb(255, 153, 34)",
+  "gruvbox-light": "rgb(137, 88, 7)",
 };
 const GREEN: Record<Theme, string> = {
   door: "rgb(124, 201, 143)",
@@ -35,6 +43,8 @@ const GREEN: Record<Theme, string> = {
   dusk: "rgb(135, 210, 153)",
   original: "rgb(124, 201, 143)",
   daylight: "rgb(40, 116, 65)",
+  monokai: "rgb(166, 226, 46)",
+  "gruvbox-light": "rgb(109, 104, 7)",
 };
 
 const NAMES: Record<Theme, string> = {
@@ -44,8 +54,14 @@ const NAMES: Record<Theme, string> = {
   dusk: "Dusk",
   original: "The original",
   daylight: "Daylight",
+  monokai: "Monokai",
+  "gruvbox-light": "Gruvbox light",
 };
+/** How many themes Linger comes with. */
+const THEMES = 26;
 
+/** Whose block in tokens.css the page stands on: the theme's own, or for one from a file The door's or Daylight's. */
+const BASE = (theme: Theme) => (theme === "monokai" ? "door" : theme === "gruvbox-light" ? "daylight" : theme);
 const themeOf = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme ?? null);
 /** The page's own ground: what shows where nothing else is drawn. */
 const ground = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -67,8 +83,27 @@ const popover = (page: Page) =>
     paint.fillRect(0, 0, 1, 1);
     return `#${[...paint.getImageData(0, 0, 1, 1).data].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
   });
-const themes = (page: Page) => page.getByRole("group", { name: "Theme" });
-const choice = (page: Page, theme: Theme) => themes(page).getByRole("radio", { name: NAMES[theme], exact: true });
+const picker = (page: Page) => page.getByRole("button", { name: /^Theme: / });
+const themes = (page: Page) => page.getByRole("listbox", { name: "Theme" });
+const choice = (page: Page, theme: Theme) => themes(page).getByRole("option", { name: NAMES[theme], exact: true });
+/** The picker says this theme is on, and so does the page. */
+async function wears(page: Page, theme: Theme) {
+  await expect(picker(page)).toHaveAccessibleName(`Theme: ${NAMES[theme]}`);
+  await expect.poll(() => ground(page)).toBe(WINDOW[theme]);
+  expect(await themeOf(page)).toBe(BASE(theme));
+}
+/** Open the list if it isn't, and pick one. */
+async function pick(page: Page, theme: Theme) {
+  if ((await themes(page).count()) === 0) await picker(page).click();
+  await choice(page, theme).click();
+  await wears(page, theme);
+}
+/** What storage has for the theme: its id. */
+const saved = (page: Page) =>
+  page.evaluate(() => {
+    const kept = window.localStorage.getItem("linger.next.theme") ?? "";
+    return kept.startsWith("{") ? String(JSON.parse(kept).id) : kept;
+  });
 
 test.describe("on a computer", () => {
   test.use({ viewport: { width: 720, height: 640 } });
@@ -80,22 +115,23 @@ test.describe("on a computer", () => {
 
   test("picking a theme changes the page at once, and it's still chosen when Settings opens again", async ({ page }) => {
     await settings(page);
-    await expect(themes(page).getByRole("radio")).toHaveCount(Object.keys(NAMES).length);
+    await wears(page, "door");
+    await picker(page).click();
+    await expect(themes(page).getByRole("option")).toHaveCount(THEMES);
     for (const theme of Object.keys(NAMES) as Theme[]) await expect(choice(page, theme)).toHaveCount(1);
-    await expect(choice(page, "door")).toBeChecked();
-    expect(await themeOf(page)).toBe("door");
-    expect(await ground(page)).toBe(WINDOW.door);
+    await expect(choice(page, "door")).toHaveAttribute("aria-selected", "true");
 
-    await choice(page, "dusk").check();
-    await expect.poll(() => themeOf(page)).toBe("dusk");
-    expect(await ground(page)).toBe(WINDOW.dusk);
-    expect(await page.evaluate(() => window.localStorage.getItem("linger.next.theme"))).toBe("dusk");
+    for (const theme of ["dusk", "monokai", "gruvbox-light"] as const) {
+      await pick(page, theme);
+      // Picked with the pointer: the list has done its job.
+      await expect(themes(page)).toHaveCount(0);
+      await expect(picker(page)).toBeFocused();
+      expect(await saved(page)).toBe(theme);
 
-    // Closed and opened again: the page starts in it, and the picker says so.
-    await settings(page);
-    expect(await themeOf(page)).toBe("dusk");
-    await expect(choice(page, "dusk")).toBeChecked();
-    expect(await ground(page)).toBe(WINDOW.dusk);
+      // Closed and opened again: the page starts in it, and the picker says so.
+      await settings(page);
+      await wears(page, theme);
+    }
   });
 
   // Daylight (#965), the one light theme: paper, the darker set of the 16
@@ -111,38 +147,135 @@ test.describe("on a computer", () => {
       });
     expect(await look()).toEqual({ scheme: "dark", azure: "oklch(0.76 0.13 255)", amber: "oklch(0.76 0.13 68)" });
 
-    await choice(page, "daylight").check();
-    await expect.poll(() => themeOf(page)).toBe("daylight");
-    expect(await ground(page)).toBe(WINDOW.daylight);
-    expect(await look()).toEqual({ scheme: "light", azure: "oklch(0.5 0.13 255)", amber: "oklch(0.5 0.109 68)" });
-
-    await choice(page, "original").check();
-    await expect.poll(() => themeOf(page)).toBe("original");
-    expect(await look()).toEqual({ scheme: "dark", azure: "oklch(0.76 0.13 255)", amber: "oklch(0.76 0.13 68)" });
+    // A theme from a file is light or dark by its background, and has that
+    // side's names: a friend's color is the same one in every theme (#1102).
+    for (const light of ["daylight", "gruvbox-light"] as const) {
+      await pick(page, light);
+      expect(await look(), light).toEqual({ scheme: "light", azure: "oklch(0.5 0.13 255)", amber: "oklch(0.5 0.109 68)" });
+    }
+    for (const dark of ["original", "monokai"] as const) {
+      await pick(page, dark);
+      expect(await look(), dark).toEqual({ scheme: "dark", azure: "oklch(0.76 0.13 255)", amber: "oklch(0.76 0.13 68)" });
+    }
   });
 
-  test("the arrow keys move through the themes, each applied as it's reached", async ({ page }) => {
+  test("the arrow keys try each theme on, Enter keeps it, and Escape goes back to the one you had", async ({ page }) => {
     await settings(page);
-    await choice(page, "door").focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(choice(page, "after-dark")).toBeChecked();
-    await expect.poll(() => themeOf(page)).toBe("after-dark");
-    await page.keyboard.press("ArrowRight");
-    await expect(choice(page, "porch-light")).toBeChecked();
-    await expect.poll(() => themeOf(page)).toBe("porch-light");
-    expect(await ground(page)).toBe(WINDOW["porch-light"]);
-    await expect(choice(page, "porch-light")).toBeFocused();
+    await picker(page).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(themes(page)).toBeFocused();
+    await wears(page, "door");
+    await page.keyboard.press("ArrowDown");
+    await wears(page, "after-dark");
+    await page.keyboard.press("ArrowDown");
+    await wears(page, "porch-light");
+    // Said to a screen reader as the keys reach it.
+    const active = await themes(page).getAttribute("aria-activedescendant");
+    expect(await choice(page, "porch-light").getAttribute("id")).toBe(active);
+    await page.keyboard.press("Enter");
+    await expect(themes(page)).toHaveCount(0);
+    await expect(picker(page)).toBeFocused();
+    await wears(page, "porch-light");
+
+    // Down through the dark ones to a light one, all in view as it's reached,
+    // and back to the one that was on, in storage too.
+    await page.keyboard.press("Enter");
+    await expect(themes(page)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+    await expect(picker(page)).toHaveAccessibleName("Theme: Everforest light");
+    await page.keyboard.press("ArrowDown");
+    await wears(page, "door");
+    await expect(choice(page, "door")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Escape");
+    await expect(themes(page)).toHaveCount(0);
+    await wears(page, "porch-light");
+    expect(await saved(page)).toBe("porch-light");
+    // That Escape was the list's own. The next one is Settings', and closes it.
+    const closed = () => page.evaluate(() => (document.body.dataset.did ?? "").split("|").includes("window:close"));
+    expect(await closed()).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect.poll(closed).toBe(true);
+  });
+
+  test("a press outside the list, or on the picker, closes it and keeps the theme that's on", async ({ page }) => {
+    await settings(page);
+    await picker(page).click();
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("heading", { name: "Appearance" }).click();
+    await expect(themes(page)).toHaveCount(0);
+    await wears(page, "after-dark");
+    await picker(page).click();
+    await expect(themes(page)).toBeVisible();
+    await picker(page).click();
+    await expect(themes(page)).toHaveCount(0);
+    await wears(page, "after-dark");
+  });
+
+  // The smallest Settings can be: the list fits the room there is, by the
+  // picker, and goes with it when the page scrolls under it.
+  test("the list stays inside a small window, beside the picker, as the page scrolls", async ({ page }) => {
+    await page.setViewportSize({ width: 560, height: 480 });
+    await settings(page);
+    await picker(page).click();
+    const boxes = async () => {
+      const [list, button] = await Promise.all([themes(page).boundingBox(), picker(page).boundingBox()]);
+      if (!list || !button) throw new Error("not drawn");
+      return { list, button };
+    };
+    const { list, button } = await boxes();
+    expect(list.y).toBeGreaterThanOrEqual(button.y + button.height);
+    expect(list.y + list.height).toBeLessThanOrEqual(480);
+    expect(list.x).toBeCloseTo(button.x, 0);
+    expect(list.width).toBeCloseTo(button.width, 0);
+
+    // Placed again with the same room, it keeps inside: only the width
+    // changes here, and the room under the picker doesn't.
+    await page.keyboard.press("End");
+    await page.setViewportSize({ width: 600, height: 480 });
+    await expect.poll(async () => Math.round((await boxes()).list.width)).toBeGreaterThan(Math.round(list.width));
+    const wider = (await boxes()).list;
+    expect(wider.y + wider.height).toBeLessThanOrEqual(480);
+    await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+    // Less room, and the one that's on is still there to see, even from a few
+    // pixels short of the list's end, as fractional scaling can leave it.
+    await themes(page).evaluate((list) => {
+      list.scrollTop -= 4;
+    });
+    await page.setViewportSize({ width: 600, height: 400 });
+    await expect.poll(async () => Math.round((await boxes()).list.height)).toBeLessThan(Math.round(wider.height));
+    await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+    const shorter = (await boxes()).list;
+    const last = await themes(page).getByRole("option", { selected: true }).boundingBox();
+    expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThanOrEqual(shorter.y + shorter.height);
+    await page.keyboard.press("Home");
+    await page.setViewportSize({ width: 560, height: 480 });
+    await expect.poll(async () => Math.round((await boxes()).list.width)).toBe(Math.round(list.width));
+    await page.mouse.move(400, 100);
+    await page.mouse.wheel(0, 60);
+    await expect.poll(async () => (await boxes()).button.y).toBeLessThan(button.y);
+    await expect.poll(async () => {
+      const now = await boxes();
+      return Math.round(now.list.y - now.button.y - now.button.height);
+    }).toBe(Math.round(list.y - button.y - button.height));
+
+    // Scrolled until the picker's out of sight, there's nothing to be beside:
+    // the list goes, and the theme that's on stays.
+    await page.keyboard.press("ArrowDown");
+    await page.mouse.wheel(0, 2000);
+    await expect(themes(page)).toHaveCount(0);
+    await wears(page, "after-dark");
   });
 
   // The page in Dusk, whose lamp and green differ from The door's: a picture
   // whose own theme shares The door's still shows The door's, not Dusk's.
   test("each theme's picture is in that theme's own colors, whatever the page's", async ({ page }) => {
     await settings(page);
-    await choice(page, "dusk").check();
-    await expect.poll(() => themeOf(page)).toBe("dusk");
+    await pick(page, "dusk");
+    await picker(page).click();
     for (const theme of Object.keys(WINDOW) as Theme[]) {
-      const card = themes(page).locator(".k-choice").filter({ has: page.getByRole("radio", { name: NAMES[theme], exact: true }) });
-      const picture = card.locator(".k-choice-sample");
+      const picture = choice(page, theme).locator(".k-theme-sample");
       await expect(picture).toHaveAttribute("aria-hidden", "true");
       const seen = await picture.evaluate((sample) => {
         const color = (selector: string) => {
@@ -151,8 +284,8 @@ test.describe("on a computer", () => {
         };
         return {
           window: getComputedStyle(sample).backgroundColor,
-          lamp: color("[data-row='lit'] .k-choice-sample-dot"),
-          green: color("[data-row='selected'] .k-choice-sample-dot"),
+          lamp: color("[data-row='lit'] .k-theme-sample-dot"),
+          green: color("[data-row='selected'] .k-theme-sample-dot"),
         };
       });
       expect(seen, theme).toEqual({ window: WINDOW[theme], lamp: LAMP[theme], green: GREEN[theme] });
@@ -161,32 +294,28 @@ test.describe("on a computer", () => {
 
   test("a window opened afterwards starts in the theme chosen, before the app's code has run", async ({ page, context }) => {
     await settings(page);
-    await choice(page, "after-dark").check();
-    await expect.poll(() => themeOf(page)).toBe("after-dark");
+    // Daylight and the light one from a file too: a window opening in them
+    // must not flash night before paper.
+    for (const theme of ["after-dark", "daylight", "monokai", "gruvbox-light"] as const) {
+      await pick(page, theme);
 
-    // The app's page with its code held back: what it shows then is all
-    // next.html did before anything ran, which is what draws first.
-    const first = await context.newPage();
-    await first.route(/\/src\/next\/main\.tsx/, (route) => route.abort());
-    await first.goto("/next.html");
-    expect(await themeOf(first)).toBe("after-dark");
-    expect(await first.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(WINDOW["after-dark"]);
+      // The app's page with its code held back: what it shows then is all
+      // next.html did before anything ran, which is what draws first.
+      const first = await context.newPage();
+      await first.route(/\/src\/next\/main\.tsx/, (route) => route.abort());
+      await first.goto("/next.html");
+      expect(await themeOf(first), theme).toBe(BASE(theme));
+      expect(await first.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), theme).toBe(WINDOW[theme]);
+      await first.close();
 
-    // And the whole window, drawn in it.
-    const later = await context.newPage();
-    await later.goto("/next.html");
-    await expect.poll(() => ground(later)).toBe(WINDOW["after-dark"]);
-    expect(await later.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(WINDOW["after-dark"]);
-    expect(await themeOf(later)).toBe("after-dark");
-
-    // Daylight too: a window opening in it must not flash night before paper.
-    await choice(page, "daylight").check();
-    await expect.poll(() => themeOf(page)).toBe("daylight");
-    const paper = await context.newPage();
-    await paper.route(/\/src\/next\/main\.tsx/, (route) => route.abort());
-    await paper.goto("/next.html");
-    expect(await themeOf(paper)).toBe("daylight");
-    expect(await paper.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(WINDOW.daylight);
+      // And the whole window, drawn in it.
+      const later = await context.newPage();
+      await later.goto("/next.html");
+      await expect.poll(() => ground(later), theme).toBe(WINDOW[theme]);
+      expect(await later.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), theme).toBe(WINDOW[theme]);
+      expect(await themeOf(later), theme).toBe(BASE(theme));
+      await later.close();
+    }
   });
 });
 
@@ -281,20 +410,18 @@ test.describe("the app's page tells its shell the theme", () => {
   }
   const told = (page: Page) =>
     page.evaluate(() =>
-      ((window as unknown as { __asked?: Array<[string, { theme?: string } | undefined]> }).__asked ?? [])
-        .filter(([command]) => command === "app_theme")
-        .map(([, args]) => args?.theme),
+      ((window as unknown as { __asked?: Array<[string, unknown]> }).__asked ?? []).filter(([command]) => command === "app_theme").map(([, args]) => args),
     );
 
   test("the list window, on a computer and a phone, and no other window", async ({ page, context }) => {
     await inShell(page, "main", "daylight");
     await page.goto("/next.html");
-    await expect.poll(() => told(page)).toEqual(["daylight"]);
+    await expect.poll(() => told(page)).toEqual([{ ground: [246, 248, 251], light: true }]);
 
     const phone = await context.newPage();
     await inShell(phone, "main", "dusk");
     await phone.goto("/next.html?shell=phone");
-    await expect.poll(() => told(phone)).toEqual(["dusk"]);
+    await expect.poll(() => told(phone)).toEqual([{ ground: [33, 47, 88], light: false }]);
 
     const settings = await context.newPage();
     await inShell(settings, "settings", "daylight");
@@ -327,32 +454,56 @@ test.describe("on a phone", () => {
     await page.goto("/tests/fixtures/next-list-window.html?one&shell=phone");
     await expect(page.locator("[data-screen='list']")).toBeVisible();
     const told = () => page.evaluate(() => document.body.dataset.shelltheme ?? "");
-    await expect.poll(told).toBe("dusk");
+    await expect.poll(told).toBe("33 47 88 dark");
 
     await appearance(page);
-    await choice(page, "daylight").check();
-    await expect.poll(told).toBe("dusk,daylight");
-    await choice(page, "after-dark").check();
-    await expect.poll(told).toBe("dusk,daylight,after-dark");
+    await pick(page, "daylight");
+    await expect.poll(told).toBe("33 47 88 dark,246 248 251 light");
+    await pick(page, "monokai");
+    await expect.poll(told).toBe("33 47 88 dark,246 248 251 light,39 40 34 dark");
   });
 
   test("the phone's Settings has the Theme picker, applied at once and still chosen when Settings opens again", async ({ page }) => {
     await page.goto("/tests/fixtures/next-list-window.html?one&shell=phone");
     await expect(page.locator("[data-screen='list']")).toBeVisible();
     const settings = await appearance(page);
-    await expect(themes(page).getByRole("radio")).toHaveCount(Object.keys(NAMES).length);
-    await expect(choice(page, "door")).toBeChecked();
-    await choice(page, "porch-light").check();
-    await expect.poll(() => themeOf(page)).toBe("porch-light");
-    expect(await ground(page)).toBe(WINDOW["porch-light"]);
+    await wears(page, "door");
+    await picker(page).click();
+    await expect(themes(page).getByRole("option")).toHaveCount(THEMES);
+    // It stays up while you try one after another, over a page that's still
+    // there to look at, and dimmed only a little.
+    await pick(page, "monokai");
+    await pick(page, "porch-light");
+    await expect(themes(page)).toBeVisible();
+    const sheet = await page.locator(".k-sheet").boundingBox();
+    expect(sheet?.y ?? 0).toBeGreaterThan(914 * 0.35);
+    expect(await page.locator(".k-sheet-scrim").evaluate((scrim) => Number(getComputedStyle(scrim).opacity))).toBeLessThan(0.5);
+    // A tap on the page over it closes it, and does nothing else.
+    await page.locator(".k-sheet-scrim").click({ position: { x: 200, y: 20 } });
+    await expect(themes(page)).toHaveCount(0);
+    await wears(page, "porch-light");
+    await expect(settings.locator(".nx-set-title")).toHaveText("Appearance");
 
     // Back to the list, and Settings again.
     await settings.getByRole("button", { name: "Back to Settings" }).click();
     await settings.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.locator(".nx-phone-over")).toHaveCount(0);
     await appearance(page);
-    await expect(choice(page, "porch-light")).toBeChecked();
-    expect(await themeOf(page)).toBe("porch-light");
+    await wears(page, "porch-light");
+  });
+
+  test("Back closes the list of themes, and then goes back from Appearance", async ({ page }) => {
+    await page.goto("/tests/fixtures/next-list-window.html?one&shell=phone");
+    const settings = await appearance(page);
+    await picker(page).click();
+    await expect(themes(page)).toBeVisible();
+    await page.evaluate(() => window.core?.back());
+    await expect(themes(page)).toHaveCount(0);
+    // The list had the keys, so they go back to what opened it.
+    await expect(picker(page)).toBeFocused();
+    await expect(settings.locator(".nx-set-title")).toHaveText("Appearance");
+    await page.evaluate(() => window.core?.back());
+    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();
   });
 
   test.describe("on an iPhone", () => {
@@ -366,8 +517,7 @@ test.describe("on a phone", () => {
       const before = await written();
 
       await appearance(page);
-      await choice(page, "dusk").check();
-      await expect.poll(() => themeOf(page)).toBe("dusk");
+      await pick(page, "dusk");
       // Nothing else changed: the list is written again for the look alone.
       await expect.poll(written).toBe(await popover(page));
       expect(await written()).not.toBe(before);

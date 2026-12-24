@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Ozark",
+  "colors": {
+    "background": "#171525",
+    "sidebar": "#100e1b",
+    "card": "#232036",
+    "selected": "#2d2946",
+    "button": "#3a3560",
+    "text": "#e2dee8",
+    "quiet": "#9990b0",
+    "new": "#ef9268",
+    "good": "#9cbe80",
+    "problem": "#e8828a",
+    "edge": "#8aa8de"
+  }
+}

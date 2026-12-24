@@ -1,0 +1,83 @@
+/* A theme in miniature (#964, #1102): every color a role, worked out inside
+   the sample's own look (core/theme.ts), so it shows that theme whatever the
+   page's is. */
+.k-theme-sample {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--theme-sample-gap);
+  width: var(--theme-sample-w);
+  height: var(--theme-sample-h);
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-window);
+}
+
+.k-theme-sample-bar {
+  flex: none;
+  height: var(--theme-sample-bar);
+  margin-bottom: var(--theme-sample-gap);
+  border-bottom: 1px solid var(--hairline);
+  background: linear-gradient(var(--surface-titlebar), var(--surface-titlebar-end));
+}
+
+.k-theme-sample-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-0-5);
+  height: var(--space-1-5);
+  margin: 0 var(--space-0-5);
+  padding: 0 var(--space-0-5);
+  border-radius: calc(var(--radius-xs) / 2);
+}
+
+.k-theme-sample-dot {
+  flex: none;
+  width: var(--theme-sample-dot);
+  height: var(--theme-sample-dot);
+  border-radius: var(--radius-pill);
+}
+
+.k-theme-sample-line {
+  height: var(--space-0-5);
+  border-radius: var(--radius-pill);
+}
+
+/* Something new for you: lit in the lamp, as an unread DM's row is. */
+.k-theme-sample-row[data-row="lit"] {
+  background: var(--lit-wash);
+  box-shadow: inset 0 0 0 1px var(--lit-edge);
+}
+
+.k-theme-sample-row[data-row="lit"] .k-theme-sample-dot {
+  background: var(--accent);
+}
+
+.k-theme-sample-row[data-row="lit"] .k-theme-sample-line {
+  width: calc(var(--space-5) + var(--space-0-5));
+  background: var(--text-primary);
+}
+
+.k-theme-sample-row[data-row="selected"] {
+  background: var(--surface-hover);
+}
+
+.k-theme-sample-row[data-row="selected"] .k-theme-sample-dot {
+  background: var(--success);
+}
+
+.k-theme-sample-row[data-row="selected"] .k-theme-sample-line {
+  width: var(--space-4);
+  background: var(--text-secondary);
+}
+
+.k-theme-sample-row[data-row="plain"] .k-theme-sample-dot {
+  background: var(--icon-faint);
+}
+
+.k-theme-sample-row[data-row="plain"] .k-theme-sample-line {
+  width: var(--space-3);
+  background: var(--text-muted);
+}

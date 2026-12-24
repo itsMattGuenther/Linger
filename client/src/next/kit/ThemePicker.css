@@ -1,0 +1,110 @@
+/* The theme, as a drop-down with a picture of each (#1102). The button is a
+   Select's box, tall enough for the picture; the list is a menu's. */
+.k-themes-button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: var(--theme-picker-w);
+  height: var(--control-lg);
+  padding: 0 var(--space-3) 0 var(--space-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--duration-fast);
+}
+
+/* On a phone it runs as wide as the page's lines do. */
+.k-themes-button[data-sheet="yes"] {
+  max-width: none;
+}
+
+.k-themes-button:hover {
+  border-color: var(--edge-hover);
+}
+
+.k-themes-button > .k-icon {
+  color: var(--icon-muted);
+}
+
+.k-themes-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* About eight rows show before it scrolls; the half row says there are more. */
+.k-themes {
+  --theme-row: max(var(--row-1), calc(var(--theme-sample-h) + var(--space-3-5)));
+  position: fixed;
+  z-index: var(--z-popover);
+  max-height: calc(var(--theme-row) * 8.5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-1-5) var(--space-1-5);
+  border: 1px solid var(--ink-a10);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+}
+
+/* Measured before it is placed; invisible for that one frame. */
+.k-themes[data-placed="no"] {
+  top: 0;
+  left: 0;
+  visibility: hidden;
+}
+
+/* The row that's on shows where the keys are, so the list draws no ring. */
+.k-themes:focus-visible {
+  outline: none;
+}
+
+.k-themes:focus-visible .k-themes-row[aria-selected="true"] {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+/* On a phone the sheet is the frame. It covers a little over half the page,
+   so there's always page left to look at. */
+.k-themes[data-sheet="yes"] {
+  position: relative;
+  max-height: calc(var(--window-height) * 0.6);
+  padding: 0 var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.k-themes-heading {
+  padding: var(--space-3) var(--space-1-5) var(--space-1-5);
+  color: var(--text-muted);
+  font: 400 var(--text-label) / 1 var(--font-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.k-themes-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--theme-row);
+  padding: 0 var(--space-3) 0 var(--space-1-5);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+
+.k-themes-row:hover,
+.k-themes-row[aria-selected="true"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}

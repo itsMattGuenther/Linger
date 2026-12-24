@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "One Dark",
+  "colors": {
+    "background": "#282c34",
+    "sidebar": "#21252b",
+    "card": "#2b3039",
+    "selected": "#3a3f4b",
+    "button": "#474e5f",
+    "text": "#d7dae0",
+    "quiet": "#a5aab5",
+    "new": "#e5c07b",
+    "good": "#98c379",
+    "problem": "#fe878e",
+    "edge": "#61afef"
+  }
+}

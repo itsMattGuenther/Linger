@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Thunder Tassels",
+  "colors": {
+    "background": "#0b1020",
+    "sidebar": "#080b17",
+    "card": "#18213a",
+    "selected": "#202c4d",
+    "button": "#2f3e6b",
+    "text": "#f4f1e8",
+    "quiet": "#9d81fc",
+    "new": "#fc7022",
+    "good": "#2bff7a",
+    "problem": "#fc5e6a",
+    "edge": "#ff3fd2"
+  }
+}

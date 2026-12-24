@@ -85,9 +85,9 @@ This is not an attempt to build a better platform. It's an attempt to not need o
 - **Styled names and statuses**: your own font, color, gradient and glow; a
   status with up to three short fields you label yourself, links included;
   away messages; and, if you turn it on, your local time on your card.
-- **Six color themes**, named after the app icon's looks: The door, After
-  dark, Porch light, Dusk, The original and Daylight, a light one. Each
-  computer or phone keeps its own.
+- **26 color themes.** Six are Linger's own, and the rest are ones people know
+  from their editors and desktops, like Monokai, Dracula, Nord and Solarized,
+  light ones too. Each computer or phone keeps its own.
 - **Files and media.** 500 MB uploads, with where a photo or video was taken
   always stripped. Media, a tab
   beside your list, keeps everything ever shared; star things to keep them forever.
@@ -252,7 +252,7 @@ deploy/                Dockerfile, compose, Caddyfile, .env.example, setup.sh, u
 push-relay/            the push relay at push.linger.im, a Cloudflare Worker that passes
                        phone notifications to Apple and Google (deployed by hand)
 packaging/arch/        the Arch/Omarchy package and its repository
-assets/                logos and fonts' licenses
+assets/                logos, and the fonts' and themes' licenses
 agents/                skills for your own coding agent (linger-report, linger-contribute)
 docs/                  guides, the handbook, decisions, design, release notes
 scripts/               check.sh (the local gate) and what it calls

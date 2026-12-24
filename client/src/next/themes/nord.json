@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Nord",
+  "colors": {
+    "background": "#2e3440",
+    "sidebar": "#292e39",
+    "card": "#272d3c",
+    "selected": "#374051",
+    "button": "#4c566a",
+    "text": "#eceff4",
+    "quiet": "#9eacc8",
+    "new": "#ebcb8b",
+    "good": "#a3be8c",
+    "problem": "#f28f97",
+    "edge": "#88c0d0"
+  }
+}

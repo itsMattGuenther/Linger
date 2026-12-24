@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Omarchy Raiders",
+  "colors": {
+    "background": "#16101f",
+    "sidebar": "#100b17",
+    "card": "#251c34",
+    "selected": "#2e2341",
+    "button": "#453163",
+    "text": "#eae2ce",
+    "quiet": "#9a8fa8",
+    "new": "#f5c518",
+    "good": "#6cc177",
+    "problem": "#f65b5f",
+    "edge": "#8fd3d8"
+  }
+}

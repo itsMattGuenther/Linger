@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Rosé Pine Dawn",
+  "colors": {
+    "background": "#faf4ed",
+    "sidebar": "#f2e9e1",
+    "card": "#fffaf3",
+    "selected": "#efe5dc",
+    "button": "#dfdad9",
+    "text": "#464261",
+    "quiet": "#686481",
+    "new": "#8d590a",
+    "good": "#286983",
+    "problem": "#9d4f66",
+    "edge": "#907aa9"
+  }
+}
