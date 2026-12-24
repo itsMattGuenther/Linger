@@ -192,8 +192,11 @@ test.describe("on a computer", () => {
     await expect(themes(page)).toHaveCount(0);
     await wears(page, "porch-light");
     expect(await saved(page)).toBe("porch-light");
-    // The list's own Escape: Settings is still here.
-    await expect(page.getByRole("tabpanel")).toBeVisible();
+    // That Escape was the list's own. The next one is Settings', and closes it.
+    const closed = () => page.evaluate(() => (document.body.dataset.did ?? "").split("|").includes("window:close"));
+    expect(await closed()).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect.poll(closed).toBe(true);
   });
 
   test("a press outside the list, or on the picker, closes it and keeps the theme that's on", async ({ page }) => {
@@ -233,6 +236,13 @@ test.describe("on a computer", () => {
       const now = await boxes();
       return Math.round(now.list.y - now.button.y - now.button.height);
     }).toBe(Math.round(list.y - button.y - button.height));
+
+    // Scrolled until the picker's out of sight, there's nothing to be beside:
+    // the list goes, and the theme that's on stays.
+    await page.keyboard.press("ArrowDown");
+    await page.mouse.wheel(0, 2000);
+    await expect(themes(page)).toHaveCount(0);
+    await wears(page, "after-dark");
   });
 
   // The page in Dusk, whose lamp and green differ from The door's: a picture

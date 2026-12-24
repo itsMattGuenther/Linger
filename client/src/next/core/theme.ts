@@ -167,15 +167,16 @@ export function saveTheme(id: ThemeId): boolean {
 }
 
 /**
- * Keep the saved theme's colors what this version of Linger works out. An
- * update can change a shade, and the colors kept beside the id are the last
- * version's: every window would open in those for a moment, and then change.
- * Only the list does it, once, as it starts.
+ * Keep what's saved what this version of Linger would save. An update can
+ * change a theme's shade, or drop a theme, and the colors kept beside the id
+ * are the last version's: every window would open in those for a moment, and
+ * then change. Only the list does it, once, as it starts.
  */
 export function renewTheme(): void {
   try {
+    const saved = window.localStorage.getItem(THEME_KEY);
     const theme = themeOf(loadTheme());
-    if (theme.colors && window.localStorage.getItem(THEME_KEY) !== kept(theme)) saveTheme(theme.id);
+    if (saved !== null && saved !== kept(theme)) saveTheme(theme.id);
   } catch {
     // Storage switched off: nothing is kept.
   }

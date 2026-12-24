@@ -108,15 +108,23 @@ describe("the theme chosen on this computer or phone (#964)", () => {
 
   // An update may work a shade out differently, and the colors kept beside
   // the id are the last version's.
-  it("keeps this version's colors once the list starts, and touches nothing else (#1102)", () => {
+  it("keeps what this version would save once the list starts, and touches nothing else (#1102)", () => {
     storage.set(THEME_KEY, JSON.stringify({ id: "nord", base: "door", tokens: { "--night-2": "#000000" } }));
     renewTheme();
     expect(JSON.parse(storage.get(THEME_KEY) ?? "")).toEqual({ id: "nord", ...lookOf(themeOf("nord")) });
-    for (const untouched of ["dusk", "light", JSON.stringify({ id: "gone", base: "door", tokens: {} })]) {
+    for (const untouched of ["dusk", storage.get(THEME_KEY) ?? ""]) {
       storage.set(THEME_KEY, untouched);
       renewTheme();
       expect(storage.get(THEME_KEY)).toBe(untouched);
     }
+    // A theme an update dropped: its colors would still go on first.
+    storage.set(THEME_KEY, JSON.stringify({ id: "gone", base: "daylight", tokens: { "--night-2": "#ffffff" } }));
+    renewTheme();
+    expect(storage.get(THEME_KEY)).toBe("door");
+    // Nothing chosen stays nothing chosen.
+    storage.clear();
+    renewTheme();
+    expect(storage.has(THEME_KEY)).toBe(false);
     noStorage = true;
     expect(() => renewTheme()).not.toThrow();
   });

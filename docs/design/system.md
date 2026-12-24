@@ -837,7 +837,8 @@ Settings however many themes there are.
   "Theme: Monokai".
 - **The list** is a `listbox` of rows with a picture and a name, in groups with
   a small heading (Dark, Light), about eight and a half showing. It's placed by
-  the menus' rule (`place.ts`) and stays by its button as the page scrolls.
+  the menus' rule (`place.ts`) and stays by its button as the page scrolls,
+  until the button is out of sight, which closes it.
 - **Choosing is trying.** The arrows, Home and End put each theme on the app as
   they reach it. Escape goes back to the one that was on when the list opened,
   and only closes the list. Enter, Tab, a click on a row or a press outside

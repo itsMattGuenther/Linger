@@ -62,7 +62,9 @@ export function ThemePicker({
   };
 
   // Beside the button, and still there when the page scrolls or the window
-  // changes size under it. A sheet sits at the bottom, by its style.
+  // changes size under it. Scrolled out of sight, the button takes the list
+  // with it: there'd be nothing to be beside. A sheet sits at the bottom, by
+  // its style.
   useLayoutEffect(() => {
     if (!open || sheet) {
       setPlace(null);
@@ -73,6 +75,11 @@ export function ThemePicker({
       const from = button.current?.getBoundingClientRect();
       if (!box || !from) return;
       if (event && event.target instanceof Node && box.contains(event.target)) return;
+      if (event && (from.bottom <= 0 || from.top >= window.innerHeight)) {
+        onOpen(false);
+        button.current?.focus({ preventScroll: true });
+        return;
+      }
       box.style.maxHeight = "";
       const height = box.offsetHeight;
       const { top, left, room } = placeBeside(from, { width: from.width, height }, "start");
@@ -85,7 +92,7 @@ export function ThemePicker({
       window.removeEventListener("resize", put);
       window.removeEventListener("scroll", put, true);
     };
-  }, [open, sheet]);
+  }, [open, sheet, onOpen]);
 
   // The list takes the keys once it's in place: nothing hidden for measuring
   // can be focused.
