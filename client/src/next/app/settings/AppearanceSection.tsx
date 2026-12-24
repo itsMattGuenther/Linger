@@ -1,11 +1,12 @@
 import { SCALE_OPTIONS, TEXT_SIZE_OPTIONS } from "../../../lib/interface";
 import { type AppIconShell, ICON_LOOKS, type IconLook, keepChoice } from "../../core/appIcon";
 import { HEADINGS } from "../../core/settings";
-import { THEMES, type ThemeId } from "../../core/theme";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type Theme, THEMES, themeOf, type ThemeId } from "../../core/theme";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Select, SettingRow, Switch, type ThemeGroup, ThemePicker } from "../../kit";
 import { useBackButton } from "../useBackButton";
 import { Block, Note, Plain } from "./parts";
+import { ThemeFiles, type ThemeFilesProps } from "./ThemeFiles";
 
 /** A setting that takes effect at once: its value and how to change it. */
 export interface Live<T> {
@@ -19,6 +20,8 @@ export interface AppearanceProps {
    * kept on this computer or phone.
    */
   theme: Live<ThemeId>;
+  /** Themes as files (#1106): opening one, the ones kept here, and saving one. */
+  themeFiles?: ThemeFilesProps;
   /** The phone app (SPEC §4.15): the themes rise from the bottom, and Back closes them. */
   phone?: boolean;
   /**
@@ -150,19 +153,21 @@ const THEME_GROUPS: readonly ThemeGroup[] = [
 ];
 
 /** The Theme picker (#1102), and on a phone what Back does while its list is up. */
-function ThemeChoice({ value, onChange, phone }: Live<ThemeId> & { phone: boolean }) {
+function ThemeChoice({ value, onChange, phone, yours }: Live<ThemeId> & { phone: boolean; yours: readonly Theme[] }) {
   const [open, setOpen] = useState(false);
+  const groups = useMemo(() => (yours.length > 0 ? [...THEME_GROUPS, { heading: "Yours", themes: yours }] : THEME_GROUPS), [yours]);
   useBackButton(phone && open, () => setOpen(false));
-  return <ThemePicker label={HEADINGS.theme} value={value} groups={THEME_GROUPS} onChange={onChange} open={open} onOpen={setOpen} sheet={phone} />;
+  return <ThemePicker label={HEADINGS.theme} value={value} groups={groups} onChange={onChange} open={open} onOpen={setOpen} sheet={phone} />;
 }
 
 /** Appearance: how Linger looks on this computer or phone (LOOK-1, LOOK-2, NAME-4, #197, #690, #961, #964, #1102). */
-export function AppearanceSection({ theme, phone = false, appIcon, scale, textSize, warmth, plainNames, oneLine, reactions, unsaved = null }: AppearanceProps) {
+export function AppearanceSection({ theme, themeFiles, phone = false, appIcon, scale, textSize, warmth, plainNames, oneLine, reactions, unsaved = null }: AppearanceProps) {
   return (
     <>
       <Plain>
         <h3 className="nx-set-heading">{HEADINGS.theme}</h3>
-        <ThemeChoice {...theme} phone={phone} />
+        <ThemeChoice {...theme} phone={phone} yours={themeFiles?.yours ?? []} />
+        {themeFiles ? <ThemeFiles theme={themeOf(theme.value)} files={themeFiles} phone={phone} /> : null}
         {unsaved === "theme" ? <Unsaved /> : null}
         {warmth ? (
           <SettingRow title="Evening warmth" description="Softer colors after sunset." control={<Switch label="Evening warmth" checked={warmth.value} onChange={warmth.onChange} />} />

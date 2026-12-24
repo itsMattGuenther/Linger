@@ -1251,9 +1251,160 @@
   color: var(--text-danger);
 }
 
+/* Themes as files (#1106), under the picker: open one, save one, remove one
+   kept here. */
+.nx-set-theme-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.nx-set-theme-ask,
+.nx-set-theme-opened {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: var(--theme-picker-w);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+}
+
+:root[data-shell="phone"] :is(.nx-set-theme-ask, .nx-set-theme-opened) {
+  max-width: none;
+}
+
+.nx-set-theme-opened:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.nx-set-theme-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.nx-set-theme-name {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.nx-set-theme-asked {
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Linger in miniature, in the opened theme's own look (`data-theme` and its
+   tokens on this element), so every role below is that theme's. */
+.nx-set-theme-look {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font-size: var(--text-meta);
+  line-height: var(--line-meta);
+}
+
+.nx-set-theme-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-right: 1px solid var(--hairline);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+}
+
+.nx-set-theme-list > span {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.nx-set-theme-list > [data-row="lit"] {
+  background: var(--lit-wash);
+  box-shadow: inset 0 0 0 1px var(--lit-edge);
+  color: var(--text-primary);
+}
+
+.nx-set-theme-list > [data-row="on"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.nx-set-theme-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-3);
+}
+
+.nx-set-theme-time {
+  color: var(--text-muted);
+  font: 400 var(--text-label) / 1 var(--font-label);
+  letter-spacing: 0.04em;
+}
+
+.nx-set-theme-join {
+  margin-top: auto;
+  padding: var(--space-0-5) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+/* What couldn't be read: the shade it had, the closest that works, and why. */
+.nx-set-theme-fixes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--text-meta);
+  line-height: var(--leading-body);
+}
+
+.nx-set-theme-fixes > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+}
+
+.nx-set-theme-wells {
+  display: flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+}
+
+.nx-set-theme-wells > span {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.nx-set-theme-color {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 /* Words somebody wrote keep their direction to themselves (#488): one that
    turns text around can't reach past them. */
 .nx-set-away-message,
+.nx-set-theme-name,
+.nx-set-theme-asked,
 .nx-set-item-name,
 .nx-set-item-sub,
 .nx-set-server-name {

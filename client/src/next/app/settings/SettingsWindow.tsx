@@ -1,4 +1,4 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { copyText } from "../../core/copy";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
@@ -55,7 +55,8 @@ import { askSignIns, endSignIn } from "../../core/signIns";
 import { presenceOf } from "../../core/chat/conversation";
 import { Button, Spinner } from "../../kit";
 import { announceAppearance, loadHideReactions, loadOneLine, loadScale, loadTextSize, saveHideReactions, saveOneLine, saveScale, saveTextSize } from "../../core/appearance";
-import { loadTheme, saveTheme, type ThemeId } from "../../core/theme";
+import { keepTheme, loadTheme, removeTheme, saveTheme, type ThemeId, yours } from "../../core/theme";
+import { themeFileText } from "../../core/themeFile";
 import { type Reporter, startReporting, windowTarget } from "../../core/report";
 import { useFollowing } from "../useFollowing";
 import { hostOf, useServerInfos } from "../useServerInfos";
@@ -350,6 +351,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
   const [sound, setSound] = useState<SoundPrefs>(loadSoundPrefs);
   const [voice, setVoice] = useState<VoicePrefs>(loadVoicePrefs);
   const [theme, setTheme] = useState<ThemeId>(loadTheme);
+  const [themesKept, setThemesKept] = useState(yours);
   const [plain, setPlain] = useState<boolean>(loadNormalize);
   const [oneLine, setOneLine] = useState<boolean>(loadOneLine);
   const [hideReactions, setHideReactions] = useState<boolean>(loadHideReactions);
@@ -672,6 +674,27 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
           onChange: (value) => {
             if (appearanceSaved("theme", saveTheme(value))) setTheme(value);
           },
+        },
+        themeFiles: {
+          yours: themesKept,
+          keep: (opened) => {
+            const id = keepTheme(opened);
+            if (id === null) return false;
+            setThemesKept(yours());
+            if (appearanceSaved("theme", saveTheme(id))) setTheme(id);
+            return true;
+          },
+          // The door goes on in its place. It's gone from the list first, so
+          // even if that save is refused, no window can load it again.
+          remove: (id) => {
+            if (!removeTheme(id)) return false;
+            setThemesKept(yours());
+            saveTheme(loadTheme());
+            announceAppearance();
+            setTheme(loadTheme());
+            return true;
+          },
+          save: phone || !isTauri() ? undefined : (chosen) => invoke<{ name: string; folder: string }>("theme_save", { text: themeFileText(chosen) }),
         },
         appIcon:
           appIcon && icon

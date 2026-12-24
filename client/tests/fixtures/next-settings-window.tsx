@@ -22,6 +22,8 @@
  * Monitoring yet (#1061), and `window.shell.allowTalkKey(on)` is the person
  * turning it on or off in System Settings; `?macinput=on` starts allowed.
  * Without it the shell says nothing about the talk key's reach.
+ * A theme saved as a file is on `body[data-themefile]`; `?nosave` has the
+ * computer refuse it (#1106).
  * The server runs 0.4.4 and so does the newest release; `?serverVersion=0.4.3`
  * has the server answer an older one (#314).
  * `window.shell.prefs(prefs)` is the list window saying your servers'
@@ -158,6 +160,13 @@ const desktop = fakeDesktop({
       if (startup === "refuse") throw "This computer didn't allow it.";
       if (startup !== "ignores") startsAtSignIn = args.on === true;
       return { on: startsAtSignIn, ignored_by: startup === "hyprland" ? "Hyprland" : null };
+    },
+    // A theme saved as a file (#1106): the words are kept for the spec to
+    // read. `?nosave` is a computer that won't have it.
+    theme_save: (args) => {
+      if (query.has("nosave")) throw "There's no room left to save it.";
+      document.body.dataset.themefile = String(args.text);
+      return { name: `${String(JSON.parse(String(args.text)).name)} - Linger theme.json`, folder: "Downloads" };
     },
     "plugin:opener|open_url": (args) => desktop.note(`open:${String(args.url)}`),
     voice_talk_key_reach: () => {

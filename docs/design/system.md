@@ -195,6 +195,28 @@ The six:
     words lose about the share of their contrast they lose in The door.
   - **The colors in a file are the ones that pass**, so a scheme's published
     shade was moved where words weren't readable on it.
+- **A theme's file** (#1106) is JSON: `linger-theme`, the kind of file it is
+  (1 now), `name`, up to 32 characters, and `colors`, each `#` and six hex
+  digits. `client/src/next/themes/nord.json` is one.
+  - **The eleven main colors have to be there**: `background`, `sidebar`,
+    `card`, `selected`, `button`, `text`, `quiet`, `new`, `good`, `problem` and
+    `edge`.
+  - **Fourteen more may be**, for a theme that wants one other than what's
+    worked out: `backdrop`, `menu`, `title-top`, `title-bottom`,
+    `button-hover`, `second-text`, `faint-icons`, `away`, `line`, `outline`,
+    `outline-hover`, `new-hover`, `on-new` and `on-problem`. Saving one of the
+    six tuned themes writes them all, so it comes out a hair off at most.
+  - **Anything else in it refuses the whole file**, in words
+    (`readThemeFile`, `core/themeFile.ts`). A file from a stranger is only ever
+    read into this list, never handed to the page.
+  - **A new kind of color means a new number**, since a Linger from before it
+    would refuse the key. It says to update instead.
+- **What can be read is one set of rules** (`core/readability.ts`): the test
+  suite runs them on every theme Linger comes with, and the app on one from a
+  file. `unreadable` says which colors miss, `closest` finds the nearest shade
+  of one that doesn't, and `settle` puts a whole theme right, changing only what
+  has to. A new place that lays words on a color belongs in those rules, or a
+  person's own theme can hide it.
 - **A see-through token's number is The door's strength.** A theme may lay
   the lamp on thicker than `--lamp-a08` says, make it from a deeper amber,
   or tint `--ink-aNN` and `--black-aNN` toward its own ground.

@@ -233,6 +233,35 @@ pub fn stylesheet() -> String {
     format!("{HEADER}\n\n:root {{\n{dark}\n}}\n\n[data-theme=\"{LIGHT_THEME}\"] {{\n{light}\n}}\n")
 }
 
+/// The same colors as numbers, for the app's own code: a theme somebody made
+/// is kept only if every name reads on it, so the app has to work that out
+/// for itself (#1106, SPEC §5.3). Read out of the stylesheet they'd be missing
+/// without a word where a stylesheet isn't loaded, as in a unit test.
+///
+/// The client imports the result as `palette.generated.ts`.
+#[must_use]
+pub fn typescript() -> String {
+    const HEADER: &str = r"// The 16-color name palette as numbers (SPEC §5.4): lightness, strength and hue
+// of each key in OKLCH. Generated from `linger-core::palette::PALETTE` by
+// `cargo test -p linger-core`, like `palette.generated.css` beside it. Do not edit.
+//
+// For checking that names can be read on a theme (SPEC §5.3). A name is always
+// drawn with its variable, `var(--name-azure)`, never with these.";
+    let set = |of: fn(&PaletteColor) -> (f64, f64, f64)| {
+        PALETTE
+            .iter()
+            .map(|p| {
+                let (l, c, h) = of(p);
+                format!("    {}: [{l}, {c}, {h}],", p.key)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let dark = set(PaletteColor::oklch);
+    let light = set(PaletteColor::light_oklch);
+    format!("{HEADER}\nexport const NAME_COLORS = {{\n  dark: {{\n{dark}\n  }},\n  light: {{\n{light}\n  }},\n}} as const;\n")
+}
+
 /// Where the generated stylesheet is written, next to the ts-rs bindings.
 ///
 /// `TS_RS_EXPORT_DIR` is set in `.cargo/config.toml` and is the directory CI's
@@ -497,12 +526,29 @@ mod tests {
     fn emit_palette_stylesheet() {
         let dir = generated_dir();
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("palette.generated.css");
-        let css = stylesheet();
-        // Only write when it actually changed: an unconditional write churns
-        // the file's mtime on every test run and makes watchers rebuild.
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(css.as_str()) {
-            std::fs::write(&path, css).unwrap();
+        for (name, text) in [
+            ("palette.generated.css", stylesheet()),
+            ("palette.generated.ts", typescript()),
+        ] {
+            let path = dir.join(name);
+            // Only write when it actually changed: an unconditional write churns
+            // the file's mtime on every test run and makes watchers rebuild.
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                std::fs::write(&path, text).unwrap();
+            }
+        }
+    }
+
+    /// Both sets, every key once in each, with the stylesheet's own numbers.
+    #[test]
+    fn typescript_has_the_stylesheets_numbers() {
+        let ts = typescript();
+        let (dark, light) = ts.split_once("  light: {").expect("the light set");
+        for color in &PALETTE {
+            for (set, (l, c, h)) in [(dark, color.oklch()), (light, color.light_oklch())] {
+                let line = format!("    {}: [{l}, {c}, {h}],", color.key);
+                assert_eq!(set.matches(&line).count(), 1, "{line}");
+            }
         }
     }
 }

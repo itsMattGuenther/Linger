@@ -11,6 +11,10 @@
  *   block, or Daylight's for a light one, with its own values over it on the
  *   element's style. Names, shadows and effects are then those blocks'.
  *
+ * Those come with Linger. A person can keep others here too (#1106): opened
+ * from a file somebody sent, and theirs alone (`yours`). They're the second
+ * kind, whatever they started as.
+ *
  * It's chosen per device and never sent anywhere. It's kept and announced to
  * every window like the interface size (`core/appearance.ts`), and a choice
  * storage refuses isn't made (#782).
@@ -23,7 +27,8 @@
  * disagree. The script repeats the key and the six ids, and `theme.test.ts`
  * holds the two together.
  */
-import { isLight, type ThemeColors, type Tokens, tokensOf } from "./themeColors";
+import { isLight, MAIN_COLORS, MAIN_TOKENS, MORE_COLORS, type ThemeColors, type Tokens, tokensOf } from "./themeColors";
+import { type NamedColors, readThemeFile, sameTheme, themeFileText } from "./themeFile";
 import catppuccinLatte from "../themes/catppuccin-latte.json";
 import catppuccinMocha from "../themes/catppuccin-mocha.json";
 import dracula from "../themes/dracula.json";
@@ -75,6 +80,11 @@ function fromFile(id: ThemeId, { name, colors }: { name: string; colors: ThemeCo
   return { id, name, light: isLight(colors), window: colors.background, colors };
 }
 
+/** A theme that's only being looked at: nowhere kept, and not one to choose. */
+export function previewOf(colors: ThemeColors): Theme {
+  return fromFile("preview", { name: "", colors });
+}
+
 /** Every theme Linger comes with, in the picker's order: its own first, then the rest as people know them. */
 export const THEMES: readonly Theme[] = [
   ...TUNED,
@@ -102,9 +112,104 @@ export const THEMES: readonly Theme[] = [
 
 export const DEFAULT_THEME: ThemeId = DOOR.id;
 
+/** Where a person's own themes are kept on this computer or phone: a list of ids, each with its theme file's words. */
+const YOURS_KEY = "linger.next.themes";
+/** Ids of a person's own start with it, so none is ever one of Linger's. */
+const YOURS = "yours-";
+
+let read: { saved: string; themes: readonly Theme[] } = { saved: "", themes: [] };
+
+/**
+ * The themes kept here, oldest first. Each goes through the same reader a file
+ * does: one that can't be read any more isn't shown.
+ */
+export function yours(): readonly Theme[] {
+  let saved: string;
+  try {
+    saved = window.localStorage.getItem(YOURS_KEY) ?? "";
+  } catch {
+    return [];
+  }
+  // The same words, the same themes: a picture and its tokens are worked out once.
+  if (saved === read.saved) return read.themes;
+  let list: unknown = [];
+  try {
+    list = JSON.parse(saved || "[]");
+  } catch {
+    // Not ours, or half written: there are none.
+  }
+  const themes = (Array.isArray(list) ? list : []).flatMap((each: unknown): Theme[] => {
+    if (!Array.isArray(each) || typeof each[0] !== "string" || !each[0].startsWith(YOURS) || typeof each[1] !== "string") return [];
+    const theme = readThemeFile(each[1]);
+    return theme.ok ? [fromFile(each[0], theme)] : [];
+  });
+  read = { saved, themes };
+  return themes;
+}
+
+export const isYours = (theme: Theme): boolean => theme.id.startsWith(YOURS);
+
+function saveYours(themes: readonly Theme[]): boolean {
+  try {
+    window.localStorage.setItem(YOURS_KEY, JSON.stringify(themes.flatMap(({ id, name, colors }) => (colors ? [[id, themeFileText({ name, colors })]] : []))));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A name nothing in the list has: "Lake", then "Lake 2". Cut to leave room for the number. */
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(name)) return name;
+  for (let n = 2; ; n += 1) {
+    const tried = `${[...name].slice(0, 28).join("").trim()} ${n}`;
+    if (!taken.has(tried)) return tried;
+  }
+}
+
+/**
+ * Keep a theme here. One that's already here, or that Linger comes with, is
+ * that one, not a second of it. Answers with its id, or null when storage
+ * refused and nothing was kept.
+ */
+export function keepTheme(theme: NamedColors): ThemeId | null {
+  const all = [...THEMES, ...yours()];
+  const same = all.find((each) => each.name === theme.name && sameTheme(theme, { name: each.name, colors: colorsOf(each) }));
+  if (same) return same.id;
+  const id = `${YOURS}${crypto.randomUUID()}`;
+  const name = freeName(theme.name, new Set(all.map((each) => each.name)));
+  return saveYours([...yours(), fromFile(id, { name, colors: theme.colors })]) ? id : null;
+}
+
+/** Take a theme kept here away. Says whether storage took it. If it was on, choose another after: `loadTheme` already says The door. */
+export function removeTheme(id: ThemeId): boolean {
+  return saveYours(yours().filter((theme) => theme.id !== id));
+}
+
+/**
+ * Every color a theme's file has. One of the six tuned by hand has no file, so
+ * what its block in `tokens.css` sets is read off the page: the main colors, and
+ * all the others, since it was tuned rather than worked out.
+ */
+export function colorsOf(theme: Theme): ThemeColors {
+  if (theme.colors) return theme.colors;
+  const wearing = document.createElement("span");
+  wearing.dataset.theme = theme.id;
+  wearing.hidden = true;
+  document.body.append(wearing);
+  const style = getComputedStyle(wearing);
+  const at = (token: string) => style.getPropertyValue(token).trim().toLowerCase();
+  const main = Object.fromEntries(MAIN_COLORS.map((name) => [name, at(MAIN_TOKENS[name])]));
+  const more = Object.fromEntries(Object.entries(MORE_COLORS).map(([name, token]) => [name, at(token)]));
+  wearing.remove();
+  const file = readThemeFile(JSON.stringify({ "linger-theme": 1, name: theme.name, colors: { ...main, ...more } }));
+  if (!file.ok) throw new Error(`${theme.id} in tokens.css isn't a theme: ${file.words}`);
+  return file.colors;
+}
+
 /** The theme with this id, or The door for one that's gone. */
 export function themeOf(id: ThemeId): Theme {
-  return THEMES.find((theme) => theme.id === id) ?? DOOR;
+  return THEMES.find((theme) => theme.id === id) ?? yours().find((theme) => theme.id === id) ?? DOOR;
 }
 
 /**
@@ -149,7 +254,7 @@ function idIn(saved: string): unknown {
 export function loadTheme(): ThemeId {
   try {
     const id = idIn(window.localStorage.getItem(THEME_KEY) ?? "");
-    return THEMES.some((theme) => theme.id === id) ? String(id) : DEFAULT_THEME;
+    return typeof id === "string" && themeOf(id).id === id ? id : DEFAULT_THEME;
   } catch {
     return DEFAULT_THEME;
   }

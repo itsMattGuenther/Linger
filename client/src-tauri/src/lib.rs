@@ -91,6 +91,9 @@ mod talk_key;
 // The theme a person picked, for what the shell draws itself (#965): a
 // computer's windows before their pages draw, a phone's bars.
 mod theme;
+// Saving a theme as a file (#1106): a computer's, since a phone only opens one.
+#[cfg(desktop)]
+mod theme_file;
 #[cfg(desktop)]
 mod tray;
 #[cfg(desktop)]
@@ -607,7 +610,8 @@ fn desktop_app() -> tauri::Builder<tauri::Wry> {
             screen_sound::screen_sound_play,
             screen_sound::screen_sound_volume,
             screen_sound::screen_sound_end,
-            theme::app_theme
+            theme::app_theme,
+            theme_file::theme_save
         ])
 }
 
