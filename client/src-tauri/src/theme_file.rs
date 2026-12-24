@@ -192,7 +192,8 @@ mod tests {
     #[test]
     fn anything_that_isnt_a_theme_is_refused_and_nothing_is_written() {
         let folder = tempfile::tempdir().expect("a folder");
-        let long = called("x").replace("#ffffff", &"f".repeat(LONGEST));
+        // A good theme in every other way.
+        let long = called("x") + &" ".repeat(LONGEST);
         for text in [
             "",
             "[]",
