@@ -485,6 +485,15 @@ on a world that has changed.
 
 ## A rule nothing checks
 
+- **#1108: the count on a reaction, too faint in the new themes.** The design
+  asks 4.5:1 of all text, and the contrast test held every text role to it on a
+  list of surfaces: windows, cards, menus, rows. A reaction's count is words on a
+  button's fill, which was on the test's list for icons only, at 3:1, so in
+  Everforest dark your own count came to 3.1:1 and nothing said so. Caught by
+  Greptile. *Missed because* the list was written from what the six older themes
+  draw, where the fill is far enough from the words not to matter. *Changed:* the
+  test reads which words sit on which fill from `Reactions.css`, for anybody's
+  reaction, one pointed at and yours, in every theme.
 - **#1075 (4 catches): a rule about time limits, half checked.** The testing
   doc said each test step's limit sits over Playwright's own and that a test
   checks it, and the test didn't look at Playwright's. And

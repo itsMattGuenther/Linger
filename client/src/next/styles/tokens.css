@@ -345,6 +345,9 @@
   /* A theme in the Theme picker (#964): a window in miniature. */
   --theme-sample-w: 44px;
   --theme-sample-h: 30px;
+  --theme-sample-gap: 1px;
+  --theme-sample-bar: 5px;
+  --theme-sample-dot: 3px;
   --theme-picker-w: 340px;
 
   /* Settings (docs/design/buddy-list.md, "Settings"). */

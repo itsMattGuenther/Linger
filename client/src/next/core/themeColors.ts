@@ -179,9 +179,11 @@ export function tokensOf(colors: ThemeColors): Tokens {
     "--black-a60": layer(shade, 0.6),
     "--black-a70": layer(shade, 0.7),
 
-    // Your own reaction's blue (#485), stronger on a dark theme than The
-    // door's: on a ground that isn't blue it would be lost, as in Porch light.
-    "--react-mine-wash": `color-mix(in oklab, var(--name-azure) ${light ? 22 : 36}%, var(--surface-control))`,
+    // Your own reaction's blue (#485), stronger than The door's: on a ground
+    // that isn't blue it would be lost, as in Porch light. Laid over the
+    // window's color, not a button's as there: a button is nearer the words,
+    // and with this much blue in it the count couldn't be read.
+    "--react-mine-wash": `color-mix(in oklab, var(--name-azure) ${light ? 30 : 34}%, var(--surface-window))`,
     "--age-fade": ageFade(text, background),
   };
 }

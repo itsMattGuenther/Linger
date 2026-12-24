@@ -179,7 +179,8 @@ The six:
   door's, so a theme on one element takes none of its colors from the
   page's theme; the roles follow. It sets
   a role only where a mix needs another strength, as `--react-mine-wash`
-  does in After dark and Porch light.
+  does in After dark and Porch light, and in every theme from a file, where
+  the blue is laid over the window's color so the count on it can be read.
 - **From eleven colors** (#1102). A theme's file has a name and eleven main
   colors (SPEC §5.3), and `tokensOf` (`core/themeColors.ts`) works out every
   primitive from them: the title bar between the window and a card, a border
@@ -1248,9 +1249,11 @@ second tap; a mouse click closes it at once, as it always has.
 **Reactions** (#485, SPEC §4.8, `app/chat/Reactions.tsx`). A pill per emoji
 just under what a message shows: `--control-sm` tall, `--radius-pill`, the
 emoji and then its count in the UI face at `--text-meta`, tabular. Other
-people's are `--surface-control`; yours are `--react-mine-wash` with a
-`--react-mine-edge` outline, the palette's azure as Discord's blue, never the
-lamp. Hovering a pill names who left it. On a touch screen, where there's
+people's are `--surface-control` with the count in `--text-secondary`, which
+steps up to `--text-primary` on the lighter fill when pointed at; yours are
+`--react-mine-wash` with a `--react-mine-edge` outline, the palette's azure as
+Discord's blue, never the lamp. `contrast.test.ts` holds all three counts to
+4.5:1. Hovering a pill names who left it. On a touch screen, where there's
 no hovering, holding a pill for `HOLD_MS` (half a second, `core/hold.ts`)
 opens the `PeopleCard` of who left it, headed "Reacted with" and the emoji,
 over the pill (#573). A finger that drifts more than `HOLD_SLOP_PX` is a

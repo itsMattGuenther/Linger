@@ -14,6 +14,26 @@ export interface ThemeGroup {
 }
 
 /**
+ * Where the row that's on starts and ends in the list: with the heading over a
+ * group's first, and the list's own edge under the last.
+ */
+function chosen(box: HTMLElement): { top: number; bottom: number } | null {
+  const row = box.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (!row) return null;
+  const above = row.previousElementSibling;
+  const top = above instanceof HTMLElement && above.getAttribute("role") !== "option" ? above.offsetTop : row.offsetTop;
+  return { top, bottom: row.offsetTop + row.offsetHeight + Number.parseFloat(getComputedStyle(box).paddingBottom) };
+}
+
+/** Scroll the list as little as it takes to show the row that's on. */
+function reveal(box: HTMLElement): void {
+  const row = chosen(box);
+  if (!row) return;
+  if (row.top < box.scrollTop) box.scrollTop = row.top;
+  else if (row.bottom > box.scrollTop + box.clientHeight) box.scrollTop = row.bottom - box.clientHeight;
+}
+
+/**
  * The theme, as a drop-down with a small picture of each (#1102): one line in
  * Settings however many there are. A theme is chosen by looking at the app in
  * it, so the arrow keys put each one on as they reach it, and Escape goes back
@@ -56,10 +76,7 @@ export function ThemePicker({
     before.current = value;
     onOpen(true);
   };
-  const close = () => {
-    onOpen(false);
-    button.current?.focus({ preventScroll: true });
-  };
+  const close = () => onOpen(false);
 
   // Beside the button, and still there when the page scrolls or the window
   // changes size under it. Scrolled out of sight, the button takes the list
@@ -77,10 +94,11 @@ export function ThemePicker({
       if (event && event.target instanceof Node && box.contains(event.target)) return;
       if (event && (from.bottom <= 0 || from.top >= window.innerHeight)) {
         onOpen(false);
-        button.current?.focus({ preventScroll: true });
         return;
       }
       const at = box.scrollTop;
+      const row = chosen(box);
+      const seen = row !== null && row.top >= at && row.bottom <= at + box.clientHeight;
       box.style.maxHeight = "";
       const height = box.offsetHeight;
       const { top, left, room } = placeBeside(from, { width: from.width, height }, "start");
@@ -90,6 +108,9 @@ export function ThemePicker({
       // and the list's end under the window's.
       box.style.maxHeight = maxHeight === undefined ? "" : `${maxHeight}px`;
       box.scrollTop = at;
+      // Less room mustn't hide the row that's on. One scrolled away from stays
+      // where it is: you're looking at others.
+      if (seen) reveal(box);
       setPlace({ top, left, width: from.width, maxHeight });
     };
     put();
@@ -108,17 +129,19 @@ export function ThemePicker({
     if (ready) list.current?.focus({ preventScroll: true });
   }, [ready]);
 
-  // The one that's on stays in view: with the heading over a group's first,
-  // and the list's own edge under the last.
+  // Closed, however that came about (a phone's Back is the caller's), the
+  // keys go back to the button: the list had them, and went. Unless they're
+  // already somewhere else, with whatever was pressed.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const closed = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (closed && (document.activeElement === null || document.activeElement === document.body)) button.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  // The one that's on stays in view as the keys move it.
   useLayoutEffect(() => {
-    const box = list.current;
-    const row = box?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!ready || !box || !row) return;
-    const above = row.previousElementSibling;
-    const top = above instanceof HTMLElement && above.getAttribute("role") !== "option" ? above.offsetTop : row.offsetTop;
-    const bottom = row.offsetTop + row.offsetHeight + Number.parseFloat(getComputedStyle(box).paddingBottom);
-    if (top < box.scrollTop) box.scrollTop = top;
-    else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
+    if (ready && list.current) reveal(list.current);
   }, [ready, value]);
 
   useEffect(() => {

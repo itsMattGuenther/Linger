@@ -238,6 +238,13 @@ test.describe("on a computer", () => {
     const wider = (await boxes()).list;
     expect(wider.y + wider.height).toBeLessThanOrEqual(480);
     await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+    // Less room, and the one that's on is still there to see.
+    await page.setViewportSize({ width: 600, height: 400 });
+    await expect.poll(async () => Math.round((await boxes()).list.height)).toBeLessThan(Math.round(wider.height));
+    await expect(themes(page).getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+    const shorter = (await boxes()).list;
+    const last = await themes(page).getByRole("option", { selected: true }).boundingBox();
+    expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThanOrEqual(shorter.y + shorter.height);
     await page.keyboard.press("Home");
     await page.setViewportSize({ width: 560, height: 480 });
     await expect.poll(async () => Math.round((await boxes()).list.width)).toBe(Math.round(list.width));
@@ -488,6 +495,8 @@ test.describe("on a phone", () => {
     await expect(themes(page)).toBeVisible();
     await page.evaluate(() => window.core?.back());
     await expect(themes(page)).toHaveCount(0);
+    // The list had the keys, so they go back to what opened it.
+    await expect(picker(page)).toBeFocused();
     await expect(settings.locator(".nx-set-title")).toHaveText("Appearance");
     await page.evaluate(() => window.core?.back());
     await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();

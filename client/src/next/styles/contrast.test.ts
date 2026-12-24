@@ -122,6 +122,7 @@ function washOf(selector: string): number {
 const NAME = readFileSync(resolve(HERE, "../kit/Name.css"), "utf8");
 const ROW = readFileSync(resolve(HERE, "../kit/Row.css"), "utf8");
 const LIST = readFileSync(resolve(HERE, "../app/list/ListView.css"), "utf8");
+const REACTIONS = readFileSync(resolve(HERE, "../app/chat/Reactions.css"), "utf8");
 
 /**
  * The token the first rule naming `selector` (alone or in a list) sets
@@ -154,8 +155,10 @@ const clamp = (c: number) => Math.min(1, Math.max(0, c));
 /** OKLCH (Björn Ottosson's OKLab) to gamma sRGB, 0–1. */
 function oklch(l: number, c: number, hDeg: number): Rgb {
   const h = (hDeg * Math.PI) / 180;
-  const a = c * Math.cos(h);
-  const b = c * Math.sin(h);
+  return oklab(l, c * Math.cos(h), c * Math.sin(h));
+}
+
+function oklab(l: number, a: number, b: number): Rgb {
   const l_ = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m_ = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s_ = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
@@ -163,6 +166,31 @@ function oklch(l: number, c: number, hDeg: number): Rgb {
   const g = -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_;
   const bl = -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_;
   return [toGamma(clamp(r)), toGamma(clamp(g)), toGamma(clamp(bl))];
+}
+
+/** Gamma sRGB to OKLab: lightness and its two color axes. */
+function toOklab([red, green, blue]: Rgba): Rgb {
+  const [r, g, b] = [toLinear(red), toLinear(green), toLinear(blue)];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+/** `color-mix(in oklab, var(--a) 30%, var(--b))`, as the page works it out. */
+function mixed(vars: Vars, name: string): Rgba {
+  const value = resolveVar(vars, name);
+  const parts = /^color-mix\(in oklab, var\((--[\w-]+)\) ([\d.]+)%, var\((--[\w-]+)\)\)$/.exec(value);
+  if (!parts?.[1] || !parts[2] || !parts[3]) throw new Error(`cannot read the mix "${value}"`);
+  const top = toOklab(parseColor(resolveVar(vars, parts[1])));
+  const under = toOklab(parseColor(resolveVar(vars, parts[3])));
+  const part = Number(parts[2]) / 100;
+  const at = (i: 0 | 1 | 2) => top[i] * part + under[i] * (1 - part);
+  return [...oklab(at(0), at(1), at(2)), 1];
 }
 
 function parseColor(value: string): Rgba {
@@ -458,6 +486,19 @@ describe.each(THEMES.map((theme) => theme.id))("contrast of the new client's tok
       const here = kept(vars, step);
       expect(Math.abs(here - door), `at ${step}, ${theme} keeps ${here.toFixed(3)} of its words' contrast, The door ${door.toFixed(3)}`).toBeLessThan(0.035);
     }
+  });
+
+  // A reaction's count is small words on a fill of its own (#485), not on any
+  // of the surfaces above: everyone else's, that pointed at, and yours.
+  it("keeps the count on a reaction readable, anybody's and yours", () => {
+    const bad: string[] = [];
+    for (const pill of [".nx-react-pill", ".nx-react-pill:hover", '.nx-react-pill[data-mine="yes"]']) {
+      const words = tokenIn(REACTIONS, pill, "color", "app/chat/Reactions.css");
+      const fill = tokenIn(REACTIONS, pill, "background", "app/chat/Reactions.css");
+      const value = ratio(color(words), pill.includes("mine") ? mixed(vars, fill) : color(fill));
+      if (value < 4.5) bad.push(`${words} on ${fill}: ${value.toFixed(2)}:1, needs 4.5:1`);
+    }
+    expect(bad, bad.join("\n")).toEqual([]);
   });
 
   it("keeps text readable on the accent and on filled controls", () => {

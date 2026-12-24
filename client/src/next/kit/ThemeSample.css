@@ -5,7 +5,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--theme-sample-gap);
   width: var(--theme-sample-w);
   height: var(--theme-sample-h);
   overflow: hidden;
@@ -16,8 +16,8 @@
 
 .k-theme-sample-bar {
   flex: none;
-  height: calc(var(--space-1) + 1px);
-  margin-bottom: 1px;
+  height: var(--theme-sample-bar);
+  margin-bottom: var(--theme-sample-gap);
   border-bottom: 1px solid var(--hairline);
   background: linear-gradient(var(--surface-titlebar), var(--surface-titlebar-end));
 }
@@ -35,8 +35,8 @@
 
 .k-theme-sample-dot {
   flex: none;
-  width: calc(var(--space-0-5) + 1px);
-  height: calc(var(--space-0-5) + 1px);
+  width: var(--theme-sample-dot);
+  height: var(--theme-sample-dot);
   border-radius: var(--radius-pill);
 }
 
