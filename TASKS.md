@@ -18,9 +18,9 @@ The release pull request moves these into `docs/releases/<version>.md` and
 empties the list (`docs/releasing.md`).
 
 - **1.0 is the release after Google Play approves Linger, and Linger is in
-  the Microsoft Store** (#372, Matt, 2026-12-06 and 2026-12-11). 0.5.6 and
-  0.5.7 ship first, as updates in Google Play's closed test, which wants two
-  or three updates while it runs. Once Google Play approves Linger for
+  the Microsoft Store** (#372, Matt, 2026-12-06 and 2026-12-11). 0.5.6,
+  0.5.7 and 0.5.8 ship first, as updates in Google Play's closed test, which
+  wants two or three updates while it runs. Once Google Play approves Linger for
   everyone, the next release is 1.0: its release pull request bumps the
   version to 1.0.0, and once the tag is built, its Store package goes to
   Partner Center (`docs/releasing.md`, "The Microsoft Store"), public from
@@ -30,41 +30,11 @@ empties the list (`docs/releasing.md`).
 - **The Mac App Store doesn't wait for 1.0** (#1063, Matt, 2026-12-15): the
   Mac's first version there is 0.5.6, built from `main` (the 0.5.6 tag is
   older than the Mac app), on the iPhone app's page, for macOS 14 and later.
-  It was submitted on 2026-12-16 and is in Apple's review; 0.5.7 goes to the
-  Mac's TestFlight meanwhile, and the Mac's next version is submitted once
+  It was submitted on 2026-12-16 and is still in Apple's review, so nothing
+  else is sent for the Mac meanwhile, and its next version is submitted once
   Apple approves the first. Once it's live, the README and the user guide say
   a Mac gets Linger there, in place of "macOS builds from source" and "There
   are no macOS installers".
-- **The first screen says where to go without an invite** (#1095): a friend
-  who runs a server sends you one, and linger.im says how it works.
-- **Your voice comes back after a long mute** (#1098): on a computer, after
-  about 11 to 21 minutes muted, deafened, off the push-to-talk key or just
-  silent, nobody heard you until you left voice and joined again. It has been
-  so since 0.4.9. Only the person who was quiet needs the new version, and
-  servers don't need an update.
-- **Restart now says what it's doing** (#1097): on Windows and on Linux's
-  AppImage, .deb and .rpm, Linger says it's downloading, with a bar, then
-  installing, where the button was, and on Windows the installer's window shows
-  while Linger is closed. New versions are downloaded ahead, so there's less to
-  wait for. The version you update *from* is the one that shows it, so people
-  see it from the release after this one: say so in the notes.
-- **Update works on Fedora 45** (#1097): its `rpm` refused every update after
-  asking for the password. The fix is in the new version, so a copy already on
-  Fedora 45 installs this one by hand, once: download the .rpm and
-  `sudo dnf install` it. Older Fedoras update as before.
-- **20 more themes, in a drop-down** (#1105): Monokai, Dracula, Nord, Gruvbox,
-  Solarized, One Dark, Tokyo Night, Catppuccin, Rosé Pine, Everforest and
-  Kanagawa, with light versions of five of them, plus Matt's Omarchy Raiders,
-  Omarchy Things and Ozark. Thank **@Gleasonmt** for Thunder Tassels. The arrow
-  keys try each one on, and nobody's theme changes unless they pick another.
-- **Send a friend your theme** (#1106): Save as a file, under the Theme list on a
-  computer, puts it in Downloads. Open a theme file, on a computer or a phone,
-  shows how it looks before you keep it, and offers readable shades for any
-  colors that are too hard to read.
-- **Make your own theme** (#1107), on a computer: Make your own, under the Theme
-  list. Start from any theme and change the colors, and the whole app changes as
-  you do. Linger says when one is too hard to read and offers the closest that
-  isn't. Save it under a name, and change it again whenever you like.
 
 ## Written down, not planned
 
