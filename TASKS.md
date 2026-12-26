@@ -35,6 +35,9 @@ empties the list (`docs/releasing.md`).
   Apple approves the first. Once it's live, the README and the user guide say
   a Mac gets Linger there, in place of "macOS builds from source" and "There
   are no macOS installers".
+- **A server in your list opens the way you left it** (#1113): with several
+  servers, fold People (or any heading) inside one, fold the server, and it's
+  still folded when you open it again. It used to forget every time.
 
 ## Written down, not planned
 

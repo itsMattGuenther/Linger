@@ -7,7 +7,7 @@ import { lineProblem } from "../../core/you";
 import { Icon, IconButton, MarkerCluster, Menu, type MenuAnchor, type MenuCloseReason, type MenuItem, Name, TextField, useHold, VoiceGlyph } from "../../kit";
 import { markerFor } from "../markers";
 import { boxOf, HeldSheet } from "./HeldSheet";
-import { bodyActions, ServerBody, type ServerBodyActions } from "./ServerBody";
+import { bodyActions, type Fold, ServerBody, type ServerBodyActions } from "./ServerBody";
 import "./ServerSection.css";
 
 /** One server, as the list with several servers shows it. */
@@ -59,9 +59,11 @@ export const ServerSection = memo(function ServerSection({
   listing,
   index,
   folded,
+  headings,
   first,
   last,
   onToggle,
+  onFold,
   onQuiet,
   onMove,
   onProfile,
@@ -71,6 +73,8 @@ export const ServerSection = memo(function ServerSection({
   /** Its place in your order, for ids. */
   index: number;
   folded: boolean;
+  /** Which headings inside it are folded. */
+  headings: ReadonlySet<Fold>;
   first: boolean;
   last: boolean;
   /**
@@ -78,6 +82,7 @@ export const ServerSection = memo(function ServerSection({
    * a section is drawn again only when its own server changes (#533).
    */
   onToggle: (server: string, index: number) => void;
+  onFold: (server: string, heading: Fold) => void;
   onQuiet?: (server: string, quiet: boolean) => void;
   onMove?: (server: string, by: -1 | 1) => void;
   /** Settings → Profile for who you are on this server (#719). */
@@ -227,7 +232,10 @@ export const ServerSection = memo(function ServerSection({
       {folded ? null : (
         <div id={bodyId} className="nx-srv-body">
           <ServerBody
+            server={id}
             model={listing.model}
+            folded={headings}
+            onFold={onFold}
             speaking={listing.speaking}
             idPrefix={`s${index}-`}
             serverName={name}

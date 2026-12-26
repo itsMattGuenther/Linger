@@ -96,7 +96,15 @@ export interface RoomPush {
   settings: () => void;
 }
 
-type Fold = "rooms" | "more" | "people" | "away" | "others" | "offline";
+/** A heading inside a server that folds. */
+export type Fold = "rooms" | "more" | "people" | "away" | "others" | "offline";
+
+/**
+ * What's folded in a server you haven't touched: Offline, the quiet rooms
+ * past eight (decision 22) and, on a big server, everyone you don't talk to
+ * (#197). Everything else starts open.
+ */
+export const STARTS_FOLDED: ReadonlySet<Fold> = new Set<Fold>(["offline", "more", "others"]);
 
 /**
  * The most dots a room's row shows (#197): a full raid looks full, still
@@ -115,9 +123,16 @@ const ROOM_DOTS = 16;
  * `idPrefix` keeps the ids inside unique when several servers share a window
  * (empty with one server); `serverName`, with several, says which server a
  * list or button belongs to, for assistive technology.
+ *
+ * Which headings are `folded` is the list's to hold, by `server`: with
+ * several servers a folded one's body isn't drawn, and anything held here
+ * would go with it (#1113).
  */
 export function ServerBody({
+  server,
   model,
+  folded,
+  onFold,
   speaking,
   idPrefix = "",
   serverName,
@@ -134,42 +149,34 @@ export function ServerBody({
   roomPush,
   showing = null,
 }: ServerBodyActions & {
+  /** The server's address, as the list files its folds. */
+  server: string;
   model: ListModel;
+  folded: ReadonlySet<Fold>;
+  /** Folds a heading, or opens it. The same function every time, so a heading isn't drawn again for nothing (#533). */
+  onFold: (server: string, fold: Fold) => void;
   /** Who is talking right now, for the voice glyphs. */
   speaking?: ReadonlySet<string>;
   idPrefix?: string;
   serverName?: string;
 }) {
-  // Offline, the quiet rooms past eight (decision 22) and, on a big server,
-  // everyone you don't talk to (#197) start folded; everything else starts open.
-  const [folded, setFolded] = useState<ReadonlySet<Fold>>(() => new Set<Fold>(["offline", "more", "others"]));
   // One line per person, a choice in Settings → Appearance (#197). The
   // phone's rows are sized for a thumb, so it keeps two.
   const phone = onPhone();
   const oneLine = useOneLine() && !phone;
   // The host or a co-host (#424): the ways from an empty place to Hosting.
   const host = hostsHere(model.me?.user);
-  const toggle = useCallback(
-    (fold: Fold) =>
-      setFolded((current) => {
-        const next = new Set(current);
-        if (next.has(fold)) next.delete(fold);
-        else next.add(fold);
-        return next;
-      }),
-    [],
-  );
   // One for each heading, the same every time, so a heading isn't drawn again for nothing (#533).
   const toggles = useMemo(
     (): Record<Fold, () => void> => ({
-      rooms: () => toggle("rooms"),
-      more: () => toggle("more"),
-      people: () => toggle("people"),
-      away: () => toggle("away"),
-      others: () => toggle("others"),
-      offline: () => toggle("offline"),
+      rooms: () => onFold(server, "rooms"),
+      more: () => onFold(server, "more"),
+      people: () => onFold(server, "people"),
+      away: () => onFold(server, "away"),
+      others: () => onFold(server, "others"),
+      offline: () => onFold(server, "offline"),
     }),
-    [toggle],
+    [onFold, server],
   );
   const open = (fold: Fold) => !folded.has(fold);
   const talking = (user: User) => speaking?.has(user.id) ?? false;

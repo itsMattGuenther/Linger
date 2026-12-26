@@ -458,6 +458,11 @@ Voice.
   of them at once, and you open the one you want. What you open or fold
   stays that way until Linger closes. The first server used to open by
   itself and push the others out of sight (#712).
+- **A server opens the way you left it** (#1113). Fold People inside it, fold
+  the server, and People is still folded when you open it again. That goes for
+  every heading, folded or opened, each server keeps its own, and like the
+  servers they're held until Linger closes. One you haven't touched opens with
+  Offline, More rooms and Everyone else folded.
 - **A folded server still shows its lights.** The header carries:
   - the server's color;
   - its name, bold when something inside is new;

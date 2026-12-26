@@ -4,7 +4,7 @@ import { minimizer } from "../../core/windowControls";
 import { Button, IconButton, TitleBar } from "../../kit";
 import { LogoMark } from "../LogoMark";
 import "./ListView.css";
-import { bodyActions, ServerBody, type ServerBodyActions } from "./ServerBody";
+import { bodyActions, type Fold, ServerBody, type ServerBodyActions, STARTS_FOLDED } from "./ServerBody";
 import { type BlockedListing, BlockedSection, type ServerListing, ServerSection } from "./ServerSection";
 import type { AwayNudge } from "./AwayNudge";
 import { type YouActions, YouCard } from "./YouCard";
@@ -164,10 +164,24 @@ export function ListView(props: ListViewProps) {
   const startsFolded = useCallback((id: string) => (folded ? folded.includes(id) : true), [folded]);
   const isFolded = (id: string) => chosen.get(id) ?? startsFolded(id);
   const toggle = useCallback((id: string) => setChosen((held) => new Map(held).set(id, !(held.get(id) ?? startsFolded(id)))), [startsFolded]);
+  // The headings you've folded or opened inside each server, held as long
+  // (#1113): a server opens the way you left it.
+  const [headings, setHeadings] = useState<ReadonlyMap<string, ReadonlySet<Fold>>>(new Map());
+  const headingsOf = (id: string) => headings.get(id) ?? STARTS_FOLDED;
+  const fold = useCallback(
+    (id: string, heading: Fold) =>
+      setHeadings((held) => {
+        const next = new Set(held.get(id) ?? STARTS_FOLDED);
+        if (!next.delete(heading)) next.add(heading);
+        return new Map(held).set(id, next);
+      }),
+    [],
+  );
 
   if (servers === undefined || (servers.length <= 1 && blocked.length === 0)) {
     const only: (OneServer | ServerListing) | undefined = servers === undefined ? props : servers[0];
     const name = only === undefined ? "Linger" : "serverName" in only ? only.serverName : only.name;
+    const id = only !== undefined && "id" in only ? only.id : "";
     return (
       <div className="nx-list" data-screen="list" data-rock={rocking}>
         <TitleBar leading={LOGO} actions={gear} onMinimize={minimize} onClose={onClose}>
@@ -179,7 +193,10 @@ export function ListView(props: ListViewProps) {
         <div className="nx-list-scroll">
           {only ? (
             <ServerBody
+              server={id}
               model={only.model}
+              folded={headingsOf(id)}
+              onFold={fold}
               speaking={only.speaking}
               {...bodyActions(only)}
             />
@@ -210,9 +227,11 @@ export function ListView(props: ListViewProps) {
             listing={listing}
             index={index}
             folded={isFolded(listing.id)}
+            headings={headingsOf(listing.id)}
             first={index === 0}
             last={index === servers.length - 1}
             onToggle={toggle}
+            onFold={fold}
             onQuiet={onQuiet}
             onMove={onMove}
             onProfile={onProfileOn}

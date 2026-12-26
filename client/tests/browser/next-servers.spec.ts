@@ -119,6 +119,61 @@ test("folds and unfolds by click and by keyboard, and each server's lists say wh
   expect(await opened(page)).toBe(`room:${LISBON}:l-fotos`);
 });
 
+test.describe("a server opens the way you left it (#1113)", () => {
+  const heading = (page: Page, server: string, label: string) =>
+    section(page, server).locator(".k-section-toggle").filter({ has: page.locator(".k-section-text", { hasText: new RegExp(`^${label}$`) }) });
+  /** Each heading that shows in an open server, top to bottom, and whether it's open. */
+  const headings = (page: Page, server: string) =>
+    section(page, server)
+      .locator(".k-section-toggle")
+      .evaluateAll((all) => all.map((node) => `${node.querySelector(".k-section-text")?.textContent}: ${node.getAttribute("aria-expanded") === "true" ? "open" : "folded"}`));
+  const foldAndOpen = async (page: Page, server: string) => {
+    await toggle(page, server).click();
+    await expect(section(page, server).locator(".nx-srv-body")).toHaveCount(0);
+    await toggle(page, server).click();
+    await expect(section(page, server).locator(".nx-srv-body")).toHaveCount(1);
+  };
+
+  test("every heading is as it was, folded or open, and no other server's changes", async ({ page }) => {
+    await open(page, "&many");
+    await toggle(page, "The Good Company").click();
+    await expect.poll(() => headings(page, "The Good Company")).toEqual(["Rooms: open", "More rooms: folded", "People: open", "Away: open", "Offline: folded"]);
+    // The three groups inside Rooms and People, each turned the other way.
+    for (const label of ["More rooms", "Away", "Offline"]) await heading(page, "The Good Company", label).click();
+    const turned = ["Rooms: open", "More rooms: open", "People: open", "Away: folded", "Offline: open"];
+    await expect.poll(() => headings(page, "The Good Company")).toEqual(turned);
+    await foldAndOpen(page, "The Good Company");
+    await expect.poll(() => headings(page, "The Good Company")).toEqual(turned);
+    // Then Rooms and People, which take the groups inside them out of sight.
+    for (const label of ["Rooms", "People"]) await heading(page, "The Good Company", label).click();
+    await foldAndOpen(page, "The Good Company");
+    await expect.poll(() => headings(page, "The Good Company")).toEqual(["Rooms: folded", "People: folded"]);
+
+    // A server you haven't touched opens as it always did.
+    await toggle(page, "Ashen Lanterns").click();
+    await expect.poll(() => headings(page, "Ashen Lanterns")).toEqual(["Rooms: open", "People: open", "Away: open", "Offline: folded"]);
+    // And folding a heading there leaves the first one alone, even once the two trade places.
+    await heading(page, "Ashen Lanterns", "Away").click();
+    await page.getByRole("button", { name: "Ashen Lanterns options" }).click();
+    await page.getByRole("menuitem", { name: "Move up" }).click();
+    await expect(page.locator(".nx-srv-name").first()).toHaveText("Ashen Lanterns");
+    for (const server of ["Ashen Lanterns", "The Good Company"]) await foldAndOpen(page, server);
+    await expect.poll(() => headings(page, "Ashen Lanterns")).toEqual(["Rooms: open", "People: open", "Away: folded", "Offline: folded"]);
+    await expect.poll(() => headings(page, "The Good Company")).toEqual(["Rooms: folded", "People: folded"]);
+    for (const label of ["Rooms", "People"]) await heading(page, "The Good Company", label).click();
+    await expect.poll(() => headings(page, "The Good Company")).toEqual(turned);
+  });
+
+  test("Everyone else, on a big server, stays open too", async ({ page }) => {
+    await open(page, "&raid");
+    await toggle(page, "The Good Company").click();
+    await expect(heading(page, "The Good Company", "Everyone else")).toHaveAttribute("aria-expanded", "false");
+    await heading(page, "The Good Company", "Everyone else").click();
+    await foldAndOpen(page, "The Good Company");
+    await expect(heading(page, "The Good Company", "Everyone else")).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
 test("the server menu: your profile there, Quiet, and moving a server up and down, with focus back on its button", async ({ page }) => {
   await open(page);
   const menuButton = (name: string) => page.getByRole("button", { name: `${name} options` });
