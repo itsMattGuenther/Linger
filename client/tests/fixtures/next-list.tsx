@@ -10,7 +10,8 @@
  * `?servers`: the prototype's three servers (next/servers.ts), all folded
  * as the app starts them (#712); `&first` opens the first and leaves the
  * others folded, `&open` opens them all, `&quiet` makes Ashen Lanterns quiet, `&awayfail` has Casa da
- * Ribeira refuse to save an away message.
+ * Ribeira refuse to save an away message. `&many` and `&raid` go to The Good
+ * Company: fifteen rooms, and raid night.
  *
  * `?away`: you're away; `&back` has you back at the computer, still away
  * (#392).
@@ -432,7 +433,8 @@ const NAMES: Record<string, { name: string; accent: string }> = {
 /** The prototype's three servers, each with its own you, in an order you can change. */
 function Servers() {
   const [states, setStates] = useState<Record<string, GatewayState>>(() => ({
-    [SERVER]: state,
+    // `many` is `state` with what the page's other options add: `&many`'s rooms, say.
+    [SERVER]: many,
     [GUILD]: guild(serverState(GUILD)),
     // `&waiting`: Casa da Ribeira hasn't said who you are yet.
     [LISBON]: query.has("waiting") ? serverState(LISBON) : lisbon(serverState(LISBON)),
