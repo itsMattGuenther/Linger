@@ -257,9 +257,12 @@ site's README says how to build it and retake a picture locally.
 - **What's new.** Read the release notes with one question: would somebody
   deciding whether to try Linger want to see this? A new kind of thing (the
   phone app, voice messages, co-hosts) gets a line on the page, and, if it has
-  a screen of its own, a part of the tour: a scene in `shots/shoot.mjs` and a
-  tab in `site/index.html`. Fixes, polish and anything a visitor wouldn't
-  notice get nothing, and most releases need nothing.
+  a screen of its own, a picture beside it: a scene in `shots/shoot.mjs` and an
+  `<img data-shot>` in `site/index.html`. Fixes, polish and anything a visitor
+  wouldn't notice get nothing, and most releases need nothing.
+- **The themes at the top of the page.** Their colors and how many there are
+  come out of the app by themselves. Pick a light one and a dark one in the
+  preview: the whole page changes with them.
 - **The words stay true.** Something that moved, was renamed or was cut comes
   out of `site/index.html` and `site/llms.txt`, as it would out of the README.
 - **The video.** The description says which version it was recorded on. When
