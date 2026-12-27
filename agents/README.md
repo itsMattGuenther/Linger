@@ -37,12 +37,11 @@ On any Linux or Mac, with or without Linger installed, this does the same:
 curl -fsSL https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/link-skills.sh | bash
 ```
 
-Either script links the skills into the skills folder of each agent it
+Either way the script links the skills into the skills folder of each agent it
 finds (`~/.claude/skills`, `~/.codex/skills`, `~/.pi/agent/skills`) and into
-the shared `~/.agents/skills`. Nothing else is
-changed, and a skill you copied or linked there yourself stays as it is. If you work inside a
-clone of this repository, you can also point your agent straight at
-`agents/skills/`.
+the shared `~/.agents/skills`. Nothing else is changed, and a skill you copied
+or linked there yourself stays as it is. If you work inside a clone of this
+repository, you can also point your agent straight at `agents/skills/`.
 
 Then ask in plain words: "Linger keeps crashing when I open it, can you look
 into it and help me report it?"

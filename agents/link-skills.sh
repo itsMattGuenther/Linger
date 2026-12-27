@@ -8,9 +8,9 @@
 # Uses the copies that came with Linger if a package put them on this computer
 # (Arch: /usr/share/linger/agents/skills; .deb and .rpm:
 # /usr/lib/Linger/agent_skills); otherwise downloads every skill there is into
-# ~/.local/share/linger. Then
-# links each skill into the skills folder of every agent you have: Claude Code
-# (~/.claude), Codex (~/.codex), pi (~/.pi) and the shared ~/.agents folder.
+# ~/.local/share/linger. Then links each skill into the skills folder of every
+# agent you have: Claude Code (~/.claude), Codex (~/.codex), pi (~/.pi) and the
+# shared ~/.agents folder.
 # Nothing else is touched: a skill you copied or linked there yourself stays as
 # it is. Running it again brings the newest skills and refreshes the links.
 # Undo: delete the links it lists.
@@ -65,7 +65,7 @@ for target in "${targets[@]}"; do
       case "$(readlink "$there" || true)" in
         "/usr/share/linger/agents/skills/$skill" | "/usr/lib/Linger/agent_skills/$skill" | "$local_copy/$skill") ;;
         *)
-          echo "left $there alone: this script didn't put it there"
+          echo "left $there alone: this script didn't put it there. To use the current one, move yours away and run this again."
           continue
           ;;
       esac

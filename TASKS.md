@@ -26,7 +26,9 @@ empties the list (`docs/releasing.md`).
   Partner Center (`docs/releasing.md`, "The Microsoft Store"), public from
   the start. Once the listing is live, the README and the user guide point
   Windows users to it, and the notes say how somebody on the download moves
-  over.
+  over. The guide's "If you use an AI agent" gets a row for the Store's copy
+  too: it holds the skills, but in a folder Windows keeps closed, so it points
+  to them on GitHub (#1120).
 - **The Mac App Store doesn't wait for 1.0** (#1063, Matt, 2026-12-15): the
   Mac's first version there is 0.5.6, built from `main` (the 0.5.6 tag is
   older than the Mac app), on the iPhone app's page, for macOS 14 and later.
