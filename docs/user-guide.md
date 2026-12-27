@@ -1700,7 +1700,8 @@ To install a skill, copy its whole folder into your agent's skills folder. For
 Claude Code that's `~/.claude/skills`, and for Codex it's `~/.agents/skills`
 (`~` is your home folder, `C:\Users\<you>` on Windows). The `README.md` beside
 the skills says the same. On Arch and Omarchy, `linger-agent-skills` in a
-terminal does it for every agent you have.
+terminal links them into every agent you have, and leaves alone any you copied
+there yourself.
 
 An AppImage has no install folder. This takes the skills out of it, into
 `squashfs-root/usr/lib/Linger/agent_skills` in the folder you're in (use your

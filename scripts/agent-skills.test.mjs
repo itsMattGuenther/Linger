@@ -73,25 +73,34 @@ test("link-skills.sh links every skill in the project, by no list of its own, an
     assert.equal(readlinkSync(join(home, folder, "linger-new")), join(local, "linger-new"));
   }
 
-  // A download that fails keeps what was there, and leaves nothing behind.
+  // A download that fails keeps what was there.
   writeFileSync(join(home, "offline"), "");
   assert.notEqual(run().status, 0);
   assert.deepEqual(problems(local, upstream), []);
-  assert.deepEqual(readdirSync(dirname(local)), ["skills"]);
   rmSync(join(home, "offline"));
 
-  // A copy somebody made stays theirs; a skill dropped since goes, links too;
-  // somebody's own broken link isn't ours to remove.
+  // Somebody's own copy and own link stay theirs. A skill dropped since isn't linked again.
   const copy = join(home, ".claude/skills/linger-report");
+  const own = join(home, ".claude/skills/linger-contribute");
   rmSync(copy);
   mkdirSync(copy);
   writeFileSync(join(copy, "SKILL.md"), "mine");
-  symlinkSync("/nowhere", join(home, ".claude/skills/theirs"));
+  rmSync(own);
+  symlinkSync(home, own);
+  rmSync(join(home, ".claude/skills/linger-new"));
   rmSync(join(upstream, "linger-new"), { recursive: true });
+  writeFileSync(join(upstream, "linger-report/SKILL.md"), "newer");
   const again = run();
   assert.equal(again.status, 0, again.stderr);
-  assert.match(again.stdout, /skipped .*linger-report: it's a copy/);
+  assert.match(again.stdout, /left .*linger-report alone/);
   assert.deepEqual(readdirSync(copy), ["SKILL.md"]);
-  assert.deepEqual(linked(".agents/skills"), skills.filter((skill) => skill !== "linger-new"));
-  assert.deepEqual(linked(".claude/skills"), [...skills.filter((skill) => skill !== "linger-new"), "theirs"]);
+  assert.equal(readlinkSync(own), home);
+  assert.deepEqual(linked(".claude/skills"), skills.filter((skill) => skill !== "linger-new"));
+  assert.equal(readFileSync(join(home, ".agents/skills/linger-report/SKILL.md"), "utf8"), "newer");
+});
+
+test("the user guide's AppImage command is the one package-check.yml runs", () => {
+  const command = "--appimage-extract 'usr/lib/Linger/agent_skills/*'";
+  for (const path of ["docs/user-guide.md", ".github/workflows/package-check.yml"])
+    assert.ok(readFileSync(join(ROOT, path), "utf8").includes(command), path);
 });

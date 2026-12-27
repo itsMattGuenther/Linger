@@ -11,7 +11,8 @@
 # ~/.local/share/linger. Then
 # links each skill into the skills folder of every agent you have: Claude Code
 # (~/.claude), Codex (~/.codex), pi (~/.pi) and the shared ~/.agents folder.
-# Nothing else is touched, and running it again just refreshes the links.
+# Nothing else is touched: a skill you copied or linked there yourself stays as
+# it is. Running it again brings the newest skills and refreshes the links.
 # Undo: delete the links it lists.
 set -euo pipefail
 
@@ -25,24 +26,24 @@ for packaged in /usr/share/linger/agents/skills /usr/lib/Linger/agent_skills; do
     break
   fi
 done
+current=$source_dir
 if [ -z "$source_dir" ]; then
   source_dir=$local_copy
   echo "Downloading the skills to $source_dir"
   # The project's whole archive (about 16 MB), keeping only the skills, so
   # there's no list of them here to fall behind. GitHub's API could list them,
-  # but it refuses a shared address after 60 questions an hour. The old copy
-  # goes only once the new one is whole, and a skill that was dropped goes
-  # with it.
-  mkdir -p "$(dirname "$source_dir")"
-  fresh=$(mktemp -d "$(dirname "$source_dir")/.skills.XXXXXX")
+  # but it refuses a shared address after 60 questions an hour.
+  fresh=$(mktemp -d)
   trap 'rm -rf "$fresh"' EXIT
   curl -fsSL "$archive" | tar -xzf - -C "$fresh" --strip-components=2 Linger-main/agents/skills
-  rm -rf "$source_dir"
-  mv "$fresh/skills" "$source_dir"
+  mkdir -p "$source_dir"
+  cp -R "$fresh/skills/." "$source_dir/"
+  current=$fresh/skills
 fi
 
+# The skills there are now: an older download can hold one dropped since.
 skills=()
-for skill in "$source_dir"/*/SKILL.md; do
+for skill in "$current"/*/SKILL.md; do
   skills+=("$(basename "$(dirname "$skill")")")
 done
 
@@ -56,21 +57,21 @@ targets+=("$HOME/.agents/skills")
 
 for target in "${targets[@]}"; do
   mkdir -p "$target"
-  # Links this script made to a skill that's gone since.
-  for link in "$target"/*; do
-    if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$source_dir"/* ]]; then
-      rm "$link"
-      echo "removed $link: that skill is gone"
-    fi
-  done
   for skill in "${skills[@]}"; do
-    # A folder somebody copied there is theirs: a link would land inside it.
-    if [ -e "$target/$skill" ] && [ ! -L "$target/$skill" ]; then
-      echo "skipped $target/$skill: it's a copy, not a link. Delete it and run this again to link the current one."
-      continue
+    # Only what this script put there is its to replace: a folder or a link
+    # of somebody's own stays, whatever it is.
+    there="$target/$skill"
+    if [ -e "$there" ] || [ -L "$there" ]; then
+      case "$(readlink "$there" || true)" in
+        "/usr/share/linger/agents/skills/$skill" | "/usr/lib/Linger/agent_skills/$skill" | "$local_copy/$skill") ;;
+        *)
+          echo "left $there alone: this script didn't put it there"
+          continue
+          ;;
+      esac
     fi
-    ln -sfn "$source_dir/$skill" "$target/$skill"
-    echo "linked $target/$skill"
+    ln -sfn "$source_dir/$skill" "$there"
+    echo "linked $there"
   done
 done
 echo "Done. Ask your agent to report a Linger problem, or to fix one and open a PR."

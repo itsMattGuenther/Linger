@@ -39,7 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/
 
 Either script links the skills into the skills folder of each agent it
 finds (`~/.claude/skills`, `~/.codex/skills`, `~/.pi/agent/skills`) and into
-the shared `~/.agents/skills`. Nothing else is changed. If you work inside a
+the shared `~/.agents/skills`. Nothing else is
+changed, and a skill you copied or linked there yourself stays as it is. If you work inside a
 clone of this repository, you can also point your agent straight at
 `agents/skills/`.
 
