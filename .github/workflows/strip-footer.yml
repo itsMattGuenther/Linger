@@ -11,13 +11,16 @@ name: strip footer
 # ordinary comments are covered. pull_request_target would reach the
 # description, but GitHub blocks that event on public repositories unless a
 # policy lets it back in, and this isn't worth loosening one for.
+#
+# Nor does GitHub start pull_request while the branch conflicts with its base,
+# so a push (synchronize) looks again once it doesn't.
 on:
   issues:
     types: [opened, edited]
   issue_comment:
     types: [created, edited]
   pull_request:
-    types: [opened, edited]
+    types: [opened, edited, reopened, synchronize]
   pull_request_review:
     types: [submitted, edited]
   pull_request_review_comment:

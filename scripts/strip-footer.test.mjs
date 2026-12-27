@@ -1,5 +1,6 @@
 // node --test scripts/strip-footer.test.mjs
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { clean, stripFooter } from "./strip-footer.mjs";
 
@@ -73,5 +74,17 @@ test("an issue may end up empty; a comment or a review can't, so it gets a place
   ]) {
     assert.deepEqual(body(path, FOOTER), [words]);
     assert.deepEqual(body(path, ` ${FOOTER}`), [words]);
+  }
+});
+
+// GitHub refuses to start one on a public repository unless a policy allows it,
+// and nothing here would say so: this workflow's first run failed that way.
+test("no workflow uses pull_request_target", () => {
+  const folder = new URL("../.github/workflows/", import.meta.url);
+  const files = readdirSync(folder).filter((name) => /\.ya?ml$/.test(name));
+  assert.ok(files.includes("strip-footer.yml"));
+  for (const name of files) {
+    const code = readFileSync(new URL(name, folder), "utf8").replace(/(^|\s)#.*$/gm, "");
+    assert.ok(!code.includes("pull_request_target"), name);
   }
 });
