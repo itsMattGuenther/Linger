@@ -38,21 +38,22 @@ Happens: every time / sometimes / once.
 
 ## Where
 
-- Linger: <version>, installed as <Windows .exe/.msi | AppImage | .deb | .rpm | Arch/Omarchy package>
+- Linger: <version>, installed from <Windows .exe | Windows .msi | Microsoft Store | Arch / Omarchy package | Linux AppImage | Linux .deb | Linux .rpm | Mac App Store | iPhone, App Store | iPhone, TestFlight | Android, Google Play | Android, .apk from the release page | Built from source>
   (for an AppImage, say how the version was checked; the file name can be stale)
 - OS: <name and version>
+- Phone only: <model>, <the phone's text size and Linger's, if it's a layout problem>
 - Linux only: <desktop or window manager>, <Wayland | X11>
-- Graphics: <GPU(s) from lspci; say if there are two>, driver <version>, Mesa <version>;
-  WebKitGTK <version> for a package install
-- Launched by: <menu entry's Exec= line, if it sets any variables>
+- Graphics, on a computer: <GPU(s); say if there are two>, driver <version>, Mesa <version> on Linux;
+  WebKitGTK <version> for a Linux package, WebView2 <version> on Windows
+- Linux only, launched by: <menu entry's Exec= line, if it sets any variables>
 - Interface scale: <if it's a layout problem>
 - Voice only: <devices>, <home | office | public wifi network>
 
 ## Evidence
 
 <Exact error text, crash signal, when and how often it happened (from
-coredumpctl / journalctl), what ~/.local/state/linger/ held, trimmed command
-output. Screenshots or a recording, cropped to the problem. Nothing private.>
+coredumpctl / journalctl on Linux, Windows' Application log, or a phone's or
+Mac's crash record), what ~/.local/state/linger/ held, trimmed command output. Screenshots or a recording, cropped to the problem. Nothing private.>
 
 ## Related
 
@@ -70,8 +71,8 @@ Read the draft once more for:
 - message text, other people's names or statuses
 - server addresses, invite or setup links, tokens
 - which windows or apps anybody has open
-- usernames, home paths, hostnames, UIDs, machine IDs, boot IDs and core-dump
-  paths in pasted output
+- usernames, home paths, hostnames, UIDs, machine and phone IDs, boot IDs and
+  core-dump paths in pasted output
 - any line naming an AI tool or model as author or helper
 
 Remove every one of them, then show the user the exact title and body.

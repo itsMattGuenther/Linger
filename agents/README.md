@@ -4,7 +4,8 @@ Two plain-text instruction files for AI coding agents such as Claude Code or
 Codex, if you use one. They let your agent help with Linger the way the
 project needs:
 
-- **`linger-report`**: when something goes wrong with Linger, your agent works
+- **`linger-report`**: when something goes wrong with Linger, on a computer or
+  a phone, your agent works
   out whether it's really Linger's problem, collects what a report needs, looks
   for an existing issue, and drafts a GitHub issue with nothing private in it.
   It shows you every word and files nothing unless you say yes.

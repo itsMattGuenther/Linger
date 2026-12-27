@@ -5,7 +5,8 @@ description: >
   friends) and, with the user's OK, turn it into a good GitHub issue on
   itsMattGuenther/Linger. Use when the user says Linger crashed, won't open,
   lags, looks wrong, can't connect, has no sound, or asks to report a Linger
-  bug or suggest a Linger feature. Covers telling Linger's bugs apart from the
+  bug or suggest a Linger feature, on Windows, Linux, a Mac, an Android phone
+  or an iPhone. Covers telling Linger's bugs apart from the
   OS, the window manager, the GPU driver or a self-hosted server's setup;
   collecting what a report needs; searching existing issues, including fixes
   that aren't released yet; and drafting the issue without anything private.
@@ -42,15 +43,18 @@ and never send messages or change settings for them.
 
 ## 2. Is it Linger's problem?
 
-Be strict. Linger is a desktop app (Tauri: a Rust program that draws its window
-with WebKitGTK on Linux and WebView2 on Windows) talking to a server somebody
-hosts. Plenty of what goes wrong around it is not Linger's to fix.
+Be strict. Linger is an app for Windows, Linux, Mac, Android and iPhone,
+talking to a server somebody hosts. It's one Tauri app everywhere: a Rust
+program that draws its window with the system's web engine (WebView2 on
+Windows, WebKitGTK on Linux, WebKit on a Mac and an iPhone, Android System
+WebView on Android). Plenty of what goes wrong around it is not Linger's to fix.
 
 The best single test: **what changed?** If the system didn't change and Linger
 did (an update this morning), it's very likely Linger's. If a GPU driver,
 Mesa, WebKit or the desktop updated and Linger didn't, suspect those first.
 On Arch-based systems, `grep -E 'upgraded|installed' /var/log/pacman.log | tail -50`
-shows recent package changes; on Debian/Ubuntu, `/var/log/apt/history.log`.
+shows recent package changes; on Debian/Ubuntu, `/var/log/apt/history.log`. On
+Windows and phones, ask whether the system updated.
 
 | Symptom | Usually | Check |
 |---|---|---|
@@ -69,6 +73,10 @@ think it may not be Linger's.
 
 ## 3. Collect what a report needs
 
+**Which device is it?** Ask first, and don't assume it's the one you're
+running on. For a phone, or any other computer, ask the person instead of
+running commands: what this computer says is about the wrong device.
+
 Run only read-only commands, and **say what each one is for before you run
 it**. Times from `ls`, `coredumpctl` and `journalctl` are local; GitHub's
 (`gh release list`, `mergedAt`) are UTC. Convert before comparing them.
@@ -86,10 +94,14 @@ while the packages use the system's.
   `vX.Y.Z` release published before the file's change time
   (`ls -l --time-style=full-iso`) is the *likely* version; say in the report
   that it was worked out this way.
-- Windows: Settings → Account & App → Updates, or Apps & features.
+- Windows: Settings → Account & App → Updates, or, without opening Linger, the
+  command under *Windows* below.
+- Mac: Settings → Account & App → Updates.
+- A phone: *A phone*, below.
 
 **The computer.**
-- Windows: `winver`. Linux: `cat /etc/os-release`.
+- Windows: under *Windows* below. Linux: `cat /etc/os-release`. Mac:
+  `sw_vers`, and `uname -m` for the kind of processor.
 - Linux desktop and session: `echo $XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE`
 - Graphics: `lspci | grep -iE 'vga|3d|display'`. Note machines with two GPUs
   (a laptop or desktop with integrated and dedicated graphics). For graphics
@@ -113,6 +125,101 @@ recording for anything visual or timing-related, cropped to the problem.
 **For voice:** which microphone and speakers, what kind of network each
 person was on (home, office, public wifi), and whether it's everyone or one
 person.
+
+### A phone
+
+You're almost always on another device, so ask the person, in one message:
+
+1. **Which phone**: the model, such as "iPhone 15" or "Pixel 8".
+2. **Its system version.** iPhone: **Settings → General → About**. Android:
+   **Settings → About phone**.
+3. **Linger's version**: in Linger, **Settings → Account & App → This Phone**.
+4. **Where Linger was installed from**: the App Store or TestFlight on an
+   iPhone; Google Play or the `.apk` from the release page on Android; or a
+   copy somebody built.
+
+Then what fits the problem:
+
+- Something that looks wrong: a screenshot, cropped, with no conversation in
+  it. Also the phone's own text size and Linger's **Text size** (Settings →
+  Appearance), which add up.
+- Something about the network: Wi-Fi or mobile data, and whether the other one
+  works.
+- Notifications: whether they're on in Linger (Settings → Notifications) and
+  allowed in the phone's own settings, and whether Linger was open somewhere
+  else at the time: a phone stays quiet while the person is using Linger on
+  another device.
+- A tap or gesture: exactly what they pressed, for how long, and whether it's
+  the same with the phone's own zoom or screen reader off, if they use one.
+
+**A crash on an iPhone** leaves a record in **Settings → Privacy & Security →
+Analytics & Improvements → Analytics Data**, in entries that start with
+`Linger`. Ask only whether there is one, and its date and time, which are in
+its name. That list names the phone's other apps too, so don't ask for a
+picture of it, and never put a whole record in an issue: it holds ids for the
+phone. If the person opens Linger's, the lines that help are the ones naming
+the `exception` and the `termination` reason. Android has no such list for
+people to read: the date and time, and what was on the screen, are enough.
+Don't have anybody turn on developer options for a report.
+
+### Windows
+
+These are PowerShell, need no administrator, and print only Linger's own lines.
+
+**Version, and which installer.** A `PSChildName` of `Linger` is the `.exe`; an
+id in braces is the `.msi`:
+
+```powershell
+Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Linger' | Format-List DisplayVersion, PSChildName
+```
+
+Nothing printed means neither installer: look for the Microsoft Store's copy
+with `Get-AppxPackage *Linger* | Format-List Version`. The Store adds a fourth
+number to it: `1.0.0.0` there is Linger 1.0.0.
+
+**Windows and the graphics card:**
+
+```powershell
+Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version
+Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion
+```
+
+**WebView2**, the part of Windows that draws Linger's window, for a window
+that is blank, or won't open:
+
+```powershell
+Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue | Format-List pv
+```
+
+**A crash or a freeze.** Windows writes both in its Application log. This asks
+the log for Linger's alone, newest first. The program is `linger-client.exe`
+from the `.exe` installer and `Linger.exe` from the `.msi`:
+
+```powershell
+Get-WinEvent -LogName Application -MaxEvents 10 -FilterXPath "*[System[Provider[@Name='Application Error' or @Name='Application Hang']] and EventData[Data='linger-client.exe' or Data='Linger.exe']]" | Format-List TimeCreated, Id, Message
+```
+
+- `1000` is a crash and `1002` is a freeze Windows gave up on. For a report,
+  keep the time, the version, the *faulting module name*, the *exception code*
+  and the *fault offset*.
+- "No events were found" is not an error: Windows recorded none. The app can still have
+  closed by itself: say in the report that there was no record.
+- **Privacy:** that log names every program that ever crashed here. Always ask
+  it with the filter above. Don't open Event Viewer or Reliability Monitor and
+  read down the list, and don't ask for a picture of either: which apps
+  somebody runs is exactly what Linger promises never to report. The *faulting
+  application path* can hold the person's Windows user name, so leave the
+  paths out.
+- Crashes of `msedgewebview2.exe` are WebView2's, which many apps share. The
+  record doesn't say whose it was, so don't count one as Linger's.
+- Never attach a crash dump (`.dmp`): it is a copy of the app's memory and can
+  hold messages and tokens.
+
+### A crash on a Mac
+
+`ls ~/Library/Logs/DiagnosticReports | grep -i '^linger'` lists Linger's crash
+records and no other app's. As on an iPhone, take the exception and termination
+lines, never the whole file.
 
 ### Crashes and "won't open" on Linux
 
@@ -184,7 +291,7 @@ gh issue view <number> --repo itsMattGuenther/Linger --json title,state,body,com
 ```
 
 Search words that work: the error text, `crash`, `launch`, `GBM`, `NVIDIA`,
-`Wayland`, the version number, and the component (`voice`, `composer`,
+`Wayland`, `iPhone`, `iOS`, `Android`, `Windows`, the version number, and the component (`voice`, `composer`,
 `search`, `upload`). Phrases like "won't open" rarely match.
 
 Read the issue body, not just the comments: `gh issue view --comments` prints
@@ -220,8 +327,8 @@ it themselves after seeing it:
 - the server's address, invite links, setup links, tokens or passwords
 - **what windows or applications anybody has open** (Linger's own hard rule: it
   never reports this, and neither may a report about it)
-- usernames, home-folder paths, hostnames, UIDs, machine IDs, boot IDs, and
-  core-dump storage paths from command output; replace them with `<user>`, `~`
+- usernames, home-folder paths, hostnames, UIDs, machine and phone IDs, boot
+  IDs, and core-dump storage paths from command output; replace them with `<user>`, `~`
   or `<host>`, or leave them out
 - core dumps, full logs, or screenshots showing other people's conversations
 
@@ -264,7 +371,7 @@ file, tell them in plain words:
   update;
 - anything that helps meanwhile, such as a workaround in the issue or in the
   user guide's troubleshooting **for the version they run**:
-  `https://github.com/itsMattGuenther/Linger/blob/v<version>/docs/user-guide.md#appimage-troubleshooting`.
+  `https://github.com/itsMattGuenther/Linger/blob/v<version>/docs/user-guide.md`.
   The guide on `main` may describe fixes that aren't released yet. Mark any
   workaround "untested" unless you tested it.
 
