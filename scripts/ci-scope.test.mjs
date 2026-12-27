@@ -43,7 +43,8 @@ test("the iPhone check runs for the app's page and shell, and for its own workfl
 });
 test("the packaged audio and video checks' own files rebuild only the packages", () => {
   for (const path of ["scripts/linux-audio-check.py", "scripts/video-runtime-probe.js", "scripts/fixtures/tone-h264-aac.mp4",
-    "scripts/appimage-ffmpeg.sh", "scripts/appimage-ffmpeg-check.sh", "scripts/appimage-fetch.sh", "scripts/appimage-fetch-test.sh"])
+    "scripts/appimage-ffmpeg.sh", "scripts/appimage-ffmpeg-check.sh", "scripts/appimage-fetch.sh", "scripts/appimage-fetch-test.sh",
+    "scripts/agent-skills.mjs", "scripts/agent-skills.test.mjs"])
     assert.deepEqual(active([path]), ["packages"], path);
 });
 test("the startup measurement is run by hand, and only its own tests run for it", () => {

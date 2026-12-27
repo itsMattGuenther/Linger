@@ -192,6 +192,9 @@ files are shared by everyone working on it.
   (the hard rules, branch names, `scripts/check.sh`, PR linking, review
   catches), change them in the same commit. Keep the
   `.github/ISSUE_TEMPLATE/` forms in step with what `linger-report` collects.
+  Every desktop package carries the folder whole, as `agent_skills` (#1120),
+  so a new skill needs no packaging change, and whatever is put in the folder
+  ships.
 
 ## The README
 

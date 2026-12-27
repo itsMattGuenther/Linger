@@ -18,20 +18,26 @@ sends anything anywhere on its own.
 
 ## Getting them
 
-On Arch or Omarchy with the Linger package, they're already installed in
-`/usr/share/linger/agents/skills`. Link them into your agents with:
+They come with Linger on a computer, in a folder called `agent_skills` inside
+the folder Linger is installed in. The
+[user guide](../docs/user-guide.md#if-you-use-an-ai-agent) says where that is
+on each system. Copy a skill's folder into your agent's skills folder, and
+that's it.
+
+On Arch or Omarchy, they're in `/usr/share/linger/agents/skills`, and one
+command links them into every agent you have:
 
 ```bash
 linger-agent-skills
 ```
 
-Anywhere else:
+On any Linux or Mac, with or without Linger installed, this does the same:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/link-skills.sh | bash
 ```
 
-Either way the script links the skills into the skills folder of each agent it
+Either script links the skills into the skills folder of each agent it
 finds (`~/.claude/skills`, `~/.codex/skills`, `~/.pi/agent/skills`) and into
 the shared `~/.agents/skills`. Nothing else is changed. If you work inside a
 clone of this repository, you can also point your agent straight at

@@ -38,6 +38,10 @@ empties the list (`docs/releasing.md`).
 - **A server in your list opens the way you left it** (#1113): with several
   servers, fold People (or any heading) inside one, fold the server, and it's
   still folded when you open it again. It used to forget every time.
+- **Skills for your AI agent come with Linger** (#1120): if you run an agent
+  such as Claude Code or Codex, look for a folder called `agent_skills` where
+  Linger is installed, and copy the skills you want into your agent. Linger
+  doesn't use them itself. The user guide says where the folder is.
 
 ## Written down, not planned
 

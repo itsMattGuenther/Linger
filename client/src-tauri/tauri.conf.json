@@ -55,6 +55,9 @@
     "homepage": "https://linger.im",
     "targets": ["deb", "rpm", "appimage", "msi", "nsis", "app", "dmg"],
     "createUpdaterArtifacts": true,
+    "resources": {
+      "../../agents/skills": "agent_skills"
+    },
     "linux": {
       "appimage": {
         "bundleMediaFramework": true,

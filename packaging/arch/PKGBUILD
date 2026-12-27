@@ -41,17 +41,13 @@ optdepends=('gnome-keyring: remember sign-ins between launches'
             "pipewire-audio: share the computer's sound with your screen")
 options=('!strip' '!debug')
 # The agent skills (#147) come from agents/ in this repository;
-# build-repo.sh copies them next to this file under these names.
+# build-repo.sh packs agents/skills/ whole, so a new skill needs nothing here.
 source=("Linger_${pkgver}_amd64.deb::${url}/releases/download/v${pkgver}/Linger_${pkgver}_amd64.deb"
         'linger.desktop'
-        'linger-report.SKILL.md'
-        'linger-report.reporting.md'
-        'linger-contribute.SKILL.md'
+        'agent-skills.tar.gz'
         'link-skills.sh')
 # build-repo.sh replaces these with real checksums (makepkg -g).
 sha256sums=('SKIP'
-            'SKIP'
-            'SKIP'
             'SKIP'
             'SKIP'
             'SKIP')
@@ -72,11 +68,12 @@ package() {
   install -Dm644 "$srcdir/linger.desktop" "$pkgdir/usr/share/applications/linger.desktop"
 
   # Skills for people's own coding agents (agents/README.md). Nothing links
-  # them into an agent until the user runs linger-agent-skills.
-  local skills="$pkgdir/usr/share/linger/agents/skills"
-  install -Dm644 "$srcdir/linger-report.SKILL.md" "$skills/linger-report/SKILL.md"
-  install -Dm644 "$srcdir/linger-report.reporting.md" "$skills/linger-report/reporting.md"
-  install -Dm644 "$srcdir/linger-contribute.SKILL.md" "$skills/linger-contribute/SKILL.md"
+  # them into an agent until the user runs linger-agent-skills. The other
+  # downloads call this folder agent_skills (#1120); here it keeps the path
+  # people's agents are already linked to.
+  install -dm755 "$pkgdir/usr/share/linger/agents"
+  cp -r --no-preserve=ownership "$srcdir/skills" "$pkgdir/usr/share/linger/agents/skills"
+  chmod -R u=rwX,go=rX "$pkgdir/usr/share/linger/agents/skills"
   install -Dm755 "$srcdir/link-skills.sh" "$pkgdir/usr/bin/linger-agent-skills"
 
   # Tells the app that pacman updates it, so its own updater stands down

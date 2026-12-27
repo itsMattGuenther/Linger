@@ -30,10 +30,8 @@ else
   curl -fsSL --retry 3 -o "$work/Linger_${version}_amd64.deb" "$url"
 fi
 cp "$here/linger.desktop" "$work/"
-# The agent skills (#147), flattened to the names the PKGBUILD lists.
-cp "$root/agents/skills/linger-report/SKILL.md" "$work/linger-report.SKILL.md"
-cp "$root/agents/skills/linger-report/reporting.md" "$work/linger-report.reporting.md"
-cp "$root/agents/skills/linger-contribute/SKILL.md" "$work/linger-contribute.SKILL.md"
+# Every agent skill there is (#147), as one file for the PKGBUILD to list.
+tar -C "$root/agents" -czf "$work/agent-skills.tar.gz" skills
 cp "$root/agents/link-skills.sh" "$work/link-skills.sh"
 
 # Real checksums in the copy that gets built; the committed PKGBUILD says

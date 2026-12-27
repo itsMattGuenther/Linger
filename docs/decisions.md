@@ -3216,3 +3216,25 @@ this is why.
   Tassels is by @Gleasonmt, whom Matt asked for by name. All four are MIT.
   They're called by the names people know them by, which is how every editor
   lists them, and nothing says their makers have anything to do with Linger.
+
+---
+
+## Decided: agent skills sit in a folder in every download (#1120)
+
+**Matt, 2026-12-27:** "Let's say on windows the app installed in C:\Program
+Files\Linger I would expect a subfolder "agent_skills," or something similar,
+and inside that folder are the ai skills. People can find them and install
+them if they want."
+
+- **No button in Settings, and no writing into an agent's folders.** Both were
+  offered. An agent only reads its own skills folder, so somebody still copies
+  a skill there, and that stays their choice.
+- **The folder ships whole.** The packages take `agents/skills/` as it is, so a
+  skill added later needs no packaging change.
+- **An AppImage and a Mac app have no install folder**, so there the skills are
+  inside the file and inside the app, and the user guide says how to reach
+  them. The app doesn't unpack them anywhere.
+- **Arch keeps `/usr/share/linger/agents/skills`**, where people's agents may
+  already be linked.
+- **The phone apps don't carry them.** An agent on a phone can't read another
+  app's files.

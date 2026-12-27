@@ -114,6 +114,7 @@ version check, and the tests of these scripts themselves
 `scripts/android-jni.test.mjs`, `scripts/android-manifest.test.mjs`,
 `scripts/installed-packages.test.mjs`, `scripts/maestro-driver.test.mjs`,
 `scripts/app-at-rest.test.mjs`, `scripts/browser-fakes.test.mjs`,
+`scripts/agent-skills.test.mjs`,
 `client/scripts/webview2-wait.test.mjs`,
 `python3 scripts/linux-audio-check.test.py`,
 `scripts/android-signing-test.sh`, `scripts/tidy-branches-test.sh`,

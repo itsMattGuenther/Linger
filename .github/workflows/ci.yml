@@ -581,6 +581,9 @@ jobs:
         # WebKit may make navigator.mediaDevices afresh, and a fake put on the
         # old one goes with it: the real picker answered instead (#843).
         run: node --test scripts/browser-fakes.test.mjs
+      - name: the agent skills go into the desktop packages whole, and into no phone app
+        # What a built package holds is checked in package-check.yml and mac.yml (#1120).
+        run: node --test scripts/agent-skills.test.mjs
       - name: a failed iPhone run says whether Maestro's driver died, and which app was in front
         # Maestro's runner dies on any failure XCUITest records, failing the
         # flows whatever the app did (#857); this reads its log.

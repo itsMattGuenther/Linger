@@ -170,6 +170,8 @@ jobs:
           package=$(realpath client/src-tauri/target/debug/bundle/appimage/*.AppImage)
           (cd package-check/appimage && "$package" --appimage-extract >/dev/null)
           node scripts/package-icons.mjs --linux-root package-check/appimage/squashfs-root
+          # The skills for people's own AI agents, where the user guide says (#1120).
+          node scripts/agent-skills.mjs package-check/deb/usr/lib/Linger/agent_skills package-check/rpm/usr/lib/Linger/agent_skills package-check/appimage/squashfs-root/usr/lib/Linger/agent_skills
       - name: Packaged Linux audio and dependency metadata
         if: runner.os == 'Linux'
         shell: bash

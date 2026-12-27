@@ -5,30 +5,43 @@
 #
 # Or, with the Arch/Omarchy package installed: linger-agent-skills
 #
-# Uses the copies the Arch package ships in /usr/share/linger/agents/skills if
-# they are there; otherwise downloads them into ~/.local/share/linger. Then
+# Uses the copies that came with Linger if a package put them on this computer
+# (Arch: /usr/share/linger/agents/skills; .deb and .rpm:
+# /usr/lib/Linger/agent_skills); otherwise downloads every skill there is into
+# ~/.local/share/linger. Then
 # links each skill into the skills folder of every agent you have: Claude Code
 # (~/.claude), Codex (~/.codex), pi (~/.pi) and the shared ~/.agents folder.
 # Nothing else is touched, and running it again just refreshes the links.
-# Undo: delete the linger-report and linger-contribute links it lists.
+# Undo: delete the links it lists.
 set -euo pipefail
 
-skills=(linger-report linger-contribute)
 raw=https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/skills
-packaged=/usr/share/linger/agents/skills
+listing='https://api.github.com/repos/itsMattGuenther/Linger/git/trees/main:agents/skills?recursive=1'
 local_copy="${XDG_DATA_HOME:-$HOME/.local/share}/linger/agents/skills"
 
-if [ -d "$packaged/linger-report" ]; then
-  source_dir=$packaged
-else
+source_dir=
+for packaged in /usr/share/linger/agents/skills /usr/lib/Linger/agent_skills; do
+  if [ -f "$packaged/linger-report/SKILL.md" ]; then
+    source_dir=$packaged
+    break
+  fi
+done
+if [ -z "$source_dir" ]; then
   source_dir=$local_copy
   echo "Downloading the skills to $source_dir"
-  for skill in "${skills[@]}"; do
-    mkdir -p "$source_dir/$skill"
-    curl -fsSL "$raw/$skill/SKILL.md" -o "$source_dir/$skill/SKILL.md"
+  # GitHub's list of the folder, so a new skill needs nothing here. A skill's
+  # files all have an extension; the listing's other paths are folders.
+  files=$(curl -fsSL "$listing" | grep -oE '"path": *"([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+"' | cut -d'"' -f4)
+  for file in $files; do
+    mkdir -p "$source_dir/$(dirname "$file")"
+    curl -fsSL "$raw/$file" -o "$source_dir/$file"
   done
-  curl -fsSL "$raw/linger-report/reporting.md" -o "$source_dir/linger-report/reporting.md"
 fi
+
+skills=()
+for skill in "$source_dir"/*/SKILL.md; do
+  skills+=("$(basename "$(dirname "$skill")")")
+done
 
 # Each agent's skills folder, if that agent is on this computer.
 targets=()
