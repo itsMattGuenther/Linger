@@ -12,9 +12,15 @@ WebView on Android). Plenty of what goes wrong around it is not Linger's to fix.
 The best single test: **what changed?** If the system didn't change and Linger
 did (an update this morning), it's very likely Linger's. If a GPU driver,
 Mesa, WebKit or the desktop updated and Linger didn't, suspect those first.
-On Arch-based systems, `grep -E 'upgraded|installed' /var/log/pacman.log | tail -50`
-shows recent package changes; on Debian/Ubuntu, `/var/log/apt/history.log`. On
-Windows and phones, ask whether the system updated.
+On Arch-based systems, this shows the recent changes to what Linger stands on,
+and no other app's:
+
+```bash
+grep -E '(upgraded|installed) (linger|webkit2gtk|mesa|nvidia|linux|pipewire|wireplumber|gst|xdg-desktop-portal|hyprland|mutter|kwin)' /var/log/pacman.log | tail -50
+```
+
+On Debian and Ubuntu, search `/var/log/dpkg.log` for the same names. On Windows
+and phones, ask whether the system updated.
 
 | Symptom | Usually | Check |
 |---|---|---|

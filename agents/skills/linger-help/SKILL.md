@@ -151,16 +151,20 @@ anything on the server yourself unless they ask for that command by name.
 What should happen depends on how Linger was installed, so find that out first
 (section 1). Then compare their version with the latest release.
 
-- Windows `.exe` and the AppImage install by themselves, up to a day after a
-  release. **Restart now** in Settings doesn't wait.
+- Windows `.exe` and the AppImage install by themselves, but not at once: when
+  a release is a day old, Linger installs it the next time it starts, or after
+  half an hour with nobody using it, and never while they're in voice or
+  sharing. So waiting is normal. **Restart now** in Settings doesn't wait.
 - `.msi`, `.deb` and `.rpm` wait for **Update** and the computer's password.
 - Arch and Omarchy get it with the system's updates. `pacman -Q linger` is
   what's installed and `pacman -Si linger` what the last sync saw. Never
   update Linger alone with `pacman -Sy linger`: update the system.
-- Phones get it from their store, or, for the `.apk`, by hand.
+- A copy from a store (Microsoft's, Apple's or Google's, on a computer or a
+  phone) is updated by that store. The Android `.apk` is updated by hand.
 
-If it still fails, the guide's way out is to install the newer download over
-the old one. Never remove their account or data for an update.
+If a downloaded copy still fails, the guide's way out is to install the newer
+download over the old one. Not over a store's copy: that would make a second
+Linger. Never remove their account or data for an update.
 
 ### A shared screen
 

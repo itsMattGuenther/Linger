@@ -49,8 +49,8 @@ trouble is a setting, a device or the network, and is over in a minute.
 
 Then work out whose problem it is with
 [`../linger-help/whose-problem.md`](../linger-help/whose-problem.md). If that
-file isn't on this computer, read it
-[on GitHub](https://github.com/itsMattGuenther/Linger/blob/main/agents/skills/linger-help/whose-problem.md).
+skill isn't on this computer, read both files
+[on GitHub](https://github.com/itsMattGuenther/Linger/tree/main/agents/skills/linger-help).
 
 ## 3. Collect what a report needs
 

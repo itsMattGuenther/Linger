@@ -74,4 +74,4 @@ for target in "${targets[@]}"; do
     echo "linked $there"
   done
 done
-echo "Done. Ask your agent to report a Linger problem, or to fix one and open a PR."
+echo "Done. Ask your agent for help with Linger, or to report a problem or make a theme."
