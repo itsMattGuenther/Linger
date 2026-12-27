@@ -3,6 +3,8 @@ name: strip footer
 # Some hosted agent sessions add an attribution footer to a post after it is
 # sent, and add it back on every edit. AGENTS.md rule 1 allows none, so this
 # takes that one footer off (scripts/strip-footer.mjs) and touches nothing else.
+# A comment or review that was only the footer says "No text" or "No summary"
+# instead, since GitHub refuses a blank one.
 #
 # pull_request_target, so a pull request from a fork is covered too. It runs
 # main's script with the checkout below and never the pull request's own code.
