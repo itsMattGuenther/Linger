@@ -11,6 +11,9 @@ project needs:
   your agent collects what a report needs, looks
   for an existing issue, and drafts a GitHub issue with nothing private in it.
   It shows you every word and files nothing unless you say yes.
+- **`linger-theme`**: your agent makes a color theme from a description, a
+  picture, another app's colors or your desktop's theme, and says how to open
+  it. Linger shows you how it looks before you keep it.
 - **`linger-contribute`**: with a clone of this repository, your agent makes a
   fix and opens a pull request the way [`AGENTS.md`](../AGENTS.md) and
   [the handbook](../docs/handbook.md) require.

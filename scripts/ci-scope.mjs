@@ -196,6 +196,12 @@ export function classify(paths, { read = fromDisk, before = null } = {}) {
   const add = (...names) => names.forEach((name) => selected.add(name));
   if (!paths.length) add(...domains);
   for (const path of paths) {
+    // The app's own reader opens this skill's example, and its color lists
+    // are held to the app's (themeFile.test.ts, #1119).
+    if (path.startsWith("agents/skills/linger-theme/")) {
+      add("web");
+      continue;
+    }
     if (path.startsWith("docs/") || path.endsWith(".md") || path === "LICENSE") continue;
     // Checks and tools that ship nothing (docs/performance.md,
     // docs/pr-questions.md, docs/testing-strategy.md): the rules job runs

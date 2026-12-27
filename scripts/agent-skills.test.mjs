@@ -59,9 +59,9 @@ test("a skill is named for its folder, and what it links to is there (#1118)", (
     if (file.endsWith("/SKILL.md")) assert.match(text, new RegExp(`^---\\nname: ${dirname(file)}\\ndescription: `), file);
     for (const [, target] of text.matchAll(/\]\((\.{0,2}[\w./-]+)\)/g))
       if (!target.startsWith("http") && !existsSync(join(SKILLS, dirname(file), target))) missing.push(`${file}: ${target}`);
-    // A section by its whole address, or in a table as `#its-name`, which is the user guide's.
+    // A section by its whole address, or in a table as `#its-name`, which is the user guide's (a color isn't one).
     const named = [...text.matchAll(/blob\/[^/\s]+\/((?:docs\/)?[\w-]+\.md)#([\w-]+)/g)].map((match) => [join(ROOT, match[1]), match[2]]);
-    for (const [, heading] of text.matchAll(/`#([a-z][\w-]*)`/g)) named.push([guide, heading]);
+    for (const [, heading] of text.matchAll(/`#(?![0-9a-f]{6}`)([a-z][\w-]*)`/g)) named.push([guide, heading]);
     sections += named.length;
     for (const [path, heading] of named) if (!headings(path).has(heading)) missing.push(`${file}: #${heading}`);
   }

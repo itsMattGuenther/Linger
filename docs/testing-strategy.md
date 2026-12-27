@@ -67,7 +67,8 @@ only changes documentation.
 
 | You changed | `check.sh` runs | CI adds |
 |---|---|---|
-| Only docs: `docs/`, any `*.md`, `LICENSE` | The rules lint and version check | Nothing |
+| Only docs: `docs/`, any `*.md` but the theme skill's, `LICENSE` | The rules lint and version check | Nothing |
+| The theme skill, `agents/skills/linger-theme/`: the app's tests read it (#1119) | As the client | WebKit when `check.sh` couldn't run it (no packages) |
 | The server, `crates/linger-server/` | fmt, clippy, the Rust tests, bindings drift | S3 against a real MinIO |
 | The client, `client/` | Typecheck, unit tests, the browser tests in Chromium and (with Docker) WebKit, the production build's CSP check, and that the app icons are what the pinned Tauri CLI makes (`scripts/app-icons.mjs --check`, #836) | The packages on Linux and Windows, and WebKit when `check.sh` couldn't run it. The iPhone app in the simulator waits for the nightly run |
 | Only browser tests, `client/tests/browser/` | As the client | WebKit when `check.sh` couldn't run it (no packages) |
