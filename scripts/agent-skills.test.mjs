@@ -40,6 +40,14 @@ test("a package's copy that is whole passes; one missing, changed or extra file 
   assert.equal(problems(join(copy, "nowhere")).length, 1);
 });
 
+test("a report asks where Linger was installed from in the bug form's own words (#1117)", () => {
+  const form = readFileSync(join(ROOT, ".github/ISSUE_TEMPLATE/bug_report.yml"), "utf8");
+  const options = /id: install\n[\s\S]*?options:\n((?: +- .*\n)+)/.exec(form)[1].trim().split("\n").map((line) => line.replace(/^ *- /, ""));
+  const asked = /installed from <([^>]*)>/.exec(readFileSync(join(SKILLS, "linger-report/reporting.md"), "utf8"))[1].split(" | ");
+  assert.ok(options.length > 10);
+  assert.deepEqual(asked, options);
+});
+
 test("the Arch package packs the folder whole", () => {
   assert.match(readFileSync(join(ROOT, "packaging/arch/build-repo.sh"), "utf8"), /tar -C "\$root\/agents" -czf "\$work\/agent-skills\.tar\.gz" skills/);
   assert.doesNotMatch(readFileSync(join(ROOT, "packaging/arch/PKGBUILD"), "utf8"), /linger-report|linger-contribute/);
