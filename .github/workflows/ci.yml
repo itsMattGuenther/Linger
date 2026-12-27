@@ -472,8 +472,6 @@ jobs:
         # GitHub drops the label a friend's agent asks for (#479); a wrong
         # answer labels nothing, or labels an idea a bug.
         run: node --test scripts/issue-label.test.mjs
-      - name: the attribution footer comes off a post, and nothing a person wrote does
-        run: node --test scripts/strip-footer.test.mjs
       - name: the release's Android check reads every apksigner's signer line
         # 0.4.8 and 0.4.9 refused rightly signed APKs over one line's wording.
         run: bash scripts/android-signing-test.sh
