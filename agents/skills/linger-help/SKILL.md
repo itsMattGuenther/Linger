@@ -41,7 +41,10 @@ For a phone, or another computer, ask the person instead of running commands.
 Then find **the version**. In Linger it's in **Settings → Account & App →
 Updates** (on a phone, **This Phone**). Without opening Linger, the
 `linger-report` skill has the command for each kind of install, in *Collect
-what a report needs* ([`../linger-report/SKILL.md`](../linger-report/SKILL.md)).
+what a report needs* ([`../linger-report/SKILL.md`](../linger-report/SKILL.md)). If
+that file isn't on this computer, read it
+[on GitHub](https://github.com/itsMattGuenther/Linger/blob/main/agents/skills/linger-report/SKILL.md),
+now and in section 5.
 
 ## 2. Read the guide for that version
 
