@@ -92,7 +92,11 @@ have the person try again after each.
 
 ### Sound
 
-1. In Linger, **Settings → Sound & Voice**: which microphone and speakers are
+**On a phone** there's no device to pick and no microphone test: check the
+phone's permission for the microphone (step 5), its own volume, and whether a
+headset or Bluetooth has taken over the sound. Then steps 2 and 3.
+
+1. On a computer, in Linger, **Settings → Sound & Voice**: which microphone and speakers are
    picked, and whether they're the system default. Have them pick theirs by
    name, then press **Test** beside **Test your microphone** (not while in
    voice). That tells you whether Linger hears them at all.
@@ -101,7 +105,7 @@ have the person try again after each.
 3. Is it one person or everybody? If nobody hears anybody, it's the server. If
    it's only how loud one friend is, that's the volume under that friend's
    name.
-4. What the computer has, if a device is missing from Linger's list:
+4. On a computer, what it has, if a device is missing from Linger's list:
    - Linux: `pactl list short sources` and `pactl list short sinks` name the
      devices, and `pactl get-default-source` the default.
      `pactl get-source-mute @DEFAULT_SOURCE@` and
@@ -118,7 +122,8 @@ have the person try again after each.
 
 5. Whether the system lets apps use the microphone at all. On Windows, have
    the person look at the two switches the guide names. Don't read that list
-   for them: under it are their other apps. On a phone, it's the microphone
+   for them: under it are their other apps. On a Mac, it's **System Settings →
+   Privacy & Security → Microphone**. On a phone, it's the microphone
    permission in the phone's settings for Linger.
 
 ### A server
@@ -178,12 +183,20 @@ Linger. Never remove their account or data for an update.
    ```bash
    systemctl --user is-active xdg-desktop-portal
    ls /usr/share/xdg-desktop-portal/portals
-   gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 && echo "PipeWire's plugin is there"
+   gst-inspect-1.0 pipewiresrc | head -n 3
    ```
+
+   `inactive` is normal until an app first asks for a screen: only `failed` is
+   a problem. "No such element" means PipeWire's plugin is missing. If
+   `gst-inspect-1.0` itself isn't there, that says nothing about the plugin:
+   ask the package manager for it, such as
+   `dpkg -s gstreamer1.0-pipewire`.
 
    There should be a portal for the person's own desktop (`hyprland.portal` on
    Hyprland, `gnome.portal` on GNOME). `gtk.portal` alone can't share a screen.
    The guide names the packages for each system.
+5. On a Mac, macOS asks once whether Linger may record the screen. It's in
+   **System Settings → Privacy & Security**, under screen recording.
 
 ## 4. Say how it went
 
