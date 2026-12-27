@@ -191,10 +191,11 @@ Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017
 ```
 
 **A crash or a freeze.** Windows writes both in its Application log. This asks
-the log for Linger's alone, newest first:
+the log for Linger's alone, newest first. The program is `linger-client.exe`
+from the `.exe` installer and `Linger.exe` from the `.msi`:
 
 ```powershell
-Get-WinEvent -LogName Application -MaxEvents 10 -FilterXPath "*[System[Provider[@Name='Application Error' or @Name='Application Hang']] and EventData[Data='linger-client.exe']]" | Format-List TimeCreated, Id, Message
+Get-WinEvent -LogName Application -MaxEvents 10 -FilterXPath "*[System[Provider[@Name='Application Error' or @Name='Application Hang']] and EventData[Data='linger-client.exe' or Data='Linger.exe']]" | Format-List TimeCreated, Id, Message
 ```
 
 - `1000` is a crash and `1002` is a freeze Windows gave up on. For a report,
