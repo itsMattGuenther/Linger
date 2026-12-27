@@ -172,6 +172,11 @@ jobs:
           node scripts/package-icons.mjs --linux-root package-check/appimage/squashfs-root
           # The skills for people's own AI agents, where the user guide says (#1120).
           node scripts/agent-skills.mjs package-check/deb/usr/lib/Linger/agent_skills package-check/rpm/usr/lib/Linger/agent_skills package-check/appimage/squashfs-root/usr/lib/Linger/agent_skills
+          # The user guide's command for an AppImage, as it's written there.
+          grep -qF -- "--appimage-extract 'usr/lib/Linger/agent_skills/*'" docs/user-guide.md
+          mkdir -p package-check/appimage-skills
+          (cd package-check/appimage-skills && "$package" --appimage-extract 'usr/lib/Linger/agent_skills/*')
+          node scripts/agent-skills.mjs package-check/appimage-skills/squashfs-root/usr/lib/Linger/agent_skills
       - name: Packaged Linux audio and dependency metadata
         if: runner.os == 'Linux'
         shell: bash

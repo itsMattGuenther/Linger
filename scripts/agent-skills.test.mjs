@@ -1,8 +1,8 @@
 // The agent skills go into every desktop package and no phone app, whole, so
 // a skill added later needs no packaging change (#1120).
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -45,29 +45,53 @@ test("the Arch package packs the folder whole", () => {
   assert.doesNotMatch(readFileSync(join(ROOT, "packaging/arch/PKGBUILD"), "utf8"), /linger-report|linger-contribute/);
 });
 
-test("link-skills.sh downloads and links every skill GitHub lists, by no list of its own", { skip: process.platform === "win32" }, (t) => {
+test("link-skills.sh links every skill in the project, by no list of its own, and leaves people's copies alone", { skip: process.platform === "win32" }, (t) => {
   // A package's own copy on this computer would be used instead.
   if (["/usr/share/linger/agents/skills", "/usr/lib/Linger/agent_skills"].some(existsSync)) return t.skip("Linger's package is installed here");
   const home = scratch(t);
   const bin = join(home, "bin");
+  const upstream = join(home, "Linger-main/agents/skills");
   mkdirSync(bin);
-  // GitHub's answer, folders and all, for this branch's skills and one more.
-  const files = [...filesIn(SKILLS), "linger-new/SKILL.md", "linger-new/more/notes.md"];
-  const paths = new Set(files.flatMap((file) => [file, dirname(file)]).filter((path) => path !== "."));
-  writeFileSync(join(home, "listing.json"), JSON.stringify({ tree: [...paths].map((path) => ({ path, type: files.includes(path) ? "blob" : "tree" })) }, null, 2));
-  // curl: the listing on its own, or a file with -o, saying which it was.
-  writeFileSync(join(bin, "curl"), `#!/usr/bin/env bash
-if [ "$3" = -o ]; then echo "$2" > "$4"; else cat "${home}/listing.json"; fi
-`);
+  mkdirSync(join(home, ".claude/skills"), { recursive: true });
+  // The project's archive: this branch's skills and one more.
+  cpSync(SKILLS, upstream, { recursive: true });
+  mkdirSync(join(upstream, "linger-new/more"), { recursive: true });
+  writeFileSync(join(upstream, "linger-new/SKILL.md"), "new");
+  writeFileSync(join(upstream, "linger-new/more/example.json"), "{}");
+  writeFileSync(join(home, "Linger-main/other.txt"), "");
+  writeFileSync(join(bin, "curl"), `#!/usr/bin/env bash\n[ -e "${home}/offline" ] && exit 22\ntar -C "${home}" -czf - Linger-main\n`);
   chmodSync(join(bin, "curl"), 0o755);
-  mkdirSync(join(home, ".claude"));
-  execFileSync("bash", [join(ROOT, "agents/link-skills.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: home }, stdio: "pipe" });
+  const run = () => spawnSync("bash", [join(ROOT, "agents/link-skills.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: home }, encoding: "utf8" });
   const local = join(home, ".local/share/linger/agents/skills");
-  assert.deepEqual(filesIn(local), files.sort());
-  assert.match(readFileSync(join(local, "linger-new/more/notes.md"), "utf8"), /agents\/skills\/linger-new\/more\/notes\.md$/m);
-  const skills = files.filter((file) => /^[^/]+\/SKILL\.md$/.test(file)).map(dirname).sort();
+  const linked = (folder) => readdirSync(join(home, folder)).sort();
+  const skills = filesIn(upstream).filter((file) => /^[^/]+\/SKILL\.md$/.test(file)).map(dirname).sort();
+
+  assert.equal(run().status, 0);
+  assert.deepEqual(problems(local, upstream), []);
   for (const folder of [".claude/skills", ".agents/skills"]) {
-    assert.deepEqual(readdirSync(join(home, folder)).sort(), skills);
+    assert.deepEqual(linked(folder), skills);
     assert.equal(readlinkSync(join(home, folder, "linger-new")), join(local, "linger-new"));
   }
+
+  // A download that fails keeps what was there, and leaves nothing behind.
+  writeFileSync(join(home, "offline"), "");
+  assert.notEqual(run().status, 0);
+  assert.deepEqual(problems(local, upstream), []);
+  assert.deepEqual(readdirSync(dirname(local)), ["skills"]);
+  rmSync(join(home, "offline"));
+
+  // A copy somebody made stays theirs; a skill dropped since goes, links too;
+  // somebody's own broken link isn't ours to remove.
+  const copy = join(home, ".claude/skills/linger-report");
+  rmSync(copy);
+  mkdirSync(copy);
+  writeFileSync(join(copy, "SKILL.md"), "mine");
+  symlinkSync("/nowhere", join(home, ".claude/skills/theirs"));
+  rmSync(join(upstream, "linger-new"), { recursive: true });
+  const again = run();
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /skipped .*linger-report: it's a copy/);
+  assert.deepEqual(readdirSync(copy), ["SKILL.md"]);
+  assert.deepEqual(linked(".agents/skills"), skills.filter((skill) => skill !== "linger-new"));
+  assert.deepEqual(linked(".claude/skills"), [...skills.filter((skill) => skill !== "linger-new"), "theirs"]);
 });

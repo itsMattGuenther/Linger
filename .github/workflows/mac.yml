@@ -26,6 +26,7 @@ on:
     paths:
       - .github/workflows/mac.yml
       - scripts/mac-sandbox-check.sh
+      - scripts/agent-skills.mjs
       - client/src-tauri/tauri.macos.conf.json
       - client/src-tauri/Info.macos.plist
       - client/src-tauri/Entitlements.macos.plist

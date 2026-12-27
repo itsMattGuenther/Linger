@@ -15,8 +15,7 @@
 # Undo: delete the links it lists.
 set -euo pipefail
 
-raw=https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/skills
-listing='https://api.github.com/repos/itsMattGuenther/Linger/git/trees/main:agents/skills?recursive=1'
+archive=https://codeload.github.com/itsMattGuenther/Linger/tar.gz/refs/heads/main
 local_copy="${XDG_DATA_HOME:-$HOME/.local/share}/linger/agents/skills"
 
 source_dir=
@@ -29,13 +28,17 @@ done
 if [ -z "$source_dir" ]; then
   source_dir=$local_copy
   echo "Downloading the skills to $source_dir"
-  # GitHub's list of the folder, so a new skill needs nothing here. A skill's
-  # files all have an extension; the listing's other paths are folders.
-  files=$(curl -fsSL "$listing" | grep -oE '"path": *"([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+"' | cut -d'"' -f4)
-  for file in $files; do
-    mkdir -p "$source_dir/$(dirname "$file")"
-    curl -fsSL "$raw/$file" -o "$source_dir/$file"
-  done
+  # The project's whole archive (about 16 MB), keeping only the skills, so
+  # there's no list of them here to fall behind. GitHub's API could list them,
+  # but it refuses a shared address after 60 questions an hour. The old copy
+  # goes only once the new one is whole, and a skill that was dropped goes
+  # with it.
+  mkdir -p "$(dirname "$source_dir")"
+  fresh=$(mktemp -d "$(dirname "$source_dir")/.skills.XXXXXX")
+  trap 'rm -rf "$fresh"' EXIT
+  curl -fsSL "$archive" | tar -xzf - -C "$fresh" --strip-components=2 Linger-main/agents/skills
+  rm -rf "$source_dir"
+  mv "$fresh/skills" "$source_dir"
 fi
 
 skills=()
@@ -53,7 +56,19 @@ targets+=("$HOME/.agents/skills")
 
 for target in "${targets[@]}"; do
   mkdir -p "$target"
+  # Links this script made to a skill that's gone since.
+  for link in "$target"/*; do
+    if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$source_dir"/* ]]; then
+      rm "$link"
+      echo "removed $link: that skill is gone"
+    fi
+  done
   for skill in "${skills[@]}"; do
+    # A folder somebody copied there is theirs: a link would land inside it.
+    if [ -e "$target/$skill" ] && [ ! -L "$target/$skill" ]; then
+      echo "skipped $target/$skill: it's a copy, not a link. Delete it and run this again to link the current one."
+      continue
+    fi
     ln -sfn "$source_dir/$skill" "$target/$skill"
     echo "linked $target/$skill"
   done
