@@ -43,33 +43,14 @@ and never send messages or change settings for them.
 
 ## 2. Is it Linger's problem?
 
-Be strict. Linger is an app for Windows, Linux, Mac, Android and iPhone,
-talking to a server somebody hosts. It's one Tauri app everywhere: a Rust
-program that draws its window with the system's web engine (WebView2 on
-Windows, WebKitGTK on Linux, WebKit on a Mac and an iPhone, Android System
-WebView on Android). Plenty of what goes wrong around it is not Linger's to fix.
+Often it isn't. If nobody has tried to fix it yet, start with the
+`linger-help` skill ([`../linger-help/SKILL.md`](../linger-help/SKILL.md)): most
+trouble is a setting, a device or the network, and is over in a minute.
 
-The best single test: **what changed?** If the system didn't change and Linger
-did (an update this morning), it's very likely Linger's. If a GPU driver,
-Mesa, WebKit or the desktop updated and Linger didn't, suspect those first.
-On Arch-based systems, `grep -E 'upgraded|installed' /var/log/pacman.log | tail -50`
-shows recent package changes; on Debian/Ubuntu, `/var/log/apt/history.log`. On
-Windows and phones, ask whether the system updated.
-
-| Symptom | Usually | Check |
-|---|---|---|
-| Can't reach a server, sign-in fails for everyone on it | The server or its network | Does the server's address load in a browser? Does it work for others? See the [host guide's troubleshooting](https://github.com/itsMattGuenther/Linger/blob/main/docs/host-guide.md#when-something-is-wrong). |
-| Whole desktop stutters, every app is slow | The system | Does another app lag the same way? |
-| Crash or black window on launch, on Linux | Often the graphics path; Linger's if the system didn't change | Section 3. |
-| No sound in voice for one person | Their devices or OS mixer | Settings → Sound & Voice device choice; does the OS play sound? |
-| The voice line says "Voice isn't set up on this server" | The server's voice setup | Ask whether the host followed the host guide's [Voice](https://github.com/itsMattGuenther/Linger/blob/main/docs/host-guide.md#voice) steps. |
-| Voice fails for one person on a strict network (an office, public wifi) | The server's relay (TURN) setup | Ask whether the host followed [the voice relay](https://github.com/itsMattGuenther/Linger/blob/main/docs/host-guide.md#the-voice-relay). |
-| A layout, text, button or behavior looks wrong | Linger | Screenshot it. |
-
-If it clearly isn't Linger's, say so plainly and suggest where it does belong
-(the distro, the GPU driver, the window manager, the server's host). Then ask
-whether they still want a Linger report drafted; if they do, say in it why you
-think it may not be Linger's.
+Then work out whose problem it is with
+[`../linger-help/whose-problem.md`](../linger-help/whose-problem.md). If that
+file isn't on this computer, read it
+[on GitHub](https://github.com/itsMattGuenther/Linger/blob/main/agents/skills/linger-help/whose-problem.md).
 
 ## 3. Collect what a report needs
 

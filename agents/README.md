@@ -1,12 +1,14 @@
 # Linger skills for coding agents
 
-Two plain-text instruction files for AI coding agents such as Claude Code or
+Plain-text instruction files for AI coding agents such as Claude Code or
 Codex, if you use one. They let your agent help with Linger the way the
 project needs:
 
-- **`linger-report`**: when something goes wrong with Linger, on a computer or
-  a phone, your agent works
-  out whether it's really Linger's problem, collects what a report needs, looks
+- **`linger-help`**: when something doesn't work, or you wonder how to do
+  something, your agent answers from the user guide for the version you have,
+  and tries to fix it with you. It asks before it changes anything.
+- **`linger-report`**: when it turns out to be a bug, on a computer or a phone,
+  your agent collects what a report needs, looks
   for an existing issue, and drafts a GitHub issue with nothing private in it.
   It shows you every word and files nothing unless you say yes.
 - **`linger-contribute`**: with a clone of this repository, your agent makes a
@@ -49,8 +51,10 @@ into it and help me report it?"
 
 ## The rules they carry
 
-Both skills make the agent keep Linger's promises:
+The skills make the agent keep Linger's promises:
 
+- **Your messages stay yours**: no skill reads, sends or sums them up.
+- **Nothing on your computer changes without your yes.**
 - **Nothing private goes into an issue**: no message text, other people's
   names, server addresses, invite links, or which windows or apps anybody has
   open.

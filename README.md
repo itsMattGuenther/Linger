@@ -255,7 +255,7 @@ push-relay/            the push relay at push.linger.im, a Cloudflare Worker tha
                        phone notifications to Apple and Google (deployed by hand)
 packaging/arch/        the Arch/Omarchy package and its repository
 assets/                logos, and the fonts' and themes' licenses
-agents/                skills for your own coding agent (linger-report, linger-contribute)
+agents/                skills for your own coding agent (linger-help, linger-report, ...)
 docs/                  guides, the handbook, decisions, design, release notes
 scripts/               check.sh (the local gate) and what it calls
 .github/               CI workflows, issue forms, the PR template

@@ -185,7 +185,8 @@ files are shared by everyone working on it.
   machinery, close it with one line saying so, and don't investigate.
   Sometimes it is the app (#266), so never hide it with retries in the test
   (L-31); `docs/testing-strategy.md` has the steps.
-- `agents/skills/` holds two skills for people's own agents (#147):
+- `agents/skills/` holds the skills for people's own agents (#147, #1112):
+  `linger-help` fixes a problem or answers a question from the user guide,
   `linger-report` turns a problem into a well-formed, private-safe issue, and
   `linger-contribute` is the short path from a fix to a PR under these rules.
   They restate rules from `AGENTS.md` and this file, so when a rule changes
@@ -194,7 +195,9 @@ files are shared by everyone working on it.
   `.github/ISSUE_TEMPLATE/` forms in step with what `linger-report` collects.
   Every desktop package carries the folder whole, as `agent_skills` (#1120),
   so a new skill needs no packaging change, and whatever is put in the folder
-  ships.
+  ships. `linger-help` points at the guides' sections by name, so renaming a
+  heading there means changing it here: `scripts/agent-skills.test.mjs` says
+  which.
 
 ## The README
 
