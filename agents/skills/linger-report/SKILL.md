@@ -174,7 +174,8 @@ Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HK
 ```
 
 Nothing printed means neither installer: look for the Microsoft Store's copy
-with `Get-AppxPackage *Linger* | Format-List Version`.
+with `Get-AppxPackage *Linger* | Format-List Version`. The Store adds a fourth
+number to it: `1.0.0.0` there is Linger 1.0.0.
 
 **Windows and the graphics card:**
 
