@@ -47,6 +47,10 @@ test("the packaged audio and video checks' own files rebuild only the packages",
     "scripts/agent-skills.mjs", "scripts/agent-skills.test.mjs"])
     assert.deepEqual(active([path]), ["packages"], path);
 });
+test("the theme skill runs the app's tests that read it, and another skill's words run none", () => {
+  for (const path of ["agents/skills/linger-theme/example.json", "agents/skills/linger-theme/SKILL.md"]) assert.deepEqual(active([path]), ["web"], path);
+  assert.deepEqual(active(["agents/skills/linger-help/SKILL.md"]), []);
+});
 test("the startup measurement is run by hand, and only its own tests run for it", () => {
   assert.deepEqual(active(["scripts/startup-time.mjs", "scripts/startup-time.test.mjs"]), []);
   assert.equal(active(["scripts/startup-time.sh"]).length, 8);

@@ -44,6 +44,11 @@ empties the list (`docs/releasing.md`).
   such as Claude Code or Codex, look for a folder called `agent_skills` where
   Linger is installed, and copy the skills you want into your agent. Linger
   doesn't use them itself. The user guide says where the folder is.
+- **Three things those skills can do** (#1112): sort out a problem with you or
+  answer "how do I" from the user guide (`linger-help`), make a theme from a
+  description, a picture, another app or your desktop (`linger-theme`), and
+  write a good bug report for a phone or Windows, not only Linux
+  (`linger-report`).
 
 ## Written down, not planned
 

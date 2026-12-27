@@ -187,6 +187,7 @@ files are shared by everyone working on it.
   (L-31); `docs/testing-strategy.md` has the steps.
 - `agents/skills/` holds the skills for people's own agents (#147, #1112):
   `linger-help` fixes a problem or answers a question from the user guide,
+  `linger-theme` makes a theme,
   `linger-report` turns a problem into a well-formed, private-safe issue, and
   `linger-contribute` is the short path from a fix to a PR under these rules.
   They restate rules from `AGENTS.md` and this file, so when a rule changes

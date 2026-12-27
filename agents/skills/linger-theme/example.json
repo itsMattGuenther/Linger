@@ -1,0 +1,17 @@
+{
+  "linger-theme": 1,
+  "name": "Pine Cabin",
+  "colors": {
+    "background": "#16201b",
+    "sidebar": "#111915",
+    "card": "#1e2b24",
+    "selected": "#28382f",
+    "button": "#3a5145",
+    "text": "#ece6d6",
+    "quiet": "#a3b0a5",
+    "new": "#f0b35a",
+    "good": "#8cc98f",
+    "problem": "#f0857a",
+    "edge": "#c9a36b"
+  }
+}

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import monokai from "../themes/monokai.json";
+import { unreadable } from "./readability";
 import { COLOR_LABELS, MAIN_COLORS, MORE_COLORS } from "./themeColors";
 import { FILE_LIMIT_BYTES, readThemeFile, sameColors, themeFileText, themeNameProblem } from "./themeFile";
 
@@ -16,6 +17,24 @@ const words = (text: string): string => {
   if (read.ok) throw new Error(`it read: ${read.name}`);
   return read.words;
 };
+
+/** The skill that has a person's own agent write a theme (#1119). */
+const SKILL = resolve(THEMES, "../../../../agents/skills/linger-theme");
+
+describe("what the linger-theme skill says a theme is (#1119)", () => {
+  it("has an example Linger opens, with nothing in it too hard to read", () => {
+    const read = readThemeFile(readFileSync(resolve(SKILL, "example.json"), "utf8"));
+    if (!read.ok) throw new Error(read.words);
+    expect([...unreadable(read.colors)]).toEqual([]);
+  });
+
+  it("names every color a file can have, and no other", () => {
+    const [main = "", more = ""] = readFileSync(resolve(SKILL, "SKILL.md"), "utf8").split("## The extra colors");
+    const named = (text: string) => [...(text.split("| Color | What it paints |")[1]?.split("\n\n")[0] ?? "").matchAll(/^\| `([\w-]+)`/gm)].map((match) => match[1]);
+    expect(named(main)).toEqual([...MAIN_COLORS]);
+    expect(named(more)).toEqual(Object.keys(MORE_COLORS));
+  });
+});
 
 describe("a theme file (#1106)", () => {
   it("is what each theme Linger comes with is", () => {
