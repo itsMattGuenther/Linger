@@ -1674,6 +1674,46 @@ remove the line to stop:
 If your session runs under uwsm or another systemd session manager, the switch
 works as it is, and Settings shows no note.
 
+## If you use an AI agent
+
+Some people run an AI agent on their computer, such as Claude Code or Codex.
+Linger comes with skills for it: short instruction files that teach it how to
+help with Linger. Linger itself never runs them and doesn't need them. If you
+don't use an agent, there's nothing to do here.
+
+They're in a folder called `agent_skills`, inside the folder Linger is
+installed in:
+
+| Your computer | Where the skills are |
+|---|---|
+| Windows, from the `.exe` | `%LOCALAPPDATA%\Linger\agent_skills` (paste that into File Explorer's address bar) |
+| Windows, from the `.msi` | `C:\Program Files\Linger\agent_skills` |
+| The `.deb` or `.rpm` | `/usr/lib/Linger/agent_skills` |
+| Arch or Omarchy | `/usr/share/linger/agents/skills` |
+| AppImage | Inside the file: see below |
+| Mac | Inside the app: right-click Linger in Applications, choose **Show Package Contents**, then open `Contents/Resources/agent_skills` |
+
+If you chose another folder when you installed Linger on Windows, look in that
+one.
+
+To install a skill, copy its whole folder into your agent's skills folder. For
+Claude Code that's `~/.claude/skills`, and for Codex it's `~/.agents/skills`
+(`~` is your home folder, `C:\Users\<you>` on Windows). The `README.md` beside
+the skills says the same. On Arch and Omarchy, `linger-agent-skills` in a
+terminal links them into every agent you have, and leaves alone any you copied
+there yourself.
+
+An AppImage has no install folder. This takes the skills out of it, into
+`squashfs-root/usr/lib/Linger/agent_skills` in the folder you're in (use your
+own file's name):
+
+```bash
+~/Downloads/Linger_0.3.0_amd64.AppImage --appimage-extract 'usr/lib/Linger/agent_skills/*'
+```
+
+A copy you made stays as it is when Linger updates, so copy a skill again to
+get the newer one.
+
 ## Signing out
 
 **Settings → Account & App → Sign out.** That forgets the server on this

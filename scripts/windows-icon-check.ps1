@@ -24,6 +24,10 @@ if (!$msiExe) { throw 'MSI application executable missing' }
 node scripts/package-icons.mjs --pe $msiExe.FullName
 if ($LASTEXITCODE -ne 0) { throw 'MSI application icon mismatch' }
 
+# The skills for people's own AI agents, beside the program in both (#1120).
+node scripts/agent-skills.mjs (Join-Path $install 'agent_skills') (Join-Path $msiExe.DirectoryName 'agent_skills')
+if ($LASTEXITCODE -ne 0) { throw 'The agent skills are missing from an installed package' }
+
 $shell = New-Object -ComObject WScript.Shell
 $shortcuts = @()
 foreach ($folder in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {
