@@ -57,9 +57,11 @@ test("writes each kind of post the way GitHub takes it", () => {
   assert.deepEqual(method("repos/o/r/pulls/1/reviews/2"), ["PUT"]);
 });
 
-test("an issue may end up empty; a comment or a review can't", () => {
-  assert.deepEqual(run("repos/o/r/issues/1", FOOTER).writes, [["PATCH", "repos/o/r/issues/1", { body: "" }]]);
+test("an issue may end up empty; a comment or a review can't, so it says it has no text", () => {
+  const body = (path, was) => run(path, was).writes.map(([, , input]) => input.body);
+  assert.deepEqual(body("repos/o/r/issues/1", FOOTER), [""]);
   for (const path of ["repos/o/r/issues/comments/1", "repos/o/r/pulls/comments/1", "repos/o/r/pulls/1/reviews/2"]) {
-    assert.deepEqual(run(path, FOOTER).writes, []);
+    assert.deepEqual(body(path, FOOTER), ["_No text._"]);
+    assert.deepEqual(body(path, ` ${FOOTER}`), ["_No text._"]);
   }
 });

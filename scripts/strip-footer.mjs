@@ -13,13 +13,13 @@ export function stripFooter(body) {
 }
 
 // Reads the post again rather than trusting the event, so an edit made since
-// is not written over. GitHub refuses an empty comment or review, and deleting
-// somebody's post is not this script's call, so one that is only the footer stays.
+// is not written over. GitHub refuses a blank comment or review, and a review
+// can't be deleted, so one that was only the footer says it has no text.
 export function clean(path, api) {
   const before = api("GET", path).body ?? "";
-  const after = stripFooter(before);
+  let after = stripFooter(before);
   if (after === before) return "No footer.";
-  if (!after && /\/(comments|reviews)\/\d+$/.test(path)) return "Nothing but the footer: left for a person to delete.";
+  if (!after.trim() && /\/(comments|reviews)\/\d+$/.test(path)) after = "_No text._";
   // A review is the one kind of post GitHub changes with PUT.
   api(/\/reviews\/\d+$/.test(path) ? "PUT" : "PATCH", path, { body: after });
   return "Removed the footer.";
