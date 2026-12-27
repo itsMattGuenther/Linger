@@ -48,6 +48,27 @@ test("a report asks where Linger was installed from in the bug form's own words 
   assert.deepEqual(asked, options);
 });
 
+test("a skill is named for its folder, and what it links to is there (#1118)", () => {
+  // A heading's address on GitHub: lower case, marks dropped, spaces to dashes.
+  const headings = (path) => new Set([...readFileSync(path, "utf8").matchAll(/^#+ (.+)$/gm)].map((match) => match[1].toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-")));
+  const guide = join(ROOT, "docs/user-guide.md");
+  const missing = [];
+  let sections = 0;
+  for (const file of filesIn(SKILLS).filter((name) => /^[^/]+\/.*\.md$/.test(name))) {
+    const text = readFileSync(join(SKILLS, file), "utf8");
+    if (file.endsWith("/SKILL.md")) assert.match(text, new RegExp(`^---\\nname: ${dirname(file)}\\ndescription: `), file);
+    for (const [, target] of text.matchAll(/\]\((\.{0,2}[\w./-]+)\)/g))
+      if (!target.startsWith("http") && !existsSync(join(SKILLS, dirname(file), target))) missing.push(`${file}: ${target}`);
+    // A section by its whole address, or in a table as `#its-name`, which is the user guide's.
+    const named = [...text.matchAll(/blob\/[^/\s]+\/((?:docs\/)?[\w-]+\.md)#([\w-]+)/g)].map((match) => [join(ROOT, match[1]), match[2]]);
+    for (const [, heading] of text.matchAll(/`#([a-z][\w-]*)`/g)) named.push([guide, heading]);
+    sections += named.length;
+    for (const [path, heading] of named) if (!headings(path).has(heading)) missing.push(`${file}: #${heading}`);
+  }
+  assert.ok(sections > 10);
+  assert.deepEqual(missing, []);
+});
+
 test("the Arch package packs the folder whole", () => {
   assert.match(readFileSync(join(ROOT, "packaging/arch/build-repo.sh"), "utf8"), /tar -C "\$root\/agents" -czf "\$work\/agent-skills\.tar\.gz" skills/);
   assert.doesNotMatch(readFileSync(join(ROOT, "packaging/arch/PKGBUILD"), "utf8"), /linger-report|linger-contribute/);

@@ -31,7 +31,7 @@ applies to you too.
 Found a bug rather than a task? The issue forms ask for what a report needs.
 If you use a coding agent, the [`linger-report` and `linger-contribute`
 skills](agents/) walk it through reporting a problem or opening a PR the way
-this project needs.
+this project needs, and `linger-help` tries to fix the problem first.
 
 ## No AI attribution — ever, no exceptions
 
