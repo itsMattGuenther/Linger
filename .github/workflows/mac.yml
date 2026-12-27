@@ -26,6 +26,8 @@ on:
     paths:
       - .github/workflows/mac.yml
       - scripts/mac-sandbox-check.sh
+      # Not agents/skills/ itself: its text can't change how the app is built.
+      - scripts/agent-skills.mjs
       - client/src-tauri/tauri.macos.conf.json
       - client/src-tauri/Info.macos.plist
       - client/src-tauri/Entitlements.macos.plist

@@ -4,7 +4,8 @@ Two plain-text instruction files for AI coding agents such as Claude Code or
 Codex, if you use one. They let your agent help with Linger the way the
 project needs:
 
-- **`linger-report`**: when something goes wrong with Linger, your agent works
+- **`linger-report`**: when something goes wrong with Linger, on a computer or
+  a phone, your agent works
   out whether it's really Linger's problem, collects what a report needs, looks
   for an existing issue, and drafts a GitHub issue with nothing private in it.
   It shows you every word and files nothing unless you say yes.
@@ -18,14 +19,20 @@ sends anything anywhere on its own.
 
 ## Getting them
 
-On Arch or Omarchy with the Linger package, they're already installed in
-`/usr/share/linger/agents/skills`. Link them into your agents with:
+They come with Linger on a computer, in a folder called `agent_skills` inside
+the folder Linger is installed in. The
+[user guide](../docs/user-guide.md#if-you-use-an-ai-agent) says where that is
+on each system. Copy a skill's folder into your agent's skills folder, and
+that's it.
+
+On Arch or Omarchy, they're in `/usr/share/linger/agents/skills`, and one
+command links them into every agent you have:
 
 ```bash
 linger-agent-skills
 ```
 
-Anywhere else:
+On any Linux or Mac, with or without Linger installed, this does the same:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/link-skills.sh | bash
@@ -33,9 +40,9 @@ curl -fsSL https://raw.githubusercontent.com/itsMattGuenther/Linger/main/agents/
 
 Either way the script links the skills into the skills folder of each agent it
 finds (`~/.claude/skills`, `~/.codex/skills`, `~/.pi/agent/skills`) and into
-the shared `~/.agents/skills`. Nothing else is changed. If you work inside a
-clone of this repository, you can also point your agent straight at
-`agents/skills/`.
+the shared `~/.agents/skills`. Nothing else is changed, and a skill you copied
+or linked there yourself stays as it is. If you work inside a clone of this
+repository, you can also point your agent straight at `agents/skills/`.
 
 Then ask in plain words: "Linger keeps crashing when I open it, can you look
 into it and help me report it?"

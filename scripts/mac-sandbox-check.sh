@@ -51,6 +51,9 @@ for wanted in NSMicrophoneUsageDescription NSLocalNetworkUsageDescription LSAppl
 done
 plutil -extract CFBundleURLTypes xml1 -o - "$plist" | grep -q '<string>linger</string>' &&
   pass "it claims linger:// links" || fail "it doesn't claim linger:// links"
+# The skills for people's own AI agents (#1120).
+node "$(dirname "$0")/agent-skills.mjs" "$app/Contents/Resources/agent_skills" 2>"$out/agent-skills.txt" >/dev/null &&
+  pass "it carries every agent skill" || fail "its agent skills aren't whole: $(cat "$out/agent-skills.txt")"
 codesign --verify --deep --strict "$app" 2>"$out/codesign.txt" && pass "its signature holds" ||
   fail "its signature doesn't hold: $(cat "$out/codesign.txt")"
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$out/entitlements.plist" || true
