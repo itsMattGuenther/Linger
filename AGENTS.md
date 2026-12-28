@@ -169,6 +169,31 @@ and check* in the handbook has the pieces and the usual causes.
 
 ---
 
+## Build folders
+
+Rust never deletes old build files, so its build folders only grow: they once
+passed 600 GiB on one computer. Keeping them small is part of finishing a task.
+
+- **Build only into the checkout's own two folders**, `target/` and
+  `client/src-tauri/target/`. Don't point `CARGO_TARGET_DIR` or `--target-dir`
+  anywhere else, such as `~/.cache/linger-<issue>-target`. If a task can't do
+  without it, delete that folder before you finish.
+- **At the end of a task**, run `du -sh` on both. If one is over 40 GiB, run
+  `cargo clean` where it belongs: at the root for `target/`, in
+  `client/src-tauri` for the other. The next build there starts from scratch.
+- **After your pull request merges**, run `scripts/tidy-branches.sh`. It
+  removes the merged branch's worktree, build folders included. If the pull
+  request was closed without merging, use `git worktree remove`, never with
+  `--force`. If either keeps the worktree, say so and leave it.
+- **Before deleting a build folder**, check that no build, running app or
+  other session is using it.
+- You don't need to ask before deleting these build folders. This allows
+  nothing else: not source, uncommitted work, `.env` files, keys or databases.
+- **In your last message**, name any extra build folder or worktree you left,
+  and its size.
+
+---
+
 ## When to stop and ask
 
 - The change touches an anti-goal in `SPEC.md` §2
