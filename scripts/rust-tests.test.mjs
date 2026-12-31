@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { jobsFor, runAll, runsFor } from "./rust-tests.mjs";
+import { jobsFor, runAll, runsFor, threadsFor } from "./rust-tests.mjs";
 
 const target = (name, kind, tested = true) => ({ name, kind: [kind], test: tested });
 const node = (code) => [process.execPath, "-e", code];
@@ -36,6 +40,30 @@ test("a small computer runs one program at a time, and a big one no more than ei
   assert.throws(() => jobsFor(32, "many"), /LINGER_TEST_JOBS/);
 });
 
+test("all the programs together run no more tests at once than there are processors", () => {
+  for (const processors of [1, 2, 4, 6, 8, 12, 32, 128]) {
+    const jobs = jobsFor(processors);
+    assert.ok(jobs * Number(threadsFor(processors, jobs)) <= processors, `${processors} processors`);
+  }
+  assert.equal(threadsFor(32, 8), "4");
+  assert.equal(threadsFor(2, 8), "1");
+  assert.equal(threadsFor(32, 8, "2"), "2");
+});
+
+test("a program that hangs is named while it runs", async () => {
+  const hangs = node("setTimeout(() => {}, 400)");
+  const named = [];
+  await runAll([hangs, node("0")], 2, () => {}, { slow: (running) => named.push(running), slowAfter: 250 });
+  assert.deepEqual(named[0], [hangs]);
+});
+
+test("a program gets the settings it's run with", async () => {
+  let said;
+  await runAll([node("console.log(process.env.RUST_TEST_THREADS)")], 1, (_, ok, output) => { said = output; },
+    { env: { ...process.env, RUST_TEST_THREADS: "3" } });
+  assert.equal(said.trim(), "3");
+});
+
 test("a failing program is reported with its output, and the rest still run", async () => {
   const bad = node('console.log("what went wrong"); process.exit(101)');
   const seen = [];
@@ -54,4 +82,43 @@ test("a program that can't start, or is killed, is a failure", async () => {
 test("check.sh runs the Rust tests through it", () => {
   const check = readFileSync(new URL("check.sh", import.meta.url), "utf8");
   assert.match(check, /^ {2}node scripts\/rust-tests\.mjs$/m);
+});
+
+// The script itself, with a stand-in for cargo first on its PATH.
+function withCargo(body) {
+  const folder = mkdtempSync(join(tmpdir(), "rust-tests-"));
+  try {
+    if (body) {
+      writeFileSync(join(folder, "cargo"), `#!${process.execPath}\n${body}`);
+      chmodSync(join(folder, "cargo"), 0o755);
+    }
+    return spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "rust-tests.mjs")], {
+      encoding: "utf8", env: { PATH: folder }, maxBuffer: 64 * 1024 * 1024,
+    });
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+}
+
+test("with no cargo, it fails and says so", () => {
+  const { status, stderr } = withCargo(null);
+  assert.equal(status, 1);
+  assert.match(stderr, /cargo/);
+});
+
+test("a build that fails stops it before any test runs", () => {
+  const { status, stdout } = withCargo("process.exit(101)");
+  assert.equal(status, 1);
+  assert.doesNotMatch(stdout, /passed/);
+});
+
+test("a long failure reaches a pipe whole, and the script fails", () => {
+  const { status, stdout, stderr } = withCargo(`
+    const args = process.argv.slice(2);
+    if (args[0] === "metadata") console.log(JSON.stringify({ workspace_members: [], packages: [] }));
+    else if (args.includes("--lib")) { console.log("x".repeat(2_000_000) + "THE END"); process.exitCode = 101; }
+  `);
+  assert.equal(status, 1);
+  assert.match(stdout, /THE END/);
+  assert.match(stderr, /1 of 3 test runs failed/);
 });

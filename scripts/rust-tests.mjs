@@ -46,26 +46,40 @@ export function jobsFor(processors, asked) {
   return Math.min(8, Math.max(1, Math.floor(processors / 4)));
 }
 
+/** How many tests each program runs at once: its share of the processors, so
+ * all of them together run no more at a time than `cargo test` does alone.
+ * Some tests measure real time, and one of push.rs's failed at random with
+ * twice as many. RUST_TEST_THREADS, already set, wins. */
+export function threadsFor(processors, jobs, asked) {
+  return asked || String(Math.max(1, Math.floor(processors / jobs)));
+}
+
 /** Runs every command, `jobs` at a time, and gives each one's output to
  * `done` whole, so two programs' lines never mix. A failure doesn't stop the
- * rest. Resolves to the commands that failed. */
-export async function runAll(commands, jobs, done) {
+ * rest. `slow` gets the commands still running, every `slowAfter`, so a test
+ * that hangs has a name. Resolves to the commands that failed. */
+export async function runAll(commands, jobs, done, { env = process.env, slow = () => {}, slowAfter = 60_000 } = {}) {
   const waiting = [...commands];
   const failed = [];
+  const running = new Set();
+  const clock = setInterval(() => slow([...running]), slowAfter);
   const worker = async () => {
     for (let command = waiting.shift(); command; command = waiting.shift()) {
-      const { ok, output } = await runOne(command);
+      running.add(command);
+      const { ok, output } = await runOne(command, env);
+      running.delete(command);
       if (!ok) failed.push(command);
       done(command, ok, output);
     }
   };
   await Promise.all(Array.from({ length: jobs }, worker));
+  clearInterval(clock);
   return failed;
 }
 
-function runOne([program, ...args]) {
+function runOne([program, ...args], env) {
   return new Promise((resolve) => {
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"] });
     const chunks = [];
     child.stdout.on("data", (chunk) => chunks.push(chunk));
     child.stderr.on("data", (chunk) => chunks.push(chunk));
@@ -74,31 +88,49 @@ function runOne([program, ...args]) {
   });
 }
 
+/** A cargo step that has to work before any test runs. */
+function cargo(args, options) {
+  const run = spawnSync("cargo", args, options);
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error(`cargo ${args.join(" ")} ended with ${run.signal ?? run.status}`);
+  return run.stdout;
+}
+
+// Failing sets the exit code and returns: process.exit() can drop output
+// that's still on its way down a pipe.
 async function main() {
-  const jobs = jobsFor(availableParallelism(), process.env.LINGER_TEST_JOBS);
+  const processors = availableParallelism();
+  const jobs = jobsFor(processors, process.env.LINGER_TEST_JOBS);
+  const env = { ...process.env, RUST_TEST_THREADS: threadsFor(processors, jobs, process.env.RUST_TEST_THREADS) };
   // Everything is built first, by one cargo with every processor, so the
   // runs below only find it built.
-  const built = spawnSync("cargo", ["test", "--workspace", "--no-run", "--quiet"], { stdio: "inherit" });
-  if (built.status !== 0) process.exit(1);
-  const listed = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
+  cargo(["test", "--workspace", "--no-run", "--quiet"], { stdio: "inherit" });
+  const listed = cargo(["metadata", "--no-deps", "--format-version", "1"], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "inherit"],
   });
-  if (listed.status !== 0) process.exit(1);
 
-  const commands = runsFor(JSON.parse(listed.stdout)).map((args) => ["cargo", "test", "--workspace", ...args]);
+  const commands = runsFor(JSON.parse(listed)).map((args) => ["cargo", "test", "--workspace", ...args]);
   let passed = 0;
-  const failed = await runAll(commands, jobs, (command, ok, output) => {
+  const done = (command, ok, output) => {
     for (const [, count] of output.matchAll(/^test result: .*? (\d+) passed;/gm)) passed += Number(count);
     if (!ok) console.log(`\n${command.join(" ")}\n${output}`);
-  });
+  };
+  const slow = (running) => console.log(`still running: ${running.map((command) => command.slice(3).join(" ")).join(", ")}`);
+  const failed = await runAll(commands, jobs, done, { env, slow });
   if (failed.length > 0) {
     console.error(`${failed.length} of ${commands.length} test runs failed (output above):`);
     for (const command of failed) console.error(`  ${command.join(" ")}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log(`${passed} tests passed, in ${commands.length} runs, ${jobs} at a time`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  await main().catch((error) => {
+    console.error(`rust-tests: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

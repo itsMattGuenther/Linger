@@ -1560,6 +1560,17 @@ it, or another program, runs at the same time.
   *Changed:* not heard yet is a value of its own, which a new page starts with,
   and a test puts both inside one wait.
 
+- **#1130 (5 catches): running the Rust test programs side by side could fail
+  a good change.** Eight programs each ran a test per processor, so tests that
+  measure real time competed with far more than under `cargo test`; one of
+  `push.rs`'s then failed once in a trial. A hung test had no name, a long
+  failure could be cut off on its way down a pipe, a missing cargo said
+  nothing, and editing the script started every CI job. Caught by the fresh
+  review. *Missed because* it was repeated eight times on one quiet computer
+  and nothing failed. *Changed:* the programs share the processors
+  (`threadsFor` in `scripts/rust-tests.mjs`), and each of the others has its
+  test in `rust-tests.test.mjs` or `ci-scope.test.mjs`.
+
 ## Counted after the work it limits
 
 - **#822: a share sign-in over the limit still stored a new family.** The
