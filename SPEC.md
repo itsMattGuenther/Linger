@@ -134,15 +134,16 @@ and folds back to just the list (`docs/design/buddy-list.md` is the design, #337
 **Rooms**, each with the dots of who is in it and bold when something new arrives,
 boards among them with a mark of their own (§4.21), and your group DMs after them,
 since a group DM is a small private room; and
-**People**, everyone on the server with their marker, where they are, and their
-status. A one-to-one DM has no row of its own: it lives on its person. Their row is
+**People**, everyone on the server, you included (#1129), with their marker, where they
+are, and their status. A one-to-one DM has no row of its own: it lives on its person. Their row is
 lit while they've written something you haven't read, and in each group the people
 you're talking to come first: whoever wrote to you, then whoever you've talked with
 most recently, then everyone else, so the people you DM never sink on a big server.
 **On a big server** (#197), with more than twelve people here or away, People shows only
 the people you talk to, and everyone else folds under **Everyone else**: a crowd shows in
 its room's own row, up to sixteen dots with no number, where it pulls people in, rather
-than as a sea of names. A smaller server's list is as it always was. Anybody can choose
+than as a sea of names. You don't count toward the twelve, and your own row never folds
+under Everyone else. A smaller server's list is as it always was. Anybody can choose
 **one line per person** in Settings → Appearance, with the status shown on hover.
 Clicking somebody opens them beside the list: their card on top, your conversation
 underneath. Offline people show
@@ -251,7 +252,8 @@ Replace with:
   folded, on a folded server's header, and on its tab. A lit person shows even in a
   folded group, and their name keeps the face and weight they chose: the light
   is what says it (#351). It goes out when you read the DM.
-  Still no number and no dot, and nothing blinks.
+  Still no number and no dot, and nothing blinks. Your DM with yourself is never lit
+  or bold (#1129): you wrote everything in it.
 - Opening a room or DM with new activity lands on **"you left off here"**.
   A caught-up conversation opens at the newest messages. There is no catch-up
   button or band. Live arrivals never move someone reading earlier messages.
@@ -535,7 +537,8 @@ it without opening anybody's card and Media keeps it (#269, `docs/decisions.md`)
 The list previews the status line under each person. The full status appears in
 the person card opened from their name; opening it does not rearrange the list.
 Your own name opens your own card, exactly as friends see it, with Edit profile
-where Message and Knock would be (#271).
+where Message and Knock would be (#271). So does the small card button on your own row in
+People; clicking the row itself opens your DM with yourself (§4.13, #1129).
 
 ### 4.7 Text presentation
 
@@ -910,11 +913,32 @@ is, and its files with them. Keeping the artifact (§2, principle 3) is for the 
 who made it; bytes nobody can reach would only take up the server's storage, and the
 only way left to read them would be the database file, which is the host reading DMs.
 
-**Two to eight people.** A DM has no host and its members are fixed when it is made,
+**Up to eight people.** A DM has no host and its members are fixed when it is made,
 so it stays a conversation on the side; a group that wants to be bigger is a room, where
-the host decides who is in it. You cannot DM yourself —
-a note to yourself is a text file, and every messaging app that added one did it
-because it had somewhere to put a feature, not because anybody asked.
+the host decides who is in it.
+
+**You can DM yourself** (Matt, 2026-12-31, #1129): one DM on each server with only you in
+it. It is for getting things between your own devices: a photo from an iPhone to a Linux
+computer, a link the other way. Linger is already on both, and the two often have no other
+easy way to share. This page used to refuse it, because a note to yourself is a text file.
+That was right about notes and wrong about this: a text file stays on the device it was
+made on.
+
+- **You're in People like everybody else:** your name in your own style, your marker, where
+  you are and your status, in the same groups and the same order as your friends (§3). Click
+  your name and your DM with yourself opens, made the first time, as anybody's is. There is
+  no other button for it and no name of its own.
+- **With several servers** you're in each server's People, so your row there is your DM on
+  that server. A server too old for it leaves you out of its People, as before.
+- **What works in it:** what works in any DM: words, files, pictures, voice messages,
+  replies, reactions, pins, editing and deleting. It's in your Search, Media and export, and
+  in the phone's Share to Linger (§4.15), and nobody else's. Its files count toward the
+  server's space and go by the same rule as any others (§4.10).
+- **It never asks for attention.** No banner, no sound, no phone notification, never lit or
+  bold, and no "you left off here": it opens at the newest message. You know what you sent.
+- **What it leaves out:** Join voice, screen sharing, Knock and typing, which all need
+  somebody else.
+- **It can't be left,** as a one-to-one DM can't. Delete what's in it if you want it empty.
 
 **A DM is a room everywhere it can be.** It holds messages and files the way
 a room does; typing and presence work inside it the way they do in a room. What differs
@@ -1556,7 +1580,8 @@ that keeps the account so the host can let them back in.
     stays, nameless.
 - **Everything else about you goes:** your name, password, style, status, sound, time
   zone, sign-ins, read positions, notification rules, the people you blocked, and your
-  export. Group DMs get the quiet line saying you left (§4.13).
+  export. Group DMs get the quiet line saying you left (§4.13). Your DM with yourself is
+  deleted whole, files included, whichever way you chose above: nobody else could ever read it.
 - **What stays, and why:** a report you made or one about you stays with the host, so
   deleting an account is never a way to erase the reports about it. The server's own
   nightly backups of its database keep a copy until they're replaced, within about a

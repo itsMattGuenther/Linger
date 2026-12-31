@@ -899,6 +899,9 @@ fn dm_slug(room: &Room, users: &HashMap<UserId, User>, asker: UserId) -> String 
         })
         .collect();
     names.sort();
+    if room.yourself == Some(true) {
+        return "yourself".to_string();
+    }
     if names.is_empty() {
         // Everybody else has left the server. The conversation is still yours.
         return "just-you".to_string();
@@ -918,7 +921,9 @@ fn conversation_title(room: &Room, users: &HashMap<UserId, User>, asker: UserId)
             .filter(|id| **id != asker)
             .filter_map(|id| users.get(id).map(|u| u.display_name.as_str()))
             .collect();
-        if names.is_empty() {
+        if room.yourself == Some(true) {
+            "direct message with yourself".to_string()
+        } else if names.is_empty() {
             "a direct message".to_string()
         } else {
             format!("direct message with {}", names.join(", "))
@@ -948,7 +953,9 @@ fn nav_title(room: &Room, users: &HashMap<UserId, User>, asker: UserId) -> Strin
         .filter(|id| **id != asker)
         .filter_map(|id| users.get(id).map(|u| u.display_name.as_str()))
         .collect();
-    if names.is_empty() {
+    if room.yourself == Some(true) {
+        "yourself".to_string()
+    } else if names.is_empty() {
         "just you".to_string()
     } else {
         names.join(", ")

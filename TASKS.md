@@ -49,6 +49,10 @@ empties the list (`docs/releasing.md`).
   description, a picture, another app or your desktop (`linger-theme`), and
   write a good bug report for a phone or Windows, not only Linux
   (`linger-report`).
+- **Send things to yourself** (#1129): your own name is under People now. Click
+  it for a conversation with only you in it, on all your devices: a photo from
+  your phone to your computer, or a link the other way. It never lights up or
+  notifies you. The server needs updating as well as the app.
 
 ## Written down, not planned
 

@@ -422,7 +422,7 @@ Linger is one tall window: your **list**. From the top:
   server with more than eight rooms, the quiet ones fold under **More rooms**.
   Group DMs sit after the server's rooms, named by who's in them, and the
   **+** on the **Rooms** heading starts one.
-- **People**: everyone on the server, with where they are and their status.
+- **People**: everyone on the server, you too, with where they are and their status.
   Your DM with somebody lives on their row, which lights up when they've
   written something you haven't read. The people you're talking to come first.
   **Away** and **Offline** fold up under them. On a big server (more than
@@ -1172,6 +1172,16 @@ except only the people in it can see it, anywhere: not in media, not in search,
 not in anybody else's export. There's no way to add someone later; a different
 set of people is a different conversation.
 
+**Sending things to yourself.** You're under **People** too. Click your own name
+and you get a conversation with only you in it, on every device you're signed in
+on: send a photo from your phone and save it on your computer, or a link the
+other way. It never lights up, chimes or sends a notification. Nobody else on
+the server is shown it, the host included, though like every DM it's stored on
+the server and isn't end-to-end encrypted. What you put in it counts toward the
+server's space like any other file, and there's one on each server you're on. On
+the phone it's in **Share to Linger** once you've opened it the first time. If you
+aren't under **People**, the server needs updating first.
+
 **Leaving a group.** Done with a group conversation? Hover its row under
 **Rooms**, or look at the top right of the conversation, and press **⋯**, then
 **Leave this group…**. On the phone, hold its row instead, and **Leave this
@@ -1775,7 +1785,8 @@ password.
   [Taking everything with you](#taking-everything-with-you).
 - **What stays:** your username, so nobody new can take it and pass as you. Reports
   you made, or that were made about you, stay with the host. Group DMs say you left.
-  A one-to-one DM stays your friend's, as "Deleted account". The server's own nightly
+  A one-to-one DM stays your friend's, as "Deleted account". What you sent yourself
+  is deleted, whichever way you choose. The server's own nightly
   backups still hold a copy until they're replaced, within about a month.
 
 **The host can't delete their own account.** The server would have nobody in charge;

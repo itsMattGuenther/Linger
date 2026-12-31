@@ -509,7 +509,7 @@ export function ChatView({ tabs, activeId, onSelectTab, onCloseTab, onMoveTab, o
                 customEmoji={pane.customEmoji}
                 editing={editing?.tab === paneId ? editing.id : null}
                 shares={shares}
-                empty={pane.header.kind === "dm" ? `This is the start of your DM with ${pane.header.label}.` : pane.board ? "" : `Nothing's been said in ${titleOf(pane.header)} yet.`}
+                empty={pane.header.kind === "dm" ? `This is the start of your DM with ${pane.header.yourself === true ? "yourself. It's on all your devices" : pane.header.label}.` : pane.board ? "" : `Nothing's been said in ${titleOf(pane.header)} yet.`}
                 actions={actions}
               />
             ) : null}

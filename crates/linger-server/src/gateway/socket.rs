@@ -335,6 +335,7 @@ async fn handshake(
                 voice: Some(state.gateway.voice_snapshot(user_id)),
                 emoji: Some(emoji),
                 reactions: Some(true),
+                self_dm: Some(true),
                 deleted_users: Some(deleted_users),
                 boards,
             };

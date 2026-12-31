@@ -205,6 +205,12 @@ pub struct ReadyData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reactions: Option<bool>,
+    /// `true` from a server that takes a DM with only you in it (#1129,
+    /// PROTOCOL §3.1). Servers from before omit it, and an app keeps you out
+    /// of its People there: your row would open a DM the server refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_dm: Option<bool>,
     /// Every account deleted on this server (#650), so what they left behind
     /// says "Deleted account" rather than the "someone" a removed member's
     /// messages get. They are never in `users`. Servers from before omit it,

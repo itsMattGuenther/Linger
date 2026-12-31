@@ -166,5 +166,10 @@ describe("what the chat window shows about a conversation", () => {
     expect(openingAt(state, "d-jules")).toBeNull();
     // Never read: nothing to come back to, so the newest.
     expect(openingAt(state, "d-both")).toBeNull();
+    // Your DM with yourself, however far behind this device is (#1129).
+    const behind = { ...state, newest: { ...state.newest, "d-jules": "m9" } };
+    expect(openingAt(behind, "d-jules")).toBe("m5");
+    const own = behind.dms.map((dm) => (dm.id === "d-jules" ? { ...dm, yourself: true } : dm));
+    expect(openingAt({ ...behind, dms: own }, "d-jules")).toBeNull();
   });
 });

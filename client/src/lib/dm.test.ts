@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Room } from "../generated/Room";
 import type { User } from "../generated/User";
-import { conversationLabel, dmLabel, orderDms, others, peopleIn } from "./dm";
+import { canLeave, conversationLabel, dmLabel, lastOneIn, orderDms, others, peopleIn } from "./dm";
 
 function person(id: string, name: string): User {
   return {
@@ -47,6 +47,8 @@ function dm(id: string, members: string[], last: string | null = null): Room {
 }
 
 const matt = person("u-matt", "Matt");
+/** Your DM with yourself (#1129), as the server marks it. */
+const withYourself = (id: string): Room => ({ ...dm(id, ["u-matt"]), yourself: true });
 const callie = person("u-callie", "Callie");
 const dave = person("u-dave", "Dave");
 const jen = person("u-jen", "Jen");
@@ -201,5 +203,22 @@ describe("conversationLabel", () => {
 
   it("says nothing about a conversation the client has not been told about", () => {
     expect(conversationLabel(undefined, everyone, "u-matt")).toBeUndefined();
+  });
+});
+
+describe("your DM with yourself (#1129)", () => {
+  const users = [matt, callie];
+
+  it("is with you, and goes by your name", () => {
+    expect(others(withYourself("d"), "u-matt")).toEqual(["u-matt"]);
+    expect(peopleIn(withYourself("d"), users, "u-matt")).toEqual([matt]);
+    expect(dmLabel(withYourself("d"), users, "u-matt")).toBe("Matt");
+    expect(lastOneIn(withYourself("d"), "u-matt")).toBe(false);
+    expect(canLeave(withYourself("d"))).toBe(false);
+  });
+
+  it("isn't a DM whose friend was removed, which has only you in it too", () => {
+    expect(others(dm("d", ["u-matt"]), "u-matt")).toEqual([]);
+    expect(dmLabel(dm("d", ["u-matt"]), users, "u-matt")).toBe("just you");
   });
 });

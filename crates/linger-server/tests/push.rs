@@ -360,6 +360,9 @@ async fn nobody_hears_their_own_words_or_a_handle_in_code() {
         "talking to myself, @jo",
     )
     .await;
+    // Nor what they send themselves from another device (#1129).
+    let own = dm(&server, &jo.auth.access_token, &[jo.auth.user.id]).await;
+    post(&server, &jo.auth.access_token, own.id, "a link for later").await;
     post(&server, &host.access_token, room.id, "the handle is `@jo`").await;
     post(&server, &host.access_token, room.id, "```\n@jo\n```").await;
     post(&server, &host.access_token, room.id, "mail jo@example.com").await;

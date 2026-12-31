@@ -539,6 +539,34 @@ async fn an_exported_dm_is_a_file_a_person_can_find() {
     );
 }
 
+/// Your DM with yourself (#1129) says so in an export, in a file of its own.
+#[tokio::test]
+async fn an_exported_dm_with_yourself_is_named_so() {
+    let (server, _host, callie, _dave, _dm, _room) = a_dm_and_an_outsider().await;
+    let own = dm_with(
+        &server,
+        &callie.access_token,
+        &[&callie.user.id.to_string()],
+    )
+    .await;
+    say(
+        &server,
+        &callie.access_token,
+        &own.id.to_string(),
+        "E26 base, 60W max",
+        &[],
+    )
+    .await;
+
+    let files = open_archive(export_archive(&server, &callie.access_token).await);
+    let (_, text) = files
+        .iter()
+        .find(|(name, _)| name.ends_with("direct/yourself.md"))
+        .expect("a file of its own");
+    assert!(text.contains("direct message with yourself"), "{text}");
+    assert!(text.contains("E26 base, 60W max"), "{text}");
+}
+
 /// Removing somebody takes them out of their DMs' members, so two DMs whose
 /// other person was removed are both "just you" by name. Two entries under
 /// one name would end the archive; each keeps a file of its own instead.

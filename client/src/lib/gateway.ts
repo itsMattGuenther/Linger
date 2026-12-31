@@ -371,6 +371,12 @@ export interface GatewayState {
    */
   reactions: boolean;
   /**
+   * Whether this server takes a DM with only you in it (#1129): false on one
+   * from before, whose `ready` doesn't say so. Your own row in People opens
+   * that DM, so without it you aren't there.
+   */
+  selfDm: boolean;
+  /**
    * Our own seat, while we have one. Local state: the server knows we are
    * in voice and our self-reported controls. Device health, speaking levels
    * and per-person volume remain local (SPEC §4.14).
@@ -538,6 +544,7 @@ const EMPTY: GatewayState = {
   emoji: [],
   ownEmoji: false,
   reactions: false,
+  selfDm: false,
   myVoice: null,
   voiceFailed: null,
   voiceOut: null,
@@ -1014,6 +1021,7 @@ export function apply(current: GatewayState, frame: ServerFrame): GatewayState {
         emoji: frame.d.emoji ?? [],
         ownEmoji: Array.isArray(frame.d.emoji),
         reactions: frame.d.reactions === true,
+        selfDm: frame.d.self_dm === true,
         myVoice: null,
         // Linked messages go with loaded history, for the same reason: the
         // cards ask again (#993). An answer still out was asked for in the
@@ -2854,6 +2862,9 @@ export function hasNewActivity(current: GatewayState, roomId: RoomId): boolean {
   // A DM with nobody in it but people you blocked has nothing new for you,
   // whatever arrived before you blocked them (PROTOCOL §5).
   const dm = current.dms.find((room) => room.id === roomId);
+  // You wrote everything in your DM with yourself (#1129), here or on another
+  // device, so nothing in it is news.
+  if (dm?.yourself === true) return false;
   const others = dm?.member_ids?.filter((id) => id !== current.me?.id) ?? [];
   return !(others.length > 0 && others.every((id) => current.blocked.includes(id)));
 }

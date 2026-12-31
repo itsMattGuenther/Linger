@@ -864,3 +864,55 @@ test("somebody else leaving is a quiet grey line, nothing new, and the group sta
   await expect(showing(page).locator("[data-kit='Marker']")).toHaveCount(0);
   await expect(head.getByRole("button", { name: "More for Eli" })).toBeVisible();
 });
+
+test("your own name is under People, and opens your DM with yourself (#1129)", async ({ page }) => {
+  await open(page, "?one&selfdm");
+  await grown(page);
+  const you = dm(page, "Matt, you");
+  await expect(you).toBeVisible();
+  // Pointed at, it has your card and no Knock.
+  await you.hover();
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Matt, you/ }) });
+  await expect(row.getByRole("button", { name: "Your card" })).toBeVisible();
+  await expect(row.getByRole("button", { name: /Knock/ })).toHaveCount(0);
+  // And keeps no room for one: your words are cut for one button, not two.
+  await expect(row).toHaveAttribute("data-actions", "1");
+
+  await you.click();
+  await expect(showing(page)).toHaveAccessibleName(/Matt/);
+  await expect(page.getByText("This is the start of your DM with yourself.")).toBeVisible();
+  const pane = page.getByRole("tabpanel");
+  await expect(pane.getByRole("button", { name: /Knock|Join voice/ })).toHaveCount(0);
+  await expect(box(page)).toHaveAttribute("placeholder", "Say something to yourself");
+
+  // From another device: it arrives, and your row stays unlit.
+  await page.evaluate((server) => {
+    window.core?.frame(server, {
+      op: "message.create",
+      d: { id: "m000900", room_id: "d-me", author_id: "u-matt", body: "from my phone", reply_to: null, attachments: [], reactions: [], pinned_at: null, edited_at: null, deleted_at: null, created_at: Date.now() },
+    } as never);
+  }, HOME);
+  await expect(page.getByRole("log")).toContainText("from my phone");
+  await expect(you).not.toHaveAccessibleName(/wrote to you/);
+
+  // Nobody else is in it to be told you're typing.
+  await box(page).fill("the wifi password");
+  await page.waitForTimeout(300);
+  expect((await did(page)).filter((line) => line.includes('"op":"typing.start"'))).toEqual([]);
+});
+
+test("your card opens from your own row, with Edit profile (#1129)", async ({ page }) => {
+  await open(page, "?one&selfdm");
+  await dm(page, "Matt, you").hover();
+  await page.getByRole("button", { name: "Your card" }).click();
+  const card = page.getByRole("dialog", { name: "Matt" });
+  await expect(card.getByText("This is how friends see you")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Edit profile" })).toBeVisible();
+  await expect(card.getByRole("button", { name: /Knock|Message/ })).toHaveCount(0);
+});
+
+test("a server from before leaves you out of People (#1129)", async ({ page }) => {
+  await open(page);
+  await expect(dm(page, "Eli")).toBeVisible();
+  await expect(dm(page, "Matt, you")).toHaveCount(0);
+});

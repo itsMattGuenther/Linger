@@ -98,6 +98,8 @@ describe("a server's header in the list", () => {
     expect(names.at(-1)).toBe("Tansy");
     expect(names).not.toContain("Quill");
     expect(names).not.toContain("Lamplighter");
+    // In People where the server takes a DM with yourself (#1129), and still no dot.
+    expect(header({ ...guild(), selfDm: true })).toEqual(header(guild()));
   });
 
   it("is bold when something inside is new, and never while the server is quiet", () => {

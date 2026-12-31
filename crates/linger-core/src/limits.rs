@@ -120,9 +120,8 @@ pub const MAX_MEDIA_PAGE: u32 = 100;
 ///
 /// A DM has no host and its members are fixed when it is made, so it stays a
 /// conversation on the side: a group that wants to be bigger is a room, where
-/// the host decides who is in it. The floor of two is what stops a DM with only
-/// yourself in it, which is a text file wearing a conversation's clothes.
-pub const MIN_DM_MEMBERS: usize = 2;
+/// the host decides who is in it. There is no floor: a DM with only yourself in
+/// it is how you move things between your own devices (#1129).
 pub const MAX_DM_MEMBERS: usize = 8;
 /// A report's note to the host, in characters (PROTOCOL §5).
 pub const MAX_REPORT_NOTE_CHARS: usize = 1_000;

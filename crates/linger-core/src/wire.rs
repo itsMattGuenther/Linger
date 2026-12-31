@@ -904,6 +904,12 @@ pub struct Room {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deleted_member_ids: Option<Vec<UserId>>,
+    /// `true` on your DM with yourself (#1129, PROTOCOL §3.1). Said rather
+    /// than read from `member_ids`, which is only you as well in a DM whose
+    /// other person was removed from the server. Left out on everything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub yourself: Option<bool>,
 }
 
 /// A room's message of the day (SPEC §4.1, #464): what's happening now, set by
@@ -922,9 +928,9 @@ pub struct Motd {
 
 /// Ask for a DM with these people (PROTOCOL §3.1).
 ///
-/// `user_ids` is everybody *else*. The caller is always a member and never
-/// names themselves — a request that did would have to decide what naming
-/// yourself twice means, and there is no useful answer.
+/// `user_ids` is everybody *else*: the caller is always a member. The one time
+/// they name themselves is alone, for the DM with only them in it (#1129), so
+/// a client that lost its list of people can't open that one by accident.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateDmRequest {

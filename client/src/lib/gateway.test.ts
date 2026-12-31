@@ -537,6 +537,18 @@ describe("the gateway store, with two servers", () => {
     expect(serverState(HOME).users.map((person) => person.id)).toEqual([matt.id, callie.id]);
   });
 
+  it("knows whether a server takes a DM with yourself, and never calls that one new (#1129)", async () => {
+    await connect(fakeApi(HOME));
+    const own = { ...dm("d-me", ["u-matt"], id(6)), yourself: true };
+    const matt = person("u-matt", "Matt");
+    arrive(HOME, ready({ user: matt, dms: [own], self_dm: true }));
+    expect(serverState(HOME).selfDm).toBe(true);
+    // Sent from another device, and never opened on this one.
+    expect(hasNewActivity(serverState(HOME), "d-me")).toBe(false);
+    arrive(HOME, ready({ user: matt }));
+    expect(serverState(HOME).selfDm).toBe(false);
+  });
+
   it("remembers who deleted their account, from ready and as it happens (#650)", async () => {
     await connect(fakeApi(HOME));
     const matt = person("u-matt", "Matt");

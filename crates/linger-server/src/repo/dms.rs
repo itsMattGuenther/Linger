@@ -32,6 +32,13 @@ fn member_key(members: &[UserId]) -> String {
     hexes.join(",")
 }
 
+/// Whether this key is somebody's DM with themselves (#1129): one id, and so
+/// no comma. Asked of the key, which says who the DM was made for, and never
+/// of who can read it now: removing a friend leaves one reader in that DM too.
+pub(crate) fn is_yourself(member_key: &str) -> bool {
+    !member_key.contains(',')
+}
+
 /// A DM's slug and name.
 ///
 /// Both are generated and neither is for reading. `rooms.slug` is `NOT NULL
@@ -49,8 +56,9 @@ fn generated_slug(id: RoomId) -> String {
 
 /// Find the DM for exactly this set of people, or make it.
 ///
-/// `members` must already be validated: two to eight of them, all real, no
-/// duplicates, and including the caller. This function does not re-check,
+/// `members` must already be validated: one to eight of them, all real, no
+/// duplicates, and including the caller. One is their DM with themselves
+/// (#1129), whose key is their id alone. This function does not re-check,
 /// because the route is where a refusal has a sentence to go with it.
 pub async fn create_or_find(
     read: &SqlitePool,
@@ -147,7 +155,7 @@ pub enum Left {
 ///
 /// `NOT_FOUND` when this isn't a DM they're in, as for any room they can't
 /// see; `VALIDATION_FAILED` for a one-to-one DM, which is their friend's row
-/// in the list and can't be left. Otherwise the database's.
+/// in the list and can't be left, and for their DM with themselves (#1129). Otherwise the database's.
 pub async fn leave(write: &SqlitePool, room_id: RoomId, user_id: UserId) -> Result<Left, ApiError> {
     let mut tx = write.begin().await?;
 
@@ -170,6 +178,9 @@ pub async fn leave(write: &SqlitePool, room_id: RoomId, user_id: UserId) -> Resu
     // A key still in place means nobody has left yet, so its rows are the
     // people it was made for: two of them is a one-to-one DM. Removal from
     // the server keeps rows (T-413), so a removed friend still counts here.
+    if key.as_deref().is_some_and(is_yourself) {
+        return Err(ApiError::validation("Your DM with yourself can't be left."));
+    }
     if key.is_some() && made_for <= 2 {
         return Err(ApiError::validation(
             "A DM with one person can't be left. It's their row in your list.",
@@ -188,7 +199,7 @@ pub async fn leave(write: &SqlitePool, room_id: RoomId, user_id: UserId) -> Resu
 /// one-to-one DM stays as it is while the friend can still read it, as it
 /// does when somebody is removed: it is that friend's row in their list, and
 /// what was said in it is half theirs. Once nobody who could read it is left
-/// it is deleted too.
+/// it is deleted too, which their DM with themselves always is (#1129).
 ///
 /// The account must already be deactivated in `tx`, so that it doesn't count
 /// as somebody still able to read.
@@ -343,5 +354,13 @@ mod tests {
         let c = UserId::new();
         assert_ne!(member_key(&[a, b]), member_key(&[a, c]));
         assert_ne!(member_key(&[a, b]), member_key(&[a, b, c]));
+    }
+
+    #[test]
+    fn only_a_key_with_one_person_is_a_dm_with_yourself() {
+        let a = UserId::new();
+        let b = UserId::new();
+        assert!(is_yourself(&member_key(&[a])));
+        assert!(!is_yourself(&member_key(&[a, b])));
     }
 }

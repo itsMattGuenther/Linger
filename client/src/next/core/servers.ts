@@ -68,7 +68,8 @@ const RANK: Record<PresenceState, number> = { in_room: 1, around: 2, idle: 2, aw
 
 /** Everyone on, most present first; the list's own order within each kind. */
 function dotsOf(model: ListModel): Present[] {
-  const on: PersonRow[] = [...model.people.here, ...model.people.away];
+  // The dots are your friends, so not you, though you're in People (#1129).
+  const on: PersonRow[] = [...model.people.here, ...model.people.away].filter((row) => row.user.id !== model.me?.user.id);
   const rank = (row: PersonRow) => (row.inVoice ? 0 : RANK[row.state]);
   return on
     .map((row, at) => ({ row, at }))
@@ -95,7 +96,7 @@ function foldedOf(state: GatewayState, model: ListModel): FoldedLine {
     return { kind: "room", room: placeWords({ kind: room.board ? "board" : "room", name: room.name }), people: inIt.slice(0, 2), more: inIt.length > 2 };
   }
 
-  const up = model.people.here.filter((row) => row.state === "around" || row.state === "idle").map((row) => row.user);
+  const up = model.people.here.filter((row) => row.user.id !== meId && (row.state === "around" || row.state === "idle")).map((row) => row.user);
   return { kind: "quiet", up: up.slice(0, 2), more: up.length > 2 };
 }
 

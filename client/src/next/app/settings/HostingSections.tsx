@@ -729,6 +729,11 @@ export interface HostPeopleProps {
    */
   deleteRemoved?: (userId: string, everything: boolean) => Promise<string | null>;
   /**
+   * People can DM themselves here (#1129): deleting an account deletes that
+   * DM whatever the host picks. It says nothing about whether they had one.
+   */
+  selfDm?: boolean;
+  /**
    * Make a one-time sign-in link for somebody who forgot their password
    * (#581). The wiring puts it on the clipboard and says whether that worked.
    * The host's alone: left out, as it is for a co-host, the Sign-in Links
@@ -768,6 +773,7 @@ export function PeopleSection({
   remove,
   restore,
   deleteRemoved,
+  selfDm = false,
   reports,
   makeSignInLink,
   copyLink,
@@ -874,7 +880,7 @@ export function PeopleSection({
                 {deleting === person.id && deleteRemoved ? (
                   <Question
                       words={`Delete ${person.display_name}'s account for good? Their name, status and settings go, and it can't be undone. ${
-                        everything ? "Their messages, files, reactions and votes in open polls go too." : "What they wrote stays, as “Deleted account”."
+                        everything ? "Their messages, files, reactions and votes in open polls go too." : `What they wrote stays, as “Deleted account”.${selfDm ? " Any DM they had with themselves is deleted either way." : ""}`
                       } Their username stays taken.`}
                       yes="Yes, delete it"
                       no="Keep it"

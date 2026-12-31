@@ -240,6 +240,7 @@ export const ServerSection = memo(function ServerSection({
             idPrefix={`s${index}-`}
             serverName={name}
             {...bodyActions(listing)}
+            onEditProfile={onProfile ? () => onProfile(id) : undefined}
           />
         </div>
       )}

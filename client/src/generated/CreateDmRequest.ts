@@ -4,8 +4,8 @@ import type { UserId } from "./UserId";
 /**
  * Ask for a DM with these people (PROTOCOL §3.1).
  *
- * `user_ids` is everybody *else*. The caller is always a member and never
- * names themselves — a request that did would have to decide what naming
- * yourself twice means, and there is no useful answer.
+ * `user_ids` is everybody *else*: the caller is always a member. The one time
+ * they name themselves is alone, for the DM with only them in it (#1129), so
+ * a client that lost its list of people can't open that one by accident.
  */
 export type CreateDmRequest = { user_ids: Array<UserId>, };
