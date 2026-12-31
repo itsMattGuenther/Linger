@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { again, neverStarted, newestOf, standing } from "./nightly-again.mjs";
+import { again, neverStarted, newestOf, onGitHub, standing } from "./nightly-again.mjs";
 
 const job = (name, conclusion, { runner_id = 1000029522, steps = 5 } = {}) => ({ name, conclusion, runner_id, steps: Array.from({ length: steps }, (_, at) => ({ number: at + 1 })) });
 const MAC = "share-window / the share extension builds for the iPhone";
@@ -130,9 +130,39 @@ test("it stops for a newer nightly run, one that came while it waited too", asyn
 
 test("a newer run somebody cancelled isn't one to leave the jobs to", () => {
   const cancelled = { id: 9, conclusion: "cancelled" };
-  assert.equal(newestOf([cancelled, { id: 7, conclusion: "failure" }]), 7);
+  const run = { id: 7, conclusion: "failure" };
+  assert.equal(newestOf([cancelled, { id: 8, conclusion: "startup_failure" }, run], run), 7);
   // One still going counts: it's checking newer code.
-  assert.equal(newestOf([cancelled, { id: 8, conclusion: null }, { id: 7, conclusion: "failure" }]), 8);
+  assert.equal(newestOf([cancelled, { id: 8, conclusion: null }, run], run), 8);
+  // The run itself, started again and cancelled meanwhile, isn't passed over for an older one.
+  assert.equal(newestOf([{ id: 7, conclusion: "cancelled" }, { id: 6, conclusion: "failure" }], run), 7);
+});
+
+test("GitHub is asked for one attempt's jobs, every page, and for enough runs to look past a cancelled one", () => {
+  const asked = [];
+  const gh = onGitHub((...args) => {
+    asked.push(args.at(-1));
+    return args.includes("--slurp") ? [{ jobs: [ok] }, { jobs: [missed()] }] : { workflow_runs: [{ id: 9, conclusion: "cancelled" }, { id: 7, conclusion: "failure" }] };
+  });
+  assert.deepEqual(gh.jobs(7, 4), [ok, missed()]);
+  assert.match(asked[0], /\/runs\/7\/attempts\/4\/jobs\?/);
+  assert.equal(gh.newest({ id: 7, workflow_id: 3, head_branch: "main" }), 7);
+  assert.match(asked[1], /\/workflows\/3\/runs\?branch=main&per_page=20$/);
+});
+
+test("a finished run whose jobs have no result yet is asked again, not judged", async () => {
+  for (const early of [[], [ok, job(MAC, null, { runner_id: 0, steps: 0 })]]) {
+    const answers = [early, [ok, missed()], [ok]];
+    let attempt = 1;
+    const gh = {
+      run: () => ({ id: 7, created_at: new Date(MADE).toISOString(), run_attempt: attempt, status: "completed", conclusion: "failure" }),
+      jobs: () => answers.shift(),
+      newest: () => 7,
+      again: () => { attempt += 1; },
+    };
+    assert.equal(await again(7, { gh, now: () => MADE, sleep: async () => {}, say: () => {} }), "done");
+    assert.equal(attempt, 2);
+  }
 });
 
 test("the jobs it judges are asked for by the attempt's number", async () => {
