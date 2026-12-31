@@ -65,6 +65,7 @@ export async function runAll(commands, jobs, done, { env = process.env, slow = (
   const running = new Map();
   const said = (chunks) => Buffer.concat(chunks).toString();
   const clock = setInterval(() => slow([...running].map(([command, chunks]) => [command, said(chunks)])), slowAfter);
+  clock.unref(); // Only the programs keep the script running, never the clock.
   const worker = async () => {
     for (let command = waiting.shift(); command; command = waiting.shift()) {
       const chunks = [];
@@ -75,15 +76,13 @@ export async function runAll(commands, jobs, done, { env = process.env, slow = (
       done(command, ok, said(chunks));
     }
   };
-  try {
-    await Promise.all(Array.from({ length: jobs }, worker));
-  } finally {
-    // Left ticking, it would keep a script that failed from ever ending.
-    clearInterval(clock);
-  }
+  await Promise.all(Array.from({ length: jobs }, worker));
+  clearInterval(clock);
   return failed;
 }
 
+// Never rejects: a program that can't be started is one that failed, however
+// Node says so, and the rest still run.
 function runOne([program, ...args], env, chunks) {
   return new Promise((resolve) => {
     const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -94,16 +93,18 @@ function runOne([program, ...args], env, chunks) {
       resolve(false);
     });
     child.on("close", (code) => resolve(code === 0));
+  }).catch((error) => {
+    chunks.push(Buffer.from(String(error)));
+    return false;
   });
 }
 
 /** What to say of the programs still running: each one's arguments, and the
- * tests it has itself called slow (Rust's test runner does after a minute). */
+ * last thing it said. With a stuck test, that's Rust's test runner naming it. */
 export function stillRunning(running) {
-  return running.map(([command, output]) => {
-    const tests = [...output.matchAll(/^test (.+) has been running for over/gm)].map(([, name]) => name);
-    return `still running: ${command.slice(3).join(" ")}${tests.length ? ` (${tests.join(", ")})` : ""}`;
-  }).join("\n");
+  return running
+    .map(([command, output]) => `still running: ${command.slice(3).join(" ")}: ${output.trimEnd().split("\n").at(-1) || "nothing said yet"}`)
+    .join("\n");
 }
 
 /** A cargo step that has to work before any test runs. */

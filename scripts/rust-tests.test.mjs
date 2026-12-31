@@ -50,12 +50,13 @@ test("all the programs together run no more tests at once than there are process
   assert.equal(threadsFor(32, 8, "2"), "2");
 });
 
-test("a program that hangs is named while it runs, with what it said so far", async () => {
+test("a program that hangs is named while it runs, with what it said so far", { timeout: 60_000 }, async () => {
   const folder = mkdtempSync(join(tmpdir(), "rust-tests-"));
   const letGo = join(folder, "go");
   // It hangs until it has been named, so no clock decides this.
   const hangs = node(`console.log("stuck here"); const { existsSync } = require("node:fs");
-    setInterval(() => { if (existsSync(${JSON.stringify(letGo)})) process.exit(0); }, 10)`);
+    setInterval(() => { if (existsSync(${JSON.stringify(letGo)})) process.exit(0); }, 10);
+    setTimeout(() => process.exit(1), 50_000)`);
   const quick = node("0");
   let quickDone = false;
   let named;
@@ -74,19 +75,18 @@ test("a program that hangs is named while it runs, with what it said so far", as
   assert.deepEqual(named, [[hangs, "stuck here\n"]]);
 });
 
-test("a stuck test is named by what Rust's test runner says of it", () => {
-  const output = "running 2 tests\ntest quick ... ok\ntest rooms::tests::waits has been running for over 60 seconds\n";
-  assert.equal(stillRunning([[["cargo", "test", "--workspace", "--lib"], output], [["cargo", "test", "--workspace", "--test", "auth"], ""]]),
-    "still running: --lib (rooms::tests::waits)\nstill running: --test auth");
-});
-
-test("something thrown while tests run ends it, with nothing left ticking", async () => {
-  let ticks = 0;
-  const oops = () => { throw new Error("oops"); };
-  await assert.rejects(runAll([node("0")], 1, oops, { slowAfter: 5, slow: () => { ticks += 1; } }), /oops/);
-  const then = ticks;
-  await new Promise((resolve) => { setTimeout(resolve, 50); });
-  assert.equal(ticks, then);
+test("a stuck test is named by the last thing its program said", () => {
+  const run = (...args) => ["cargo", "test", "--workspace", ...args];
+  assert.equal(stillRunning([
+    [run("--lib"), "test done ... ok\ntest waits has been running for over 60 seconds\n"],
+    // One test at a time, Rust names it before it runs and says nothing more.
+    [run("--test", "auth"), "test done ... ok\ntest stuck ... "],
+    [run("--test", "rooms"), ""],
+  ]), [
+    "still running: --lib: test waits has been running for over 60 seconds",
+    "still running: --test auth: test stuck ...",
+    "still running: --test rooms: nothing said yet",
+  ].join("\n"));
 });
 
 test("a program gets the settings it's run with", async () => {
@@ -108,7 +108,12 @@ test("a failing program is reported with its output, and the rest still run", as
 test("a program that can't start, or is killed, is a failure", async () => {
   const missing = ["linger-no-such-program"];
   const killed = node('process.kill(process.pid, "SIGKILL")');
-  assert.equal((await runAll([missing, killed], 2, () => {})).length, 2);
+  // Node throws for this one at once, rather than saying so later.
+  const refused = [process.execPath, "a\0b"];
+  let ran = 0;
+  const failed = await runAll([missing, killed, refused, node("0")], 1, () => { ran += 1; });
+  assert.deepEqual(failed, [missing, killed, refused]);
+  assert.equal(ran, 4);
 });
 
 test("check.sh runs the Rust tests through it", () => {

@@ -1570,13 +1570,15 @@ it, or another program, runs at the same time.
   and nothing failed. *Changed:* the programs share the processors
   (`threadsFor` in `scripts/rust-tests.mjs`), and each of the others has its
   test in `rust-tests.test.mjs` or `ci-scope.test.mjs`.
-- **#1130 (5 catches): the fix's own gaps.** An error thrown mid-run left the
-  script ticking for ever, a hung test was named only by its program, the test
-  of that raced a clock, no test held the shared processors where they're
-  used, and `docs/testing-strategy.md` still said an edit to the script runs
-  everything. Caught by the fresh review. *Missed because* the parts were
-  tested alone, not the script. *Changed:* all five, the first four with tests
-  that fail without them.
+- **#1130 (11 catches): the fix's own gaps, over two reviews.** A program Node
+  refused to start could leave the script running for ever, and a hung test
+  was named only by its program, then by guessing from its output, which could
+  name one that had passed. Tests of that raced a clock or could hang
+  themselves, none held the shared processors where they're used, and
+  `docs/testing-strategy.md` was out of date twice. Caught by the fresh
+  review. *Missed because* the parts were tested alone, not the script.
+  *Changed:* less code: a program that can't start is one that failed, and
+  what's still running is shown with the last thing it said, each with a test.
 
 ## Counted after the work it limits
 
