@@ -1,0 +1,45 @@
+name: nightly, again
+
+# When GitHub has no free Mac for a job, it drops the job after 15 to 25
+# minutes and the nightly run goes red with nothing wrong in Linger. This tries
+# those jobs again, and only those, until they get a Mac, for up to 6 hours
+# after the nightly run was made. A run where a job started and failed is left
+# alone, so a second try never hides a real failure. scripts/nightly-again.mjs
+# has the rules.
+#
+# Its own workflow because GitHub refuses to run a run's jobs again while that
+# run is still going. GitHub starts it from main's copy of this file, so a
+# change to it only shows once merged; the script runs by hand anywhere:
+# node scripts/nightly-again.mjs <run id>
+on:
+  workflow_run:
+    workflows: [nightly]
+    types: [completed]
+
+permissions:
+  contents: read
+  # To run the jobs again.
+  actions: write
+
+# One at a time. A second one waits, then finds nothing left to do or a newer
+# nightly run to look after.
+concurrency:
+  group: nightly-again
+  cancel-in-progress: false
+
+jobs:
+  again:
+    name: jobs GitHub had no Mac for
+    # A run cancelled by hand is `cancelled`; one with a dropped job `failure`.
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    # GitHub's longest. The script stops by itself before it.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: try them again
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/nightly-again.mjs "$RUN_ID"

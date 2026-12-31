@@ -83,7 +83,7 @@ test("every script's own test is run by name in CI and by check.sh (#930)", () =
 });
 test("the Tauri version check and the iPhone flows' own test run only in the rules job (#835)", () => {
   assert.deepEqual(active(["scripts/tauri-versions.mjs", "scripts/tauri-versions.test.mjs", "scripts/ios-flows.test.mjs", "scripts/ios-plist.test.mjs",
-    "scripts/upstream-fixes.mjs", "scripts/upstream-fixes.test.mjs",
+    "scripts/upstream-fixes.mjs", "scripts/upstream-fixes.test.mjs", "scripts/nightly-again.mjs", "scripts/nightly-again.test.mjs",
     "scripts/android-jni.mjs", "scripts/android-jni.test.mjs", "scripts/fixtures/dexdump-0.5.4.txt", "scripts/android-manifest.test.mjs",
     "scripts/installed-packages.mjs", "scripts/installed-packages.test.mjs",
     "scripts/maestro-driver.test.mjs", "scripts/fixtures/maestro-driver-died.log",

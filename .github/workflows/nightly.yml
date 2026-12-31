@@ -9,7 +9,8 @@ name: nightly
 # three times over with no retries. Separately green PRs can disagree once
 # merged, and a test that fails one run in twenty rarely shows on one PR; this
 # is where both surface. A failure opens an issue, or comments on the one
-# already open, so it can't go unread.
+# already open, so it can't go unread. Jobs GitHub never had a Mac for aren't
+# failures: nightly-again.yml tries them again for a few hours.
 on:
   schedule:
     # 08:23 UTC is the small hours in the US, off the hour when GitHub's
