@@ -96,9 +96,10 @@ export interface AccountProps {
    * password, with what you wrote if `everything`. Resolves to the problem in
    * words, or null, after which the wiring signs this server out. `host` is
    * true for the host, who can't, and is told why instead; `outdated` for a
-   * server from before it, which needs an update first.
+   * server from before it, which needs an update first. `selfDm` where people
+   * can DM themselves (#1129), which goes whatever they choose.
    */
-  deleteAccount?: { host: boolean; outdated: boolean; run: (password: string, everything: boolean) => Promise<string | null> };
+  deleteAccount?: { host: boolean; outdated: boolean; selfDm: boolean; run: (password: string, everything: boolean) => Promise<string | null> };
   /** Sign out on this computer (SIGN-13). With several servers this is all of them. */
   signOut: () => void;
   severalServers: boolean;
@@ -229,6 +230,7 @@ function DeleteAccount({
   archive,
   host,
   outdated,
+  selfDm,
   run,
 }: { serverName: string; device: string; archive: AccountProps["archive"] } & NonNullable<AccountProps["deleteAccount"]>) {
   const [open, setOpen] = useState(false);
@@ -270,7 +272,7 @@ function DeleteAccount({
           <Note>
             {everything
               ? "Your messages and the files on them go, and so do your reactions and your votes in polls still open."
-              : "Left unticked, what you wrote stays where it is, and shows as “Deleted account”. Your DM with yourself is deleted either way."}
+              : `Left unticked, what you wrote stays where it is, and shows as “Deleted account”.${selfDm ? " Your DM with yourself is deleted either way." : ""}`}
           </Note>
           <Actions start>
             {copy.kind === "ready" ? (

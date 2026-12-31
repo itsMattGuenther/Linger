@@ -433,6 +433,7 @@ function Fixture() {
         deleteAccount: {
           host: !query.has("member"),
           outdated: OLD_SERVER,
+          selfDm: !query.has("noselfdm"),
           run: (password, everything) => saving(`delete-account:${password.length}:${everything}`, "That password doesn't match."),
         },
         signOut: () => note("signout"),
@@ -602,6 +603,7 @@ function Fixture() {
                   return problem;
                 },
                 // The host deletes a removed person's account (#650).
+                selfDm: !query.has("noselfdm"),
                 deleteRemoved: async (id, everything) => {
                   const problem = await saving(`delete-account-of:${id}:${everything}`);
                   if (problem === null) setRemoved((held) => held.filter((person) => person.id !== id));

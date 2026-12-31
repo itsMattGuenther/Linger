@@ -956,6 +956,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
           ? {
               host: state.me.is_host,
               outdated: !state.accountDeletion,
+              selfDm: state.selfDm,
               run: async (password, everything) => {
                 const problem = await said(api.deleteAccount({ password, everything }), "Couldn't delete your account.");
                 if (problem === null) void intend({ kind: "signout", server }).catch(() => undefined);
@@ -1089,6 +1090,7 @@ export function Settings({ holder }: { holder: SettingsHolder }) {
                 },
                 // For somebody removed who asks (#650): they can't sign in to
                 // delete their own. The host's alone, as sign-in links are.
+                selfDm: state?.selfDm ?? false,
                 deleteRemoved: host
                   ? async (userId, everything) => {
                       const problem = await said(api.deleteRemovedUser(userId, { everything }), "Couldn't delete their account.");

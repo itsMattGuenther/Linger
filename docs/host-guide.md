@@ -325,7 +325,8 @@ yours: remove them first if they're still a member, then in **Hosting → People
 → Removed** press **Delete account** beside them. Tick **Also delete everything
 they wrote** if they asked for that too, then **Yes, delete it**. It can't be
 undone: their name, status, sign-ins and settings go at once, and what they
-wrote either goes or stays as "Deleted account". Their username stays taken, and
+wrote either goes or stays as "Deleted account". Any DM they had with themselves
+goes either way. Their username stays taken, and
 reports about them stay with you. Only you can do this, not a co-host. Your own
 account can't be deleted: to close the server, shut it down and delete its data.
 

@@ -1065,13 +1065,27 @@ test.describe("hosting", () => {
     await expect(members.filter({ hasText: "Rory" })).toHaveCount(1);
   });
 
+  test("a server from before the DM with yourself isn't said to delete one (#1129)", async ({ page }) => {
+    await open(page, "?section=account&member&noselfdm");
+    const block = page.getByRole("region", { name: "Delete Your Account" });
+    await block.getByRole("button", { name: "Delete my account on The Good Company…" }).click();
+    await expect(block).toContainText("shows as “Deleted account”.");
+    await expect(block).not.toContainText("DM with yourself");
+
+    await open(page, "?section=people&noselfdm");
+    const rory = page.getByRole("list", { name: "Removed" }).locator(":scope > li").filter({ hasText: "Rory" });
+    await rory.getByRole("button", { name: "Delete account" }).click();
+    await expect(rory).toContainText("What they wrote stays, as “Deleted account”.");
+    await expect(rory).not.toContainText("with themselves");
+  });
+
   test("the host can delete a removed person's account, asking first, with the box (#650)", async ({ page }) => {
     await open(page, "?section=people");
     const removed = page.getByRole("list", { name: "Removed" }).locator(":scope > li");
     const rory = removed.filter({ hasText: "Rory" });
     await rory.getByRole("button", { name: "Delete account" }).click();
     const question = page.getByRole("group", { name: /^Delete Rory's account for good\?/ });
-    await expect(question).toContainText("What they wrote stays, as “Deleted account”.");
+    await expect(question).toContainText("What they wrote stays, as “Deleted account”. Any DM they had with themselves is deleted either way.");
     await rory.getByRole("checkbox", { name: "Also delete everything they wrote" }).check();
     await expect(question).toContainText("Their messages, files, reactions and votes in open polls go too.");
     // Escape is "no", and focus goes back to the button.
