@@ -1,0 +1,122 @@
+// Runs the nightly run's Mac jobs again when GitHub never had a Mac for them.
+// GitHub drops a job it finds no machine for after 15 to 25 minutes, and the
+// whole run goes red with nothing wrong in Linger: every night from
+// 2026-12-21 to 12-31, when 33 of the 77 Mac jobs never started. Asked again
+// later, they mostly get one.
+//
+// Only jobs that never started are tried again. When any job started and
+// failed, the run is left as it is: the nightly issue is open by then, and a
+// second try that happened to pass would hide a test that fails at random
+// (L-31).
+//
+// It tries at once, then 20 minutes after each try that still missed one, and
+// stops 6 hours after the nightly run was made, or when a newer nightly run
+// is there: that one checks newer code.
+//
+// Usage: node scripts/nightly-again.mjs <run id>   (needs `gh`)
+//   GH_TOKEN, GH_REPO: as gh reads them; the token needs `actions: write`.
+// .github/workflows/nightly-again.yml runs it after a nightly run that failed.
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MINUTE = 60_000;
+const BETWEEN_LOOKS = MINUTE;
+const BETWEEN_TRIES = 20 * MINUTE;
+/** From when the nightly run was made. The workflow's own limit is GitHub's longest, 6 hours, and it starts later. */
+const GIVE_UP_AFTER = 6 * 60 * MINUTE;
+/** GitHub's API answers with a 502 now and then: this many in a row, a minute apart, is a real failure. */
+const API_TRIES = 5;
+
+const api = (...args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }) || "null");
+const actions = "repos/{owner}/{repo}/actions";
+const github = {
+  run: (id) => api(`${actions}/runs/${id}`),
+  /** Every job of the run's latest attempt; a job not run again keeps its result. */
+  jobs: (id) => api("--paginate", "--slurp", `${actions}/runs/${id}/jobs?per_page=100`).flatMap((page) => page.jobs),
+  newest: (run) => api(`${actions}/workflows/${run.workflow_id}/runs?branch=${encodeURIComponent(run.head_branch)}&per_page=1`).workflow_runs[0].id,
+  again: (id) => api("-X", "POST", `${actions}/runs/${id}/rerun-failed-jobs`),
+};
+
+/** Whether GitHub gave up finding a machine for a job: it calls that cancelled, with no runner and no steps. */
+export const neverStarted = (job) => job.conclusion === "cancelled" && !job.runner_id && job.steps.length === 0;
+
+/**
+ * How a finished run stands: "done" (nothing to do), "stopped" (somebody
+ * cancelled it, which leaves its waiting jobs looking never started too),
+ * "failed" (a job started and didn't pass), or "missed" (all that's wrong is
+ * jobs that never started). `names` are the jobs it's about.
+ */
+export function standing(run, jobs) {
+  const names = (list) => list.map((job) => job.name);
+  if (run.conclusion === "cancelled") return { state: "stopped", names: [] };
+  const wrong = jobs.filter((job) => job.conclusion !== "success" && job.conclusion !== "skipped");
+  const failed = wrong.filter((job) => !neverStarted(job));
+  if (failed.length) return { state: "failed", names: names(failed) };
+  return wrong.length ? { state: "missed", names: names(wrong) } : { state: "done", names: [] };
+}
+
+/** Tries a run's missed jobs until none is left or it's time to stop; answers with how it ended. */
+export async function again(id, { gh = github, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), say = console.log } = {}) {
+  const read = async (ask) => {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return ask();
+      } catch (error) {
+        if (tries === API_TRIES) throw error;
+        await sleep(BETWEEN_LOOKS);
+      }
+    }
+  };
+
+  let judged = 0;
+  for (let tries = 0; ; tries += 1) {
+    // The next attempt, once it's finished. By its number: just after asking
+    // for one, GitHub can still answer with the attempt before, finished.
+    let run = await read(() => gh.run(id));
+    const stopAt = Date.parse(run.created_at) + GIVE_UP_AFTER;
+    while (run.status !== "completed" || run.run_attempt <= judged) {
+      if (now() >= stopAt) {
+        say(`::warning::Out of time, with attempt ${run.run_attempt} still running.`);
+        return "out of time";
+      }
+      await sleep(BETWEEN_LOOKS);
+      run = await read(() => gh.run(id));
+    }
+    judged = run.run_attempt;
+
+    const { state, names } = standing(run, await read(() => gh.jobs(id)));
+    if (state !== "missed") {
+      say({ done: `Attempt ${judged}: every job passed.`, stopped: `Attempt ${judged} was cancelled: left as it is.`, failed: `Attempt ${judged}: left as it is, since these started and didn't pass: ${names.join("; ")}` }[state]);
+      return state;
+    }
+    say(`Attempt ${judged}: GitHub had no machine for ${names.join("; ")}`);
+
+    const wait = tries === 0 ? 0 : BETWEEN_TRIES;
+    if (now() + wait >= stopAt) {
+      say(`::warning::Out of time: GitHub never had a machine for ${names.join("; ")}`);
+      return "out of time";
+    }
+    if (wait) await sleep(wait);
+    if ((await read(() => gh.newest(run))) !== run.id) {
+      say("A newer nightly run is there: left to that one.");
+      return "newer";
+    }
+    // Asking can fail and still have worked, and somebody can press the button
+    // meanwhile, so each time it looks first whether the run is on already.
+    await read(() => {
+      const at = gh.run(id);
+      if (at.status === "completed" && at.run_attempt === judged) gh.again(id);
+    });
+    say("Trying again.");
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const id = process.argv[2];
+  if (!/^\d+$/.test(id ?? "")) {
+    console.error("usage: node scripts/nightly-again.mjs <run id>");
+    process.exit(2);
+  }
+  await again(Number(id));
+}

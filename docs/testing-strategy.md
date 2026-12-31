@@ -21,7 +21,7 @@ what CI adds on top.
 | A pull request that changes the shell's screen code (`client/src-tauri/src/screen_shell.rs`, `screen_shell/`, `screen_sound.rs`, `screen_sound/`, `held.rs`) or its packages (`client/src-tauri/Cargo.toml`, `Cargo.lock`), or the screen socket's shapes (`crates/linger-core/src/screen.rs`); or by hand (`gh workflow run screen-mac.yml --ref <branch>`) | Every push once it's out of draft, and when it's marked ready (#1069) | `screen-mac.yml`: the shell's clippy on GitHub's Mac, and its screen tests there (#1062): VideoToolbox encodes plain pictures into frames a watcher can start from, a picture is looked at for black, and, where macOS lets the test capture the runner's screen without asking anybody, it's captured, encoded and handed over as a share does; where it doesn't, that test says so and stops. macOS's own picker can't be pressed by a test: a person on a real Mac tries it | About 15 minutes |
 | A pull request that changes the Mac app's own files (its config, entitlements and `Info.macos.plist`, `client/src-tauri/tauri.conf.json`, `packaging.rs`, `updates.rs`, `window.rs`, or the check itself); or by hand (`gh workflow run mac.yml --ref <branch>`) | Every push once it's out of draft, and when it's marked ready (#1069) | `mac.yml`'s `sandbox` job: the Mac app is built signed for testing and opened inside Apple's sandbox on GitHub's Mac (`scripts/mac-sandbox-check.sh`, #1053). It needs no secret | About 20 minutes |
 | `main` | Every merge | `ci.yml` for what the merge changed. A run still waiting is cancelled when a newer merge lands, since the newer run covers it | As a PR |
-| `main`, nightly | 08:23 UTC | `nightly.yml`: every CI check, the package checks, the Windows and macOS shell builds, the iPhone app in the simulator (every flow), the share window's and extensions' builds (`share-window.yml`, so `main` keeps their build caches, #971), every browser test three times with no retries, and whether a fix Linger pins has come out upstream. A failure opens an issue | About 40 minutes |
+| `main`, nightly | 08:23 UTC | `nightly.yml`: every CI check, the package checks, the Windows and macOS shell builds, the iPhone app in the simulator (every flow), the share window's and extensions' builds (`share-window.yml`, so `main` keeps their build caches, #971), every browser test three times with no retries, and whether a fix Linger pins has come out upstream. A failure opens an issue. Jobs GitHub never had a Mac for are tried again by `nightly-again.yml` ("When GitHub has no Mac", below) | About 40 minutes, and up to 6 hours when Macs are short |
 | A release | A `v*` tag | `release.yml` and `image.yml` each run every CI check on the tagged commit first and build nothing unless it passes; then the signed packages, their audio, the Buddy list starting on Linux, the Windows shortcuts, and the server image | About 25 minutes |
 | A branch, by hand | `gh workflow run desktop.yml --ref <branch>` | The shell on Windows and macOS, the iPhone's Rust, and the Android app, both a debug build and a release one: the release build shrinks the app's Kotlin, and `scripts/android-jni.mjs` checks it kept every name Rust and Kotlin cross by (#834). Run it on a branch that changes the Android project; the nightly run runs it too | About 45 minutes |
 | A branch, by hand | `gh workflow run ios-simulator.yml --ref <branch> -f xcode=26.6` | The iPhone simulator check built with Xcode 26.6 and the iOS 26 SDK, on GitHub's macOS 26 image, instead of Xcode 27.1 on its `xcode-27` image: to tell whether a problem is Xcode 27's (#839). `ios.yml` takes the same choice for a TestFlight build, which App Store Connect takes until April 2027 | As the iPhone check |
@@ -117,6 +117,7 @@ version check, and the tests of these scripts themselves
 `scripts/installed-packages.test.mjs`, `scripts/maestro-driver.test.mjs`,
 `scripts/app-at-rest.test.mjs`, `scripts/browser-fakes.test.mjs`,
 `scripts/agent-skills.test.mjs`, `scripts/rust-tests.test.mjs`,
+`scripts/nightly-again.test.mjs`,
 `client/scripts/webview2-wait.test.mjs`,
 `python3 scripts/linux-audio-check.test.py`,
 `scripts/android-signing-test.sh`, `scripts/tidy-branches-test.sh`,
@@ -132,6 +133,19 @@ GitHub reports as `abandoned` (#445). A new job joins by being listed in its `ne
 `scripts/ci-gate.test.mjs` fails if one isn't. The package checks and the
 iPhone simulator check run in their own workflows and don't block a merge;
 the nightly run runs both, and every release the package checks.
+
+**When GitHub has no Mac.** GitHub drops a job it finds no machine for after
+15 to 25 minutes: the job says `cancelled`, has no steps, and carries the note
+"The job was not acquired by Runner of type hosted". In the nightly run that
+turned every night from 2026-12-21 to 12-31 red with nothing wrong in Linger,
+33 of the 77 Mac jobs never having started. `nightly-again.yml` now tries
+those jobs again (`scripts/nightly-again.mjs`): at once, then 20 minutes after
+each try that still missed one, until they've all run, 6 hours have gone by
+since the nightly run was made, or a newer one is there. It never does when a
+job started and failed: that opens the nightly issue, and a second try that
+passed would hide it. A nightly run that's still red with no issue is one
+where Macs were short all that time. A pull request's Mac jobs aren't tried
+again by themselves: `gh run rerun <run> --failed`.
 
 **Every action is pinned.** Each action a workflow takes from another
 repository is named by a full commit SHA with its version in a comment

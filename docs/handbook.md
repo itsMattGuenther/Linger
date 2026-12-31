@@ -183,7 +183,9 @@ files are shared by everyone working on it.
   that fails at random goes under *Found along the way* in the pull request,
   with the run, and gets an issue only when it fails a second time. The
   nightly run opens an issue on any failure: when it was GitHub's
-  machinery, close it with one line saying so, and don't investigate.
+  machinery, close it with one line saying so, and don't investigate. Its
+  jobs that never got a Mac open none, and are tried again by themselves
+  (`nightly-again.yml`).
   Sometimes it is the app (#266), so never hide it with retries in the test
   (L-31); `docs/testing-strategy.md` has the steps.
 - `agents/skills/` holds the skills for people's own agents (#147, #1112):
