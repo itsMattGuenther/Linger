@@ -5,13 +5,14 @@
 // later, they mostly get one.
 //
 // Only jobs that never started are tried again. When any job started and
-// failed, the run is left as it is: the nightly issue is open by then, and a
-// second try that happened to pass would hide a test that fails at random
-// (L-31).
+// failed, the run is left as it is: a second try that happened to pass would
+// hide a test that fails at random (L-31). The nightly issue is open by then,
+// except for a Mac job cut off at its time limit, which nightly.yml can't tell
+// from one that never got a Mac: this script's log names it.
 //
 // It tries at once, then 20 minutes after each try that still missed one, and
 // stops 6 hours after the nightly run was made, or when a newer nightly run
-// is there: that one checks newer code.
+// is there that nobody cancelled: that one checks newer code.
 //
 // Usage: node scripts/nightly-again.mjs <run id>   (needs `gh`)
 //   GH_TOKEN, GH_REPO: as gh reads them; the token needs `actions: write`.
@@ -32,11 +33,14 @@ const api = (...args) => JSON.parse(execFileSync("gh", ["api", ...args], { encod
 const actions = "repos/{owner}/{repo}/actions";
 const github = {
   run: (id) => api(`${actions}/runs/${id}`),
-  /** Every job of the run's latest attempt; a job not run again keeps its result. */
-  jobs: (id) => api("--paginate", "--slurp", `${actions}/runs/${id}/jobs?per_page=100`).flatMap((page) => page.jobs),
-  newest: (run) => api(`${actions}/workflows/${run.workflow_id}/runs?branch=${encodeURIComponent(run.head_branch)}&per_page=1`).workflow_runs[0].id,
+  /** Every job of one attempt, by its number, so an answer about the one before can't pass for it. A job not run again is listed with the result it had. */
+  jobs: (id, attempt) => api("--paginate", "--slurp", `${actions}/runs/${id}/attempts/${attempt}/jobs?per_page=100`).flatMap((page) => page.jobs),
+  newest: (run) => newestOf(api(`${actions}/workflows/${run.workflow_id}/runs?branch=${encodeURIComponent(run.head_branch)}&per_page=20`).workflow_runs),
   again: (id) => api("-X", "POST", `${actions}/runs/${id}/rerun-failed-jobs`),
 };
+
+/** The newest run nobody cancelled, from GitHub's list, newest first: a cancelled one checks nothing, so nothing is left to it. */
+export const newestOf = (runs) => runs.find((run) => run.conclusion !== "cancelled")?.id;
 
 /** Whether GitHub gave up finding a machine for a job: it calls that cancelled, with no runner and no steps. */
 export const neverStarted = (job) => job.conclusion === "cancelled" && !job.runner_id && job.steps.length === 0;
@@ -85,7 +89,7 @@ export async function again(id, { gh = github, now = Date.now, sleep = (ms) => n
     }
     judged = run.run_attempt;
 
-    const { state, names } = standing(run, await read(() => gh.jobs(id)));
+    const { state, names } = standing(run, await read(() => gh.jobs(id, judged)));
     if (state !== "missed") {
       say({ done: `Attempt ${judged}: every job passed.`, stopped: `Attempt ${judged} was cancelled: left as it is.`, failed: `Attempt ${judged}: left as it is, since these started and didn't pass: ${names.join("; ")}` }[state]);
       return state;

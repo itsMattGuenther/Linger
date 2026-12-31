@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { again, neverStarted, standing } from "./nightly-again.mjs";
+import { again, neverStarted, newestOf, standing } from "./nightly-again.mjs";
 
 const job = (name, conclusion, { runner_id = 1000029522, steps = 5 } = {}) => ({ name, conclusion, runner_id, steps: Array.from({ length: steps }, (_, at) => ({ number: at + 1 })) });
 const MAC = "share-window / the share extension builds for the iPhone";
@@ -36,7 +36,6 @@ function github(attempts, { conclusion = "failure", takes = 20, lag = 0, newest 
     broken.splice(at, 1);
     throw new Error(`gh: Server Error (HTTP 502) for ${call}`);
   };
-  const jobs = () => attempts[Math.min(stale > 0 ? attempt - 1 : attempt, attempts.length) - 1];
   const gh = {
     run: () => {
       breaks("run");
@@ -48,7 +47,7 @@ function github(attempts, { conclusion = "failure", takes = 20, lag = 0, newest 
       const done = clock >= readyAt;
       return { ...run, run_attempt: attempt, status: done ? "completed" : "in_progress", conclusion: done ? conclusion : null };
     },
-    jobs: () => (breaks("jobs"), jobs()),
+    jobs: (_id, of) => (breaks("jobs"), attempts[Math.min(of, attempts.length) - 1]),
     newest: () => (breaks("newest"), newest(clock)),
     again: () => {
       breaks("again");
@@ -129,6 +128,23 @@ test("it stops for a newer nightly run, one that came while it waited too", asyn
   assert.equal(later.asked.length, 1);
 });
 
+test("a newer run somebody cancelled isn't one to leave the jobs to", () => {
+  const cancelled = { id: 9, conclusion: "cancelled" };
+  assert.equal(newestOf([cancelled, { id: 7, conclusion: "failure" }]), 7);
+  // One still going counts: it's checking newer code.
+  assert.equal(newestOf([cancelled, { id: 8, conclusion: null }, { id: 7, conclusion: "failure" }]), 8);
+});
+
+test("the jobs it judges are asked for by the attempt's number", async () => {
+  const asked = [];
+  const gh = {
+    run: () => ({ id: 7, created_at: new Date(MADE).toISOString(), run_attempt: 4, status: "completed", conclusion: "failure" }),
+    jobs: (...args) => (asked.push(args), [ok]),
+  };
+  assert.equal(await again(7, { gh, now: () => MADE, sleep: async () => {}, say: () => {} }), "done");
+  assert.deepEqual(asked, [[7, 4]]);
+});
+
 test("an answer about the attempt before isn't taken for the new one's", async () => {
   const night = github([[ok, missed()], [ok, job(MAC, "success")]], { lag: 3 });
   assert.equal(await night.run(), "done");
@@ -149,7 +165,7 @@ test("asking that failed but worked, or somebody pressing the button first, isn'
   let asks = 0;
   const gh = {
     run: () => ({ id: 7, created_at: new Date(MADE).toISOString(), head_branch: "main", workflow_id: 3, run_attempt: attempt, status: "completed", conclusion: "failure" }),
-    jobs: () => attempts[attempt - 1],
+    jobs: (_id, of) => attempts[of - 1],
     newest: () => 7,
     again: () => {
       asks += 1;
