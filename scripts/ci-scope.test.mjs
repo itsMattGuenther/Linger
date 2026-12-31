@@ -55,6 +55,9 @@ test("the startup measurement is run by hand, and only its own tests run for it"
   assert.deepEqual(active(["scripts/startup-time.mjs", "scripts/startup-time.test.mjs"]), []);
   assert.equal(active(["scripts/startup-time.sh"]).length, 8);
 });
+test("how check.sh runs the Rust tests starts only the Rust checks", () => {
+  for (const path of ["scripts/rust-tests.mjs", "scripts/rust-tests.test.mjs"]) assert.deepEqual(active([path]), ["rust"], path);
+});
 test("the questions before a pull request and the catch count are run by hand, and only their own tests run for them", () => {
   assert.deepEqual(active(["scripts/pr-questions.mjs", "scripts/pr-questions.test.mjs",
     "scripts/review-catches.mjs", "scripts/review-catches.test.mjs"]), []);

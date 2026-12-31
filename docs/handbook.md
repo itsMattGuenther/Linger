@@ -29,6 +29,7 @@ The pieces:
 
 ```bash
 cargo test --workspace          # core + server; also regenerates TS bindings
+node scripts/rust-tests.mjs     # the same tests, several programs at once, as check.sh runs them
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 cd client && pnpm check         # typecheck frontend
 cd push-relay && pnpm check && pnpm test   # the push relay (push-relay/README.md)

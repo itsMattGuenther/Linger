@@ -596,6 +596,10 @@ jobs:
         # It runs by hand on a desktop (docs/performance.md), so this is the
         # only place its arithmetic is checked.
         run: node --test scripts/startup-time.test.mjs
+      - name: check.sh's Rust tests run every test program, and a failing one fails it
+        # CI runs `cargo test --workspace` itself, so a program check.sh left
+        # out would only show here.
+        run: node --test scripts/rust-tests.test.mjs
       - name: workflow files
         # A broken workflow doesn't fail; it just doesn't run, and the
         # required check waits forever. actionlint also shellchecks each step.

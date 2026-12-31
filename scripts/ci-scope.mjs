@@ -227,6 +227,8 @@ export function classify(paths, { read = fromDisk, before = null } = {}) {
     else if (/^scripts\/(https-front\.mjs|share-window-ready\.mjs|test-certs\.sh)$/.test(path)) add("ios");
     // Its test runs by name in the rules job.
     else if (path === "scripts/https-front.test.mjs") continue;
+    // How check.sh runs the Rust tests; its own test is in the rules job.
+    else if (/^scripts\/rust-tests(\.test)?\.mjs$/.test(path)) add("rust");
     else if (path.startsWith("client/")) add("web", "packages", "ios");
     else if (path.startsWith("assets/logo/")) add("web", "packages");
     else if (/^scripts\/(.*audio.*|.*icon.*|windows-update-check\.ps1|windows-msix\.ps1|video-runtime-probe\.js|fixtures\/tone-h264-aac\.mp4|appimage-.*|bundle-retry(-test)?\.sh|agent-skills(\.test)?\.mjs)$/.test(path)) add("packages");

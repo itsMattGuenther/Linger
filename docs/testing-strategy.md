@@ -84,7 +84,8 @@ only changes documentation.
 
 A few scripts only the packages use (the audio and icon tools, the AppImage
 downloads, the bundler's retry) start the packages' checks alone, locally and
-in CI, rather than everything: `classify()` has them.
+in CI, rather than everything: `classify()` has them. How `check.sh` runs the
+Rust tests (`scripts/rust-tests.mjs`) starts only the Rust checks.
 
 **Only the checks a change can reach** (#914). Which app builds a file of
 the shell is read from the code: the `cfg` on its module in `lib.rs`, the
@@ -115,7 +116,7 @@ version check, and the tests of these scripts themselves
 `scripts/android-jni.test.mjs`, `scripts/android-manifest.test.mjs`,
 `scripts/installed-packages.test.mjs`, `scripts/maestro-driver.test.mjs`,
 `scripts/app-at-rest.test.mjs`, `scripts/browser-fakes.test.mjs`,
-`scripts/agent-skills.test.mjs`,
+`scripts/agent-skills.test.mjs`, `scripts/rust-tests.test.mjs`,
 `client/scripts/webview2-wait.test.mjs`,
 `python3 scripts/linux-audio-check.test.py`,
 `scripts/android-signing-test.sh`, `scripts/tidy-branches-test.sh`,
