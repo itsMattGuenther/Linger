@@ -150,6 +150,7 @@ fn ready_frame(session_id: &str) -> Value {
         voice: None,
         emoji: None,
         reactions: None,
+        self_dm: None,
         deleted_users: None,
         boards: None,
     };
