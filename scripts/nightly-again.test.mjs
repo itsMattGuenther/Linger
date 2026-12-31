@@ -150,6 +150,25 @@ test("GitHub is asked for one attempt's jobs, every page, and for enough runs to
   assert.match(asked[1], /\/workflows\/3\/runs\?branch=main&per_page=20$/);
 });
 
+test("a run cancelled before it had any jobs is left alone, not an error", async () => {
+  const night = github([[]], { conclusion: "cancelled" });
+  assert.equal(await night.run(), "stopped");
+  assert.deepEqual(night.asked, []);
+});
+
+test("job results that come late are waited for, for as long as there is time", async () => {
+  let clock = MADE;
+  const late = (minutes) => ({
+    run: () => ({ id: 7, created_at: new Date(MADE).toISOString(), run_attempt: 1, status: "completed", conclusion: "failure" }),
+    jobs: () => (clock >= MADE + minutes * MINUTE ? [ok] : [ok, job(MAC, null, { runner_id: 0, steps: 0 })]),
+  });
+  const look = (gh) => again(7, { gh, now: () => clock, sleep: async (ms) => { clock += ms; }, say: () => {} });
+  assert.equal(await look(late(30)), "done");
+  clock = MADE;
+  assert.equal(await look(late(Infinity)), "out of time");
+  assert.equal(clock, MADE + 360 * MINUTE);
+});
+
 test("a finished run whose jobs have no result yet is asked again, not judged", async () => {
   for (const early of [[], [ok, job(MAC, null, { runner_id: 0, steps: 0 })]]) {
     const answers = [early, [ok, missed()], [ok]];

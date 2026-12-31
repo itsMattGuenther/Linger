@@ -141,11 +141,12 @@ turned every night from 2026-12-21 to 12-31 red with nothing wrong in Linger,
 33 of the 77 Mac jobs never having started. `nightly-again.yml` now tries
 those jobs again (`scripts/nightly-again.mjs`): at once, then 20 minutes after
 each try that still missed one, until they've all run, 6 hours have gone by
-since the nightly run was made, or a newer one is there that nobody cancelled.
+since the nightly run was made, or a newer one is there that wasn't cancelled
+and did get going.
 It never does when a job started and failed: a second try that passed would
 hide it. A nightly run that's still red with no issue is one where Macs were
-short all that time, or where a job outside the repeated browser tests was cut
-off at its time limit, which `nightly.yml` can't tell apart: the log of its
+short all that time, or where a job outside `ci.yml` and the repeated browser
+tests was cut off at its time limit, which `nightly.yml` can't tell apart: the log of its
 `nightly, again` run names the job and says which. A pull request's Mac jobs aren't tried
 again by themselves: `gh run rerun <run> --failed`.
 

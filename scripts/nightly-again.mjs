@@ -7,13 +7,14 @@
 // Only jobs that never started are tried again. When any job started and
 // failed, the run is left as it is: a second try that happened to pass would
 // hide a test that fails at random (L-31). The nightly issue is open by then,
-// except when a job outside the repeated browser tests was cut off at its time
-// limit, which nightly.yml can't tell from one that never got a machine: this
+// except when a job outside ci.yml and the repeated browser tests was cut off
+// at its time limit, which nightly.yml can't tell from one that never got a machine: this
 // script's log names it.
 //
 // It tries at once, then 20 minutes after each try that still missed one, and
 // stops 6 hours after the nightly run was made, or when a newer nightly run
-// is there that nobody cancelled: that one checks newer code.
+// is there: that one checks newer code, unless it was cancelled or never got
+// going.
 //
 // Usage: node scripts/nightly-again.mjs <run id>   (needs `gh`)
 //   GH_TOKEN, GH_REPO: as gh reads them; the token needs `actions: write`.
@@ -83,26 +84,30 @@ export async function again(id, { gh = github, now = Date.now, sleep = (ms) => n
   let judged = 0;
   for (let tries = 0; ; tries += 1) {
     // The next attempt, once it's finished. By its number: just after asking
-    // for one, GitHub can still answer with the attempt before, finished.
-    let run = await read(() => gh.run(id));
-    const stopAt = Date.parse(run.created_at) + GIVE_UP_AFTER;
-    while (run.status !== "completed" || run.run_attempt <= judged) {
-      if (now() >= stopAt) {
-        say(`::warning::Out of time, with attempt ${run.run_attempt} still running.`);
+    // for one, GitHub can still answer with the attempt before, finished. And
+    // with every job's result, which can come later than the run's own: a job
+    // with none yet would read as failed, and an empty list as all passed. A
+    // cancelled run may have no jobs at all, and is left alone whatever they say.
+    let run;
+    let jobs = [];
+    const finished = async () => {
+      run = await read(() => gh.run(id));
+      if (run.status !== "completed" || run.run_attempt <= judged) return false;
+      if (run.conclusion === "cancelled") return true;
+      jobs = await read(() => gh.jobs(id, run.run_attempt));
+      return jobs.length > 0 && jobs.every((job) => job.conclusion);
+    };
+    while (!(await finished())) {
+      if (now() >= Date.parse(run.created_at) + GIVE_UP_AFTER) {
+        say(`::warning::Out of time, with attempt ${run.run_attempt} not finished.`);
         return "out of time";
       }
       await sleep(BETWEEN_LOOKS);
-      run = await read(() => gh.run(id));
     }
+    const stopAt = Date.parse(run.created_at) + GIVE_UP_AFTER;
     judged = run.run_attempt;
 
-    const { state, names } = standing(run, await read(() => {
-      const jobs = gh.jobs(id, judged);
-      // The run can say it's finished before its jobs do. One with no result
-      // yet would read as failed, and an empty list as all passed.
-      if (!jobs.length || jobs.some((job) => !job.conclusion)) throw new Error(`Attempt ${judged} is finished, but GitHub doesn't have every job's result.`);
-      return jobs;
-    }));
+    const { state, names } = standing(run, jobs);
     if (state !== "missed") {
       say({ done: `Attempt ${judged}: every job passed.`, stopped: `Attempt ${judged} was cancelled: left as it is.`, failed: `Attempt ${judged}: left as it is, since these started and didn't pass: ${names.join("; ")}` }[state]);
       return state;
