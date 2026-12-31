@@ -84,7 +84,8 @@ only changes documentation.
 
 A few scripts only the packages use (the audio and icon tools, the AppImage
 downloads, the bundler's retry) start the packages' checks alone, locally and
-in CI, rather than everything: `classify()` has them.
+in CI, rather than everything: `classify()` has them. How `check.sh` runs the
+Rust tests (`scripts/rust-tests.mjs`) starts only the Rust checks.
 
 **Only the checks a change can reach** (#914). Which app builds a file of
 the shell is read from the code: the `cfg` on its module in `lib.rs`, the

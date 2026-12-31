@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { jobsFor, runAll, runsFor, threadsFor } from "./rust-tests.mjs";
+import { jobsFor, runAll, runsFor, stillRunning, threadsFor } from "./rust-tests.mjs";
 
 const target = (name, kind, tested = true) => ({ name, kind: [kind], test: tested });
 const node = (code) => [process.execPath, "-e", code];
@@ -50,11 +50,43 @@ test("all the programs together run no more tests at once than there are process
   assert.equal(threadsFor(32, 8, "2"), "2");
 });
 
-test("a program that hangs is named while it runs", async () => {
-  const hangs = node("setTimeout(() => {}, 400)");
-  const named = [];
-  await runAll([hangs, node("0")], 2, () => {}, { slow: (running) => named.push(running), slowAfter: 250 });
-  assert.deepEqual(named[0], [hangs]);
+test("a program that hangs is named while it runs, with what it said so far", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "rust-tests-"));
+  const letGo = join(folder, "go");
+  // It hangs until it has been named, so no clock decides this.
+  const hangs = node(`console.log("stuck here"); const { existsSync } = require("node:fs");
+    setInterval(() => { if (existsSync(${JSON.stringify(letGo)})) process.exit(0); }, 10)`);
+  const quick = node("0");
+  let quickDone = false;
+  let named;
+  try {
+    await runAll([hangs, quick], 2, (command) => { if (command === quick) quickDone = true; }, {
+      slowAfter: 20,
+      slow: (running) => {
+        if (!quickDone || !running[0]?.[1].includes("stuck here") || existsSync(letGo)) return;
+        named = running;
+        writeFileSync(letGo, "");
+      },
+    });
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  assert.deepEqual(named, [[hangs, "stuck here\n"]]);
+});
+
+test("a stuck test is named by what Rust's test runner says of it", () => {
+  const output = "running 2 tests\ntest quick ... ok\ntest rooms::tests::waits has been running for over 60 seconds\n";
+  assert.equal(stillRunning([[["cargo", "test", "--workspace", "--lib"], output], [["cargo", "test", "--workspace", "--test", "auth"], ""]]),
+    "still running: --lib (rooms::tests::waits)\nstill running: --test auth");
+});
+
+test("something thrown while tests run ends it, with nothing left ticking", async () => {
+  let ticks = 0;
+  const oops = () => { throw new Error("oops"); };
+  await assert.rejects(runAll([node("0")], 1, oops, { slowAfter: 5, slow: () => { ticks += 1; } }), /oops/);
+  const then = ticks;
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.equal(ticks, then);
 });
 
 test("a program gets the settings it's run with", async () => {
@@ -116,9 +148,17 @@ test("a long failure reaches a pipe whole, and the script fails", () => {
   const { status, stdout, stderr } = withCargo(`
     const args = process.argv.slice(2);
     if (args[0] === "metadata") console.log(JSON.stringify({ workspace_members: [], packages: [] }));
-    else if (args.includes("--lib")) { console.log("x".repeat(2_000_000) + "THE END"); process.exitCode = 101; }
+    else if (args.includes("--lib")) {
+      console.log("threads " + process.env.RUST_TEST_THREADS);
+      console.log("x".repeat(2_000_000) + "THE END");
+      process.exitCode = 101;
+    }
   `);
   assert.equal(status, 1);
   assert.match(stdout, /THE END/);
+  // The script itself shares the processors out: without it, tests that
+  // measure real time failed at random.
+  const processors = availableParallelism();
+  assert.match(stdout, new RegExp(`^threads ${threadsFor(processors, jobsFor(processors))}$`, "m"));
   assert.match(stderr, /1 of 3 test runs failed/);
 });

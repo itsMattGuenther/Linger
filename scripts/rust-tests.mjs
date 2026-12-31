@@ -56,36 +56,54 @@ export function threadsFor(processors, jobs, asked) {
 
 /** Runs every command, `jobs` at a time, and gives each one's output to
  * `done` whole, so two programs' lines never mix. A failure doesn't stop the
- * rest. `slow` gets the commands still running, every `slowAfter`, so a test
- * that hangs has a name. Resolves to the commands that failed. */
+ * rest. `slow` gets the commands still running and what each has said so far,
+ * every `slowAfter`, so a test that hangs has a name. Resolves to the commands
+ * that failed. */
 export async function runAll(commands, jobs, done, { env = process.env, slow = () => {}, slowAfter = 60_000 } = {}) {
   const waiting = [...commands];
   const failed = [];
-  const running = new Set();
-  const clock = setInterval(() => slow([...running]), slowAfter);
+  const running = new Map();
+  const said = (chunks) => Buffer.concat(chunks).toString();
+  const clock = setInterval(() => slow([...running].map(([command, chunks]) => [command, said(chunks)])), slowAfter);
   const worker = async () => {
     for (let command = waiting.shift(); command; command = waiting.shift()) {
-      running.add(command);
-      const { ok, output } = await runOne(command, env);
+      const chunks = [];
+      running.set(command, chunks);
+      const ok = await runOne(command, env, chunks);
       running.delete(command);
       if (!ok) failed.push(command);
-      done(command, ok, output);
+      done(command, ok, said(chunks));
     }
   };
-  await Promise.all(Array.from({ length: jobs }, worker));
-  clearInterval(clock);
+  try {
+    await Promise.all(Array.from({ length: jobs }, worker));
+  } finally {
+    // Left ticking, it would keep a script that failed from ever ending.
+    clearInterval(clock);
+  }
   return failed;
 }
 
-function runOne([program, ...args], env) {
+function runOne([program, ...args], env, chunks) {
   return new Promise((resolve) => {
     const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"] });
-    const chunks = [];
     child.stdout.on("data", (chunk) => chunks.push(chunk));
     child.stderr.on("data", (chunk) => chunks.push(chunk));
-    child.on("error", (error) => resolve({ ok: false, output: String(error) }));
-    child.on("close", (code) => resolve({ ok: code === 0, output: Buffer.concat(chunks).toString() }));
+    child.on("error", (error) => {
+      chunks.push(Buffer.from(String(error)));
+      resolve(false);
+    });
+    child.on("close", (code) => resolve(code === 0));
   });
+}
+
+/** What to say of the programs still running: each one's arguments, and the
+ * tests it has itself called slow (Rust's test runner does after a minute). */
+export function stillRunning(running) {
+  return running.map(([command, output]) => {
+    const tests = [...output.matchAll(/^test (.+) has been running for over/gm)].map(([, name]) => name);
+    return `still running: ${command.slice(3).join(" ")}${tests.length ? ` (${tests.join(", ")})` : ""}`;
+  }).join("\n");
 }
 
 /** A cargo step that has to work before any test runs. */
@@ -117,7 +135,7 @@ async function main() {
     for (const [, count] of output.matchAll(/^test result: .*? (\d+) passed;/gm)) passed += Number(count);
     if (!ok) console.log(`\n${command.join(" ")}\n${output}`);
   };
-  const slow = (running) => console.log(`still running: ${running.map((command) => command.slice(3).join(" ")).join(", ")}`);
+  const slow = (running) => console.log(stillRunning(running));
   const failed = await runAll(commands, jobs, done, { env, slow });
   if (failed.length > 0) {
     console.error(`${failed.length} of ${commands.length} test runs failed (output above):`);
