@@ -660,7 +660,8 @@ export function useConversationPane({
       onRetryFile,
       onRestoreFiles,
       onSend,
-      onTyping,
+      // Nobody else is in your DM with yourself to be told (#1129).
+      onTyping: withYourself ? () => undefined : onTyping,
       focusRequest: onPhone() ? undefined : focusAsk,
       seed: boxSeed,
       onSeeded,
@@ -672,7 +673,7 @@ export function useConversationPane({
       poll: pollBox,
       prompt,
     }),
-    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, focusAsk, boxSeed, onSeeded, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
+    [files, onAttach, onRemoveFile, onRetryFile, onRestoreFiles, onSend, onTyping, withYourself, focusAsk, boxSeed, onSeeded, onDraft, keep, voiceMessage, motdBox, pollBox, starting, prompt],
   );
 
   // A board's list of posts, asked for when it shows and this window

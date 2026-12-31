@@ -270,7 +270,7 @@ function DeleteAccount({
           <Note>
             {everything
               ? "Your messages and the files on them go, and so do your reactions and your votes in polls still open."
-              : "Left unticked, what you wrote stays where it is, and shows as “Deleted account”."}
+              : "Left unticked, what you wrote stays where it is, and shows as “Deleted account”. Your DM with yourself is deleted either way."}
           </Note>
           <Actions start>
             {copy.kind === "ready" ? (

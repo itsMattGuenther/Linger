@@ -714,6 +714,7 @@ test.describe("this app", () => {
 
     // Off, what you wrote stays, and says so; ticked, it says what goes.
     await expect(block).toContainText("what you wrote stays where it is, and shows as “Deleted account”");
+    await expect(block).toContainText("Your DM with yourself is deleted either way.");
     await block.getByRole("checkbox", { name: "Also delete everything I wrote" }).check();
     await expect(block).toContainText("Your messages and the files on them go");
 

@@ -537,20 +537,22 @@ const PersonItem = memo(function PersonItem({
           label={yours ? "Your card" : `${row.user.display_name}'s card`}
           onClick={(event) => hands.card(row, rowButtonOf(event.currentTarget))}
         />,
-        // Your own row has nobody to knock for (#1129).
-        yours ? null : (
-          <IconButton
-            key="knock"
-            icon="knock"
-            size="sm"
-            label={knockWords}
-            disabled={knocked}
-            // Offline, it stays greyed out and says why, on hover, on focus
-            // and to a screen reader (#288).
-            unavailable={offline}
-            onClick={(event) => hands.knock(row, rowButtonOf(event.currentTarget))}
-          />
-        ),
+        // Your own row has nobody to knock for, and keeps no room for it (#1129).
+        ...(yours
+          ? []
+          : [
+              <IconButton
+                key="knock"
+                icon="knock"
+                size="sm"
+                label={knockWords}
+                disabled={knocked}
+                // Offline, it stays greyed out and says why, on hover, on focus
+                // and to a screen reader (#288).
+                unavailable={offline}
+                onClick={(event) => hands.knock(row, rowButtonOf(event.currentTarget))}
+              />,
+            ]),
       ]}
       // The same two from the bottom, with their name over them; Knock
       // greyed out with its reason in place of its words (#704).

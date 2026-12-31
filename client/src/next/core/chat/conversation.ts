@@ -121,8 +121,11 @@ export function volumesHere(state: GatewayState, roomId: RoomId): ReadonlyMap<st
  * Where a conversation opens (SPEC §4.2): on the "you left off here" line
  * when something arrived since you last read it, otherwise at the newest
  * message. Decided once per visit, after the read positions have arrived.
+ * Your DM with yourself always opens at the newest (§4.13, #1129): you wrote
+ * all of it, and a place on this device can be far behind another's.
  */
 export function openingAt(state: GatewayState, roomId: RoomId): MessageId | null {
+  if (state.dms.some((dm) => dm.id === roomId && dm.yourself === true)) return null;
   const marker = state.read[roomId];
   const newest = state.newest[roomId];
   return marker !== undefined && newest !== undefined && newest > marker ? marker : null;

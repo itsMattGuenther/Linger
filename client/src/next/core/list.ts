@@ -44,7 +44,8 @@ export interface ListModel {
 /**
  * You, as a friend's list shows you: the same note ("in #general",
  * "around") and second line as anybody's row. The list draws it as its top
- * card, never among People, and your own card is opened from it (#271).
+ * card, which opens your own card (#271), and among People too where the
+ * server takes a DM with yourself (#1129).
  */
 export type MeCard = PersonRow;
 

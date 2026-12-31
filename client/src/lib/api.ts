@@ -966,8 +966,8 @@ export class AuthedApi {
    *
    * Create-*or-find*: asking twice for the same set of people gives the same
    * room, so this is safe to call from a button somebody might press twice.
-   * `userIds` is everybody else — you are always in it and never name yourself
-   * (PROTOCOL §3.1).
+   * `userIds` is everybody else, since you are always in it, or your own id
+   * alone for your DM with yourself (PROTOCOL §3.1, #1129).
    */
   openDm(userIds: UserId[]): Promise<Room> {
     const request: CreateDmRequest = { user_ids: userIds };

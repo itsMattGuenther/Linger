@@ -875,6 +875,8 @@ test("your own name is under People, and opens your DM with yourself (#1129)", a
   const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Matt, you/ }) });
   await expect(row.getByRole("button", { name: "Your card" })).toBeVisible();
   await expect(row.getByRole("button", { name: /Knock/ })).toHaveCount(0);
+  // And keeps no room for one: your words are cut for one button, not two.
+  await expect(row).toHaveAttribute("data-actions", "1");
 
   await you.click();
   await expect(showing(page)).toHaveAccessibleName(/Matt/);
@@ -892,6 +894,11 @@ test("your own name is under People, and opens your DM with yourself (#1129)", a
   }, HOME);
   await expect(page.getByRole("log")).toContainText("from my phone");
   await expect(you).not.toHaveAccessibleName(/wrote to you/);
+
+  // Nobody else is in it to be told you're typing.
+  await box(page).fill("the wifi password");
+  await page.waitForTimeout(300);
+  expect((await did(page)).filter((line) => line.includes('"op":"typing.start"'))).toEqual([]);
 });
 
 test("your card opens from your own row, with Edit profile (#1129)", async ({ page }) => {
