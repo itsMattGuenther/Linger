@@ -634,16 +634,20 @@ export function useConversationPane({
   // then the box says nothing about it.
   const postNow = board && postId !== null && state ? postHead(state, board.id, postId, now) : null;
   const postTitle = postNow === null || postNow.blocked !== null ? undefined : postNow.title;
+  // Your DM with yourself (#1129).
+  const withYourself = room?.yourself === true;
   const prompt = useMemo(
     () =>
       !board
-        ? undefined
+        ? withYourself
+          ? { whole: "Say something to yourself", short: "Say something" }
+          : undefined
         : starting
           ? { whole: "Write the first message of the post", short: "First message" }
           : postTitle === undefined
             ? { whole: "Add a reply", short: "Add a reply" }
             : { whole: `Add to ${quotedTitle(postTitle)}`, short: "Add a reply" },
-    [board, starting, postTitle],
+    [board, starting, postTitle, withYourself],
   );
   const composer = useMemo(
     // On the phone the cursor goes in the box when it's tapped: putting it there
@@ -809,6 +813,8 @@ export function useConversationPane({
     const dm = room.kind === "dm";
     const others = dm ? dmPeople(state, room) : [];
     const [only] = others;
+    // Your DM with yourself (#1129): nobody to knock for or to talk to.
+    const yours = room.yourself === true;
     // A one-to-one DM is its person; a group somebody left is a group
     // however few are left in it (#565), with no Knock and no card.
     const single = others.length === 1 && only && room.someone_left !== true ? only : null;
@@ -817,7 +823,8 @@ export function useConversationPane({
           kind: "dm",
           label: dmLabel(room, state.users, state.me?.id ?? null, gone),
           people: others,
-          knock: single
+          yourself: yours,
+          knock: single && !yours
             ? {
                 onKnock: () => knock(single.user),
                 phase: knocks.get(single.user.id)?.phase ?? "idle",
@@ -839,7 +846,7 @@ export function useConversationPane({
       header,
       missed: missedHere,
       motd: motdNow ? { motd: motdNow, folded, onFold: onFoldMotd } : null,
-      voice: {
+      voice: yours ? null : {
         strip: friendsFirst(state, voiceStrip(paneId, voiceHere(state, room.id), state.me?.id ?? null, voiceTab, infos[active.server]?.voice !== false)),
         onJoin,
         onPickDevice,

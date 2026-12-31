@@ -106,7 +106,8 @@ export interface PersonRow {
 }
 
 /**
- * Everyone but you, here first, then away, then offline (folded by default).
+ * Everyone, you included where the server takes a DM with yourself (#1129),
+ * here first, then away, then offline (folded by default).
  * In each, the people you're talking to come first (#351): whoever wrote to
  * you, then whoever you've talked with most recently, then everyone else in
  * the roster's order.
@@ -188,8 +189,11 @@ export function listModel(state: GatewayState, now: number): ListModel {
       fresh: dm !== undefined && hasNewActivity(state, dm.id),
       talked: dm !== undefined && (hasNewActivity(state, dm.id) || talkedAt(dm) !== null),
     };
-    if (entry.isMe) me = row;
-    else if (entry.state === "away") people.away.push(row);
+    if (entry.isMe) {
+      me = row;
+      if (!state.selfDm) continue;
+    }
+    if (entry.state === "away") people.away.push(row);
     else if (entry.state === "offline") people.offline.push(row);
     else people.here.push(row);
   }
@@ -409,12 +413,15 @@ export const PEOPLE_SHOWN = 12;
  * and everyone else folds under "Everyone else", here then away. A crowd
  * shows in its room's row, where it pulls people in, rather than as a sea of
  * names under People. Null for a smaller server, whose list is as it always
- * was. Offline is its own fold either way.
+ * was. Offline is its own fold either way. You don't count toward the twelve.
  */
-export function splitPeople(people: PeopleGroups, limit = PEOPLE_SHOWN): { yours: PersonRow[]; others: PersonRow[] } | null {
+export function splitPeople(people: PeopleGroups, meId: string | null = null, limit = PEOPLE_SHOWN): { yours: PersonRow[]; others: PersonRow[] } | null {
   const on = [...people.here, ...people.away];
-  if (on.length <= limit) return null;
-  return { yours: on.filter((row) => row.talked), others: on.filter((row) => !row.talked) };
+  const isMe = (row: PersonRow) => row.user.id === meId;
+  if (on.filter((row) => !isMe(row)).length <= limit) return null;
+  // Your own row never folds: it isn't one of a crowd (#1129).
+  const near = (row: PersonRow) => row.talked || isMe(row);
+  return { yours: on.filter(near), others: on.filter((row) => !near(row)) };
 }
 
 /** How many rooms a server's list shows before the quiet ones fold away (decision 22). */

@@ -51,6 +51,8 @@ export type PaneHeaderProps =
        * as its one other person.
        */
       group?: boolean;
+      /** Your DM with yourself (#1129): nobody to knock for. */
+      yourself?: boolean;
       /** A group's ⋯ menu, with Leave (#565). Never on a one-to-one DM. */
       leave?: HeaderLeave;
     };

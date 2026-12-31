@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use linger_core::gateway::ServerEvent;
-use linger_core::limits::{MAX_DM_MEMBERS, MIN_DM_MEMBERS};
+use linger_core::limits::MAX_DM_MEMBERS;
 use linger_core::wire::{CreateDmRequest, Room};
 use linger_core::RoomId;
 
@@ -41,8 +41,9 @@ async fn list(
 
 /// Create-or-find a DM with these people.
 ///
-/// The caller is always a member and never names themselves (PROTOCOL §3.1),
-/// so the member list is `user_ids` plus the caller. Everything that can be
+/// The caller is always a member, so the member list is `user_ids` plus the
+/// caller. They name themselves only alone, for their DM with themselves
+/// (#1129, PROTOCOL §3.1); an empty list stays a mistake. Everything that can be
 /// wrong with that list is refused here, with a sentence, because this is where
 /// somebody is standing when it goes wrong.
 async fn create(
@@ -50,8 +51,20 @@ async fn create(
     auth: AuthedUser,
     Json(req): Json<CreateDmRequest>,
 ) -> Result<Json<Room>, ApiError> {
+    if req.user_ids.is_empty() {
+        return Err(ApiError::validation(
+            "A direct message needs somebody to send it to.",
+        ));
+    }
+    let with_yourself = req.user_ids == [auth.id];
+    let others = if with_yourself {
+        Vec::new()
+    } else {
+        req.user_ids
+    };
+
     let mut members = vec![auth.id];
-    for id in req.user_ids {
+    for id in others {
         if id == auth.id {
             return Err(ApiError::validation(
                 "You are already in it — name the other people, not yourself.",
@@ -63,11 +76,6 @@ async fn create(
         members.push(id);
     }
 
-    if members.len() < MIN_DM_MEMBERS {
-        return Err(ApiError::validation(
-            "A direct message needs somebody to send it to.",
-        ));
-    }
     if members.len() > MAX_DM_MEMBERS {
         return Err(ApiError::validation(
             "A direct message holds up to eight people. More than that is a room.",

@@ -811,7 +811,8 @@ async fn everybody_hears_and_their_own_sessions_end() {
 }
 
 /// A group DM gets the line saying they left; a one-to-one DM stays as the
-/// friend's conversation; one nobody can read any more is deleted.
+/// friend's conversation; one nobody can read any more is deleted, and so is
+/// their DM with themselves, whatever they chose for what they wrote (#1129).
 #[tokio::test]
 async fn their_dms() {
     let server = spawn_server().await;
@@ -846,6 +847,14 @@ async fn their_dms() {
     .await;
     say(&server, &sam.access_token, &pair.id.to_string(), "just us").await;
     say(&server, &sam.access_token, &lonely.id.to_string(), "hi dex").await;
+    let own = dm(vec![sam.user.id], sam.access_token.clone()).await;
+    say(
+        &server,
+        &sam.access_token,
+        &own.id.to_string(),
+        "note to me",
+    )
+    .await;
 
     // Dex is removed, then Sam deletes: nobody left can read Sam and Dex's DM.
     let resp = post_empty(
@@ -902,20 +911,23 @@ async fn their_dms() {
     let group_now = dms.iter().find(|r| r.id == group.id).expect("still hers");
     assert_eq!(group_now.deleted_member_ids, None, "Sam left the group");
 
-    // Sam and Dex's: deleted, the way a DM everybody left is.
-    let kept: Vec<(Option<i64>,)> =
-        sqlx::query_as("SELECT deleted_at FROM messages WHERE room_id = ?")
-            .bind(lonely.id.to_vec())
-            .fetch_all(&server.state.db.read)
-            .await
-            .unwrap();
-    assert!(!kept.is_empty() && kept.iter().all(|(at,)| at.is_some()));
-    let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM room_members WHERE room_id = ?")
-        .bind(lonely.id.to_vec())
-        .fetch_one(&server.state.db.read)
-        .await
-        .unwrap();
-    assert_eq!(members, 0);
+    // Sam and Dex's, and Sam's own: deleted, the way a DM everybody left is.
+    for gone in [&lonely, &own] {
+        let kept: Vec<(Option<i64>,)> =
+            sqlx::query_as("SELECT deleted_at FROM messages WHERE room_id = ?")
+                .bind(gone.id.to_vec())
+                .fetch_all(&server.state.db.read)
+                .await
+                .unwrap();
+        assert!(!kept.is_empty() && kept.iter().all(|(at,)| at.is_some()));
+        let members: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM room_members WHERE room_id = ?")
+                .bind(gone.id.to_vec())
+                .fetch_one(&server.state.db.read)
+                .await
+                .unwrap();
+        assert_eq!(members, 0);
+    }
 }
 
 /// The host deletes the account of somebody they removed, who can't sign in

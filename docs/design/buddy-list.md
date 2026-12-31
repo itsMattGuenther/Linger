@@ -209,6 +209,11 @@ From top to bottom, for each server:
 3. **People:** everyone on the server in one list, not grouped by room, since
    the rooms above already show who's where. Your one-to-one DMs live here,
    on their people (#351): there is no DMs section.
+   - **You're one of them** (#1129, SPEC §4.13), in the same groups and the same
+     order. Your row opens your DM with yourself, made the first time. It's never
+     lit, and has no Knock: pointing at it shows only the small card button, which
+     opens your own card. Its header is your card, with no Knock and no voice.
+     Your dot isn't among a folded server's dots, which are your friends.
    - People who are here come first, whether they're in a room or around.
    - Then **Away**, with their away messages. In this design they're the stars.
    - Then **Offline**. Away and Offline have the same small heading with a
@@ -227,7 +232,8 @@ From top to bottom, for each server:
 
    - **On a big server** (#197), more than twelve people here or away: only the
      people you talk to show, here then away, and everybody else folds under
-     **Everyone else**, which starts folded and says "show". A full room shows in its
+     **Everyone else**, which starts folded and says "show". You don't count toward
+     the twelve, and your own row always shows. A full room shows in its
      own row instead, with up to sixteen dots.
    - **One line per person** (#197), a choice in Settings → Appearance: every person's
      row is one line, their status in a tooltip when you point at them.

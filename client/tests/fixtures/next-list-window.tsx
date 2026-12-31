@@ -268,6 +268,8 @@ function ready(server: string, again = ""): ServerFrame {
       emoji: server === SERVER && !query.has("noemoji") ? customEmoji : [],
       // Reactions (#485): the home server's; `?oldreactions` is one from before them.
       ...(server === SERVER && !query.has("oldreactions") ? { reactions: true } : {}),
+      // `?selfdm`: The Good Company takes a DM with only you in it (#1129).
+      ...(server === SERVER && query.has("selfdm") ? { self_dm: true } : {}),
       // `?board`: the home server has a board, WoW guides, after its rooms
       // (SPEC §4.21), and this app said it knows boards (#992).
       ...(query.has("board") ? { boards: server === SERVER ? [WOW_GUIDES] : [] } : {}),
@@ -1229,10 +1231,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (path === "/dms" && method === "POST") {
     // The DM you already have with exactly these people, or a new one.
     const me = state.me?.id ?? "";
-    const wanted = [me, ...(Array.isArray(body.user_ids) ? body.user_ids.map(String) : [])].sort();
+    const asked = Array.isArray(body.user_ids) ? body.user_ids.map(String) : [];
+    // Your own id alone is your DM with yourself (#1129).
+    const own = asked.length === 1 && asked[0] === me;
+    const wanted = own ? [me] : [me, ...asked].sort();
     const held = state.dms.find((dm) => [...(dm.member_ids ?? [])].sort().join() === wanted.join());
     return json(
-      held ?? { id: `d-${wanted.filter((id) => id !== me).join("-")}`, slug: "", name: "", topic: null, kind: "dm", member_ids: wanted, position: 0, archived_at: null, last_message_id: null },
+      held ?? { ...(own ? { yourself: true } : {}), id: own ? "d-me" : `d-${wanted.filter((id) => id !== me).join("-")}`, slug: "", name: "", topic: null, kind: "dm", member_ids: wanted, position: 0, archived_at: null, last_message_id: null },
       held ? 200 : 201,
     );
   }

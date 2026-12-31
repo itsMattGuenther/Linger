@@ -199,6 +199,7 @@ export function ListView(props: ListViewProps) {
               onFold={fold}
               speaking={only.speaking}
               {...bodyActions(only)}
+              onEditProfile={onEditProfile}
             />
           ) : null}
         </div>

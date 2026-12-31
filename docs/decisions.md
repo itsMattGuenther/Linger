@@ -3238,3 +3238,23 @@ them if they want."
   already be linked.
 - **The phone apps don't carry them.** An agent on a phone can't read another
   app's files.
+
+---
+
+## Decided: you can DM yourself (#1129)
+
+**Matt, 2026-12-31,** on a friend's request: spec it, and see it in the app before it's built.
+SPEC §4.13 used to say no: "a note to yourself is a text file". What the friend asked for isn't
+notes. It's getting a photo or a link from an iPhone to a Linux computer, and a text file stays on
+the device it was made on.
+
+- **It's a DM, not a notes feature.** No folders, no titles, no reminders, nothing a DM doesn't
+  already do. If somebody wants more than that, they want a notes app.
+- **You're in People, like everybody else** (Matt, after a first mockup that had a row called
+  "Yourself" among the rooms, or a button at the top of the list): "put your name under people,
+  just like everybody else, and then you can click on your own name as if you are a user". A
+  one-to-one DM already lives on its person's row, so there's nothing new to learn and no new
+  name, button or menu item. The cost is that your name and status show twice in the list, at the
+  top and in People.
+- **It never lights up.** A lit row says somebody wrote to you. Nobody did.
+- **One on each server.** Accounts don't span servers (SPEC §1), so neither can this.

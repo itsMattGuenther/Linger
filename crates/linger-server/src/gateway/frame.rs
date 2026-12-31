@@ -113,6 +113,7 @@ mod tests {
             reactions_off: Some(true),
             someone_left: None,
             deleted_member_ids: Some(vec![UserId::new()]),
+            yourself: Some(true),
         }
     }
 
@@ -201,6 +202,7 @@ mod tests {
                 }]),
                 emoji: None,
                 reactions: Some(true),
+                self_dm: Some(true),
                 deleted_users: Some(vec![UserId::new()]),
                 boards: Some(vec![room(RoomId::new(), RoomKind::Board)]),
             })),

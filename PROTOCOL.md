@@ -523,6 +523,7 @@ type Room = {
   reactions_off?: true;             // the host turned reactions off here (§4); left out when on
   someone_left?: true;              // a DM somebody has left (§3.1, #565); left out otherwise
   deleted_member_ids?: UserId[];    // a DM whose other person deleted their account (§5, #650): not in member_ids, named so the app can say "Deleted account"; left out otherwise
+  yourself?: true;                  // your DM with yourself (§3.1, #1129); left out otherwise
 }
 ```
 
@@ -640,10 +641,27 @@ POST /dms/:id/leave      → 204
 `POST /dms` is **create-or-find**: the same set of people always gives the same DM, so
 asking twice is not how you end up with two conversations with the same three people
 (SPEC §4.13). `user_ids` is everybody *else* — the caller is always a member and does
-not name themselves; naming yourself, or the same person twice, is
-`VALIDATION_FAILED`, and so is an empty list, because a DM with only you in it is not a
-conversation. Two to eight people in total. An id that is not a member of this server
+not name themselves, except to ask for the DM with only them in it (below). Naming
+yourself beside somebody else, or the same person twice, is `VALIDATION_FAILED`, and so
+is an empty list. Up to eight people in total. An id that is not a member of this server
 is `NOT_FOUND`. A DM somebody has left is never found this way (below).
+
+**Your DM with yourself** (SPEC §4.13, #1129). `POST /dms { user_ids: [<your own id>] }`,
+that id and no other, finds or makes the DM with only the caller in it: one for each person
+on each server, by the same rule as any set of people. An empty list stays an error, so a
+client that lost its list of people can't open this one by accident. A server that takes it
+says `ready.self_dm` (§8); without it, a client doesn't offer it, since an older server
+answers `VALIDATION_FAILED`.
+
+It carries `yourself: true`, and that is how a client knows it. `member_ids` is only the
+caller there, but it is in a DM whose other person was removed from the server too, and
+the two must never be taken for each other. It is a DM in every other way. Its frames go to the caller's own sessions, which is what
+carries a message from one device to the other, and nobody else is sent anything about it.
+Its author is its only reader, so nobody gets a push notification for it. An app from before
+this draws it among its group DMs as "just you", and can read and write in it.
+
+`POST /dms/:id/leave` refuses it (below). When the caller's account is deleted, it is deleted
+whole, its messages and files with it, whatever they chose for the rest of what they wrote.
 
 **Membership is fixed at creation.** There is no endpoint to add somebody: a different
 set of people is a different DM. Adding one later would mean deciding what they can read
@@ -658,6 +676,7 @@ people, or one somebody has already left, so a group that shrinks to two stays a
 |---|---|
 | `404 NOT_FOUND` "No such room on this server." | a DM the caller isn't in (as for any room they can't see), or a room, which nobody leaves |
 | `422 VALIDATION_FAILED` "A DM with one person can't be left. It's their row in your list." | a one-to-one DM |
+| `422 VALIDATION_FAILED` "Your DM with yourself can't be left." | your DM with yourself |
 
 One transaction does all of it:
 
@@ -2397,7 +2416,7 @@ S→C  { "op": "ready",  "d": { "session_id", "user", "users": User[],
                               "presence": PresenceEntry[],
                               "voice"?: VoiceRoomState[],
                               "emoji"?: CustomEmoji[],
-                              "reactions"?: true,
+                              "reactions"?: true, "self_dm"?: true,
                               "deleted_users"?: UserId[] },
                               "s": 0 }
 ```
@@ -2419,6 +2438,10 @@ from before them leaves it out, which a client reads as none.
 `ready.reactions` is `true` from a server that takes any emoji as a reaction (§4,
 #485). A server from before leaves it out, and a client offers no reactions there: it
 would refuse anything but the twelve names reactions used to have.
+
+`ready.self_dm` is `true` from a server that takes a DM with only you in it (§3.1,
+#1129). A server from before leaves it out, and a client keeps you out of its People
+there, since your row would open a DM the server refuses.
 
 `VoiceRoomState` is `{ room_id, peers: VoicePeer[] }`. New servers include
 `ready.voice` for occupied rooms visible to this member, including their DMs.
@@ -3250,6 +3273,17 @@ this one (`git diff v0.5.5`), so the app's link code was run as it is there:
 | old | old | As before |
 
 `OLDEST_CLIENT` doesn't move.
+
+**Your DM with yourself (#1129)** works both ways because an app offers it only where
+`ready.self_dm` says to, and because it is a DM like any other to an app that doesn't
+know it. Read from the code before this change, not run against an older app:
+
+| App | Server | What happens |
+|---|---|---|
+| new | new | You're in People, and your row opens it, as SPEC §4.13 says |
+| new | old | No `ready.self_dm`, so you aren't in People, as before |
+| old | new | Once made from a newer app, it's a row among the group DMs called "just you", as a DM whose friend was removed is. It can be read and written in, and lights up when you write from another device |
+| old | old | As before |
 
 **Boards (#987)** work both ways because the server leaves them out for any app that
 doesn't say it knows them (§3.2). What an older app does with one was checked against

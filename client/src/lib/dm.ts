@@ -16,8 +16,14 @@ import type { User } from "../generated/User";
 import type { UserId } from "../generated/UserId";
 import { DELETED_ACCOUNT } from "./gone";
 
-/** Everybody in a DM except you, in the order the server listed them. */
+/**
+ * Who a DM is with: everybody in it except you, in the order the server
+ * listed them. Your DM with yourself is with you (#1129), so it's named,
+ * drawn and found by its person like any one-to-one DM. The server says which
+ * one that is: a DM whose friend was removed has only you in it too.
+ */
 export function others(room: Room, meId: UserId | null): UserId[] {
+  if (room.yourself === true) return room.member_ids ?? [];
   return (room.member_ids ?? []).filter((id) => id !== meId);
 }
 

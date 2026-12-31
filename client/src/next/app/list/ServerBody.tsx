@@ -148,6 +148,7 @@ export function ServerBody({
   onHost,
   roomPush,
   showing = null,
+  onEditProfile,
 }: ServerBodyActions & {
   /** The server's address, as the list files its folds. */
   server: string;
@@ -157,6 +158,8 @@ export function ServerBody({
   onFold: (server: string, fold: Fold) => void;
   /** Who is talking right now, for the voice glyphs. */
   speaking?: ReadonlySet<string>;
+  /** From your own row's card (#1129): Settings → Profile, for who you are here. */
+  onEditProfile?: () => void;
   idPrefix?: string;
   serverName?: string;
 }) {
@@ -256,6 +259,7 @@ export function ServerBody({
     <PersonItem
       key={row.user.id}
       row={row}
+      yours={row.user.id === model.me?.user.id}
       oneLine={oneLine}
       talking={talking(row.user)}
       // Their card is open, or they're showing beside the list (#351).
@@ -316,9 +320,10 @@ export function ServerBody({
       ) : undefined,
     [canStart, startLabel],
   );
-  const nobodyElse = model.people.here.length + model.people.away.length + model.people.offline.length === 0;
+  const meId = model.me?.user.id ?? null;
+  const nobodyElse = everyone.every((row) => row.user.id === meId);
   // A big server (#197): the people you talk to, then everyone else folded.
-  const split = splitPeople(model.people);
+  const split = splitPeople(model.people, meId);
 
   return (
     <>
@@ -370,16 +375,14 @@ export function ServerBody({
       />
       {open("people") ? (
         <div id={id("people")}>
-          {nobodyElse ? (
-            <Empty words="Nobody else is here yet." action={host && onHost ? { label: "Invite people", run: () => onHost("invites") } : undefined} />
-          ) : split ? (
+          {split ? (
             // Here and away together, each person's mark and note saying which.
             split.yours.length > 0 ? (
               <RowList label={on("People you talk to")}>{split.yours.map(person)}</RowList>
             ) : null
-          ) : (
+          ) : model.people.here.length > 0 || !nobodyElse ? (
             <RowList label={on("People here")}>{model.people.here.map(person)}</RowList>
-          )}
+          ) : null}
           {split && split.others.length > 0 ? (
             <>
               <SectionLabel label="Everyone else" level="group" open={open("others")} onToggle={toggles.others} controls={id("others")} />
@@ -397,6 +400,10 @@ export function ServerBody({
               <SectionLabel label="Offline" level="group" open={open("offline")} onToggle={toggles.offline} controls={id("offline")} />
               <Group fold="offline" rows={model.people.offline} open={open("offline")} id={id("offline")} label={on("Offline")} person={person} />
             </>
+          ) : null}
+          {/* Under your own row, where the server has you in People (#1129). */}
+          {nobodyElse ? (
+            <Empty words="Nobody else is here yet." action={host && onHost ? { label: "Invite people", run: () => onHost("invites") } : undefined} />
           ) : null}
         </div>
       ) : null}
@@ -426,14 +433,23 @@ export function ServerBody({
           state={cardRow.state}
           note={cardRow.note}
           anchor={card.anchor}
-          onMessage={() => {
-            onMessage?.(card.row.user);
-            setCard(null);
-          }}
-          onKnock={() => knock(card.row.user)}
-          safety={safetyFor?.(card.row.user)}
           onClose={closeCard}
-          problem={card.problem ?? null}
+          {...(card.row.user.id === meId
+            ? {
+                onEditProfile: () => {
+                  closeCard();
+                  onEditProfile?.();
+                },
+              }
+            : {
+                onMessage: () => {
+                  onMessage?.(card.row.user);
+                  setCard(null);
+                },
+                onKnock: () => knock(card.row.user),
+                safety: safetyFor?.(card.row.user),
+                problem: card.problem ?? null,
+              })}
         />
       ) : null}
     </>
@@ -457,6 +473,7 @@ function rowButtonOf(button: HTMLElement): HTMLButtonElement | null {
 /** A person, on their row: drawn again only when what it shows changes (#533). */
 const PersonItem = memo(function PersonItem({
   row,
+  yours,
   oneLine,
   talking,
   selected,
@@ -465,6 +482,8 @@ const PersonItem = memo(function PersonItem({
   holdable,
 }: {
   row: PersonRow;
+  /** You (#1129): your card and your DM with yourself, and nobody to knock for. */
+  yours: boolean;
   oneLine: boolean;
   talking: boolean;
   selected: boolean;
@@ -492,7 +511,7 @@ const PersonItem = memo(function PersonItem({
       title={<Name person={row.user} shine="list" dim={row.state === "idle" || row.state === "away" || row.state === "offline"} />}
       // Written to you and not read: said in words too, never a count (SPEC §4.2).
       // One line per person has no second line, so the status goes in the words (#197).
-      label={`${row.user.display_name}, ${row.note}${row.sharing ? ", sharing their screen" : ""}${oneLine && row.line ? `, ${row.line}` : ""}${row.fresh ? ", wrote to you" : ""}`}
+      label={`${row.user.display_name}${yours ? ", you" : ""}, ${row.note}${row.sharing ? ", sharing their screen" : ""}${oneLine && row.line ? `, ${row.line}` : ""}${row.fresh ? ", wrote to you" : ""}`}
       trailing={
         row.inVoice || row.sharing ? (
           <span className="nx-list-room-end">
@@ -515,20 +534,23 @@ const PersonItem = memo(function PersonItem({
           key="card"
           icon="card"
           size="sm"
-          label={`${row.user.display_name}'s card`}
+          label={yours ? "Your card" : `${row.user.display_name}'s card`}
           onClick={(event) => hands.card(row, rowButtonOf(event.currentTarget))}
         />,
-        <IconButton
-          key="knock"
-          icon="knock"
-          size="sm"
-          label={knockWords}
-          disabled={knocked}
-          // Offline, it stays greyed out and says why, on hover, on focus
-          // and to a screen reader (#288).
-          unavailable={offline}
-          onClick={(event) => hands.knock(row, rowButtonOf(event.currentTarget))}
-        />,
+        // Your own row has nobody to knock for (#1129).
+        yours ? null : (
+          <IconButton
+            key="knock"
+            icon="knock"
+            size="sm"
+            label={knockWords}
+            disabled={knocked}
+            // Offline, it stays greyed out and says why, on hover, on focus
+            // and to a screen reader (#288).
+            unavailable={offline}
+            onClick={(event) => hands.knock(row, rowButtonOf(event.currentTarget))}
+          />
+        ),
       ]}
       // The same two from the bottom, with their name over them; Knock
       // greyed out with its reason in place of its words (#704).
@@ -544,23 +566,27 @@ const PersonItem = memo(function PersonItem({
                   items={[
                     {
                       id: "card",
-                      label: `${name}'s card`,
+                      label: yours ? "Your card" : `${name}'s card`,
                       icon: "card",
                       onSelect: () => {
                         setHeld(null);
                         hands.card(row, held);
                       },
                     },
-                    {
-                      id: "knock",
-                      label: knockWords,
-                      icon: "knock",
-                      unavailable: offline ?? (knocked ? knockLabel : undefined),
-                      onSelect: () => {
-                        setHeld(null);
-                        hands.knock(row, held);
-                      },
-                    },
+                    ...(yours
+                      ? []
+                      : [
+                          {
+                            id: "knock",
+                            label: knockWords,
+                            icon: "knock" as const,
+                            unavailable: offline ?? (knocked ? knockLabel : undefined),
+                            onSelect: () => {
+                              setHeld(null);
+                              hands.knock(row, held);
+                            },
+                          },
+                        ]),
                   ]}
                   onClose={(reason) => {
                     setHeld(null);

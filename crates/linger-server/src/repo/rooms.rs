@@ -41,8 +41,12 @@ fn row_to_room(row: &SqliteRow) -> Result<Room, ApiError> {
     };
     // A DM's key is cleared when somebody leaves it (#565), and only then: a
     // room never has one.
-    let someone_left = (kind == RoomKind::Dm
-        && row.get::<Option<String>, _>("member_key").is_none())
+    let member_key: Option<String> = row.get("member_key");
+    let someone_left = (kind == RoomKind::Dm && member_key.is_none()).then_some(true);
+    let yourself = (kind == RoomKind::Dm
+        && member_key
+            .as_deref()
+            .is_some_and(crate::repo::dms::is_yourself))
     .then_some(true);
     Ok(Room {
         id: RoomId::from_slice(&row.get::<Vec<u8>, _>("id")).map_err(anyhow::Error::from)?,
@@ -66,6 +70,7 @@ fn row_to_room(row: &SqliteRow) -> Result<Room, ApiError> {
         someone_left,
         // Filled in with `member_ids`, for a DM that has any.
         deleted_member_ids: None,
+        yourself,
     })
 }
 

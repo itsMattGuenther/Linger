@@ -55,4 +55,10 @@ someone_left?: boolean,
  * the DM "Deleted account" rather than "just you". Left out when there are
  * none, and by a server from before, which an app reads the same way.
  */
-deleted_member_ids?: Array<UserId>, };
+deleted_member_ids?: Array<UserId>, 
+/**
+ * `true` on your DM with yourself (#1129, PROTOCOL §3.1). Said rather
+ * than read from `member_ids`, which is only you as well in a DM whose
+ * other person was removed from the server. Left out on everything else.
+ */
+yourself?: boolean, };

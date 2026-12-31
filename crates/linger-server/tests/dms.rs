@@ -238,8 +238,16 @@ async fn the_membership_rules_are_enforced_with_sentences() {
     let resp = make_dm(&server, &host.access_token, &[]).await;
     assert_eq!(resp.status(), 422);
 
-    // Naming yourself.
-    let resp = make_dm(&server, &host.access_token, &[&host.user.id.to_string()]).await;
+    // Naming yourself beside somebody else. Alone, it's your DM with yourself.
+    let me = host.user.id.to_string();
+    let resp = make_dm(
+        &server,
+        &host.access_token,
+        &[&me, &callie.user.id.to_string()],
+    )
+    .await;
+    assert_eq!(resp.status(), 422);
+    let resp = make_dm(&server, &host.access_token, &[&me, &me]).await;
     assert_eq!(resp.status(), 422);
 
     // The same person twice.
@@ -919,6 +927,110 @@ async fn a_one_to_one_dm_cannot_be_left() {
     let body: ErrorEnvelope = resp.json().await.unwrap();
     assert_eq!(body.error.code, ErrorCode::ValidationFailed);
     assert_eq!(list_dms(&server, &callie.access_token).await.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Your DM with yourself (#1129)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_dm_with_yourself_reaches_your_own_devices_and_nobody_else() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let (callie, _dave) = three_people(&server, &host).await;
+    let me = callie.user.id.to_string();
+    // Two of Callie's devices, and the host, who gets no exception.
+    let (mut phone, _) = connect_ready(&server, &callie.access_token).await;
+    let (mut computer, _) = connect_ready(&server, &callie.access_token).await;
+    let (mut hosts, _) = connect_ready(&server, &host.access_token).await;
+
+    let dm = dm_with(&server, &callie.access_token, &[&me]).await;
+    assert_eq!(dm.yourself, Some(true));
+    assert_eq!(dm.member_ids, Some(vec![callie.user.id]));
+    assert_eq!(dm.someone_left, None);
+    // Asking twice is the same DM, and each person has their own.
+    let again = dm_with(&server, &callie.access_token, &[&me]).await;
+    assert_eq!(again.id, dm.id);
+    let hosts_own = dm_with(&server, &host.access_token, &[&host.user.id.to_string()]).await;
+    assert_ne!(hosts_own.id, dm.id);
+
+    let said = say(
+        &server,
+        &callie.access_token,
+        &dm.id.to_string(),
+        "the wifi password",
+    )
+    .await;
+    assert_eq!(said.status(), 200);
+
+    for (which, ws) in [("phone", &mut phone), ("computer", &mut computer)] {
+        let frames = drain(ws, SETTLE).await;
+        let made = frames
+            .iter()
+            .filter(|f| f["op"] == "room.create" && f["d"]["yourself"] == json!(true))
+            .count();
+        let got = frames
+            .iter()
+            .filter(|f| f["op"] == "message.create" && f["d"]["body"] == "the wifi password")
+            .count();
+        assert_eq!((made, got), (1, 1), "{which}: {frames:?}");
+    }
+    let id = json!(dm.id);
+    let overheard = drain(&mut hosts, SETTLE).await;
+    assert!(
+        !overheard
+            .iter()
+            .any(|f| f["d"]["id"] == id || f["d"]["room_id"] == id),
+        "the host heard about it: {overheard:?}"
+    );
+    assert!(list_dms(&server, &host.access_token)
+        .await
+        .iter()
+        .all(|room| room.id != dm.id));
+    assert_eq!(
+        page(&server, &host.access_token, &dm.id.to_string())
+            .await
+            .status(),
+        404
+    );
+
+    // A device signing in later has it in its first frame.
+    let (_ws, ready) = connect_ready(&server, &callie.access_token).await;
+    assert_eq!(ready["dms"][0]["yourself"], json!(true));
+    // And every app is told the server takes one.
+    assert_eq!(ready["self_dm"], json!(true));
+}
+
+#[tokio::test]
+async fn a_dm_with_yourself_cannot_be_left() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let dm = dm_with(&server, &host.access_token, &[&host.user.id.to_string()]).await;
+    let resp = leave(&server, &host.access_token, &dm.id.to_string()).await;
+    assert_eq!(resp.status(), 422);
+    let body: ErrorEnvelope = resp.json().await.unwrap();
+    assert_eq!(body.error.message, "Your DM with yourself can't be left.");
+    assert_eq!(list_dms(&server, &host.access_token).await.len(), 1);
+}
+
+/// Both have only you left in `member_ids`, so the server says which is which.
+#[tokio::test]
+async fn a_dm_whose_friend_was_removed_is_not_the_one_with_yourself() {
+    let (server, host, _room) = common::server_with_room("garage").await;
+    let (callie, _dave) = three_people(&server, &host).await;
+    let friends = dm_with(&server, &host.access_token, &[&callie.user.id.to_string()]).await;
+    let removed = reqwest::Client::new()
+        .post(server.url(&format!("/users/{}/remove", callie.user.id)))
+        .bearer_auth(&host.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), 204);
+
+    let mine = dm_with(&server, &host.access_token, &[&host.user.id.to_string()]).await;
+    assert_ne!(mine.id, friends.id);
+    let dms = list_dms(&server, &host.access_token).await;
+    let friends = dms.iter().find(|room| room.id == friends.id).unwrap();
+    assert_eq!(friends.member_ids, Some(vec![host.user.id]));
+    assert_eq!(friends.yourself, None);
 }
 
 #[tokio::test]

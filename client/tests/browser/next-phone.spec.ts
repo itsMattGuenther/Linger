@@ -1345,6 +1345,26 @@ test.describe("a row held with a finger raises its actions from the bottom (#704
     await expect(sheet(page)).toHaveCount(0);
   });
 
+  test("yours: your card and no Knock, and a tap opens your DM with yourself (#1129)", async ({ page }) => {
+    await open(page, "?one&shell=phone&selfdm");
+    await settled(page);
+    await noLongPress(page);
+    const touch = await finger(page);
+    const you = person(page, "People here", "Matt, you");
+    await you.evaluate((row) => row.scrollIntoView({ block: "center" }));
+    await still(you);
+    await touch.down(await middle(you));
+    await expect(sheet(page)).toBeVisible();
+    await touch.up();
+    await expect(items(page)).toHaveText(["Your card"]);
+    await sheet(page).getByRole("menuitem", { name: "Your card" }).tap();
+    await expect(page.getByRole("dialog", { name: "Matt" }).getByRole("button", { name: "Edit profile" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await you.tap();
+    await expect(screen(page)).toBeVisible();
+    await expect(page.getByText("This is the start of your DM with yourself.")).toBeVisible();
+  });
+
   test("offline, Knock is greyed out and says why, and choosing it knocks nothing", async ({ page }) => {
     await onTheList(page);
     await page.getByRole("button", { name: /^Offline\b/ }).tap();

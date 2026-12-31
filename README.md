@@ -75,7 +75,8 @@ This is not an attempt to build a better platform. It's an attempt to not need o
   with who's in each (your group DMs with them, which you can leave), and everyone on the server,
   here, away (with their away message) or offline. A DM lives on its person:
   their row lights up when they write, the people you're talking to stay at
-  the top, and clicking someone opens them beside the list. Closing it keeps Linger running in the tray, and it can start when
+  the top, and clicking someone opens them beside the list. Clicking your own name
+  opens a DM with yourself, for moving things between your devices. Closing it keeps Linger running in the tray, and it can start when
   you sign in to the computer (off unless you turn it on).
 - **Conversations beside the list**, as tabs in the list's own window, which
   folds back to just the list when you want it slim. Or each in a window of its own.

@@ -431,6 +431,15 @@ describe("a big server's People (#197)", () => {
     expect(names(splitPeople(listModel(quiet, NOW).people)?.yours)).toEqual(["Jules", "Sam"]);
   });
 
+  it("never folds your own row, and doesn't count you (#1129)", () => {
+    const twelve = { ...raidNight(), selfDm: true, users: raidNight().users.slice(0, 5 + 9) };
+    expect(names(listModel(twelve, NOW).people.here)).toContain("Matt");
+    expect(splitPeople(listModel(twelve, NOW).people, "u-matt")).toBeNull();
+    const split = splitPeople(listModel({ ...raidNight(), selfDm: true }, NOW).people, "u-matt");
+    expect(names(split?.yours)).toEqual(["Jules", "Matt", "Sam"]);
+    expect(names(split?.others)).not.toContain("Matt");
+  });
+
   it("leaves the groups whole for everything else that reads them", () => {
     const { people } = listModel(raidNight(), NOW);
     expect(people.here).toHaveLength(14);
@@ -493,5 +502,38 @@ describe("the list made again after a change (#533)", () => {
   it("with nothing to compare against, is the model as it was made", () => {
     const made = listModel(evening(), NOW);
     expect(keepSame(null, made)).toBe(made);
+  });
+});
+
+describe("you, in People (#1129)", () => {
+  const own = room("d-me", "d-me", 0, { kind: "dm", member_ids: ["u-matt"], yourself: true });
+  const names = (rows: { user: User }[]) => rows.map((row) => row.user.display_name);
+
+  it("are there only where the server takes a DM with yourself", () => {
+    expect(names(listModel(evening(), NOW).people.here)).not.toContain("Matt");
+    const model = listModel({ ...evening(), selfDm: true }, NOW);
+    // Nothing said in it yet, so after the people you've talked with.
+    expect(names(model.people.here)).toEqual(["Jules", "Eli", "Matt"]);
+    expect(model.people.here[2]).toBe(model.me);
+    expect(model.me?.dm).toBeNull();
+  });
+
+  it("have your DM on your row, never among the groups and never lit", () => {
+    const written = { ...evening(), selfDm: true, dms: [...evening().dms, own], newest: { ...evening().newest, "d-me": "m000011" } };
+    const model = listModel(written, NOW);
+    expect(model.groups.map((group) => group.id)).toEqual(["d-eli-sam"]);
+    expect(model.me).toMatchObject({ dm: "d-me", fresh: false, talked: true });
+  });
+
+  it("go under Away with your away message", () => {
+    const away = { ...evening(), selfDm: true, presence: [presence("u-matt", "away", null, "making dinner")], occupancy: {} };
+    expect(names(listModel(away, NOW).people.away)).toEqual(["Matt"]);
+  });
+
+  it("don't take the row of a DM whose friend was removed, which has only you in it too", () => {
+    const left = room("d-gone", "d-gone", 0, { kind: "dm", member_ids: ["u-matt"] });
+    const model = listModel({ ...evening(), selfDm: true, dms: [left, own] }, NOW);
+    expect(model.groups.map((group) => [group.id, group.label])).toEqual([["d-gone", "just you"]]);
+    expect(model.me?.dm).toBe("d-me");
   });
 });
