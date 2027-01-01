@@ -92,6 +92,13 @@ test("the browser tests' parts are every part there is, once each", () => {
         const all = parts.map((_, at) => `${at + 1}/${parts.length}`);
         assert.deepEqual([...parts].sort(), all.sort(), `${name}'s ${id}, ${engine}`);
       }
+      // The list only counts if the tests are run with it. ci.yml's other
+      // `pnpm test:browser`, the changed tests ten times, takes no part.
+      const runs = job.split(/\n {6}- /).filter((step) => step.includes("pnpm test:browser") && step.includes("--shard"));
+      assert.equal(runs.length, 1, `${name}'s ${id} has one step that runs a part`);
+      for (const flag of ["--project=${{ matrix.engine }}", "--shard=${{ matrix.shard }}/${{ matrix.shards }}"]) {
+        assert.ok(runs[0].split(/\s+(?=--)|\n/).map((word) => word.trim()).includes(flag), `${name}'s ${id} runs its tests with ${flag}`);
+      }
     }
   }
   assert.equal(lists, 2, "ci.yml's and nightly.yml's");
