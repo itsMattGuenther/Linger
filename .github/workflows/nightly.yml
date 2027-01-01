@@ -48,16 +48,19 @@ jobs:
     uses: ./.github/workflows/share-window.yml
 
   repeat:
-    # Every browser test three times, in parts at once so each part takes
-    # about as long as a normal run of one engine.
+    # Every browser test three times, in parts at once. GitHub's machines
+    # differ: a Chromium part of three took 18 to 29 minutes, and on
+    # 2027-01-01 two ran out of their 30 with every test so far passed. A
+    # part that often takes over 25 means it's time for one more.
     name: browser tests, three times (${{ matrix.engine }} ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { engine: chromium, shard: 1, shards: 3 }
-          - { engine: chromium, shard: 2, shards: 3 }
-          - { engine: chromium, shard: 3, shards: 3 }
+          - { engine: chromium, shard: 1, shards: 4 }
+          - { engine: chromium, shard: 2, shards: 4 }
+          - { engine: chromium, shard: 3, shards: 4 }
+          - { engine: chromium, shard: 4, shards: 4 }
           - { engine: webkit, shard: 1, shards: 4 }
           - { engine: webkit, shard: 2, shards: 4 }
           - { engine: webkit, shard: 3, shards: 4 }

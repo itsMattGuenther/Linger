@@ -71,6 +71,32 @@ test("a job in Playwright's image gives its tests a limit of their own, and the 
   }
 });
 
+test("the browser tests' parts are every part there is, once each", () => {
+  // `--shard=2/4` runs the second quarter. A part left out of the list is a
+  // quarter of the tests nobody runs, and everything still shows green.
+  let lists = 0;
+  for (const { name, text } of workflows) {
+    for (const job of text.split(/\n(?=  [\w-]+:\n)/)) {
+      const lines = job.split("\n").filter((line) => /^\s*- \{.*\bshards?:/.test(line));
+      if (!lines.length) continue;
+      lists += 1;
+      const id = job.trim().split(":")[0];
+      const engines = {};
+      for (const line of lines) {
+        const [, engine, shard, shards] = /^ {10}- \{ engine: (\w+), shard: (\d+), shards: (\d+) \}$/.exec(line) ?? [];
+        assert.ok(engine, `${name}'s ${id}: can't read "${line.trim()}"`);
+        (engines[engine] ??= []).push(`${shard}/${shards}`);
+      }
+      assert.deepEqual(Object.keys(engines).sort(), ["chromium", "webkit"], `${name}'s ${id} runs both engines`);
+      for (const [engine, parts] of Object.entries(engines)) {
+        const all = parts.map((_, at) => `${at + 1}/${parts.length}`);
+        assert.deepEqual([...parts].sort(), all.sort(), `${name}'s ${id}, ${engine}`);
+      }
+    }
+  }
+  assert.equal(lists, 2, "ci.yml's and nightly.yml's");
+});
+
 test("a nightly browser part cut off at its limit opens the nightly issue", () => {
   // GitHub calls a job stopped at its limit cancelled, which failure() misses.
   const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
