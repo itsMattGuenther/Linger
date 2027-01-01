@@ -92,13 +92,12 @@ test("the browser tests' parts are every part there is, once each", () => {
         const all = parts.map((_, at) => `${at + 1}/${parts.length}`);
         assert.deepEqual([...parts].sort(), all.sort(), `${name}'s ${id}, ${engine}`);
       }
-      // The list only counts if the tests are run with it. ci.yml's other
-      // `pnpm test:browser`, the changed tests ten times, takes no part.
-      const runs = job.split(/\n {6}- /).filter((step) => step.includes("pnpm test:browser") && step.includes("--shard"));
-      assert.equal(runs.length, 1, `${name}'s ${id} has one step that runs a part`);
-      for (const flag of ["--project=${{ matrix.engine }}", "--shard=${{ matrix.shard }}/${{ matrix.shards }}"]) {
-        assert.ok(runs[0].split(/\s+(?=--)|\n/).map((word) => word.trim()).includes(flag), `${name}'s ${id} runs its tests with ${flag}`);
-      }
+      // The list only counts if the tests are run with it: each flag once,
+      // and not in a comment.
+      const runs = job.replace(/^\s*#.*$/gm, "").split(/\n {6}- /).filter((step) => step.includes("pnpm test:browser"));
+      assert.equal(runs.length, 1, `${name}'s ${id} has one step that runs browser tests`);
+      const flags = runs[0].match(/--(?:project|shard)\b(?:\$\{\{.*?\}\}|\S)*/g);
+      assert.deepEqual(flags?.sort(), ["--project=${{ matrix.engine }}", "--shard=${{ matrix.shard }}/${{ matrix.shards }}"], `${name}'s ${id} runs its own part`);
     }
   }
   assert.equal(lists, 2, "ci.yml's and nightly.yml's");
@@ -112,6 +111,17 @@ test("a nightly browser part cut off at its limit opens the nightly issue", () =
   // The whole condition: without a status check like failure() GitHub adds
   // success(), and the report never runs.
   assert.equal(when, "${{ !cancelled() && (failure() || needs.repeat.result == 'cancelled') }}");
+});
+
+test("the nightly issue tells a browser part that ran out of time from a test that fails at random", () => {
+  // Playwright's own limit, and the step's, come back as failures. On
+  // 2027-01-01 two parts ran out of time with no test failed, and the issue
+  // sent the reader looking for a test that fails at random.
+  const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
+  const advice = nightly.split("\n").find((line) => line.includes("a test that fails at random")) ?? "";
+  for (const words of ["\\`Timed out waiting\\`", "\\`has timed out\\`", "one more part", "something hung"]) {
+    assert.ok(advice.includes(words), `the nightly issue says "${words}"`);
+  }
 });
 
 test("every Playwright image is the client's Playwright version", () => {
