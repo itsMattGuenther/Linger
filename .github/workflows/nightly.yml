@@ -48,16 +48,19 @@ jobs:
     uses: ./.github/workflows/share-window.yml
 
   repeat:
-    # Every browser test three times, in parts at once so each part takes
-    # about as long as a normal run of one engine.
+    # Every browser test three times, in parts at once. GitHub's machines
+    # differ: a Chromium part of three took 18 to 29 minutes, and on
+    # 2027-01-01 two ran out of their 30 with every test so far passed. A
+    # part that often takes over 25 means it's time for one more.
     name: browser tests, three times (${{ matrix.engine }} ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { engine: chromium, shard: 1, shards: 3 }
-          - { engine: chromium, shard: 2, shards: 3 }
-          - { engine: chromium, shard: 3, shards: 3 }
+          - { engine: chromium, shard: 1, shards: 4 }
+          - { engine: chromium, shard: 2, shards: 4 }
+          - { engine: chromium, shard: 3, shards: 4 }
+          - { engine: chromium, shard: 4, shards: 4 }
           - { engine: webkit, shard: 1, shards: 4 }
           - { engine: webkit, shard: 2, shards: 4 }
           - { engine: webkit, shard: 3, shards: 4 }
@@ -152,7 +155,7 @@ jobs:
           | Every browser test, three times | ${{ needs.repeat.result }} |
           | Pinned fixes, asked upstream | ${{ needs.upstream.result }} |
 
-          Only the repeated browser tests failing usually means a test that fails at random. The failed job names it, and [the testing strategy](https://github.com/${{ github.repository }}/blob/main/docs/testing-strategy.md#a-test-that-fails-at-random) says what to do. If they say \`cancelled\`, a part ran out of time: look at how long its \`Initialize containers\` step took, since a slow image download is the usual cause (#1069). Close this once the nightly run is green again.
+          Only the repeated browser tests failing usually means a test that fails at random. The failed job names it, and [the testing strategy](https://github.com/${{ github.repository }}/blob/main/docs/testing-strategy.md#a-test-that-fails-at-random) says what to do. If its log says \`Timed out waiting\` for the test suite, or that the step \`has timed out\`, the part ran out of its own time instead. With tests passing right up to the end, it's time for one more part. With nothing finishing for a while before it, something hung: look at the tests that were still running. If they say \`cancelled\`, a part was cut off: look at how long its \`Initialize containers\` step took, since a slow image download is the usual cause (#1069). Close this once the nightly run is green again.
           EOF
           )
           existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \

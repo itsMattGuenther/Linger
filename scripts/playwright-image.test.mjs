@@ -71,6 +71,38 @@ test("a job in Playwright's image gives its tests a limit of their own, and the 
   }
 });
 
+test("the browser tests' parts are every part there is, once each", () => {
+  // `--shard=2/4` runs the second quarter. A part left out of the list is a
+  // quarter of the tests nobody runs, and everything still shows green.
+  let lists = 0;
+  for (const { name, text } of workflows) {
+    for (const job of text.split(/\n(?=  [\w-]+:\n)/)) {
+      const lines = job.split("\n").filter((line) => /^\s*- \{.*\bshards?:/.test(line));
+      if (!lines.length) continue;
+      lists += 1;
+      const id = job.trim().split(":")[0];
+      const engines = {};
+      for (const line of lines) {
+        const [, engine, shard, shards] = /^ {10}- \{ engine: (\w+), shard: (\d+), shards: (\d+) \}$/.exec(line) ?? [];
+        assert.ok(engine, `${name}'s ${id}: can't read "${line.trim()}"`);
+        (engines[engine] ??= []).push(`${shard}/${shards}`);
+      }
+      assert.deepEqual(Object.keys(engines).sort(), ["chromium", "webkit"], `${name}'s ${id} runs both engines`);
+      for (const [engine, parts] of Object.entries(engines)) {
+        const all = parts.map((_, at) => `${at + 1}/${parts.length}`);
+        assert.deepEqual([...parts].sort(), all.sort(), `${name}'s ${id}, ${engine}`);
+      }
+      // The list only counts if the tests are run with it: each flag once,
+      // and not in a comment.
+      const runs = job.replace(/^\s*#.*$/gm, "").split(/\n {6}- /).filter((step) => step.includes("pnpm test:browser"));
+      assert.equal(runs.length, 1, `${name}'s ${id} has one step that runs browser tests`);
+      const flags = runs[0].match(/--(?:project|shard)\b(?:\$\{\{.*?\}\}|\S)*/g);
+      assert.deepEqual(flags?.sort(), ["--project=${{ matrix.engine }}", "--shard=${{ matrix.shard }}/${{ matrix.shards }}"], `${name}'s ${id} runs its own part`);
+    }
+  }
+  assert.equal(lists, 2, "ci.yml's and nightly.yml's");
+});
+
 test("a nightly browser part cut off at its limit opens the nightly issue", () => {
   // GitHub calls a job stopped at its limit cancelled, which failure() misses.
   const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
@@ -79,6 +111,17 @@ test("a nightly browser part cut off at its limit opens the nightly issue", () =
   // The whole condition: without a status check like failure() GitHub adds
   // success(), and the report never runs.
   assert.equal(when, "${{ !cancelled() && (failure() || needs.repeat.result == 'cancelled') }}");
+});
+
+test("the nightly issue tells a browser part that ran out of time from a test that fails at random", () => {
+  // Playwright's own limit, and the step's, come back as failures. On
+  // 2027-01-01 two parts ran out of time with no test failed, and the issue
+  // sent the reader looking for a test that fails at random.
+  const nightly = workflows.find(({ name }) => name === "nightly.yml")?.text ?? "";
+  const advice = nightly.split("\n").find((line) => line.includes("a test that fails at random")) ?? "";
+  for (const words of ["\\`Timed out waiting\\`", "\\`has timed out\\`", "one more part", "something hung"]) {
+    assert.ok(advice.includes(words), `the nightly issue says "${words}"`);
+  }
 });
 
 test("every Playwright image is the client's Playwright version", () => {
